@@ -13,9 +13,9 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  FileText, Plus, Trash2, Printer, Loader2, Sparkles, CheckCircle2,
+  FileText, Plus, Trash2, Printer, Loader2, Sparkles,
   Users, List, ChevronDown, ChevronRight, Globe, RotateCcw, Brain,
-  AlertTriangle, Clock, User, CalendarDays, ClipboardCheck,
+  AlertTriangle, Clock, User, CalendarDays,
 } from 'lucide-react';
 import { cloudEnabled } from '../../lib/aiRouting';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -25,7 +25,6 @@ import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { useToast } from '../ui/toast';
-import { tauriAdapter } from '../../lib/tauriAdapter';
 import { ipc } from '../../lib/ipc';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { emitDataChanged } from '../../lib/toolExecutor';
@@ -181,9 +180,6 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
   const [atlasAnalysis, setAtlasAnalysis] = useState<AtlasAnalysis | null>(null);
   const [runningAtlas, setRunningAtlas] = useState(false);
   const [showAtlas, setShowAtlas] = useState(false);
-  const [createdTasks, setCreatedTasks] = useState<Set<number>>(new Set());
-  // Tracks which agenda items (by item.id) have had tasks created via the per-item button
-  const [createdItemTasks, setCreatedItemTasks] = useState<Set<string>>(new Set());
   const [expandedSections, setExpandedSections] = useState({ header: true, attendees: true, items: true, footer: true });
 
   // Track whether we've already initialized for the current open session.
@@ -238,8 +234,6 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
       }
       setAtlasAnalysis(null);
       setShowAtlas(false);
-      setCreatedTasks(new Set());
-      setCreatedItemTasks(new Set());
       setNoPrev(false);
       setAnalysisError(null);
       setAnalysisProgress(null);
@@ -431,44 +425,6 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
       toast.error(`Atlas analysis failed: ${e.message}`);
     } finally {
       setRunningAtlas(false);
-    }
-  };
-
-  const createTaskFromAtlas = async (item: { title: string; assignee?: string; dueDate?: string; priority?: string }, idx: number) => {
-    try {
-      await tauriAdapter.invoke('task:create', {
-        projectId,
-        title: item.title,
-        status: 'todo',
-        priority: item.priority || 'medium',
-        ...(item.assignee ? { assignedTo: item.assignee } : {}),
-        ...(item.dueDate ? { dueDate: new Date(item.dueDate).getTime() } : {}),
-      });
-      setCreatedTasks(prev => new Set(prev).add(idx));
-      toast.success(`Task created: "${item.title}"`);
-    } catch (e: any) { toast.error('Task creation failed: ' + e.message); }
-  };
-
-  // Create a task from an agenda item — explicit user action, never automatic
-  const createItemTask = async (item: { id: string; topic: string; content?: string; actionBy: string; dateRequired: string; itemNo: string }) => {
-    if (!item.topic.trim()) return;
-    try {
-      const dueMs = item.dateRequired ? new Date(item.dateRequired).getTime() : undefined;
-      const meetingRef = meetingNoteTitle({ ...data, language: lang });
-      const contentNote = item.content?.trim() ? `\n\n${item.content.trim()}` : '';
-      await tauriAdapter.invoke('task:create', {
-        projectId,
-        title: item.topic.trim(),
-        description: `${lang === 'is' ? 'Ábyrgðarmaður' : 'Owner'}: ${item.actionBy}${item.itemNo ? ` (${lang === 'is' ? 'Lið' : 'Item'} ${item.itemNo})` : ''}\n${lang === 'is' ? 'Fundargerð' : 'Meeting'}: ${meetingRef}${contentNote}`,
-        status: 'todo',
-        priority: 'medium',
-        ...(dueMs && !isNaN(dueMs) ? { dueDate: dueMs } : {}),
-      });
-      setCreatedItemTasks(prev => new Set(prev).add(item.id));
-      emitDataChanged({ type: 'task', action: 'create', projectId });
-      toast.success(lang === 'is' ? `Verkefni búið til: "${item.topic}"` : `Task created: "${item.topic}"`);
-    } catch (e: any) {
-      toast.error(lang === 'is' ? 'Tókst ekki að búa til verkefni' : 'Task creation failed', e.message);
     }
   };
 
@@ -889,27 +845,6 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
                             {item.isNew ? L.isNewLabel : L.isCarriedLabel}
                           </button>
                           <div className="flex-1" />
-                          {/* Per-item task creation — explicit, never automatic */}
-                          {item.actionBy?.trim() && item.topic?.trim() && (
-                            createdItemTasks.has(item.id) ? (
-                              <span className="flex items-center gap-1 text-[10px] text-emerald-500 font-medium px-1.5">
-                                <CheckCircle2 className="h-3 w-3" />
-                                {lang === 'is' ? 'Verkefni' : 'Task'}
-                              </span>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-6 px-1.5 text-[10px] text-muted-foreground hover:text-primary gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                                title={lang === 'is' ? 'Búa til verkefni úr þessum lið' : 'Create task from this item'}
-                                onClick={() => createItemTask(item)}
-                              >
-                                <ClipboardCheck className="h-3 w-3" />
-                                {lang === 'is' ? '→ Verkefni' : '→ Task'}
-                              </Button>
-                            )
-                          )}
                           <Button type="button" variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeItem(idx)}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -1002,18 +937,14 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
                     </div>
                     <div className="space-y-1.5">
                       {atlasAnalysis.actionItems.map((item, i) => (
-                        <div key={i} className={`flex items-center gap-2 text-sm rounded px-2 py-1 bg-white dark:bg-background border ${createdTasks.has(i) ? 'opacity-50' : ''}`}>
+                        <div key={i} className="flex items-center gap-2 text-sm rounded px-2 py-1 bg-white dark:bg-background border">
                           <div className="flex-1 min-w-0">
-                            <span className={createdTasks.has(i) ? 'line-through text-muted-foreground' : ''}>{item.title}</span>
+                            <span>{item.title}</span>
                             <div className="flex gap-2 text-xs text-muted-foreground mt-0.5">
                               {item.assignee && <span className="flex items-center gap-0.5"><User className="h-3 w-3" />{item.assignee}</span>}
                               {item.dueDate && <span className="flex items-center gap-0.5"><CalendarDays className="h-3 w-3" />{item.dueDate}</span>}
                             </div>
                           </div>
-                          <Button size="sm" variant={createdTasks.has(i) ? 'outline' : 'default'} className="h-6 px-2 text-xs shrink-0" disabled={createdTasks.has(i)} onClick={() => createTaskFromAtlas(item, i)}>
-                            {createdTasks.has(i) ? <CheckCircle2 className="h-3 w-3 text-green-500" /> : <Plus className="h-3 w-3" />}
-                            {createdTasks.has(i) ? (lang === 'is' ? 'Búið' : 'Created') : (lang === 'is' ? 'Búa til verk' : 'Create Task')}
-                          </Button>
                         </div>
                       ))}
                     </div>

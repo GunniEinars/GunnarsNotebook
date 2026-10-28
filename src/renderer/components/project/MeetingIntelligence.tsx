@@ -41,7 +41,6 @@ import {
     BookOpen,
     FileText,
     ListTodo,
-    Plus,
     User,
     CalendarDays,
     Printer,
@@ -106,7 +105,6 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
     const [analyzing, setAnalyzing] = useState(false);
     const [useDigest, setUseDigest] = useState(true);
     const [digestStatus, setDigestStatus] = useState<'checking' | 'found' | 'not-found' | null>(null);
-    const [createdTaskIds, setCreatedTaskIds] = useState<Set<number>>(new Set());
     const lastLoadedNotebookRef = useRef<string>('');
 
     // Meeting minutes state
@@ -263,7 +261,6 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
         }
 
         setAnalyzing(true);
-        setCreatedTaskIds(new Set());
 
         try {
             // Get the notebook name
@@ -289,25 +286,6 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
             toast.error(t('project:miAnalyzeFailedToast', { error: error instanceof Error ? error.message : t('project:unknownError') }));
         } finally {
             setAnalyzing(false);
-        }
-    };
-
-    const createTaskFromActionItem = async (item: ActionItem, index: number) => {
-        try {
-            const taskData: Record<string, any> = {
-                projectId,
-                title: item.title,
-                status: 'todo',
-                priority: item.priority || 'medium',
-            };
-            if (item.assignee) taskData.assignee = item.assignee;
-            if (item.dueDate) taskData.dueDate = new Date(item.dueDate).getTime();
-
-            await tauriAdapter.invoke('task:create', taskData);
-            setCreatedTaskIds((prev) => new Set(prev).add(index));
-            toast.success(t('project:miTaskCreatedToast', { title: item.title }));
-        } catch (e: any) {
-            toast.error(t('project:miCreateTaskFailedToast', { error: e?.message || t('project:unknownError') }));
         }
     };
 
@@ -816,57 +794,41 @@ ${(analysis.actionItems || []).length > 0 ? `
                         </CardContent>
                     </Card>
 
-                    {/* Action Items — create tasks */}
+                    {/* Action Items */}
                     {analysis.actionItems && analysis.actionItems.length > 0 && (
                         <Card className="border-l-4 border-l-emerald-500">
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base flex items-center gap-2">
                                     <ListTodo className="h-4 w-4 text-emerald-500" />
                                     {t('project:miActionItemsTitle')}
-                                    <span className="ml-auto text-xs font-normal text-muted-foreground">
-                                        {t('project:miCreatedCountLabel', { created: createdTaskIds.size, total: analysis.actionItems.length })}
-                                    </span>
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
                                 <ul className="space-y-2">
-                                    {analysis.actionItems.map((item, i) => {
-                                        const done = createdTaskIds.has(i);
-                                        return (
-                                            <li key={i} className={`flex items-center gap-2 text-sm rounded-lg px-2 py-1.5 ${done ? 'opacity-50' : 'hover:bg-muted/50'}`}>
-                                                <div className="flex-1 min-w-0">
-                                                    <span className={done ? 'line-through text-muted-foreground' : ''}>{item.title}</span>
-                                                    <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
-                                                        {item.assignee && (
-                                                            <span className="flex items-center gap-1">
-                                                                <User className="h-3 w-3" />{item.assignee}
-                                                            </span>
-                                                        )}
-                                                        {item.dueDate && (
-                                                            <span className="flex items-center gap-1">
-                                                                <CalendarDays className="h-3 w-3" />{item.dueDate}
-                                                            </span>
-                                                        )}
-                                                        {item.priority && item.priority !== 'medium' && (
-                                                            <span className={`capitalize ${item.priority === 'high' ? 'text-red-400' : 'text-muted-foreground'}`}>
-                                                                {item.priority}
-                                                            </span>
-                                                        )}
-                                                    </div>
+                                    {analysis.actionItems.map((item, i) => (
+                                        <li key={i} className="flex items-center gap-2 text-sm rounded-lg px-2 py-1.5 hover:bg-muted/50">
+                                            <div className="flex-1 min-w-0">
+                                                <span>{item.title}</span>
+                                                <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
+                                                    {item.assignee && (
+                                                        <span className="flex items-center gap-1">
+                                                            <User className="h-3 w-3" />{item.assignee}
+                                                        </span>
+                                                    )}
+                                                    {item.dueDate && (
+                                                        <span className="flex items-center gap-1">
+                                                            <CalendarDays className="h-3 w-3" />{item.dueDate}
+                                                        </span>
+                                                    )}
+                                                    {item.priority && item.priority !== 'medium' && (
+                                                        <span className={`capitalize ${item.priority === 'high' ? 'text-red-400' : 'text-muted-foreground'}`}>
+                                                            {item.priority}
+                                                        </span>
+                                                    )}
                                                 </div>
-                                                <Button
-                                                    size="sm"
-                                                    variant={done ? 'outline' : 'default'}
-                                                    className="h-7 px-2 shrink-0"
-                                                    disabled={done}
-                                                    onClick={() => createTaskFromActionItem(item, i)}
-                                                >
-                                                    {done ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Plus className="h-3.5 w-3.5" />}
-                                                    {done ? t('project:miCreatedButton') : t('project:miCreateTaskButton')}
-                                                </Button>
-                                            </li>
-                                        );
-                                    })}
+                                            </div>
+                                        </li>
+                                    ))}
                                 </ul>
                             </CardContent>
                         </Card>
