@@ -10,7 +10,10 @@
  * 
  * Usage:
  * - Call initializeProjectAI() after creating a new project
- * - Call processMeetingNoteWithAI() when a meeting note is added
+ * - processMeetingNoteWithAI() is ANALYSIS ONLY: it returns the extracted
+ *   findings and persists nothing. It is not called from note creation (V-10
+ *   containment); any future feature that stores its output must use the
+ *   proposal/approval path.
  * - Call createMeetingPack() for next meeting preparation
  */
 
@@ -27,12 +30,10 @@ import {
 import {
     livingBrief,
     initializeProjectBrief,
-    updateBriefWithMeeting,
     getFormattedBrief
 } from './livingProjectBrief';
 import {
     decisionTracker,
-    addDecision,
     getActions,
     getActionReminders,
     TrackedAction,
@@ -88,30 +89,16 @@ export async function processMeetingNoteWithAI(
         projectId,
     };
 
+    // V-10 containment: ANALYSIS ONLY. This function used to persist the
+    // findings — tracker decision/action rows, project counters, a last-processed
+    // timestamp and a living-brief update — with no approval, evidence
+    // validation, project lifecycle re-read, cancellation token or read-back.
+    // `projectStateManager.getProject()` also saves on read, so even a "look up
+    // the project" step wrote `app_state`. The caller may display or propose the
+    // returned analysis; it may not store it here.
     const analysis = await processMeetingNote(meetingNote);
 
-    projectStateManager.incrementMeetingCount(projectId);
-
-    if (analysis.decisions.length > 0) {
-        for (const decision of analysis.decisions) {
-            addDecision(projectId, decision, meetingId);
-        }
-        projectStateManager.addDecision(projectId, { text: analysis.decisions[0]?.text || '', status: 'recorded' });
-    }
-
-    if (analysis.actions.length > 0) {
-        for (const action of analysis.actions) {
-            decisionTracker.addAction(projectId, action.task, action.owner, action.dueDate, 'medium');
-        }
-        for (const action of analysis.actions) {
-            projectStateManager.addActionItem(projectId, action);
-        }
-    }
-
-    await updateBriefWithMeeting(projectId, analysis);
-    projectStateManager.updateLastProcessed(projectId);
-
-    console.log(`[AIIntegration] Meeting note processed: ${analysis.decisions.length} decisions, ${analysis.actions.length} actions`);
+    console.log(`[AIIntegration] Meeting note analysed: ${analysis.decisions.length} decisions, ${analysis.actions.length} actions`);
 
     return analysis;
 }

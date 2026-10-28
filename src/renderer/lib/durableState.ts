@@ -3,10 +3,12 @@
  *
  * Several services kept real records in **localStorage alone**: the decision and
  * action tracker (`gunnars_notebook_decisions_actions`) and the project state
- * manager's decisions and action items (`gunnars_notebook_projects`). Both are
- * written by `aiIntegration.processMeetingNotes`, which Atlas reaches through
- * `toolExecutor` — so they are agent-authored records of what a meeting decided
- * and who owes what.
+ * manager's decisions and action items (`gunnars_notebook_projects`). Both used
+ * to be written by `aiIntegration.processMeetingNoteWithAI`, reached from
+ * `create_note` through `toolExecutor`. That producer was retired by V-10
+ * containment: the analysis function now persists nothing, and existing rows are
+ * kept as historical records. Any future producer must use the proposal and
+ * approval path, not this module directly.
  *
  * localStorage is per-install browser storage. It is in no backup, survives no
  * reinstall, and is invisible to every Rust-side reader. A user could take a

@@ -6,8 +6,7 @@ import { ragService } from './ragService';
 import { refTreeService } from './refTreeService';
 import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
-import { processMeetingNoteWithAI } from './aiIntegration';
-import { updateBriefWithMeeting, getProjectBrief, isLegacyBriefNarrative } from './livingProjectBrief';
+import { getProjectBrief, isLegacyBriefNarrative } from './livingProjectBrief';
 import { eventBus } from './eventBus';
 import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { searchService } from './searchService';
@@ -5469,64 +5468,14 @@ export class ToolExecutor {
           // Emit to event bus for AI agents
           eventBus.emit('note:created', { note: result }, noteData.projectId as string);
 
-          // Process meeting note with AI if it looks like meeting content
-          // Fire-and-forget: do not block note creation or CatchUp loop
-          if (noteData.projectId && noteData.content) {
-            const meetingKeywords = [
-              'fundur',
-              'meeting',
-              'mötun',
-              'viðtök',
-              'atkvaði',
-              'decision',
-              'action',
-              'aðgerð',
-              'agenda',
-            ];
-            const contentLower = (noteData.content as string).toLowerCase();
-            const isMeetingNote = meetingKeywords.some((kw) => contentLower.includes(kw));
-
-            if (isMeetingNote) {
-              // Defer meeting note processing by 45-60 seconds
-              // This ensures CatchUp completes and user can chat immediately
-              // Sequential extraction prevents queue blocking
-              const delayMs = 45000 + Math.random() * 15000; // 45-60 seconds with jitter
-              console.log(
-                `[ToolExecutor] Scheduling meeting note processing in ${Math.round(delayMs / 1000)}s (sequential, non-blocking)...`
-              );
-
-              setTimeout(() => {
-                console.log(
-                  '[ToolExecutor] Starting deferred meeting note processing with AI (background, sequential)...'
-                );
-                processMeetingNoteWithAI(
-                  noteData.content as string,
-                  noteData.projectId as string,
-                  new Date().toISOString().split('T')[0],
-                  result.id
-                )
-                  .then((analysis) => {
-                    // Update the living brief with the meeting analysis
-                    return updateBriefWithMeeting(noteData.projectId as string, analysis).then(
-                      () => {
-                        console.log('[ToolExecutor] Meeting note processed (background):', {
-                          decisions: analysis.decisions.length,
-                          actions: analysis.actions.length,
-                          risks: analysis.risks.length,
-                        });
-                      }
-                    );
-                  })
-                  .catch((error) => {
-                    console.warn(
-                      '[ToolExecutor] Failed to process meeting note with AI (background):',
-                      error
-                    );
-                    // Don't fail the note creation if AI processing fails
-                  });
-              }, delayMs);
-            }
-          }
+          // V-10 containment: this handler used to schedule
+          // `processMeetingNoteWithAI` 45-60 s after a meeting-style note. That
+          // deferred callback ran outside every executor gate and wrote
+          // model-derived decisions/actions into `decisionsActions` and
+          // `projectState` with no approval, evidence, lifecycle re-read,
+          // cancellation or read-back. Note creation persists only the note
+          // now. Any future meeting feature must go through the proposal and
+          // approval design, never a timer here.
 
           // Show success notification
           toast.success('Note created', `${result.title} has been saved`);

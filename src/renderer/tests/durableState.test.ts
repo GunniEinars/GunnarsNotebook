@@ -4,9 +4,9 @@
  * Three services kept real user data in **localStorage alone**: site photos
  * (records, while the images sat on disk), the decision and action tracker, and
  * the project state manager's decisions and action items. The last two are
- * written by `aiIntegration.processMeetingNotes`, which Atlas reaches through
- * `toolExecutor` — so they are agent-authored records of what a meeting decided
- * and who owes what.
+ * mirrored to `app_state` by `durableState`. Their old producer,
+ * `aiIntegration.processMeetingNoteWithAI`, was retired by V-10 containment and
+ * is analysis-only now — so no automatic writer creates these records.
  *
  * localStorage is per-install browser storage: in no backup, surviving no
  * reinstall, invisible to every Rust-side reader. A user could take a "full

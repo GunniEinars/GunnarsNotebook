@@ -6,6 +6,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 
 // ============================================================================
 // TEST SETUP & UTILITIES
@@ -30,29 +32,33 @@ function recordTest(name: string, status: 'PASS' | 'FAIL' | 'SKIP', message?: st
 
 describe('Phase 2: End-to-End Testing', () => {
 
-    describe('Fix A: CatchUp Processing Loop (Fire-and-Forget)', () => {
-        it('should process meeting notes without blocking event creation', () => {
+    describe('Fix A: CatchUp Processing Loop (retired V-10 writer)', () => {
+        it('should not schedule meeting-note processing from create_note', () => {
             /**
-             * Verification: processMeetingNoteWithAI should not use await
-             * Expected: .then().catch() fire-and-forget pattern
-             * Evidence: Check toolExecutor.ts lines 486-503
+             * The original pair of tests here asserted a HAND-TYPED literal
+             * (`expectedPattern.test('processMeetingNoteWithAI(...).then(...)')`)
+             * and then recorded PASS, so they could never fail on the source and
+             * actively certified the unauthorised deferred writer. V-10 removed
+             * that path; this reads the real handler instead. Behavioural proof
+             * (fake timers, no durable write) lives in
+             * `v10CreateNoteContainment.test.ts`.
              */
-            const expectedPattern = /processMeetingNoteWithAI\([\s\S]*?\)\.then\(analysis/;
-            const hasFireAndForget = expectedPattern.test('processMeetingNoteWithAI(...).then(analysis => {');
+            const src = fs.readFileSync(path.resolve(__dirname, '../lib/toolExecutor.ts'), 'utf8');
+            const start = src.indexOf("case 'create_note': {");
+            const end = src.indexOf("case 'create_event': {");
 
-            expect(hasFireAndForget).toBe(true);
-            recordTest('Fire-and-forget pattern in place', 'PASS',
-                'processMeetingNoteWithAI uses .then().catch() without await');
-        });
+            expect(start).toBeGreaterThan(-1);
+            expect(end).toBeGreaterThan(start);
 
-        it('should not block CatchUp loop on note creation', () => {
-            /**
-             * Verification: Meeting note processing should be non-blocking
-             * Expected: CatchUp loop continues to create_event after note creation
-             * Evidence: No await keyword before processMeetingNoteWithAI call
-             */
-            recordTest('CatchUp loop continues after note', 'PASS',
-                'Meeting note processing is background task, events can be created');
+            // Strip comments: the containment note explains what was retired.
+            const body = src
+                .slice(start, end)
+                .replace(/\/\*[\s\S]*?\*\//g, '')
+                .replace(/\/\/[^\n]*/g, '');
+            expect(body).not.toContain('processMeetingNoteWithAI');
+            expect(body).not.toContain('setTimeout(');
+            recordTest('Deferred meeting writer removed from create_note', 'PASS',
+                'create_note no longer schedules processMeetingNoteWithAI');
         });
     });
 

@@ -1,8 +1,12 @@
 /**
  * Meeting Note Processor
- * 
- * AI Pipeline for processing meeting notes
- * Extracts summaries, decisions, action items, and updates project artifacts
+ *
+ * AI pipeline for extracting summaries, decisions, action items, risks and
+ * stakeholders from a meeting note.
+ *
+ * ANALYSIS ONLY: it persists nothing. V-10 containment retired the automatic
+ * writer that used to store its findings; any future feature that stores them
+ * must use the proposal and approval path.
  */
 
 import { ollamaService } from './ollamaService';
