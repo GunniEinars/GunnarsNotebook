@@ -192,6 +192,58 @@ export async function revalidateProposal(
 ): Promise<{ ok: true; mission: ScheduledIntent | null; target: any } | { ok: false; reason: string }> {
   if (!proposal.projectId) return { ok: false, reason: 'its project is no longer recorded' };
 
+  // ── Meeting source (B3 P-12) ───────────────────────────────────────────
+  //
+  // A meeting proposal is NOT a Mission and NOT a communication. It must never
+  // reach either branch below: the Mission lookup would expire it as "the
+  // Mission no longer exists" because its commitment id is empty.
+  //
+  // Rust owns the verdict. This branch asks the ONE reconciliation command to
+  // re-derive the proposal's source against the fresh meeting, then re-reads the
+  // authoritative row. The row is the truth — a returned `ok` never overrides an
+  // expiry Rust just committed.
+  if (proposal.sourceKind === 'meeting') {
+    const meetingId = proposal.sourceMeetingId;
+    if (!meetingId) {
+      return { ok: false, reason: 'its source meeting is no longer recorded' };
+    }
+    let reconciliation;
+    try {
+      reconciliation = await ipc.atlasMeetingProposal.reconcile(meetingId, proposal.id);
+    } catch (e) {
+      return { ok: false, reason: `its source meeting could not be reconciled: ${String(e)}` };
+    }
+
+    const stored = await ipc.atlasProposal.get(proposal.id).catch(() => null);
+    if (!stored) return { ok: false, reason: 'the proposal no longer exists' };
+    if (stored.status === 'expired') {
+      return {
+        ok: false,
+        reason:
+          stored.failureReason ||
+          reconciliation.rows.find((row) => row.proposalId === proposal.id)?.reason ||
+          'its source changed after extraction',
+      };
+    }
+    if (stored.status !== 'pending') {
+      return { ok: false, reason: `the proposal is ${stored.status}` };
+    }
+
+    const outcome = reconciliation.rows.find((row) => row.proposalId === proposal.id);
+    if (!outcome) {
+      return { ok: false, reason: 'the proposal could not be reconciled against its meeting' };
+    }
+    // `promoted` is the one permitted `no:` -> `id:` completion and the row is
+    // still pending; it is a successful revalidation, not a stale source.
+    if (outcome.outcome !== 'pending' && outcome.outcome !== 'promoted') {
+      return {
+        ok: false,
+        reason: outcome.reason || 'its source changed after extraction',
+      };
+    }
+    return { ok: true, mission: null, target: null };
+  }
+
   const project = await tauriAdapter.invoke<any>('project:get', { id: proposal.projectId }).catch(() => null);
   if (!project) return { ok: false, reason: 'its project no longer exists' };
 
@@ -270,6 +322,23 @@ export async function approveAndApplyProposal(proposalId: string): Promise<Apply
       return { ok: false, status: proposal.status, message: `That action is already ${proposal.status}.` };
     }
 
+    // ── Meeting proposals are NOT executable here (B3 P-12) ──────────────
+    //
+    // P-12 authorises source REVALIDATION, not meeting task application. A
+    // successfully revalidated meeting proposal must still not become executable
+    // through this generic Mission/communication path: it has no claim/receipt
+    // transaction and the Rust lifecycle commands deliberately refuse it. Fail
+    // closed BEFORE `claim()` (and before any `expire()`), so this path changes
+    // nothing at all.
+    if (proposal.sourceKind === 'meeting') {
+      return {
+        ok: false,
+        status: 'blocked',
+        message:
+          'Meeting proposals cannot be applied through the generic approval path. Their source is revalidated by the meeting review flow; task application is not part of this release.',
+      };
+    }
+
     const revalidation = await revalidateProposal(proposal);
     if (!revalidation.ok) {
       await ipc.atlasProposal.expire(proposalId, revalidation.reason);
@@ -311,11 +380,10 @@ export async function approveAndApplyProposal(proposalId: string): Promise<Apply
           boundArgs: args,
         }),
         // The correlation id names what the action came from, so an applied
-        // communication proposal can be traced back to its message.
-        correlationId:
-          proposal.sourceKind === 'communication'
-            ? `communication:${proposal.sourceCommunicationId}`
-            : proposal.commitmentId,
+        // communication proposal can be traced back to its message and a
+        // meeting proposal (P-12) to its source meeting — never an empty
+        // Mission id.
+        correlationId: proposalCorrelationId(proposal),
       } as any,
     );
 
@@ -412,15 +480,35 @@ export async function denyProposal(proposalId: string): Promise<boolean> {
 /**
  * Human label for a pending proposal, e.g. `Create a follow-up task`.
  *
- * ONE label lookup for both producers: a Mission capability's label, or a
- * communication action's. A second map beside the capability tables would be
- * wording that drifts from what is actually proposed.
+ * ONE label lookup for every producer: a Mission capability's label, a
+ * communication action's, or the meeting source's. A second map beside the
+ * capability tables would be wording that drifts from what is actually proposed.
  */
+export const MEETING_PROPOSAL_ACTION_LABEL = 'Create a task from the meeting';
+
 export function describeProposal(proposal: AtlasActionProposal): string {
   if (proposal.sourceKind === 'communication') {
     return COMMUNICATION_ACTION_LABELS[proposal.actionType] ?? proposal.actionType;
   }
+  if (proposal.sourceKind === 'meeting') {
+    // The frozen title is what the user is approving; a raw `create_task` would
+    // tell them nothing about which sentence became a task.
+    const title = proposalTaskTitle(proposal);
+    return title ? `${MEETING_PROPOSAL_ACTION_LABEL}: "${title}"` : MEETING_PROPOSAL_ACTION_LABEL;
+  }
   return MISSION_ACTION_CAPABILITIES[proposal.actionType as MissionActionType]?.label ?? proposal.actionType;
+}
+
+/**
+ * The correlation id for a proposal's originating record. A meeting proposal has
+ * no Mission, so its empty `commitmentId` must never be used as correlation.
+ */
+export function proposalCorrelationId(proposal: AtlasActionProposal): string {
+  if (proposal.sourceKind === 'meeting') return `meeting:${proposal.sourceMeetingId}`;
+  if (proposal.sourceKind === 'communication') {
+    return `communication:${proposal.sourceCommunicationId}`;
+  }
+  return proposal.commitmentId;
 }
 
 /** The frozen task title, for display in the approval UI. Never regenerated at execution. */

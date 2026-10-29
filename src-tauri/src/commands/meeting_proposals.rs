@@ -6,6 +6,9 @@
  *   atlas_meeting_proposal_upsert  — recompute identity/evidence/keys from the
  *                                    SAVED meeting and store one proposal row
  *   atlas_meeting_proposal_list    — meeting-scoped, paginated read
+ *   atlas_meeting_proposal_reconcile — P-12: re-derive every pending row's
+ *                                    source verdict against the fresh meeting
+ *                                    (bounded, pending-only, idempotent)
  *
  * WHAT IT IS NOT, DELIBERATELY
  *
@@ -52,9 +55,11 @@
  *
  *   • Claim ownership/lease, dispatch marking, the atomic task insert, the
  *     receipt and the outcome read.
- *   • Load-time reconciliation (P-12). This file implements the WRITE-TIME half
- *     only (Revision 4 §1.6): a stale pending row for the same meeting item is
- *     expired in the same transaction as the upsert that replaced it.
+ *   • Load-time reconciliation (P-12) is implemented here as a bounded,
+ *     pending-only re-derivation. It writes no task and authorises no apply.
+ *     The extraction (P-10) and review (P-11) surfaces that CALL it, and the
+ *     transaction-bound apply (P-9) that reuses its verdict helper, are separate
+ *     integrations and are NOT implemented in this file.
  */
 
 use std::collections::HashSet;
@@ -157,6 +162,40 @@ pub struct MeetingProposalPage {
     /// True when this page is not the whole result set. A subset is never
     /// presented as the whole meeting.
     pub truncated: bool,
+}
+
+/// P-12 — one row's outcome from a reconciliation run. `outcome` is
+/// `pending` (re-checked and unchanged), `promoted` (the one `no:` -> `id:`
+/// completion), `expired` (a stale source) or `skipped` (not pending, therefore
+/// never mutated).
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingProposalReconcileRow {
+    pub proposal_id: String,
+    pub outcome: String,
+    pub reason: String,
+}
+
+/// P-12 — the truth about one bounded reconciliation run.
+///
+/// `truncated` means the batch limit was reached and later pending rows were NOT
+/// examined. A truncated result never claims the meeting is fully reconciled.
+/// The caller continues with `next_cursor`; reusing the same cursor examines the
+/// next page, so a large meeting cannot starve behind its own first page.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingProposalReconcileResult {
+    pub meeting_id: String,
+    pub examined: i64,
+    pub pending: i64,
+    pub promoted: i64,
+    pub expired: i64,
+    pub skipped: i64,
+    pub truncated: bool,
+    pub next_cursor: Option<String>,
+    pub rows: Vec<MeetingProposalReconcileRow>,
 }
 
 // ── Stored meeting ───────────────────────────────────────────────────────────
@@ -434,6 +473,395 @@ fn expire_stale_pending_for_item(
         }
     }
     Ok(expired)
+}
+
+// ── P-12 load-time reconciliation ────────────────────────────────────────────
+//
+// Every pending meeting proposal is a claim about the SAVED meeting: this item,
+// this text, this quote at this offset, and these supplied field values. The
+// meeting is user-editable and `meeting_minutes_update` replaces the whole blob
+// with no CAS, so the claim can become false while the row is still pending.
+//
+// ONE verdict helper (`verify_meeting_proposal_source`) answers that question for
+// one row against a freshly loaded meeting. P-9 must be able to call the same
+// helper inside its own `BEGIN IMMEDIATE` transaction, so it reads nothing
+// caller-supplied and performs no write. The reconciliation command is the
+// bounded, pending-only caller of it.
+
+const EXPIRY_MEETING_MISSING: &str = "the source meeting no longer exists";
+const EXPIRY_MEETING_PROJECT_MISSING: &str = "the source meeting has no project binding";
+const EXPIRY_PROJECT_MISSING: &str = "the proposal's project no longer exists";
+const EXPIRY_PROJECT_MOVED: &str = "the meeting now belongs to a different project";
+const EXPIRY_PROJECT_FROZEN: &str = "the project was frozen after this was proposed";
+const EXPIRY_PROJECT_CLOSED: &str = "the project was closed after this was proposed";
+const EXPIRY_PROJECT_UNKNOWN: &str =
+    "the project's lifecycle state is unrecognised, so Atlas may not change it";
+const EXPIRY_PROJECT_FINISHED: &str =
+    "the project was archived, completed or cancelled after this was proposed";
+const EXPIRY_LEGACY: &str = "the meeting must be saved once before this proposal can apply";
+const EXPIRY_TOKEN_INVALID: &str = "the proposal's saved item identity is invalid";
+const EXPIRY_ITEM_MISSING: &str = "the meeting item no longer exists";
+const EXPIRY_ITEM_AMBIGUOUS: &str = "the meeting item is no longer uniquely identifiable";
+const EXPIRY_ITEM_IDENTITY_CHANGED: &str =
+    "the meeting item identifier changed after extraction; re-extraction is required";
+const EXPIRY_QUOTE_CHANGED: &str =
+    "the quoted text is no longer in the meeting item at the stored position";
+const EXPIRY_ARGS_UNREADABLE: &str = "the stored action arguments are unreadable";
+const EXPIRY_PROJECT_BINDING: &str = "the stored action is bound to a different project";
+const EXPIRY_EVIDENCE_UNREADABLE: &str = "the stored field evidence is unreadable";
+const EXPIRY_ASSIGNEE_CHANGED: &str =
+    "the assignee evidence no longer matches the meeting item";
+const EXPIRY_DUE_DATE_CHANGED: &str =
+    "the due date evidence no longer matches the meeting item";
+const EXPIRY_DATE_BASIS_CHANGED: &str =
+    "the meeting date changed after extraction; re-extract the proposal";
+const EXPIRY_MEETING_DATE_MISSING: &str =
+    "a relative due date cannot be verified because the meeting has no date";
+const EXPIRY_VALUE_CHANGED: &str = "the stored value does not match the frozen action";
+const EXPIRY_PROMOTION_COLLISION: &str =
+    "the item number completed to a saved id that another proposal already holds";
+
+/// The fresh meeting facts a verdict is evaluated against. Loading once and
+/// evaluating many pending rows is what keeps a reconciliation batch to one read
+/// of the meeting; P-9 loads the same facts inside its transaction.
+pub(crate) struct MeetingSourceContext {
+    meeting: Option<StoredMeeting>,
+    legacy: bool,
+    items: Vec<RawItem>,
+    persisted_ids: HashSet<String>,
+    identities: Vec<ItemIdentity>,
+    fresh_day: String,
+}
+
+impl MeetingSourceContext {
+    pub(crate) fn load(conn: &Connection, meeting_id: &str) -> Result<Self, String> {
+        let meeting = read_meeting(conn, meeting_id)?;
+        let Some(meeting) = meeting else {
+            return Ok(Self {
+                meeting: None,
+                legacy: false,
+                items: Vec::new(),
+                persisted_ids: HashSet::new(),
+                identities: Vec::new(),
+                fresh_day: String::new(),
+            });
+        };
+        let (items, legacy) = b3_contract::raw_meeting_items(&meeting.data);
+        let persisted_ids = b3_contract::persisted_item_ids(&items);
+        let identities = b3_contract::resolve_item_identities(&items, &persisted_ids, legacy);
+        let fresh_day = b3_contract::minutes_day(&meeting.meeting_date, &meeting.data);
+        Ok(Self {
+            meeting: Some(meeting),
+            legacy,
+            items,
+            persisted_ids,
+            identities,
+            fresh_day,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeetingSourceOutcome {
+    Keep,
+    Promote,
+    Expire,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PromotedIdentity {
+    pub(crate) token: String,
+    pub(crate) item_key: String,
+    pub(crate) item_ref: String,
+    pub(crate) supersede_key: String,
+    pub(crate) dedupe_key: String,
+    pub(crate) meeting_updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MeetingSourceVerdict {
+    pub outcome: MeetingSourceOutcome,
+    pub reason: String,
+    /// Present only for `Promote`; P-9 persists it through
+    /// `promotion_collides` + `apply_promotion` inside its own transaction.
+    pub promotion: Option<PromotedIdentity>,
+}
+
+fn keep() -> MeetingSourceVerdict {
+    MeetingSourceVerdict {
+        outcome: MeetingSourceOutcome::Keep,
+        reason: String::new(),
+        promotion: None,
+    }
+}
+
+fn expire(reason: &str) -> MeetingSourceVerdict {
+    MeetingSourceVerdict {
+        outcome: MeetingSourceOutcome::Expire,
+        reason: reason.to_string(),
+        promotion: None,
+    }
+}
+
+fn promote(promotion: PromotedIdentity) -> MeetingSourceVerdict {
+    MeetingSourceVerdict {
+        outcome: MeetingSourceOutcome::Promote,
+        reason: "the item number completed to its saved id".to_string(),
+        promotion: Some(promotion),
+    }
+}
+
+fn token_rejection_reason(rejection: &Rejection) -> &'static str {
+    match rejection.code {
+        "token_unresolved" => EXPIRY_ITEM_MISSING,
+        "token_ambiguous" => EXPIRY_ITEM_AMBIGUOUS,
+        "legacy_item_refused" => EXPIRY_LEGACY,
+        _ => EXPIRY_TOKEN_INVALID,
+    }
+}
+
+fn lifecycle_expiry_reason(row: &ProjectLifecycleRow) -> Option<&'static str> {
+    match row.lifecycle {
+        ProjectLifecycleState::Frozen => Some(EXPIRY_PROJECT_FROZEN),
+        ProjectLifecycleState::Closed => Some(EXPIRY_PROJECT_CLOSED),
+        ProjectLifecycleState::Unknown => Some(EXPIRY_PROJECT_UNKNOWN),
+        ProjectLifecycleState::Active => {
+            if is_terminal_project_status(&row.status) {
+                Some(EXPIRY_PROJECT_FINISHED)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Re-derive one pending meeting proposal's source verdict against fresh facts.
+///
+/// Pure with respect to the proposal: it only READS `projects` (lifecycle) on the
+/// held connection and writes nothing, so P-9 can call it inside its own
+/// transaction before deciding whether to apply. The order is load-bearing —
+/// the meeting, its project binding and the project's authority are checked
+/// before the item, because those failures make every item-level comparison
+/// meaningless.
+///
+/// ONLY supplied fields are re-checked. A proposal with no `assignee` does not
+/// care that `actionBy` changed, and one with an absolute due date does not care
+/// that the meeting day moved.
+pub(crate) fn verify_meeting_proposal_source(
+    conn: &Connection,
+    ctx: &MeetingSourceContext,
+    proposal: &AtlasActionProposal,
+) -> Result<MeetingSourceVerdict, String> {
+    if proposal.source_kind != b3_contract::SOURCE_KIND_MEETING {
+        return Err("the source verdict applies only to a meeting proposal".to_string());
+    }
+    let Some(meeting) = ctx.meeting.as_ref() else {
+        return Ok(expire(EXPIRY_MEETING_MISSING));
+    };
+    let proposal_project = proposal.project_id.as_deref().unwrap_or("").trim();
+    if proposal_project.is_empty() {
+        return Ok(expire(EXPIRY_PROJECT_MISSING));
+    }
+    if meeting.project_id.trim().is_empty() {
+        return Ok(expire(EXPIRY_MEETING_PROJECT_MISSING));
+    }
+    if meeting.project_id != proposal_project {
+        return Ok(expire(EXPIRY_PROJECT_MOVED));
+    }
+    let Some(project) = read_project_lifecycle(conn, proposal_project)? else {
+        return Ok(expire(EXPIRY_PROJECT_MISSING));
+    };
+    if let Some(reason) = lifecycle_expiry_reason(&project) {
+        return Ok(expire(reason));
+    }
+    if ctx.legacy {
+        return Ok(expire(EXPIRY_LEGACY));
+    }
+
+    // ── Saved item identity ────────────────────────────────────────────────
+    let token = proposal.source_item_token.trim();
+    let locator = proposal.source_item_key.trim();
+    let locator = if locator.is_empty() { token } else { locator };
+    if token.is_empty() || locator.is_empty() {
+        return Ok(expire(EXPIRY_TOKEN_INVALID));
+    }
+    if token != locator {
+        // In v1 the two are computed by one rule and are equal. A row where they
+        // disagree has no trustworthy identity to resolve.
+        return Ok(expire(EXPIRY_TOKEN_INVALID));
+    }
+    let index = match b3_contract::resolve_token_index(&ctx.items, locator) {
+        Ok(index) => index,
+        Err(rejection) => return Ok(expire(token_rejection_reason(&rejection))),
+    };
+    let identity = &ctx.identities[index];
+
+    // ── Content and evidence anchor ────────────────────────────────────────
+    if identity.item_text_hash != proposal.source_item_text_hash {
+        return Ok(expire(EXPIRY_ITEM_CHANGED));
+    }
+    let quote = match b3_contract::resolve_quote_anchor(&identity.item_text, &proposal.source_quote)
+    {
+        Ok(anchor)
+            if anchor.offset == proposal.source_quote_offset
+                && anchor.quote == proposal.source_quote =>
+        {
+            anchor
+        }
+        _ => return Ok(expire(EXPIRY_QUOTE_CHANGED)),
+    };
+
+    // ── Frozen arguments and the supplied field evidence ───────────────────
+    let Ok(args_value) = serde_json::from_str::<serde_json::Value>(&proposal.tool_args) else {
+        return Ok(expire(EXPIRY_ARGS_UNREADABLE));
+    };
+    let Some(args) = args_value.as_object() else {
+        return Ok(expire(EXPIRY_ARGS_UNREADABLE));
+    };
+    let frozen_project = args.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
+    if frozen_project != proposal_project {
+        return Ok(expire(EXPIRY_PROJECT_BINDING));
+    }
+    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    if title.trim().is_empty() {
+        return Ok(expire(EXPIRY_ARGS_UNREADABLE));
+    }
+
+    let needs_evidence = args.contains_key("assignee") || args.contains_key("dueDate");
+    let evidence_value = if needs_evidence {
+        match serde_json::from_str::<serde_json::Value>(&proposal.field_evidence) {
+            Ok(value) => value,
+            Err(_) => return Ok(expire(EXPIRY_EVIDENCE_UNREADABLE)),
+        }
+    } else {
+        serde_json::Value::Object(serde_json::Map::new())
+    };
+    let Some(evidence_obj) = evidence_value.as_object() else {
+        return Ok(expire(EXPIRY_EVIDENCE_UNREADABLE));
+    };
+
+    if let Some(assignee_value) = args.get("assignee") {
+        let Some(value) = assignee_value.as_str() else {
+            return Ok(expire(EXPIRY_ASSIGNEE_CHANGED));
+        };
+        let Some(entry) = evidence_obj.get("assignee") else {
+            return Ok(expire(EXPIRY_ASSIGNEE_CHANGED));
+        };
+        let evidence = match read_evidence_entry("assignee", Some(entry), false) {
+            Ok(Some(evidence)) => evidence,
+            _ => return Ok(expire(EXPIRY_ASSIGNEE_CHANGED)),
+        };
+        if b3_contract::validate_field_evidence(
+            "assignee",
+            &evidence.source,
+            &evidence.quote,
+            evidence.offset,
+            value,
+            &ctx.items[index],
+            &identity.item_text,
+        )
+        .is_err()
+        {
+            return Ok(expire(EXPIRY_ASSIGNEE_CHANGED));
+        }
+    }
+
+    if let Some(due_value) = args.get("dueDate") {
+        let Some(value) = due_value.as_str() else {
+            return Ok(expire(EXPIRY_DUE_DATE_CHANGED));
+        };
+        if !b3_contract::is_iso_day(value) {
+            return Ok(expire(EXPIRY_DUE_DATE_CHANGED));
+        }
+        let Some(entry) = evidence_obj.get("dueDate") else {
+            return Ok(expire(EXPIRY_DUE_DATE_CHANGED));
+        };
+        let evidence = match read_evidence_entry("dueDate", Some(entry), true) {
+            Ok(Some(evidence)) => evidence,
+            _ => return Ok(expire(EXPIRY_DUE_DATE_CHANGED)),
+        };
+        if b3_contract::validate_field_evidence(
+            "dueDate",
+            &evidence.source,
+            &evidence.quote,
+            evidence.offset,
+            value,
+            &ctx.items[index],
+            &identity.item_text,
+        )
+        .is_err()
+        {
+            return Ok(expire(EXPIRY_DUE_DATE_CHANGED));
+        }
+        let basis = evidence.basis.clone().unwrap_or_default();
+        if basis != "meeting_date" && basis != "absolute" {
+            return Ok(expire(EXPIRY_DATE_BASIS_CHANGED));
+        }
+        if evidence.source == "dateRequired" {
+            let required = b3_contract::normalise_item_text(&ctx.items[index].date_required);
+            if b3_contract::is_iso_day(&required)
+                && (basis != "absolute" || value != required)
+            {
+                return Ok(expire(EXPIRY_DUE_DATE_CHANGED));
+            }
+        }
+        if basis == "meeting_date" {
+            let stored_day = proposal.source_meeting_date.trim();
+            if stored_day.is_empty() || !b3_contract::is_iso_day(stored_day) {
+                return Ok(expire(EXPIRY_DATE_BASIS_CHANGED));
+            }
+            if ctx.fresh_day.is_empty() {
+                return Ok(expire(EXPIRY_MEETING_DATE_MISSING));
+            }
+            if stored_day != ctx.fresh_day {
+                return Ok(expire(EXPIRY_DATE_BASIS_CHANGED));
+            }
+        } else if !proposal.source_meeting_date.trim().is_empty() {
+            // An absolute date is independent of the meeting day and must not
+            // carry a resolution basis.
+            return Ok(expire(EXPIRY_DATE_BASIS_CHANGED));
+        }
+    } else if !proposal.source_meeting_date.trim().is_empty() {
+        // A basis without a due date is a structural fault: it cannot be truthful.
+        return Ok(expire(EXPIRY_DATE_BASIS_CHANGED));
+    }
+
+    // ── The ONE permitted completion ───────────────────────────────────────
+    if identity.token == token {
+        return Ok(keep());
+    }
+    if token.starts_with("no:")
+        && identity.token.starts_with("id:")
+        && ctx
+            .persisted_ids
+            .contains(identity.token.strip_prefix("id:").unwrap_or(""))
+    {
+        let value = b3_contract::value_key(title);
+        if value != proposal.value_key {
+            return Ok(expire(EXPIRY_VALUE_CHANGED));
+        }
+        let anchor = b3_contract::content_anchor(
+            &meeting.id,
+            &identity.item_text_hash,
+            quote.offset,
+            &proposal.tool_name,
+            b3_contract::identity_field_for(&proposal.tool_name),
+        );
+        if anchor.is_empty() {
+            return Ok(expire(EXPIRY_TOKEN_INVALID));
+        }
+        let supersede = b3_contract::supersede_key(&anchor, &identity.token);
+        let dedupe = b3_contract::dedupe_key(&supersede, &value, &proposal.occurrence_id);
+        return Ok(promote(PromotedIdentity {
+            token: identity.token.clone(),
+            item_key: identity.item_key.clone(),
+            item_ref: identity.item_ref.clone(),
+            supersede_key: supersede,
+            dedupe_key: dedupe,
+            meeting_updated_at: meeting.updated_at,
+        }));
+    }
+    Ok(expire(EXPIRY_ITEM_IDENTITY_CHANGED))
 }
 
 // ── History ──────────────────────────────────────────────────────────────────
@@ -1461,6 +1889,280 @@ pub fn atlas_meeting_proposal_list(
     })
 }
 
+// ── P-12 reconciliation command ─────────────────────────────────────────────
+
+/// One transaction examines at most this many pending proposals. A meeting can
+/// legitimately hold more (a long minutes document), so the cap is a progress
+/// boundary, never a claim of completeness.
+const MAX_RECONCILE_BATCH: usize = 500;
+
+fn read_pending_page(
+    conn: &Connection,
+    meeting_id: &str,
+    cursor: &str,
+) -> Result<(Vec<AtlasActionProposal>, bool, Option<String>), String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT * FROM atlas_action_proposals
+              WHERE source_kind = 'meeting'
+                AND source_meeting_id = ?1
+                AND status = 'pending'
+                AND id > ?2
+              ORDER BY id ASC
+              LIMIT ?3",
+        )
+        .map_err(|e| format!("could not read pending meeting proposals: {}", e))?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![meeting_id, cursor, (MAX_RECONCILE_BATCH + 1) as i64],
+            crate::commands::proposals::map_proposal,
+        )
+        .map_err(|e| format!("could not read pending meeting proposals: {}", e))?;
+    let mut rows = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("could not read pending meeting proposals: {}", e))?;
+    let truncated = rows.len() > MAX_RECONCILE_BATCH;
+    if truncated {
+        rows.truncate(MAX_RECONCILE_BATCH);
+    }
+    let next_cursor = if truncated {
+        rows.last().map(|row| row.id.clone())
+    } else {
+        None
+    };
+    Ok((rows, truncated, next_cursor))
+}
+
+fn expire_pending_proposal(
+    conn: &Connection,
+    id: &str,
+    reason: &str,
+    now: i64,
+) -> Result<(), String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET status = 'expired', failed_at = ?1, failure_reason = ?2
+              WHERE id = ?3 AND status = 'pending' AND source_kind = 'meeting'",
+            rusqlite::params![now, reason, id],
+        )
+        .map_err(|e| format!("could not expire the stale meeting proposal: {}", e))?;
+    if updated != 1 {
+        return Err(format!(
+            "the meeting proposal {} changed while it was being reconciled; nothing was written",
+            id
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn promotion_collides(
+    conn: &Connection,
+    row_id: &str,
+    meeting_id: &str,
+    promotion: &PromotedIdentity,
+) -> Result<bool, String> {
+    let dedupe_taken: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM atlas_action_proposals
+              WHERE id <> ?1 AND dedupe_key = ?2",
+            rusqlite::params![row_id, promotion.dedupe_key],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("could not check the completed identity: {}", e))?;
+    if dedupe_taken > 0 {
+        return Ok(true);
+    }
+    let actionable_taken: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM atlas_action_proposals
+              WHERE id <> ?1
+                AND source_meeting_id = ?2
+                AND supersede_key = ?3
+                AND source_item_token <> ''
+                AND status IN ('pending', 'approved')",
+            rusqlite::params![row_id, meeting_id, promotion.supersede_key],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("could not check the completed identity: {}", e))?;
+    Ok(actionable_taken > 0)
+}
+
+pub(crate) fn apply_promotion(
+    conn: &Connection,
+    row_id: &str,
+    promotion: &PromotedIdentity,
+) -> Result<(), String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET source_item_key = ?1,
+                    source_item_token = ?2,
+                    source_item_ref = ?3,
+                    source_meeting_updated_at = ?4,
+                    supersede_key = ?5,
+                    dedupe_key = ?6
+              WHERE id = ?7 AND status = 'pending' AND source_kind = 'meeting'",
+            rusqlite::params![
+                promotion.item_key,
+                promotion.token,
+                promotion.item_ref,
+                promotion.meeting_updated_at,
+                promotion.supersede_key,
+                promotion.dedupe_key,
+                row_id
+            ],
+        )
+        .map_err(|e| format!("could not complete the meeting item identity: {}", e))?;
+    if updated != 1 {
+        return Err(format!(
+            "the meeting proposal {} changed while it was being reconciled; nothing was written",
+            row_id
+        ));
+    }
+    Ok(())
+}
+
+fn reconcile_in(
+    conn: &Connection,
+    meeting_id: &str,
+    proposal_id: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<MeetingProposalReconcileResult, String> {
+    database::b3_storage_readiness(conn)?;
+    let context = MeetingSourceContext::load(conn, meeting_id)?;
+
+    let (rows, truncated, next_cursor) = match proposal_id {
+        Some(id) => {
+            let row = read_proposal(conn, id)?
+                .ok_or_else(|| "the meeting proposal does not exist".to_string())?;
+            if row.source_kind != b3_contract::SOURCE_KIND_MEETING
+                || row.source_meeting_id != meeting_id
+            {
+                return Err("the proposal does not belong to this meeting".to_string());
+            }
+            (vec![row], false, None)
+        }
+        None => read_pending_page(conn, meeting_id, cursor.unwrap_or(""))?,
+    };
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut examined = 0i64;
+    let mut pending = 0i64;
+    let mut promoted = 0i64;
+    let mut expired = 0i64;
+    let mut skipped = 0i64;
+    let mut outcomes = Vec::with_capacity(rows.len());
+
+    for proposal in rows {
+        examined += 1;
+        if proposal.status != "pending" {
+            skipped += 1;
+            outcomes.push(MeetingProposalReconcileRow {
+                proposal_id: proposal.id,
+                outcome: "skipped".to_string(),
+                reason: format!(
+                    "its status is {}; reconciliation only mutates pending meeting proposals",
+                    proposal.status
+                ),
+            });
+            continue;
+        }
+        let verdict = verify_meeting_proposal_source(conn, &context, &proposal)?;
+        match verdict.outcome {
+            MeetingSourceOutcome::Keep => {
+                pending += 1;
+                outcomes.push(MeetingProposalReconcileRow {
+                    proposal_id: proposal.id,
+                    outcome: "pending".to_string(),
+                    reason: String::new(),
+                });
+            }
+            MeetingSourceOutcome::Expire => {
+                expire_pending_proposal(conn, &proposal.id, &verdict.reason, now)?;
+                expired += 1;
+                outcomes.push(MeetingProposalReconcileRow {
+                    proposal_id: proposal.id,
+                    outcome: "expired".to_string(),
+                    reason: verdict.reason,
+                });
+            }
+            MeetingSourceOutcome::Promote => {
+                let promotion = verdict
+                    .promotion
+                    .ok_or_else(|| "a promotion verdict carried no completed identity".to_string())?;
+                if promotion_collides(conn, &proposal.id, meeting_id, &promotion)? {
+                    expire_pending_proposal(
+                        conn,
+                        &proposal.id,
+                        EXPIRY_PROMOTION_COLLISION,
+                        now,
+                    )?;
+                    expired += 1;
+                    outcomes.push(MeetingProposalReconcileRow {
+                        proposal_id: proposal.id,
+                        outcome: "expired".to_string(),
+                        reason: EXPIRY_PROMOTION_COLLISION.to_string(),
+                    });
+                } else {
+                    apply_promotion(conn, &proposal.id, &promotion)?;
+                    promoted += 1;
+                    outcomes.push(MeetingProposalReconcileRow {
+                        proposal_id: proposal.id,
+                        outcome: "promoted".to_string(),
+                        reason: verdict.reason,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(MeetingProposalReconcileResult {
+        meeting_id: meeting_id.to_string(),
+        examined,
+        pending,
+        promoted,
+        expired,
+        skipped,
+        truncated,
+        next_cursor,
+        rows: outcomes,
+    })
+}
+
+/// P-12 — re-derive every PENDING meeting proposal against the fresh meeting.
+///
+/// * `proposal_id` reconciles exactly one row (the apply/review path) and
+///   reports `skipped` for a row that is not pending, never mutating it.
+/// * otherwise one bounded page of pending rows is examined (<= 500). When more
+///   remain, `truncated` is true and `next_cursor` continues the walk. Passing a
+///   cursor never re-examines the rows before it, so a large meeting makes
+///   deterministic progress instead of starving behind its first page.
+///
+/// Every verdict and expiry is decided inside the one `BEGIN IMMEDIATE`
+/// transaction. A failure rolls the whole batch back; a refused/expired row is
+/// history and is never deleted.
+#[tauri::command]
+pub fn atlas_meeting_proposal_reconcile(
+    meeting_id: String,
+    proposal_id: Option<String>,
+    cursor: Option<String>,
+) -> Result<MeetingProposalReconcileResult, String> {
+    if meeting_id.trim().is_empty() {
+        return Err("meetingId is required".to_string());
+    }
+    let proposal_id = proposal_id.filter(|id| !id.trim().is_empty());
+    let cursor = cursor.filter(|value| !value.trim().is_empty());
+    database::with_transaction(|conn| {
+        reconcile_in(
+            conn,
+            meeting_id.trim(),
+            proposal_id.as_deref(),
+            cursor.as_deref(),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     //! Real on-disk SQLite. The invariants this file claims live in PARTIAL
@@ -1582,6 +2284,152 @@ mod tests {
             ],
         )
         .unwrap();
+    }
+
+    fn reconcile(meeting_id: &str) -> Result<MeetingProposalReconcileResult, String> {
+        atlas_meeting_proposal_reconcile(meeting_id.to_string(), None, None)
+    }
+
+    fn reconcile_one(
+        meeting_id: &str,
+        proposal_id: &str,
+    ) -> Result<MeetingProposalReconcileResult, String> {
+        atlas_meeting_proposal_reconcile(
+            meeting_id.to_string(),
+            Some(proposal_id.to_string()),
+            None,
+        )
+    }
+
+    fn reconcile_page(
+        meeting_id: &str,
+        cursor: &str,
+    ) -> Result<MeetingProposalReconcileResult, String> {
+        atlas_meeting_proposal_reconcile(
+            meeting_id.to_string(),
+            None,
+            Some(cursor.to_string()),
+        )
+    }
+
+    fn stored_row(id: &str) -> AtlasActionProposal {
+        let guard = database::get_connection();
+        read_proposal(guard.as_ref().unwrap(), id)
+            .unwrap()
+            .expect("the proposal row exists")
+    }
+
+    fn delete_meeting(meeting_id: &str) {
+        database::execute("DELETE FROM meeting_minutes WHERE id = ?1", &[&meeting_id]).unwrap();
+    }
+
+    fn set_meeting_project(meeting_id: &str, project_id: &str) {
+        database::execute(
+            "UPDATE meeting_minutes SET project_id = ?1 WHERE id = ?2",
+            &[&project_id, &meeting_id],
+        )
+        .unwrap();
+    }
+
+    fn set_meeting_items(meeting_id: &str, date: &str, items: serde_json::Value) {
+        database::execute(
+            "UPDATE meeting_minutes SET meeting_date = ?1, data = ?2 WHERE id = ?3",
+            &[
+                &date,
+                &serde_json::to_string(&json!({ "date": date, "items": items })).unwrap(),
+                &meeting_id,
+            ],
+        )
+        .unwrap();
+    }
+
+    fn set_field(meeting_id: &str, field: &str, value: &str) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let data: String = conn
+            .query_row(
+                "SELECT data FROM meeting_minutes WHERE id = ?1",
+                [meeting_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut blob: serde_json::Value = serde_json::from_str(&data).unwrap();
+        if let Some(item) = blob
+            .get_mut("items")
+            .and_then(|v| v.as_array_mut())
+            .and_then(|items| items.get_mut(0))
+        {
+            item[field] = json!(value);
+        }
+        conn.execute(
+            "UPDATE meeting_minutes SET data = ?1 WHERE id = ?2",
+            rusqlite::params![serde_json::to_string(&blob).unwrap(), meeting_id],
+        )
+        .unwrap();
+    }
+
+    fn insert_pending_meeting_row(
+        id: &str,
+        meeting_id: &str,
+        project_id: &str,
+        token: &str,
+        item_text_hash: &str,
+        quote: &str,
+        offset: i64,
+        title: &str,
+        created_at: i64,
+    ) {
+        let anchor = b3_contract::content_anchor(
+            meeting_id,
+            item_text_hash,
+            offset,
+            "create_task",
+            "create",
+        );
+        let supersede = b3_contract::supersede_key(&anchor, token);
+        let value = b3_contract::value_key(title);
+        let dedupe = b3_contract::dedupe_key(&supersede, &value, "");
+        let tool_args = serde_json::to_string(&json!({
+            "title": title,
+            "projectId": project_id
+        }))
+        .unwrap();
+        let guard = database::get_connection();
+        guard
+            .as_ref()
+            .unwrap()
+            .execute(
+                "INSERT INTO atlas_action_proposals (
+                    id, project_id, source_kind, commitment_id, action_type, tool_name,
+                    tool_args, status, dedupe_key, created_at, source_meeting_id,
+                    source_item_key, source_item_ref, source_item_token,
+                    source_item_text_hash, source_quote, source_quote_offset,
+                    source_meeting_date, source_extraction_engine, source_extraction_version,
+                    value_key, supersede_key, occurrence_id, certainty, field_evidence
+                 ) VALUES (
+                    ?1, ?2, 'meeting', '', 'create_task', 'create_task',
+                    ?3, 'pending', ?4, ?5, ?6,
+                    ?7, ?7, ?7,
+                    ?8, ?9, ?10,
+                    '', 'cloud', 'b3.v1',
+                    ?11, ?12, '', 'confirmed', '{}'
+                 )",
+                rusqlite::params![
+                    id,
+                    project_id,
+                    tool_args,
+                    dedupe,
+                    created_at,
+                    meeting_id,
+                    token,
+                    item_text_hash,
+                    quote,
+                    offset,
+                    value,
+                    supersede
+                ],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -2486,5 +3334,619 @@ mod tests {
         assert_eq!(status, "pending", "the rollback restores the expired row");
         assert_eq!(reason, "", "the rollback restores the original reason");
         assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 1);
+    }
+
+    // ── P-12: load-time source reconciliation ──────────────────────────────
+
+    #[test]
+    fn p12_a_missing_meeting_expires_its_pending_proposal() {
+        init_test_db("p12_missing_meeting");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        delete_meeting("m1");
+
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.expired, 1);
+        assert_eq!(result.rows[0].proposal_id, id);
+        assert_eq!(result.rows[0].outcome, "expired");
+        assert_eq!(result.rows[0].reason, EXPIRY_MEETING_MISSING);
+        let (status, reason) = stored_status_and_reason(&id);
+        assert_eq!(status, "expired");
+        assert_eq!(reason, EXPIRY_MEETING_MISSING);
+        assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 1, "history is kept");
+        assert_eq!(
+            row_count("SELECT COUNT(*) FROM tasks"),
+            0,
+            "reconciliation writes no canonical row"
+        );
+    }
+
+    #[test]
+    fn p12_a_meeting_moved_to_another_project_expires_its_pending_proposal() {
+        init_test_db("p12_moved");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        set_meeting_project("m1", "p2");
+
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.expired, 1);
+        assert_eq!(result.rows[0].reason, EXPIRY_PROJECT_MOVED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+        assert_eq!(stored_status_and_reason(&id).1, EXPIRY_PROJECT_MOVED);
+    }
+
+    #[test]
+    fn p12_frozen_closed_unknown_or_finished_projects_expire_pending_proposals() {
+        for (name, lifecycle, status, expected) in [
+            ("frozen", Some("frozen"), "active", EXPIRY_PROJECT_FROZEN),
+            ("closed", Some("closed"), "active", EXPIRY_PROJECT_CLOSED),
+            ("unknown", Some("froze"), "active", EXPIRY_PROJECT_UNKNOWN),
+            ("finished", Some("active"), "completed", EXPIRY_PROJECT_FINISHED),
+            ("archived", Some("active"), "archived", EXPIRY_PROJECT_FINISHED),
+            ("cancelled", Some("active"), "cancelled", EXPIRY_PROJECT_FINISHED),
+        ] {
+            init_test_db(&format!("p12_lifecycle_{}", name));
+            meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+            let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+            let id = created.proposal.unwrap().id;
+            set_project_state("p1", lifecycle, status);
+
+            let result = reconcile("m1").unwrap();
+            assert_eq!(result.expired, 1, "{} must expire", name);
+            assert_eq!(result.rows[0].reason, expected, "{} reason", name);
+            assert_eq!(stored_status_and_reason(&id).0, "expired");
+            assert_eq!(stored_status_and_reason(&id).1, expected);
+        }
+    }
+
+    #[test]
+    fn p12_a_deleted_replaced_or_ambiguous_saved_item_expires() {
+        // Deleted: the saved item is gone from the blob.
+        init_test_db("p12_item_deleted");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([
+                item("i-1", "1.1", "Steypa", "í kjallara"),
+                item("i-2", "2.1", "Málning", "mála veggi")
+            ]),
+        );
+        let deleted = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let deleted_id = deleted.proposal.unwrap().id;
+        set_meeting_items(
+            "m1",
+            "2026-03-12",
+            json!([item("i-2", "2.1", "Málning", "mála veggi")]),
+        );
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ITEM_MISSING);
+        assert_eq!(stored_status_and_reason(&deleted_id).0, "expired");
+
+        // Replaced: the item at that identity no longer exists.
+        init_test_db("p12_item_replaced");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let replaced = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let replaced_id = replaced.proposal.unwrap().id;
+        set_meeting_items(
+            "m1",
+            "2026-03-12",
+            json!([item("i-9", "1.1", "Steypa", "í kjallara")]),
+        );
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ITEM_MISSING);
+        assert_eq!(stored_status_and_reason(&replaced_id).0, "expired");
+
+        // Ambiguous: two live items carry the saved id.
+        init_test_db("p12_item_ambiguous");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let ambiguous = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let ambiguous_id = ambiguous.proposal.unwrap().id;
+        set_meeting_items(
+            "m1",
+            "2026-03-12",
+            json!([
+                item("i-1", "1.1", "Steypa", "í kjallara"),
+                item("i-1", "2.1", "Málning", "mála veggi")
+            ]),
+        );
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ITEM_AMBIGUOUS);
+        assert_eq!(stored_status_and_reason(&ambiguous_id).0, "expired");
+    }
+
+    #[test]
+    fn p12_changed_text_quote_or_scalar_offset_expires() {
+        // Text changed: the canonical hash no longer matches.
+        init_test_db("p12_text_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        edit_item_text("m1", item("i-1", "1.1", "Steypa í kjallara", "og múrbinding"));
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ITEM_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // Quote no longer present (hash still matches the stored text).
+        init_test_db("p12_quote_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        database::execute(
+            "UPDATE atlas_action_proposals SET source_quote = 'ekki til staðar' WHERE id = ?1",
+            &[&id],
+        )
+        .unwrap();
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_QUOTE_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // Scalar offset changed while the quote still resolves elsewhere.
+        init_test_db("p12_offset_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        database::execute(
+            "UPDATE atlas_action_proposals SET source_quote_offset = 3 WHERE id = ?1",
+            &[&id],
+        )
+        .unwrap();
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_QUOTE_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // A forged hash is refused even though the quote is present.
+        init_test_db("p12_hash_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        database::execute(
+            "UPDATE atlas_action_proposals SET source_item_text_hash = ?1 WHERE id = ?2",
+            &[&"0".repeat(64), &id],
+        )
+        .unwrap();
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ITEM_CHANGED);
+    }
+
+    fn proposal_with_fields(meeting_id: &str, tool_args: serde_json::Value, evidence: serde_json::Value) -> String {
+        let mut input = base(meeting_id, "id:i-1", "steypa", 0, "Steypa");
+        input["toolArgs"] = tool_args;
+        input["fieldEvidence"] = evidence;
+        upsert(input).unwrap().proposal.unwrap().id
+    }
+
+    #[test]
+    fn p12_only_supplied_assignee_and_due_date_are_revalidated() {
+        // Both supplied: a changed actionBy expires the assignee evidence.
+        init_test_db("p12_assignee_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let id = proposal_with_fields(
+            "m1",
+            json!({ "title": "Steypa", "assignee": "Jón Jónsson", "dueDate": "2026-03-20" }),
+            json!({
+                "assignee": { "source": "actionBy", "quote": "Jón Jónsson", "offset": 0 },
+                "dueDate": { "source": "dateRequired", "quote": "2026-03-20", "offset": 0, "basis": "absolute" }
+            }),
+        );
+        set_field("m1", "actionBy", "Anna Jónsdóttir");
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_ASSIGNEE_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // Both supplied: a changed dateRequired expires the due-date evidence.
+        init_test_db("p12_duedate_changed");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let id = proposal_with_fields(
+            "m1",
+            json!({ "title": "Steypa", "assignee": "Jón Jónsson", "dueDate": "2026-03-20" }),
+            json!({
+                "assignee": { "source": "actionBy", "quote": "Jón Jónsson", "offset": 0 },
+                "dueDate": { "source": "dateRequired", "quote": "2026-03-20", "offset": 0, "basis": "absolute" }
+            }),
+        );
+        set_field("m1", "dateRequired", "2026-04-01");
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_DUE_DATE_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // Neither supplied: changing BOTH unused source fields changes nothing.
+        init_test_db("p12_unused_fields");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        set_field("m1", "actionBy", "Anna Jónsdóttir");
+        set_field("m1", "dateRequired", "2026-04-01");
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].outcome, "pending");
+        assert_eq!(stored_status_and_reason(&id).0, "pending");
+
+        // Assignee supplied, dateRequired unused: a changed dateRequired is irrelevant.
+        init_test_db("p12_unused_due");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let id = proposal_with_fields(
+            "m1",
+            json!({ "title": "Steypa", "assignee": "Jón Jónsson" }),
+            json!({ "assignee": { "source": "actionBy", "quote": "Jón Jónsson", "offset": 0 } }),
+        );
+        set_field("m1", "dateRequired", "2026-04-01");
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].outcome, "pending");
+        assert_eq!(stored_status_and_reason(&id).0, "pending");
+
+        // Due date supplied, actionBy unused: a changed actionBy is irrelevant.
+        init_test_db("p12_unused_assignee");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let id = proposal_with_fields(
+            "m1",
+            json!({ "title": "Steypa", "dueDate": "2026-03-20" }),
+            json!({ "dueDate": { "source": "dateRequired", "quote": "2026-03-20", "offset": 0, "basis": "absolute" } }),
+        );
+        set_field("m1", "actionBy", "Anna Jónsdóttir");
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].outcome, "pending");
+        assert_eq!(stored_status_and_reason(&id).0, "pending");
+    }
+
+    fn relative_due_input(meeting_id: &str) -> serde_json::Value {
+        let mut input = base(meeting_id, "id:i-1", "steypa fyrir", 7, "Steypa");
+        input["toolArgs"] = json!({ "title": "Steypa", "dueDate": "2026-03-20" });
+        input["fieldEvidence"] = json!({
+            "dueDate": { "source": "dateRequired", "quote": "næsta föstudag", "offset": 0, "basis": "meeting_date" }
+        });
+        input["meetingDate"] = json!("2026-03-12");
+        input
+    }
+
+    fn relative_due_meeting(meeting_id: &str, day: &str) {
+        meeting(
+            meeting_id,
+            "p1",
+            day,
+            json!([{
+                "id": "i-1",
+                "itemNo": "1.1",
+                "topic": "Steypa",
+                "content": "steypa fyrir næsta föstudag",
+                "actionBy": "",
+                "dateRequired": "næsta föstudag"
+            }]),
+        );
+    }
+
+    #[test]
+    fn p12_a_consumed_meeting_date_basis_must_still_match() {
+        // The meeting date moves: the relative due date is no longer justified.
+        init_test_db("p12_date_moved");
+        relative_due_meeting("m1", "2026-03-12");
+        let id = upsert(relative_due_input("m1")).unwrap().proposal.unwrap().id;
+        set_meeting_items(
+            "m1",
+            "2026-03-19",
+            json!([{
+                "id": "i-1", "itemNo": "1.1", "topic": "Steypa",
+                "content": "steypa fyrir næsta föstudag",
+                "actionBy": "", "dateRequired": "næsta föstudag"
+            }]),
+        );
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_DATE_BASIS_CHANGED);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // The meeting date disappears: a consumed basis cannot be verified.
+        init_test_db("p12_date_missing");
+        relative_due_meeting("m1", "2026-03-12");
+        let id = upsert(relative_due_input("m1")).unwrap().proposal.unwrap().id;
+        database::execute(
+            "UPDATE meeting_minutes SET meeting_date = '', data = ?1 WHERE id = 'm1'",
+            &[&serde_json::to_string(&json!({
+                "items": [{
+                    "id": "i-1", "itemNo": "1.1", "topic": "Steypa",
+                    "content": "steypa fyrir næsta föstudag",
+                    "actionBy": "", "dateRequired": "næsta föstudag"
+                }]
+            }))
+            .unwrap()],
+        )
+        .unwrap();
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].reason, EXPIRY_MEETING_DATE_MISSING);
+        assert_eq!(stored_status_and_reason(&id).0, "expired");
+
+        // An absolute date is independent of the meeting day.
+        init_test_db("p12_date_absolute");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let id = proposal_with_fields(
+            "m1",
+            json!({ "title": "Steypa", "dueDate": "2026-03-20" }),
+            json!({ "dueDate": { "source": "dateRequired", "quote": "2026-03-20", "offset": 0, "basis": "absolute" } }),
+        );
+        set_meeting_items("m1", "2026-03-19", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let result = reconcile("m1").unwrap();
+        assert_eq!(result.rows[0].outcome, "pending");
+        assert_eq!(stored_status_and_reason(&id).0, "pending");
+    }
+
+    #[test]
+    fn p12_the_one_permitted_no_to_id_completion_recomputes_its_keys() {
+        init_test_db("p12_promotion");
+        meeting("m1", "p1", "2026-03-12", json!([item("", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "no:1.1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+        assert_eq!(stored_row(&id).source_item_token, "no:1.1");
+
+        set_meeting_items("m1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        database::execute(
+            "UPDATE meeting_minutes SET updated_at = 99 WHERE id = 'm1'",
+            &[],
+        )
+        .unwrap();
+
+        let result = reconcile_one("m1", &id).unwrap();
+        assert_eq!(result.rows[0].outcome, "promoted");
+        let row = stored_row(&id);
+        assert_eq!(row.status, "pending");
+        assert_eq!(row.source_item_token, "id:i-1");
+        assert_eq!(row.source_item_key, "id:i-1");
+        assert_eq!(row.source_meeting_updated_at, Some(99));
+
+        let raw = RawItem {
+            id: "i-1".to_string(),
+            item_no: "1.1".to_string(),
+            topic: "Steypa".to_string(),
+            content: "í kjallara".to_string(),
+            ..Default::default()
+        };
+        let hash = b3_contract::meeting_item_text_hash(&raw);
+        let anchor = b3_contract::content_anchor("m1", &hash, 0, "create_task", "create");
+        let supersede = b3_contract::supersede_key(&anchor, "id:i-1");
+        let value = b3_contract::value_key("Steypa");
+        let dedupe = b3_contract::dedupe_key(&supersede, &value, "");
+        assert_eq!(row.supersede_key, supersede, "keys are recomputed, not copied");
+        assert_eq!(row.dedupe_key, dedupe);
+
+        // Idempotent: the completed identity now matches, so the row is kept.
+        let again = reconcile_one("m1", &id).unwrap();
+        assert_eq!(again.rows[0].outcome, "pending");
+        assert_eq!(stored_row(&id).supersede_key, supersede);
+    }
+
+    #[test]
+    fn p12_a_promotion_collision_expires_the_older_row_and_keeps_the_held_identity() {
+        init_test_db("p12_promotion_collision");
+        meeting("m1", "p1", "2026-03-12", json!([item("", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "no:1.1", "steypa", 0, "Steypa")).unwrap();
+        let no_id = created.proposal.unwrap().id;
+
+        set_meeting_items("m1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let raw = RawItem {
+            id: "i-1".to_string(),
+            item_no: "1.1".to_string(),
+            topic: "Steypa".to_string(),
+            content: "í kjallara".to_string(),
+            ..Default::default()
+        };
+        let hash = b3_contract::meeting_item_text_hash(&raw);
+        insert_pending_meeting_row(
+            "prop_conflict",
+            "m1",
+            "p1",
+            "id:i-1",
+            &hash,
+            "steypa",
+            0,
+            "Steypa",
+            2,
+        );
+
+        let result = reconcile_one("m1", &no_id).unwrap();
+        assert_eq!(result.rows[0].outcome, "expired");
+        assert_eq!(result.rows[0].reason, EXPIRY_PROMOTION_COLLISION);
+        assert_eq!(stored_status_and_reason(&no_id).0, "expired");
+        assert_eq!(
+            stored_status_and_reason("prop_conflict").0,
+            "pending",
+            "the row that already holds the completed identity is untouched"
+        );
+    }
+
+    #[test]
+    fn p12_reconciliation_never_mutates_a_non_pending_row() {
+        for status in ["approved", "applied", "denied", "failed", "expired"] {
+            init_test_db(&format!("p12_pending_only_{}", status));
+            meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+            let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+            let id = created.proposal.unwrap().id;
+            database::execute(
+                "UPDATE atlas_action_proposals SET status = ?1, failure_reason = 'decided' WHERE id = ?2",
+                &[&status, &id],
+            )
+            .unwrap();
+
+            let targeted = reconcile_one("m1", &id).unwrap();
+            assert_eq!(targeted.rows[0].outcome, "skipped", "{}", status);
+            let row = stored_row(&id);
+            assert_eq!(row.status, status);
+            assert_eq!(row.failure_reason, "decided");
+
+            // A bulk run over a deleted meeting sees no pending row at all.
+            delete_meeting("m1");
+            let bulk = reconcile("m1").unwrap();
+            assert_eq!(bulk.examined, 0, "{} is not pending", status);
+            assert_eq!(stored_status_and_reason(&id).0, status);
+            assert_eq!(stored_status_and_reason(&id).1, "decided");
+        }
+    }
+
+    #[test]
+    fn p12_a_failure_rolls_the_whole_batch_back() {
+        init_test_db("p12_rollback");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([
+                item("i-1", "1.1", "Steypa", "í kjallara"),
+                item("i-2", "2.1", "Málning", "mála veggi")
+            ]),
+        );
+        let first = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let second = upsert(base("m1", "id:i-2", "málning", 0, "Málning")).unwrap();
+        let first_id = first.proposal.unwrap().id;
+        let second_id = second.proposal.unwrap().id;
+        // Deterministic order: `prop_a` is examined before `prop_b`.
+        database::execute(
+            "UPDATE atlas_action_proposals SET id = 'prop_a' WHERE id = ?1",
+            &[&first_id],
+        )
+        .unwrap();
+        database::execute(
+            "UPDATE atlas_action_proposals SET id = 'prop_b' WHERE id = ?1",
+            &[&second_id],
+        )
+        .unwrap();
+        // Both source items are gone, so both rows would expire.
+        set_meeting_items("m1", "2026-03-12", json!([]));
+        database::execute(
+            "CREATE TRIGGER b3_test_refuse_reconcile
+               BEFORE UPDATE ON atlas_action_proposals
+               WHEN OLD.id = 'prop_b' AND NEW.status = 'expired'
+             BEGIN SELECT RAISE(ABORT, 'injected reconcile failure'); END",
+            &[],
+        )
+        .unwrap();
+
+        let err = reconcile("m1").unwrap_err();
+        assert!(err.contains("injected reconcile failure"), "{}", err);
+        assert_eq!(stored_status_and_reason("prop_a").0, "pending", "the first expiry rolled back");
+        assert_eq!(stored_status_and_reason("prop_b").0, "pending");
+    }
+
+    #[test]
+    fn p12_reconciliation_is_idempotent() {
+        init_test_db("p12_idempotent");
+        meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
+        let created = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let id = created.proposal.unwrap().id;
+
+        let first = reconcile("m1").unwrap();
+        assert_eq!(first.pending, 1);
+        let second = reconcile("m1").unwrap();
+        assert_eq!(second.pending, 1);
+        assert_eq!(second.expired, 0);
+        assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 1);
+
+        edit_item_text("m1", item("i-1", "1.1", "Steypa í kjallara", "og múrbinding"));
+        let expired = reconcile("m1").unwrap();
+        assert_eq!(expired.expired, 1);
+        let after = reconcile("m1").unwrap();
+        assert_eq!(after.examined, 0, "an expired row is no longer pending");
+        assert_eq!(after.expired, 0);
+        let targeted = reconcile_one("m1", &id).unwrap();
+        assert_eq!(targeted.rows[0].outcome, "skipped");
+        assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 1);
+    }
+
+    #[test]
+    fn p12_a_large_meeting_progresses_across_bounded_pages() {
+        init_test_db("p12_large");
+        let count = MAX_RECONCILE_BATCH + 5;
+        let items: Vec<serde_json::Value> = (0..count)
+            .map(|index| {
+                json!({
+                    "id": format!("i-{:04}", index),
+                    "itemNo": format!("{}", index + 1),
+                    "topic": format!("Efni {}", index),
+                    "content": format!("texti {}", index),
+                    "actionBy": "",
+                    "dateRequired": ""
+                })
+            })
+            .collect();
+        meeting("m1", "p1", "2026-03-12", json!(items));
+
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        for index in 0..count {
+            let id = format!("prop_{:04}", index);
+            let token = format!("id:i-{:04}", index);
+            let topic = format!("Efni {}", index);
+            let content = format!("texti {}", index);
+            let raw = RawItem {
+                id: format!("i-{:04}", index),
+                item_no: format!("{}", index + 1),
+                topic: topic.clone(),
+                content: content.clone(),
+                ..Default::default()
+            };
+            let hash = b3_contract::meeting_item_text_hash(&raw);
+            let quote = format!("efni {}", index);
+            let anchor = b3_contract::content_anchor("m1", &hash, 0, "create_task", "create");
+            let supersede = b3_contract::supersede_key(&anchor, &token);
+            let value = b3_contract::value_key(&format!("Task {}", index));
+            let dedupe = b3_contract::dedupe_key(&supersede, &value, "");
+            let tool_args = serde_json::to_string(&json!({
+                "title": format!("Task {}", index),
+                "projectId": "p1"
+            }))
+            .unwrap();
+            conn.execute(
+                "INSERT INTO atlas_action_proposals (
+                    id, project_id, source_kind, commitment_id, action_type, tool_name,
+                    tool_args, status, dedupe_key, created_at, source_meeting_id,
+                    source_item_key, source_item_ref, source_item_token,
+                    source_item_text_hash, source_quote, source_quote_offset,
+                    source_meeting_date, source_extraction_engine, source_extraction_version,
+                    value_key, supersede_key, occurrence_id, certainty, field_evidence
+                 ) VALUES (
+                    ?1, 'p1', 'meeting', '', 'create_task', 'create_task',
+                    ?2, 'pending', ?3, ?4, 'm1',
+                    ?5, ?5, ?5,
+                    ?6, ?7, 0,
+                    '', 'cloud', 'b3.v1',
+                    ?8, ?9, '', 'confirmed', '{}'
+                 )",
+                rusqlite::params![id, tool_args, dedupe, index as i64, token, hash, quote, value, supersede],
+            )
+            .unwrap();
+        }
+        drop(guard);
+
+        let first = reconcile("m1").unwrap();
+        assert_eq!(first.examined, MAX_RECONCILE_BATCH as i64);
+        assert_eq!(first.pending, MAX_RECONCILE_BATCH as i64);
+        assert!(first.truncated, "a bounded page never claims the whole meeting");
+        let cursor = first.next_cursor.clone().expect("a continuation cursor");
+
+        let second = reconcile_page("m1", &cursor).unwrap();
+        assert_eq!(second.examined, 5);
+        assert!(!second.truncated);
+        assert!(second.next_cursor.is_none());
+
+        let first_ids: std::collections::HashSet<&str> =
+            first.rows.iter().map(|row| row.proposal_id.as_str()).collect();
+        let second_ids: std::collections::HashSet<&str> =
+            second.rows.iter().map(|row| row.proposal_id.as_str()).collect();
+        assert!(
+            first_ids.is_disjoint(&second_ids),
+            "the continuation examines NEW rows, never the first page again"
+        );
+        assert_eq!(first_ids.len() + second_ids.len(), count, "every row was examined once");
+
+        // The same cursor is deterministic: it does not re-examine the first page.
+        let repeated = reconcile_page("m1", &cursor).unwrap();
+        let repeated_ids: Vec<&str> = repeated
+            .rows
+            .iter()
+            .map(|row| row.proposal_id.as_str())
+            .collect();
+        let second_order: Vec<&str> = second
+            .rows
+            .iter()
+            .map(|row| row.proposal_id.as_str())
+            .collect();
+        assert_eq!(repeated_ids, second_order);
     }
 }

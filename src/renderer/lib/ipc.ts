@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView, MeetingProposalPage, MeetingProposalUpsertResult } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView, MeetingProposalPage, MeetingProposalUpsertResult, MeetingProposalReconcileResult } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
 import type { ProjectMemoryAssertion } from './assertions/types';
 
@@ -402,6 +402,21 @@ export const ipc = {
         status,
         limit,
         offset,
+      }),
+    // P-12 source reconciliation. A `proposalId` checks exactly one row (the
+    // apply/review path). Without it, one bounded page of pending rows is
+    // checked; `truncated` + `nextCursor` continue the walk so a large meeting
+    // cannot starve behind its own first page. It writes no task and never
+    // claims or approves anything.
+    reconcile: <T = MeetingProposalReconcileResult>(
+      meetingId: string,
+      proposalId?: string,
+      cursor?: string,
+    ) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_reconcile', {
+        meetingId,
+        proposalId,
+        cursor,
       }),
   },
 
