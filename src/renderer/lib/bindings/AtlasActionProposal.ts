@@ -9,14 +9,17 @@
  */
 export type AtlasActionProposal = { id: string, projectId: string | null, 
 /**
- * `mission` | `communication` — WHICH producer raised this proposal.
+ * `mission` | `communication` | `meeting` — WHICH producer raised this
+ * proposal.
  *
  * Mission proposals keep their exact existing meaning; every row that
  * existed before this column defaults to `mission`, and Mission listing
  * filters on it. A communication proposal has no Mission (its
  * `commitment_id` is the source communication instead), which is why the
  * create command validates the two shapes separately rather than pretending
- * a Mission exists.
+ * a Mission exists. A `meeting` row (schema v43) is written ONLY by
+ * `atlas_meeting_proposal_upsert` and is refused by the generic lifecycle
+ * transitions until P-8b.
  */
 sourceKind: string, 
 /**
@@ -55,4 +58,72 @@ status: string,
 /**
  * Structural identity: `actionType|commitmentId|occurrence`, UNIQUE.
  */
-dedupeKey: string, createdAt: number, approvedAt: number | null, appliedAt: number | null, failedAt: number | null, failureReason: string, };
+dedupeKey: string, createdAt: number, approvedAt: number | null, appliedAt: number | null, failedAt: number | null, failureReason: string, 
+/**
+ * Canonical `meeting_minutes.id`. '' for Mission/communication rows.
+ */
+sourceMeetingId: string, 
+/**
+ * Audit locator; in v1 the same string as `source_item_token`.
+ */
+sourceItemKey: string, 
+/**
+ * Human audit string (tier, itemNo, label). Never parsed for authority.
+ */
+sourceItemRef: string, 
+/**
+ * `id:<saved id>` or unique `no:<itemNo>`. '' is never an admitted identity.
+ */
+sourceItemToken: string, 
+/**
+ * SHA-256 (lowercase hex) of the canonical `itemText`.
+ */
+sourceItemTextHash: string, 
+/**
+ * The canonical evidence quote — the slice of `itemText`, not the model's string.
+ */
+sourceQuote: string, 
+/**
+ * Unicode scalar offset of `source_quote` in `itemText`; -1 when not applicable.
+ */
+sourceQuoteOffset: number, 
+/**
+ * Meeting `updated_at` observed at extraction. Audit/notice only.
+ */
+sourceMeetingUpdatedAt: number | null, 
+/**
+ * The resolution basis for a relative due date, or ''.
+ */
+sourceMeetingDate: string, 
+/**
+ * `cloud` | `local`.
+ */
+sourceExtractionEngine: string, 
+/**
+ * e.g. `b3.v1`. Never authority.
+ */
+sourceExtractionVersion: string, 
+/**
+ * Normalised title; the promotion/supersede value identity.
+ */
+valueKey: string, 
+/**
+ * Content anchor + stable token. The actionable unique index keys on this.
+ */
+supersedeKey: string, 
+/**
+ * `''`, a failed proposal id, or an expired proposal id.
+ */
+occurrenceId: string, 
+/**
+ * `confirmed` | `likely` | `hedged`.
+ */
+certainty: string, 
+/**
+ * JSON: field -> {source, quote, offset, basis?}.
+ */
+fieldEvidence: string, 
+/**
+ * P-8b claim/dispatch/receipt fields. PRESENT, INERT in P-8a.
+ */
+dispatchStartedAt: number | null, resultType: string, resultId: string, resultSummary: string, claimOwner: string, claimToken: string, claimLeaseUntil: number | null, };

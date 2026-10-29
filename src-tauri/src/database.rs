@@ -141,6 +141,167 @@ FROM notes n
 WHERE n.metadata IS NOT NULL
   AND json_extract(n.metadata, '$.subtype') = 'meeting_minutes';";
 
+// Schema v43 — B3 v1 P-8a storage foundation (meeting-originated proposals).
+//
+// BACKGROUND. B3 v1 turns ONE saved meeting item into an evidence-backed
+// `create_task` PROPOSAL. P-8a is the storage foundation only: it adds the
+// identity/evidence/occurrence columns the proposal needs, the one immutable
+// proposal -> task link, and the indexes that make the invariants structural.
+// It creates no task, approves nothing and executes nothing. The claim, dispatch
+// and receipt columns are introduced now but stay completely INERT until P-8b
+// implements the transactional lifecycle; a value in them is never read by this
+// release.
+//
+// WHY EXTEND `atlas_action_proposals` RATHER THAN ADD A TABLE. Mission and
+// communication proposals already share one durable, approval-gated proposal
+// subsystem. A meeting proposal is a third PRODUCER of that subsystem, not a
+// second proposal store: one table, one lifecycle vocabulary, one future
+// executor. `source_kind='meeting'` is the discriminator, exactly as v36 added
+// `'communication'`.
+//
+// ADDITIVE AND REPEAT-SAFE. Every statement is `ADD COLUMN` with a default or
+// `CREATE ... IF NOT EXISTS`, so:
+//   * every existing Mission/communication row keeps its meaning
+//     (`source_meeting_id=''` excludes it from every meeting partial index);
+//   * every existing task is unaffected (`created_by_proposal_id=''` excludes it
+//     from the one-task-per-proposal index);
+//   * the pre-v43 binary still reads and writes both tables — `map_proposal`
+//     and `task_create` name their columns explicitly, and the extra columns
+//     carry defaults.
+//
+// FAIL-CLOSED. `run_migrations` does not stamp v43 unless every statement
+// succeeded (see `apply_migration_statements` / `advance_or_retry`). A
+// half-applied schema is therefore retried on the next launch, and
+// `b3_storage_readiness` refuses meeting-proposal reads and writes until the
+// columns, the indexes and the version all agree.
+//
+// The one permitted promotion in B3 v1 is `no:<itemNo>` -> `id:<id>` on the same
+// content item, so the token is stored separately from the audit ref. Position
+// (`ord:`) is never stored: a reorder must never redirect a proposal.
+pub(crate) const B3_V43_MIGRATION_STATEMENTS: &[&str] = &[
+    // ── meeting identity, evidence and occurrence ───────────────────────────
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_meeting_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_item_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_item_ref TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_item_token TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_item_text_hash TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_quote TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_quote_offset INTEGER NOT NULL DEFAULT -1",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_meeting_updated_at INTEGER",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_meeting_date TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_extraction_engine TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN source_extraction_version TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN value_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN supersede_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN occurrence_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN certainty TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN field_evidence TEXT NOT NULL DEFAULT '{}'",
+    // ── claim / dispatch / receipt: PRESENT BUT INERT IN P-8a ───────────────
+    // P-8b owns the transactional lifecycle. Nothing in this release reads or
+    // writes these columns; they exist so the schema is complete before the
+    // apply path is written, not because an apply path exists.
+    "ALTER TABLE atlas_action_proposals ADD COLUMN dispatch_started_at INTEGER",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN result_type TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN result_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN result_summary TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN claim_owner TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE atlas_action_proposals ADD COLUMN claim_lease_until INTEGER",
+    // ── structural identity ────────────────────────────────────────────────
+    "CREATE INDEX IF NOT EXISTS idx_proposal_meeting ON atlas_action_proposals(source_kind, source_meeting_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_proposal_supersede ON atlas_action_proposals(source_meeting_id, supersede_key)",
+    "CREATE INDEX IF NOT EXISTS idx_proposal_content ON atlas_action_proposals(source_meeting_id, source_item_text_hash, source_quote_offset, status)",
+    // One ACTIONABLE row per (meeting, content anchor, stable token). A
+    // tokenless row is excluded because it is not a valid actionable identity.
+    // The bundled SQLite accepts `IN` in a partial-index predicate; if it ever
+    // did not, the equivalent is `(status = 'pending' OR status = 'approved')`.
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_proposal_meeting_actionable ON atlas_action_proposals(source_meeting_id, supersede_key) WHERE source_meeting_id <> '' AND source_item_token <> '' AND status IN ('pending', 'approved')",
+    // One child per parent: a failed/expired row can be re-raised at most once,
+    // which is what makes the chain tip structural rather than a convention.
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_proposal_occurrence ON atlas_action_proposals(occurrence_id) WHERE occurrence_id <> ''",
+    // ── the immutable proposal -> task link ────────────────────────────────
+    "ALTER TABLE tasks ADD COLUMN created_by_proposal_id TEXT NOT NULL DEFAULT ''",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_proposal_link ON tasks(created_by_proposal_id) WHERE created_by_proposal_id <> ''",
+];
+
+/// The columns `b3_storage_readiness` requires on `atlas_action_proposals`.
+/// `(name, not_null, default contains)` — the default fragment is compared
+/// against `PRAGMA table_info.dflt_value`, so a column that exists with the WRONG
+/// default (which would change what an old row means) is not "ready".
+pub(crate) const B3_V43_PROPOSAL_COLUMNS: &[(&str, bool, &str)] = &[
+    ("source_meeting_id", true, "''"),
+    ("source_item_key", true, "''"),
+    ("source_item_ref", true, "''"),
+    ("source_item_token", true, "''"),
+    ("source_item_text_hash", true, "''"),
+    ("source_quote", true, "''"),
+    ("source_quote_offset", true, "-1"),
+    ("source_meeting_updated_at", false, ""),
+    ("source_meeting_date", true, "''"),
+    ("source_extraction_engine", true, "''"),
+    ("source_extraction_version", true, "''"),
+    ("value_key", true, "''"),
+    ("supersede_key", true, "''"),
+    ("occurrence_id", true, "''"),
+    ("certainty", true, "''"),
+    ("field_evidence", true, "'{}'"),
+    ("dispatch_started_at", false, ""),
+    ("result_type", true, "''"),
+    ("result_id", true, "''"),
+    ("result_summary", true, "''"),
+    ("claim_owner", true, "''"),
+    ("claim_token", true, "''"),
+    ("claim_lease_until", false, ""),
+];
+
+/// The indexes `b3_storage_readiness` requires, with their exact column order,
+/// uniqueness and partial-ness. An index that exists on the wrong columns is
+/// worse than a missing one: it looks structural and enforces nothing.
+pub(crate) const B3_V43_INDEXES: &[(&str, &str, &[&str], bool, bool)] = &[
+    (
+        "atlas_action_proposals",
+        "idx_proposal_meeting",
+        &["source_kind", "source_meeting_id", "status"],
+        false,
+        false,
+    ),
+    (
+        "atlas_action_proposals",
+        "idx_proposal_supersede",
+        &["source_meeting_id", "supersede_key"],
+        false,
+        false,
+    ),
+    (
+        "atlas_action_proposals",
+        "idx_proposal_content",
+        &["source_meeting_id", "source_item_text_hash", "source_quote_offset", "status"],
+        false,
+        false,
+    ),
+    (
+        "atlas_action_proposals",
+        "idx_proposal_meeting_actionable",
+        &["source_meeting_id", "supersede_key"],
+        true,
+        true,
+    ),
+    (
+        "atlas_action_proposals",
+        "idx_proposal_occurrence",
+        &["occurrence_id"],
+        true,
+        true,
+    ),
+    (
+        "tasks",
+        "idx_task_proposal_link",
+        &["created_by_proposal_id"],
+        true,
+        true,
+    ),
+];
+
 // Schema v22: procurement (tendering) register — proper tables, NOT notes-based.
 // Two tables model the tender lifecycle:
 //   procurement_packages — the tender work package (links to an existing GN project).
@@ -458,6 +619,205 @@ fn advance_or_retry(conn: &Connection, version: i64, err: &str) -> bool {
         version, err
     );
     false
+}
+
+/// Apply an ordered, additive migration statement list.
+///
+/// Each statement is executed separately so a failure is attributable and the
+/// caller can refuse to stamp the version. `duplicate column` / `already exists`
+/// mean the change is already present (SQLite's only idempotent ALTER idiom), so
+/// they are success — the same tolerance `advance_or_retry` encodes. Every other
+/// error is returned unchanged: a partial schema must never be recorded as
+/// applied.
+///
+/// This is a function rather than an inline loop so the v43 migration tests can
+/// drive a PREFIX of the production statement list (a genuine partial migration)
+/// without a second copy of the DDL.
+pub(crate) fn apply_migration_statements(
+    conn: &Connection,
+    statements: &[&str],
+) -> Result<(), String> {
+    for sql in statements {
+        if let Err(e) = conn.execute_batch(sql) {
+            let msg = e.to_string().to_lowercase();
+            if msg.contains("duplicate column") || msg.contains("already exists") {
+                continue;
+            }
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Is the B3 P-8a storage foundation fully present?
+///
+/// `user_version` ALONE is not trusted: a half-applied migration, an edited
+/// database or a restore that lost one index can leave the version stamped while
+/// the schema is unusable, and `atlas_meeting_proposal_upsert` would then write a
+/// row whose identity/index guarantees do not exist. This probe checks all three
+/// facts and refuses meeting-proposal reads AND writes if any is wrong.
+///
+/// Reads are refused too, deliberately: a list from a half-migrated schema would
+/// silently omit every meeting proposal (the columns are missing), which reads as
+/// "no proposals" — a fact about the schema presented as a fact about the project.
+pub(crate) fn b3_storage_readiness(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| format!("B3 storage is not ready: could not read the schema version ({})", e))?;
+    if version < 43 {
+        return Err(format!(
+            "B3 storage is not ready: schema v43 has not been applied (database is at v{})",
+            version
+        ));
+    }
+
+    let proposal_columns = table_columns(conn, "atlas_action_proposals")?;
+    for (name, not_null, default_fragment) in B3_V43_PROPOSAL_COLUMNS {
+        let Some((actual_not_null, actual_default)) = proposal_columns.get(*name) else {
+            return Err(format!(
+                "B3 storage is not ready: atlas_action_proposals is missing the {} column",
+                name
+            ));
+        };
+        if *not_null && !actual_not_null {
+            return Err(format!(
+                "B3 storage is not ready: atlas_action_proposals.{} must be NOT NULL",
+                name
+            ));
+        }
+        if !default_fragment.is_empty()
+            && !actual_default
+                .as_deref()
+                .map(|value| value.contains(default_fragment))
+                .unwrap_or(false)
+        {
+            return Err(format!(
+                "B3 storage is not ready: atlas_action_proposals.{} has an unexpected default",
+                name
+            ));
+        }
+    }
+
+    let task_columns = table_columns(conn, "tasks")?;
+    match task_columns.get("created_by_proposal_id") {
+        None => {
+            return Err(
+                "B3 storage is not ready: tasks is missing the created_by_proposal_id column"
+                    .to_string(),
+            )
+        }
+        Some((false, _)) => {
+            return Err(
+                "B3 storage is not ready: tasks.created_by_proposal_id must be NOT NULL".to_string(),
+            )
+        }
+        Some((true, default)) => {
+            if !default
+                .as_deref()
+                .map(|value| value.contains("''"))
+                .unwrap_or(false)
+            {
+                return Err(
+                    "B3 storage is not ready: tasks.created_by_proposal_id has an unexpected default"
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    for (table, index, expected_columns, unique, partial) in B3_V43_INDEXES {
+        verify_index(conn, table, index, expected_columns, *unique, *partial)?;
+    }
+    Ok(())
+}
+
+/// `PRAGMA table_info` as `name -> (not_null, default)`.
+fn table_columns(
+    conn: &Connection,
+    table: &str,
+) -> Result<std::collections::HashMap<String, (bool, Option<String>)>, String> {
+    let sql = format!("PRAGMA table_info({})", table);
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", table, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(3)? != 0,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", table, e))?;
+    let mut map = std::collections::HashMap::new();
+    for row in rows {
+        let (name, not_null, default) =
+            row.map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", table, e))?;
+        map.insert(name, (not_null, default));
+    }
+    Ok(map)
+}
+
+fn verify_index(
+    conn: &Connection,
+    table: &str,
+    index: &str,
+    expected_columns: &[&str],
+    expect_unique: bool,
+    expect_partial: bool,
+) -> Result<(), String> {
+    let sql = format!("PRAGMA index_list({})", table);
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} indexes ({})", table, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)? != 0,
+                row.get::<_, i64>(4)? != 0,
+            ))
+        })
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} indexes ({})", table, e))?;
+
+    let mut found: Option<(bool, bool)> = None;
+    for row in rows {
+        let (name, unique, partial) =
+            row.map_err(|e| format!("B3 storage is not ready: cannot inspect {} indexes ({})", table, e))?;
+        if name == index {
+            found = Some((unique, partial));
+            break;
+        }
+    }
+    let Some((unique, partial)) = found else {
+        return Err(format!(
+            "B3 storage is not ready: {} is missing (expected on {})",
+            index, table
+        ));
+    };
+    if unique != expect_unique || partial != expect_partial {
+        return Err(format!(
+            "B3 storage is not ready: {} has the wrong uniqueness/partial shape",
+            index
+        ));
+    }
+
+    let sql = format!("PRAGMA index_info({})", index);
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", index, e))?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(2))
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", index, e))?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|e| format!("B3 storage is not ready: cannot inspect {} ({})", index, e))?;
+    if columns != expected_columns {
+        return Err(format!(
+            "B3 storage is not ready: {} is on the wrong columns (found {:?})",
+            index, columns
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
@@ -2842,6 +3202,34 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         println!("[Database] Schema v42 migration complete (asset_vision_revisions: append-only vision analysis history)");
     }
 
+    // Schema v43 (B3 v1 P-8a storage foundation): meeting-proposal identity,
+    // evidence, occurrence and the immutable proposal -> task link.
+    //
+    // Additive only: no existing column changes type or meaning, no table is
+    // rebuilt, no row is backfilled and no canonical task/meeting row is written.
+    // See `B3_V43_MIGRATION_STATEMENTS` for what each object is for and why the
+    // claim/dispatch/receipt columns are present but inert in this release.
+    //
+    // Fail-closed: a genuine failure does NOT stamp v43 and is retried on the
+    // next launch. `b3_storage_readiness` independently verifies the columns,
+    // the indexes AND the version, because a stamped version over a half-applied
+    // schema would let the upsert write a row with no structural guarantee.
+    if schema_version < 43 {
+        match apply_migration_statements(conn, B3_V43_MIGRATION_STATEMENTS) {
+            Ok(()) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 43;");
+                println!(
+                    "[Database] Schema v43 migration complete (B3 P-8a meeting-proposal storage)"
+                );
+            }
+            Err(e) => {
+                if !advance_or_retry(conn, 43, &e) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -3855,5 +4243,330 @@ mod concurrency_tests {
         assert_eq!(count, 1, "reader sees only the committed row, and is not blocked by the open write");
 
         a.execute_batch("COMMIT;").unwrap();
+    }
+}
+
+#[cfg(test)]
+mod b3_v43_migration_tests {
+    //! The additive v43 foundation is only safe if THREE facts agree: the
+    //! version, the columns and the indexes. These tests drive a REAL on-disk
+    //! SQLite (the partial-index predicates and ADD COLUMN defaults cannot be
+    //! observed in a pure helper) and run serially (`--test-threads=1`).
+    use super::*;
+
+    fn fresh_db(name: &str) -> String {
+        let path = std::env::temp_dir()
+            .join(format!("gn_b3_v43_{}_{}.db", name, std::process::id()));
+        let path = path.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        init_database(&path).expect("init db");
+        path
+    }
+
+    fn open_raw(path: &str) -> Connection {
+        close_connections();
+        Connection::open(path).expect("open raw")
+    }
+
+    #[test]
+    fn v43_adds_every_column_and_index_and_is_repeat_safe() {
+        let path = fresh_db("complete");
+        {
+            let conn = open_raw(&path);
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 43, "v43 must be stamped only after a complete run");
+            b3_storage_readiness(&conn).expect("a complete v43 schema is ready");
+
+            // Existing pre-v43 semantics survive: a row written with only the
+            // original columns gets the documented defaults.
+            conn.execute_batch(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at)
+                   VALUES ('p1', 'Project p1', 'active', 1, 1);",
+            )
+            .unwrap();
+            conn.execute_batch(
+                "INSERT INTO atlas_action_proposals
+                   (id, project_id, source_kind, commitment_id, action_type, tool_name,
+                    tool_args, status, dedupe_key, created_at)
+                 VALUES ('prop_legacy', 'p1', 'mission', 'mission_1', 'create_follow_up_task',
+                         'create_task', '{}', 'pending', 'legacy|key', 1);",
+            )
+            .unwrap();
+            let row: (String, String, i64, String) = conn
+                .query_row(
+                    "SELECT source_meeting_id, source_item_token, source_quote_offset, field_evidence
+                       FROM atlas_action_proposals WHERE id = 'prop_legacy'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(row.0, "");
+            assert_eq!(row.1, "");
+            assert_eq!(row.2, -1);
+            assert_eq!(row.3, "{}");
+        }
+
+        // A second boot must not fail and must not move the version.
+        init_database(&path).expect("second init");
+        let conn = open_raw(&path);
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 43);
+        b3_storage_readiness(&conn).expect("still ready after a repeat run");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM atlas_action_proposals", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "a repeat run must not touch existing rows");
+    }
+
+    #[test]
+    fn a_partial_v43_is_refused_by_readiness_and_a_retry_completes_it() {
+        let path = fresh_db("partial");
+        {
+            let conn = open_raw(&path);
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS idx_proposal_meeting;
+                 DROP INDEX IF EXISTS idx_proposal_supersede;
+                 DROP INDEX IF EXISTS idx_proposal_content;
+                 DROP INDEX IF EXISTS idx_proposal_meeting_actionable;
+                 DROP INDEX IF EXISTS idx_proposal_occurrence;
+                 DROP INDEX IF EXISTS idx_task_proposal_link;
+                 ALTER TABLE atlas_action_proposals DROP COLUMN claim_token;
+                 ALTER TABLE atlas_action_proposals DROP COLUMN claim_lease_until;
+                 ALTER TABLE atlas_action_proposals DROP COLUMN source_quote_offset;
+                 ALTER TABLE tasks DROP COLUMN created_by_proposal_id;",
+            )
+            .unwrap();
+            // A failed run leaves the version where it was, so this is the
+            // exact state a transient failure produces.
+            conn.execute_batch("PRAGMA user_version = 42;").unwrap();
+
+            let err = b3_storage_readiness(&conn).unwrap_err();
+            assert!(err.contains("not ready"), "got: {}", err);
+
+            // The version ALONE is never trusted. Stamp 43 over the same
+            // half-applied schema: readiness must still refuse, on the missing
+            // columns/indexes rather than on the number.
+            conn.execute_batch("PRAGMA user_version = 43;").unwrap();
+            let err = b3_storage_readiness(&conn)
+                .expect_err("a stamped version over a partial schema is not ready");
+            assert!(
+                err.contains("missing") || err.contains("wrong") || err.contains("NOT NULL"),
+                "the refusal must name the broken object, got: {}",
+                err
+            );
+            conn.execute_batch("PRAGMA user_version = 42;").unwrap();
+
+            // The retry is the production migration path, not a copied DDL.
+            run_migrations(&conn).expect("retry runs");
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 43, "a completed retry stamps the version");
+            b3_storage_readiness(&conn).expect("ready after the retry");
+
+            let offset_default: String = conn
+                .query_row(
+                    "SELECT dflt_value FROM pragma_table_info('atlas_action_proposals')
+                       WHERE name = 'source_quote_offset'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(offset_default, "-1");
+        }
+    }
+
+    #[test]
+    fn an_injected_failure_never_stamps_v43() {
+        let path = fresh_db("injected");
+        {
+            let conn = open_raw(&path);
+            // Make the first index creation fail for a reason that is NOT the
+            // tolerated "already exists": a table with the index's name.
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS idx_proposal_meeting;
+                 CREATE TABLE idx_proposal_meeting (x INTEGER);
+                 PRAGMA user_version = 42;",
+            )
+            .unwrap();
+
+            run_migrations(&conn).expect("run_migrations reports via the version, not Err");
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 42, "a failed migration must not be recorded as applied");
+            assert!(b3_storage_readiness(&conn).is_err());
+
+            // Clear the injected obstruction and retry: the additive statements
+            // already applied are tolerated, and the rest completes.
+            conn.execute_batch("DROP TABLE idx_proposal_meeting;").unwrap();
+            run_migrations(&conn).expect("retry runs");
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 43);
+            b3_storage_readiness(&conn).expect("ready after the obstruction is cleared");
+        }
+    }
+
+    #[test]
+    fn readiness_refuses_a_v42_database_with_no_v43_objects() {
+        let path = fresh_db("v42");
+        {
+            let conn = open_raw(&path);
+            conn.execute_batch("PRAGMA user_version = 42;").unwrap();
+            let err = b3_storage_readiness(&conn).unwrap_err();
+            assert!(err.contains("v43"), "got: {}", err);
+        }
+    }
+
+    /// The new `tasks` column is additive for every existing writer. Two tasks
+    /// created through the REAL command both succeed with the empty default, and
+    /// the partial unique index ignores them — a UNIQUE index over a NOT NULL
+    /// default would otherwise allow exactly one task in the whole app.
+    #[test]
+    fn existing_task_writes_still_work_and_the_proposal_link_stays_empty() {
+        let path = fresh_db("tasks");
+        {
+            let conn = open_raw(&path);
+            conn.execute_batch(
+                "INSERT INTO projects (id, name, status, created_at, updated_at)
+                 VALUES ('p1', 'Project p1', 'active', 1, 1);",
+            )
+            .unwrap();
+            drop(conn);
+        }
+        init_database(&path).expect("re-init");
+
+        let first = crate::commands::task_create(serde_json::json!({
+            "projectId": "p1",
+            "title": "First existing task",
+        }))
+        .expect("the existing task_create path still works");
+        let second = crate::commands::task_create(serde_json::json!({
+            "projectId": "p1",
+            "title": "Second existing task",
+        }))
+        .expect("a second task with the same empty default is allowed");
+        assert_ne!(first.id, second.id);
+
+        let conn = open_raw(&path);
+        let links: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE created_by_proposal_id = ''",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(links, 2, "existing work is unlinked, not constrained");
+    }
+
+    /// The backup contract is "everything the schema holds", and coverage is
+    /// derived from `sqlite_master`, so the v43 columns are included without a
+    /// hand-list. This test proves the ARTIFACT rather than the mechanism: a real
+    /// meeting proposal is written, collected, restored into a FRESH migrated
+    /// database, and every identity/evidence column is compared.
+    #[test]
+    fn backup_and_restore_preserve_meeting_proposal_columns_and_indexes() {
+        let source_path = fresh_db("backup_source");
+        {
+            let conn = open_raw(&source_path);
+            conn.execute_batch(
+                "INSERT INTO projects (id, name, status, created_at, updated_at)
+                 VALUES ('p1', 'Project p1', 'active', 1, 1);
+                 INSERT INTO meeting_minutes
+                   (id, project_id, title, summary, data, meeting_title, meeting_no,
+                    meeting_date, language, created_at, updated_at)
+                 VALUES ('m1', 'p1', 'Fundur', '', '{}', 'Fundur', '001',
+                    '2026-03-12', 'is', 1, 1);",
+            )
+            .unwrap();
+            conn.execute_batch(
+                r#"UPDATE meeting_minutes SET data = '{"date":"2026-03-12","items":[{"id":"i-1","itemNo":"1.1","topic":"Steypa","content":"í kjallara","actionBy":"Jón Jónsson","dateRequired":"2026-03-20"}]}' WHERE id = 'm1';"#,
+            )
+            .unwrap();
+            drop(conn);
+        }
+        init_database(&source_path).expect("re-init source");
+
+        crate::commands::atlas_meeting_proposal_upsert(serde_json::json!({
+            "projectId": "p1",
+            "meetingId": "m1",
+            "itemKey": "id:i-1",
+            "quote": "steypa",
+            "quoteOffset": 0,
+            "certainty": "confirmed",
+            "extractionEngine": "cloud",
+            "extractionVersion": "b3.v1",
+            "toolName": "create_task",
+            "actionType": "create_task",
+            "toolArgs": { "title": "Steypa í kjallara" }
+        }))
+        .expect("write a real meeting proposal");
+
+        let data = {
+            let guard = get_connection();
+            crate::backup::collect(guard.as_ref().unwrap()).expect("collect")
+        };
+
+        let target_path = fresh_db("backup_target");
+        let target = open_raw(&target_path);
+        let summary = crate::backup::restore(&target, &data).expect("restore");
+        assert_eq!(summary.failed, 0, "no rejected rows: {:?}", summary.failures);
+        assert!(summary.missing_tables.is_empty(), "{:?}", summary.missing_tables);
+
+        let restored: (String, String, String, String, i64, String, String, String, String) = target
+            .query_row(
+                "SELECT source_kind, source_meeting_id, source_item_token,
+                        source_item_text_hash, source_quote_offset, source_quote,
+                        supersede_key, dedupe_key, field_evidence
+                   FROM atlas_action_proposals
+                  WHERE source_kind = 'meeting'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                    ))
+                },
+            )
+            .expect("the restored proposal row");
+        assert_eq!(restored.0, "meeting");
+        assert_eq!(restored.1, "m1");
+        assert_eq!(restored.2, "id:i-1");
+        assert_eq!(restored.3.len(), 64);
+        assert_eq!(restored.4, 0);
+        assert_eq!(restored.5, "steypa");
+        assert!(restored.6.starts_with("meeting|m1|"));
+        assert!(restored.7.starts_with(&restored.6));
+        assert_eq!(restored.8, "{}");
+
+        // The fresh database migrated its own indexes; the restored ROWS are
+        // what the backup carried. Readiness proves both meet.
+        b3_storage_readiness(&target).expect("restored database is fully ready");
+
+        // Restore is additive and idempotent: a second run rejects nothing and
+        // cannot multiply the proposal.
+        let second = crate::backup::restore(&target, &data).expect("second restore");
+        assert_eq!(second.failed, 0);
+        let count: i64 = target
+            .query_row(
+                "SELECT COUNT(*) FROM atlas_action_proposals WHERE source_kind = 'meeting'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "a repeat restore must not duplicate the proposal");
     }
 }

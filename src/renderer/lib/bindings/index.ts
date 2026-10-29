@@ -38,6 +38,8 @@ export type { JobSummary } from './JobSummary';
 export type { KnowledgeBase } from './KnowledgeBase';
 export type { KnowledgeBaseDocument } from './KnowledgeBaseDocument';
 export type { MeetingMinutes } from './MeetingMinutes';
+export type { MeetingProposalPage } from './MeetingProposalPage';
+export type { MeetingProposalUpsertResult } from './MeetingProposalUpsertResult';
 export type { ModelHealth } from './ModelHealth';
 export type { Note } from './Note';
 export type { PerformanceMetric } from './PerformanceMetric';

@@ -5,6 +5,7 @@
 
 mod acceptance;
 mod api_server;
+mod b3_contract;
 mod backup;
 mod cache;
 mod commands;
@@ -817,6 +818,10 @@ fn main() {
             commands::atlas_proposal_deny,
             commands::atlas_proposal_expire,
             commands::atlas_proposal_expire_for_commitment,
+            // B3 v1 P-8a — meeting-proposal storage. NOT model tools: no catalogue entry,
+            // no autonomous whitelist, no Telegram/JARVIS/Playbook integration.
+            commands::atlas_meeting_proposal_upsert,
+            commands::atlas_meeting_proposal_list,
             // Live Communications Intelligence — the communications ledger
             // (read-only external source, exactly-once by provider identity).
             commands::communication_upsert,

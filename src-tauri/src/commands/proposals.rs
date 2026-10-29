@@ -40,14 +40,17 @@ use crate::database;
 pub struct AtlasActionProposal {
     pub id: String,
     pub project_id: Option<String>,
-    /// `mission` | `communication` — WHICH producer raised this proposal.
+    /// `mission` | `communication` | `meeting` — WHICH producer raised this
+    /// proposal.
     ///
     /// Mission proposals keep their exact existing meaning; every row that
     /// existed before this column defaults to `mission`, and Mission listing
     /// filters on it. A communication proposal has no Mission (its
     /// `commitment_id` is the source communication instead), which is why the
     /// create command validates the two shapes separately rather than pretending
-    /// a Mission exists.
+    /// a Mission exists. A `meeting` row (schema v43) is written ONLY by
+    /// `atlas_meeting_proposal_upsert` and is refused by the generic lifecycle
+    /// transitions until P-8b.
     pub source_kind: String,
     /// The Mission that raised it; the source communication id otherwise.
     pub commitment_id: String,
@@ -77,6 +80,55 @@ pub struct AtlasActionProposal {
     pub applied_at: Option<i64>,
     pub failed_at: Option<i64>,
     pub failure_reason: String,
+
+    // ── Schema v43 — B3 v1 P-8a meeting-proposal storage ─────────────────────
+    //
+    // Every field below defaults in SQL, so a Mission/communication row (and an
+    // old database that has not reached v43) maps to empty values rather than
+    // failing. In THIS release they are written only by
+    // `atlas_meeting_proposal_upsert` and are completely inert: no command reads
+    // them for an apply decision, and claim/dispatch/receipt behaviour does not
+    // exist until P-8b.
+    /// Canonical `meeting_minutes.id`. '' for Mission/communication rows.
+    pub source_meeting_id: String,
+    /// Audit locator; in v1 the same string as `source_item_token`.
+    pub source_item_key: String,
+    /// Human audit string (tier, itemNo, label). Never parsed for authority.
+    pub source_item_ref: String,
+    /// `id:<saved id>` or unique `no:<itemNo>`. '' is never an admitted identity.
+    pub source_item_token: String,
+    /// SHA-256 (lowercase hex) of the canonical `itemText`.
+    pub source_item_text_hash: String,
+    /// The canonical evidence quote — the slice of `itemText`, not the model's string.
+    pub source_quote: String,
+    /// Unicode scalar offset of `source_quote` in `itemText`; -1 when not applicable.
+    pub source_quote_offset: i64,
+    /// Meeting `updated_at` observed at extraction. Audit/notice only.
+    pub source_meeting_updated_at: Option<i64>,
+    /// The resolution basis for a relative due date, or ''.
+    pub source_meeting_date: String,
+    /// `cloud` | `local`.
+    pub source_extraction_engine: String,
+    /// e.g. `b3.v1`. Never authority.
+    pub source_extraction_version: String,
+    /// Normalised title; the promotion/supersede value identity.
+    pub value_key: String,
+    /// Content anchor + stable token. The actionable unique index keys on this.
+    pub supersede_key: String,
+    /// `''`, a failed proposal id, or an expired proposal id.
+    pub occurrence_id: String,
+    /// `confirmed` | `likely` | `hedged`.
+    pub certainty: String,
+    /// JSON: field -> {source, quote, offset, basis?}.
+    pub field_evidence: String,
+    /// P-8b claim/dispatch/receipt fields. PRESENT, INERT in P-8a.
+    pub dispatch_started_at: Option<i64>,
+    pub result_type: String,
+    pub result_id: String,
+    pub result_summary: String,
+    pub claim_owner: String,
+    pub claim_token: String,
+    pub claim_lease_until: Option<i64>,
 }
 
 fn now_ms() -> i64 {
@@ -91,7 +143,20 @@ fn str_field(data: &serde_json::Value, key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-fn map_proposal(row: &rusqlite::Row) -> rusqlite::Result<AtlasActionProposal> {
+pub(crate) fn map_proposal(row: &rusqlite::Row) -> rusqlite::Result<AtlasActionProposal> {
+    // The v43 columns are read TOLERANTLY (`Option` + default). A Mission or
+    // communication proposal must keep working on a database where v43 could not
+    // be applied yet: the migration is fail-closed, so the app can run at v42 for
+    // one launch while it retries, and that launch must not lose the existing
+    // proposal subsystem. The B3 commands themselves refuse a not-ready schema
+    // through `b3_storage_readiness`; they never rely on this tolerance.
+    let text = |name: &str| -> String {
+        row.get::<_, Option<String>>(name)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+
     Ok(AtlasActionProposal {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
@@ -114,6 +179,46 @@ fn map_proposal(row: &rusqlite::Row) -> rusqlite::Result<AtlasActionProposal> {
         applied_at: row.get("applied_at")?,
         failed_at: row.get("failed_at")?,
         failure_reason: row.get("failure_reason")?,
+        source_meeting_id: text("source_meeting_id"),
+        source_item_key: text("source_item_key"),
+        source_item_ref: text("source_item_ref"),
+        source_item_token: text("source_item_token"),
+        source_item_text_hash: text("source_item_text_hash"),
+        source_quote: text("source_quote"),
+        source_quote_offset: row
+            .get::<_, Option<i64>>("source_quote_offset")
+            .ok()
+            .flatten()
+            .unwrap_or(-1),
+        source_meeting_updated_at: row
+            .get::<_, Option<i64>>("source_meeting_updated_at")
+            .ok()
+            .flatten(),
+        source_meeting_date: text("source_meeting_date"),
+        source_extraction_engine: text("source_extraction_engine"),
+        source_extraction_version: text("source_extraction_version"),
+        value_key: text("value_key"),
+        supersede_key: text("supersede_key"),
+        occurrence_id: text("occurrence_id"),
+        certainty: text("certainty"),
+        field_evidence: row
+            .get::<_, Option<String>>("field_evidence")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".to_string()),
+        dispatch_started_at: row
+            .get::<_, Option<i64>>("dispatch_started_at")
+            .ok()
+            .flatten(),
+        result_type: text("result_type"),
+        result_id: text("result_id"),
+        result_summary: text("result_summary"),
+        claim_owner: text("claim_owner"),
+        claim_token: text("claim_token"),
+        claim_lease_until: row
+            .get::<_, Option<i64>>("claim_lease_until")
+            .ok()
+            .flatten(),
     })
 }
 
@@ -136,7 +241,18 @@ pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionPropo
     let tool_name = str_field(&data, "toolName", "");
     let source_kind = str_field(&data, "sourceKind", "mission");
     if source_kind != "mission" && source_kind != "communication" {
-        return Err("sourceKind must be 'mission' or 'communication'".to_string());
+        // B3 v1 P-8a: a meeting proposal has its OWN writer
+        // (`atlas_meeting_proposal_upsert`), which recomputes the identity,
+        // evidence and keys from the saved meeting. Accepting one here would let
+        // a caller supply its own dedupe key and bypass that recomputation.
+        if source_kind == "meeting" {
+            return Err(
+                "a meeting proposal must be created through atlas_meeting_proposal_upsert; \
+                 atlas_proposal_create accepts only mission and communication proposals"
+                    .to_string(),
+            );
+        }
+        return Err("sourceKind must be 'mission', 'communication' or 'meeting'".to_string());
     }
     let commitment_id = str_field(&data, "commitmentId", "");
     let source_communication_id = str_field(&data, "sourceCommunicationId", "");
@@ -193,6 +309,32 @@ pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionPropo
         applied_at: None,
         failed_at: None,
         failure_reason: String::new(),
+        // v43 columns: a Mission/communication proposal has no meeting source
+        // and no receipt/claim state. These are the SQL defaults, spelled out so
+        // the in-memory row matches the row the database stores.
+        source_meeting_id: String::new(),
+        source_item_key: String::new(),
+        source_item_ref: String::new(),
+        source_item_token: String::new(),
+        source_item_text_hash: String::new(),
+        source_quote: String::new(),
+        source_quote_offset: -1,
+        source_meeting_updated_at: None,
+        source_meeting_date: String::new(),
+        source_extraction_engine: String::new(),
+        source_extraction_version: String::new(),
+        value_key: String::new(),
+        supersede_key: String::new(),
+        occurrence_id: String::new(),
+        certainty: String::new(),
+        field_evidence: "{}".to_string(),
+        dispatch_started_at: None,
+        result_type: String::new(),
+        result_id: String::new(),
+        result_summary: String::new(),
+        claim_owner: String::new(),
+        claim_token: String::new(),
+        claim_lease_until: None,
     };
 
     database::execute(
@@ -289,14 +431,55 @@ pub fn atlas_proposal_list(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
+/// Is this proposal a meeting-source row?
+///
+/// `Ok(false)` also covers "no such row": the caller's UPDATE then affects zero
+/// rows and keeps its existing boolean contract. Only a genuine read failure is
+/// an `Err`.
+fn is_meeting_source(id: &str) -> Result<bool, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    match conn.query_row(
+        "SELECT source_kind FROM atlas_action_proposals WHERE id = ?1",
+        [id],
+        |row| row.get::<_, String>(0),
+    ) {
+        Ok(kind) => Ok(kind == "meeting"),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        // A pre-v43 database has no source_kind on a very old schema; the
+        // tolerant migration history means this is a real read failure and the
+        // caller must not proceed to a lifecycle transition on a guess.
+        Err(e) => Err(format!("could not read the proposal: {}", e)),
+    }
+}
+
+/// Refuse a generic lifecycle transition on a meeting proposal.
+///
+/// The three apply-gate transitions (`claim`, `mark_applied`, `mark_failed`)
+/// belong to the Mission/communication flow, which has no meeting-specific
+/// transactional receipt. Until P-8b implements that receipt, a meeting row must
+/// not be claimable or markable through the generic path: a `claim` that
+/// succeeded would authorise a caller to execute frozen arguments with no
+/// meeting revalidation and no atomic task link.
+fn refuse_generic_meeting_lifecycle(id: &str, command: &str) -> Result<(), String> {
+    if is_meeting_source(id)? {
+        return Err(format!(
+            "{} refuses a meeting proposal; the B3 v1 meeting lifecycle is not implemented in this release",
+            command
+        ));
+    }
+    Ok(())
+}
+
 /// Claim the right to execute: `pending → approved`. THIS is the exactly-once
 /// gate — a double-click, a reload or a retried callback gets `false` and must
 /// not execute.
 #[command]
 pub fn atlas_proposal_claim(id: String) -> Result<bool, String> {
+    refuse_generic_meeting_lifecycle(&id, "atlas_proposal_claim")?;
     let now = now_ms();
     let rows = database::execute(
-        "UPDATE atlas_action_proposals SET status = 'approved', approved_at = ?1 WHERE id = ?2 AND status = 'pending'",
+        "UPDATE atlas_action_proposals SET status = 'approved', approved_at = ?1 WHERE id = ?2 AND status = 'pending' AND source_kind <> 'meeting'",
         &[&now, &id],
     )
     .map_err(|e| e.to_string())?;
@@ -305,9 +488,10 @@ pub fn atlas_proposal_claim(id: String) -> Result<bool, String> {
 
 #[command]
 pub fn atlas_proposal_mark_applied(id: String) -> Result<bool, String> {
+    refuse_generic_meeting_lifecycle(&id, "atlas_proposal_mark_applied")?;
     let now = now_ms();
     let rows = database::execute(
-        "UPDATE atlas_action_proposals SET status = 'applied', applied_at = ?1 WHERE id = ?2 AND status = 'approved'",
+        "UPDATE atlas_action_proposals SET status = 'applied', applied_at = ?1 WHERE id = ?2 AND status = 'approved' AND source_kind <> 'meeting'",
         &[&now, &id],
     )
     .map_err(|e| e.to_string())?;
@@ -316,9 +500,10 @@ pub fn atlas_proposal_mark_applied(id: String) -> Result<bool, String> {
 
 #[command]
 pub fn atlas_proposal_mark_failed(id: String, reason: String) -> Result<bool, String> {
+    refuse_generic_meeting_lifecycle(&id, "atlas_proposal_mark_failed")?;
     let now = now_ms();
     let rows = database::execute(
-        "UPDATE atlas_action_proposals SET status = 'failed', failed_at = ?1, failure_reason = ?2 WHERE id = ?3 AND status = 'approved'",
+        "UPDATE atlas_action_proposals SET status = 'failed', failed_at = ?1, failure_reason = ?2 WHERE id = ?3 AND status = 'approved' AND source_kind <> 'meeting'",
         &[&now, &reason, &id],
     )
     .map_err(|e| e.to_string())?;

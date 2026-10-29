@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView, MeetingProposalPage, MeetingProposalUpsertResult } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
 import type { ProjectMemoryAssertion } from './assertions/types';
 
@@ -378,6 +378,31 @@ export const ipc = {
     expire: <T = boolean>(id: string, reason: string) => tauriAdapter.invoke<T>('atlas_proposal_expire', { id, reason }),
     expireForCommitment: <T = number>(commitmentId: string) =>
       tauriAdapter.invoke<T>('atlas_proposal_expire_for_commitment', { commitmentId }),
+  },
+
+  // B3 v1 P-8a — meeting-proposal STORAGE only. These are NOT model tools and
+  // are not in any autonomous whitelist. `upsert` recomputes identity, evidence
+  // and keys in Rust from the saved meeting; the renderer supplies only what was
+  // extracted. `list` is meeting-scoped and reports `total`/`truncated`, so a page
+  // is never presented as the whole meeting.
+  //
+  // Nothing here approves, claims, executes or writes a task. The claim/dispatch/
+  // receipt columns exist (schema v43) but stay inert until P-8b.
+  atlasMeetingProposal: {
+    upsert: <T = MeetingProposalUpsertResult>(data: Dict) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_upsert', { data }),
+    list: <T = MeetingProposalPage>(
+      meetingId: string,
+      status?: string,
+      limit?: number,
+      offset?: number,
+    ) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_list', {
+        meetingId,
+        status,
+        limit,
+        offset,
+      }),
   },
 
   // Live Communications Intelligence — the communications ledger. Identity is

@@ -1,0 +1,360 @@
+{
+  "contract": "B3 v1 P-8a shared TS/Rust contract fixture",
+  "normalisation": [
+    {
+      "input": "  A — B  ",
+      "expected": "a - b"
+    },
+    {
+      "input": "Áfram",
+      "expected": "áfram"
+    },
+    {
+      "input": "„Steypt“ og ‘framleitt’",
+      "expected": "\"steypt\" og 'framleitt'"
+    },
+    {
+      "input": "a\t\n b",
+      "expected": "a b"
+    },
+    {
+      "input": "😀  Áfram",
+      "expected": "😀 áfram"
+    },
+    {
+      "input": "İstanbul",
+      "expected": "i̇stanbul"
+    }
+  ],
+  "itemText": [
+    {
+      "topic": "Steypa",
+      "content": "í kjallara",
+      "expected": "steypa\ní kjallara"
+    },
+    {
+      "topic": "",
+      "content": "Ein lína",
+      "expected": "ein lína"
+    },
+    {
+      "topic": "Fyrirsögn",
+      "content": "",
+      "expected": "fyrirsögn"
+    },
+    {
+      "topic": "",
+      "content": "",
+      "expected": ""
+    }
+  ],
+  "hashes": [
+    {
+      "text": "",
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "text": "abc",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "text": "steypa í kjallara",
+      "expected": "b40c794561a1c7f6ebfa3a47be5b7bd1b77a49688c79857dfee2153ce6b12672"
+    },
+    {
+      "text": "😀 áfram",
+      "expected": "6647a53366dc658671cea2399f9026d1472ee4b61676f3786181ccc26827d7c7"
+    },
+    {
+      "text": "menningarhúsið",
+      "expected": "daec717397195c959a972aeaedc881339962c54b4aed9d5a863258a7764a5ba0"
+    }
+  ],
+  "keys": [
+    {
+      "meetingId": "m-1",
+      "itemTextHash": "b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457",
+      "quoteOffset": 0,
+      "toolName": "create_task",
+      "identityField": "create",
+      "itemToken": "id:i-1",
+      "title": "Steypa í kjallara",
+      "occurrenceId": "",
+      "contentAnchor": "meeting|m-1|b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457|0|create_task|create",
+      "supersedeKey": "meeting|m-1|b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457|0|create_task|create|id:i-1",
+      "valueKey": "steypa í kjallara",
+      "dedupeKey": "meeting|m-1|b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457|0|create_task|create|id:i-1|steypa í kjallara|",
+      "promotionKey": "meeting|m-1|b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457|0|create_task|create|steypa í kjallara|"
+    }
+  ],
+  "quotes": [
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "steypa",
+      "ok": false,
+      "offset": 0,
+      "length": 0,
+      "code": "quote_ambiguous"
+    },
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "steypa í kjallara",
+      "ok": true,
+      "offset": 2,
+      "length": 17,
+      "code": ""
+    },
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "",
+      "ok": false,
+      "offset": 0,
+      "length": 0,
+      "code": "quote_missing"
+    },
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "frá",
+      "ok": false,
+      "offset": 0,
+      "length": 0,
+      "code": "quote_missing"
+    },
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "😀",
+      "ok": true,
+      "offset": 0,
+      "length": 1,
+      "code": ""
+    },
+    {
+      "itemText": "😀 steypa í kjallara og steypa aftur",
+      "quote": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": false,
+      "offset": 0,
+      "length": 0,
+      "code": "quote_too_long"
+    }
+  ],
+  "identities": [
+    {
+      "items": [
+        {
+          "id": "i-1",
+          "itemNo": "1.1",
+          "topic": "Steypa",
+          "content": "í kjallara"
+        },
+        {
+          "id": "",
+          "itemNo": "2.1",
+          "topic": "Málning",
+          "content": "inni"
+        },
+        {
+          "id": "",
+          "itemNo": "3.1",
+          "topic": "Gluggar",
+          "content": "fyrsta"
+        },
+        {
+          "id": "",
+          "itemNo": "3.1",
+          "topic": "Gluggar",
+          "content": "annað"
+        },
+        {
+          "id": "i-9",
+          "itemNo": "4.1",
+          "topic": "Hurðir",
+          "content": "fyrsta"
+        },
+        {
+          "id": "i-9",
+          "itemNo": "4.2",
+          "topic": "Hurðir",
+          "content": "annað"
+        },
+        {
+          "id": "i-gen",
+          "itemNo": "5.1",
+          "topic": "Gifs",
+          "content": "loft"
+        },
+        {
+          "id": "i-gen-2",
+          "itemNo": "",
+          "topic": "Gifs",
+          "content": "veggur"
+        }
+      ],
+      "persistedIds": [
+        "i-1",
+        "i-9"
+      ],
+      "legacy": false,
+      "expected": [
+        {
+          "token": "id:i-1",
+          "itemTextHash": "b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457",
+          "reason": ""
+        },
+        {
+          "token": "no:2.1",
+          "itemTextHash": "7d7c33ec2203999e084bacc2a08f45b35fadddf5706eac5fb70496312e664f32",
+          "reason": ""
+        },
+        {
+          "token": "",
+          "itemTextHash": "133791d94ae10b89b5732c35a84a98e91c5f5f6edbc7dd7c020548dd256a83a4",
+          "reason": "the item number is not unique in this meeting"
+        },
+        {
+          "token": "",
+          "itemTextHash": "762442c00b02e75ea6e6c4a9aedf822fda4b4b3a430a43b7c8b03bcf0a3a9cd0",
+          "reason": "the item number is not unique in this meeting"
+        },
+        {
+          "token": "",
+          "itemTextHash": "08d4779a232dee71c91ac3e9b2cd30bb4acc50202266127d0ce6d3990b4f6551",
+          "reason": "the minutes contain duplicate item identifiers"
+        },
+        {
+          "token": "",
+          "itemTextHash": "45338602aced7e2e1860b5fce4a67318dc29c65217e8f4c84fcd63b113a2afa7",
+          "reason": "the minutes contain duplicate item identifiers"
+        },
+        {
+          "token": "no:5.1",
+          "itemTextHash": "a5fe7efa32376390d0eccbd3b9159017b4b78e7dac13a55e018c41aee915971f",
+          "reason": ""
+        },
+        {
+          "token": "",
+          "itemTextHash": "8532fdc02de227b47f971578d432881915b9640a3e5866246b1359cb2bddf4f2",
+          "reason": "the item id was not persisted by a save; it is not source identity"
+        }
+      ]
+    },
+    {
+      "items": [
+        {
+          "id": "i-1",
+          "itemNo": "1.1",
+          "topic": "Steypa",
+          "content": "í kjallara"
+        }
+      ],
+      "persistedIds": [
+        "i-1"
+      ],
+      "legacy": true,
+      "expected": [
+        {
+          "token": "",
+          "itemTextHash": "b5e5c691bfe441b173be08e9cbb71239c53543df3b4b4dbf7e2d50af99914457",
+          "reason": "legacy meeting items are report-only until the minutes are saved once"
+        }
+      ]
+    }
+  ],
+  "hedging": [
+    {
+      "text": "Við stefnum á að klára á föstudag",
+      "hedged": true
+    },
+    {
+      "text": "Þetta verður klárað á föstudag",
+      "hedged": false
+    },
+    {
+      "text": "Kemur ekki til greina að fresta",
+      "hedged": false
+    },
+    {
+      "text": "Kemur til greina að fresta",
+      "hedged": true
+    },
+    {
+      "text": "Við reynum ekki að klára",
+      "hedged": false
+    },
+    {
+      "text": "Við reynum að klára",
+      "hedged": true
+    },
+    {
+      "text": "Ekki hefur verið staðfest að steypa megi",
+      "hedged": true
+    },
+    {
+      "text": "Búið er að staðfest að steypa megi",
+      "hedged": false
+    },
+    {
+      "text": "Delivery is expected Friday",
+      "hedged": true
+    },
+    {
+      "text": "Delivery is Friday",
+      "hedged": false
+    },
+    {
+      "text": "að því gefnu að allt gangi",
+      "hedged": true
+    },
+    {
+      "text": "gæti ekki verið rétt",
+      "hedged": true
+    },
+    {
+      "text": "Samþykkt án skilyrða",
+      "hedged": false
+    },
+    {
+      "text": "við vonumst til að klára",
+      "hedged": true
+    },
+    {
+      "text": "óviss staða",
+      "hedged": true
+    },
+    {
+      "text": "staðan er óljós",
+      "hedged": true
+    }
+  ],
+  "meetingDays": [
+    {
+      "column": "2026-03-12",
+      "data": {},
+      "expected": "2026-03-12"
+    },
+    {
+      "column": "",
+      "data": {
+        "date": "2026-04-01"
+      },
+      "expected": "2026-04-01"
+    },
+    {
+      "column": "",
+      "data": {
+        "date": "",
+        "meetingDate": "2026-05-06"
+      },
+      "expected": "2026-05-06"
+    },
+    {
+      "column": "2026-02-31",
+      "data": {},
+      "expected": ""
+    },
+    {
+      "column": "",
+      "data": {},
+      "expected": ""
+    }
+  ]
+}

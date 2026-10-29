@@ -81,6 +81,14 @@ aes-gcm = "0.10"
 # SHA-256 for file hashing / deduplication
 sha2 = "0.10"
 
+# B3 P-8a — Unicode NFC for the meeting-proposal contract.
+#
+# Pinned EXACTLY: the normalised bytes are hashed into `source_item_text_hash`
+# and form a stored proposal's content anchor, so a patch release of this crate
+# must never silently re-normalise text that an existing row was anchored to.
+# Its only transitive dependency is `tinyvec`.
+unicode-normalization = "=0.1.25"
+
 # PBKDF2 for proper encryption key derivation (replaces insecure DefaultHasher KDF)
 ring = "0.17"
 
