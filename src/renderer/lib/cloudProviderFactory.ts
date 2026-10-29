@@ -231,6 +231,12 @@ export interface CloudResponse {
   response: string;
   model: string;
   /**
+   * The provider that ACTUALLY answered. Set by the fallback wrapper, so a
+   * caller that was authorized to use a ladder can attribute the answer to the
+   * provider that produced it rather than to the configured primary.
+   */
+  provider?: CloudProvider;
+  /**
    * The provider's OWN reported response model, exactly as it sent it. OMITTED
    * when the provider stated none, which is different from `model` above: that
    * is the requested model and is used as a fallback for older callers. A
@@ -558,7 +564,10 @@ class FallbackCloudService implements CloudService {
       this.assertAuthorized(services);
       for (const svc of services) {
         try {
-          return await svc.chat(prompt, systemPrompt, options);
+          const response = await svc.chat(prompt, systemPrompt, options);
+          // Attribute the answer to the provider that produced it. A fallback
+          // is legitimate only when the caller can see WHO answered.
+          return { ...response, provider: svc.getProviderName() };
         } catch (e) {
           lastError = e;
           console.warn(`[CloudFallback] ${svc.getProviderName()} chat failed — trying next candidate`, e);

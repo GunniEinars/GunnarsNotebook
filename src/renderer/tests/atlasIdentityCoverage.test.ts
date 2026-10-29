@@ -36,6 +36,10 @@ const EXTRACTION_ONLY = new Set([
   // is deliberately NOT here: its answer is shown, so it must not declare a
   // separate persona.
   'lib/jarvis/worker.ts',
+  // B3 P-10 — a narrowly bounded JSON extractor. It returns candidate task
+  // evidence; the application validates it and P-11 shows it. Nothing here is
+  // Atlas speaking to the user.
+  'lib/meetingMinutesTaskExtraction.ts',
 ]);
 
 /**

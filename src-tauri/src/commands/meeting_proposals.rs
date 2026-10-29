@@ -5259,4 +5259,266 @@ mod tests {
         assert_eq!(stored.result_type, "");
         assert_eq!(task_rows(&proposal.id), 0, "no link, so no task exists");
     }
+
+    // ── P-10 → real P-8a bridge (test-only; driven by the renderer test) ─────
+    //
+    // It is deliberately #[ignore]: `src/renderer/tests/p10RustUpsertBridge.test.ts`
+    // writes the EXACT JSON `buildMeetingProposalUpsertData` produced, then runs
+    // this test with P10_BRIDGE_INPUT/P10_BRIDGE_OUTPUT. Without those env vars
+    // it is a no-op, so the ordinary suite never compiles a database it did not
+    // ask for.
+    #[test]
+    #[ignore]
+    fn p10_ts_payload_bridge() {
+        let Ok(input_path) = std::env::var("P10_BRIDGE_INPUT") else {
+            return;
+        };
+        let output_path = std::env::var("P10_BRIDGE_OUTPUT")
+            .expect("P10_BRIDGE_OUTPUT must accompany P10_BRIDGE_INPUT");
+        let input: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&input_path).expect("read bridge input"),
+        )
+        .expect("parse bridge input");
+
+        let db_path = input["dbPath"].as_str().expect("dbPath").to_string();
+        let project_id = input["projectId"].as_str().expect("projectId").to_string();
+        let meeting_id = input["meetingId"].as_str().expect("meetingId").to_string();
+        let meeting_date = input["meetingDate"].as_str().expect("meetingDate").to_string();
+        let items = input["items"].clone();
+
+        let _ = std::fs::remove_file(&db_path);
+        database::init_database(&db_path).expect("init isolated db");
+
+        database::execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at)
+             VALUES (?1, 'Bridge project', 'active', 1, 1)",
+            &[&project_id],
+        )
+        .expect("insert project");
+
+        database::execute(
+            "INSERT INTO meeting_minutes
+               (id, project_id, title, summary, data, meeting_title, meeting_no, meeting_date,
+                language, created_at, updated_at)
+             VALUES (?1, ?2, 'Bridge meeting', '', ?3, 'Bridge meeting', '001', ?4, 'is', 1, 1000)",
+            &[
+                &meeting_id,
+                &project_id,
+                &serde_json::to_string(&json!({ "date": meeting_date, "items": items })).unwrap(),
+                &meeting_date,
+            ],
+        )
+        .expect("insert meeting");
+
+        // Canonical rows the P-10 contract must never touch. `doc_notes` is the
+        // decisions store in this schema (there is no `decisions` table).
+        database::execute("INSERT OR IGNORE INTO tasks (id, project_id, title, status, priority, kanban_column, sort_order, created_at, updated_at) VALUES ('task-seed', ?1, 'Seed task', 'todo', 'medium', 'todo', 0, 1, 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO project_risks (id, project_id, title, created_at, updated_at) VALUES ('risk-seed', ?1, 'Seed risk', 1, 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO rfis (id, project_id, subject, status, priority, created_at, updated_at) VALUES ('rfi-seed', ?1, 'Seed RFI', 'draft', 'medium', 1, 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO entity_links (id, project_id, from_type, from_id, to_type, to_id, relation, note, created_at) VALUES ('link-seed', ?1, 'rfi', 'rfi-seed', 'task', 'task-seed', 'affects', '', 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO atlas_activity (id, project_id, event_type, dedupe_key, created_at) VALUES ('activity-seed', ?1, 'seed', 'seed-dedupe', 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) VALUES ('asset-seed', ?1, 'pdf', 'Seed', 'seed.pdf', 'application/pdf', 'seed', 0, 'upload', 'searchable', 1, 1)", &[&project_id]).unwrap();
+        database::execute("INSERT OR IGNORE INTO doc_notes (id, asset_id, notes_markdown, notes_version_hash, created_at, updated_at) VALUES ('decision-seed', 'asset-seed', 'Seed notes', 'seed-hash', 1, 1)", &[]).unwrap();
+
+        let canonical_tables = [
+            "tasks",
+            "project_risks",
+            "rfis",
+            "entity_links",
+            "atlas_activity",
+            "meeting_minutes",
+            "doc_notes",
+        ];
+        let canonical = |tables: &[&str]| -> serde_json::Value {
+            let mut map = serde_json::Map::new();
+            for table in tables {
+                map.insert(
+                    (*table).to_string(),
+                    json!(row_count(&format!("SELECT COUNT(*) FROM {}", table))),
+                );
+            }
+            serde_json::Value::Object(map)
+        };
+        let before = canonical(&canonical_tables);
+        let meeting_before: String = database::get_connection()
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT data FROM meeting_minutes WHERE id = ?1",
+                [&meeting_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let payloads = input["payloads"].as_array().cloned().unwrap_or_default();
+        let mut results: Vec<serde_json::Value> = Vec::new();
+        for entry in payloads {
+            let label = entry["label"].as_str().unwrap_or("").to_string();
+            let data = entry["data"].clone();
+            if entry["seedExpired"].as_bool().unwrap_or(false) {
+                seed_expired_parent(&data, &meeting_id);
+            }
+            let first = atlas_meeting_proposal_upsert(data.clone()).expect("first upsert");
+            let second = if entry["repeat"].as_bool().unwrap_or(false) {
+                Some(atlas_meeting_proposal_upsert(data.clone()).expect("repeat upsert"))
+            } else {
+                None
+            };
+            let proposal = first.proposal.as_ref();
+            let second_disposition = second
+                .as_ref()
+                .map(|s| s.disposition.clone())
+                .unwrap_or_default();
+            let second_proposal_id = second
+                .as_ref()
+                .and_then(|s| s.proposal.as_ref().map(|p| p.id.clone()))
+                .unwrap_or_default();
+            let item_key = data["itemKey"].as_str().unwrap_or("");
+            let row_count_for_item: i64 = database::get_connection()
+                .as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM atlas_action_proposals
+                      WHERE source_meeting_id = ?1 AND source_item_token = ?2",
+                    rusqlite::params![meeting_id, item_key],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            results.push(json!({
+                "label": label,
+                "disposition": first.disposition,
+                "reason": first.reason,
+                "proposalId": proposal.map(|p| p.id.clone()).unwrap_or_default(),
+                "sourceItemToken": proposal.map(|p| p.source_item_token.clone()).unwrap_or_default(),
+                "sourceItemTextHash": proposal.map(|p| p.source_item_text_hash.clone()).unwrap_or_default(),
+                "sourceQuote": proposal.map(|p| p.source_quote.clone()).unwrap_or_default(),
+                "sourceQuoteOffset": proposal.map(|p| p.source_quote_offset).unwrap_or(-1),
+                "sourceMeetingDate": proposal.map(|p| p.source_meeting_date.clone()).unwrap_or_default(),
+                "sourceExtractionEngine": proposal.map(|p| p.source_extraction_engine.clone()).unwrap_or_default(),
+                "occurrenceId": proposal.map(|p| p.occurrence_id.clone()).unwrap_or_default(),
+                "certainty": proposal.map(|p| p.certainty.clone()).unwrap_or_default(),
+                "fieldEvidence": proposal.map(|p| p.field_evidence.clone()).unwrap_or_default(),
+                "toolArgs": proposal.map(|p| p.tool_args.clone()).unwrap_or_default(),
+                "secondDisposition": second_disposition,
+                "secondProposalId": second_proposal_id,
+                "rowCountForItem": row_count_for_item,
+            }));
+        }
+
+        let after = canonical(&canonical_tables);
+        let meeting_after: String = database::get_connection()
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT data FROM meeting_minutes WHERE id = ?1",
+                [&meeting_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let total_rows: i64 = row_count("SELECT COUNT(*) FROM atlas_action_proposals");
+
+        let evidence = json!({
+            "ok": true,
+            "results": results,
+            "canonicalBefore": before,
+            "canonicalAfter": after,
+            "meetingDataBefore": meeting_before,
+            "meetingDataAfter": meeting_after,
+            "totalProposalRows": total_rows,
+        });
+        std::fs::write(
+            &output_path,
+            serde_json::to_string_pretty(&evidence).unwrap(),
+        )
+        .expect("write bridge output");
+
+        // The evidence is already on disk, so a failure still leaves the exact
+        // mismatch for the caller to read.
+        let rows = evidence["results"].as_array().unwrap();
+        for row in rows {
+            assert_eq!(row["disposition"], "created", "{:?}", row);
+            let hash = row["sourceItemTextHash"].as_str().unwrap_or("");
+            assert_eq!(hash.len(), 64, "{:?}", row);
+            assert_eq!(row["sourceExtractionEngine"], "cloud", "{:?}", row);
+            if row["label"] == "occurrence" {
+                assert_eq!(row["occurrenceId"], "expired-bridge-1", "{:?}", row);
+                // The seeded expired parent plus the new occurrence row.
+                assert_eq!(row["rowCountForItem"], 2, "{:?}", row);
+            } else {
+                assert_eq!(row["rowCountForItem"], 1, "{:?}", row);
+                assert_eq!(row["secondDisposition"], "existing", "{:?}", row);
+                assert_eq!(row["secondProposalId"], row["proposalId"], "{:?}", row);
+            }
+            if row["label"] == "relative" {
+                assert_eq!(row["sourceMeetingDate"], "2026-03-12", "{:?}", row);
+            }
+        }
+        assert_eq!(evidence["canonicalBefore"], evidence["canonicalAfter"]);
+        assert_eq!(evidence["meetingDataBefore"], evidence["meetingDataAfter"]);
+        assert_eq!(
+            row_count("SELECT COUNT(*) FROM atlas_action_proposals WHERE source_item_token = 'id:i-abs'"),
+            1
+        );
+        assert_eq!(
+            row_count("SELECT COUNT(*) FROM atlas_action_proposals WHERE source_item_token = 'id:i-rel'"),
+            1
+        );
+        assert_eq!(
+            row_count("SELECT COUNT(*) FROM atlas_action_proposals WHERE source_item_token = 'id:i-occ'"),
+            2
+        );
+    }
+
+    fn seed_expired_parent(data: &serde_json::Value, meeting_id: &str) {
+        let occurrence_id = data["occurrenceId"].as_str().expect("occurrenceId");
+        let item_key = data["itemKey"].as_str().expect("itemKey");
+        let quote = data["quote"].as_str().expect("quote");
+        let quote_offset = data["quoteOffset"].as_i64().expect("quoteOffset");
+        let title = data["toolArgs"]["title"].as_str().expect("toolArgs.title");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let meeting = read_meeting(conn, meeting_id).unwrap().expect("meeting");
+        let (items, _legacy) = b3_contract::raw_meeting_items(&meeting.data);
+        let persisted = b3_contract::persisted_item_ids(&items);
+        let index = b3_contract::resolve_token_index(&items, item_key).expect("item token");
+        let identities = b3_contract::resolve_item_identities(&items, &persisted, false);
+        let identity = &identities[index];
+        let anchor = b3_contract::content_anchor(
+            meeting_id,
+            &identity.item_text_hash,
+            quote_offset,
+            "create_task",
+            "create",
+        );
+        let value = b3_contract::value_key(title);
+        let supersede = b3_contract::supersede_key(&anchor, &identity.token);
+        conn.execute(
+            "INSERT INTO atlas_action_proposals (
+                id, project_id, commitment_id, action_type, tool_name, tool_args, status,
+                dedupe_key, created_at, source_kind, source_meeting_id, source_item_key,
+                source_item_ref, source_item_token, source_item_text_hash, source_quote,
+                source_quote_offset, source_meeting_date, source_extraction_engine,
+                source_extraction_version, value_key, supersede_key, occurrence_id, certainty
+             ) VALUES (?1, ?2, '', 'create_task', 'create_task', ?3, 'expired', ?4, 1,
+                       'meeting', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'cloud', 'b3.v1',
+                       ?13, ?14, '', 'confirmed')",
+            rusqlite::params![
+                occurrence_id,
+                data["projectId"].as_str().unwrap_or(""),
+                serde_json::to_string(&data["toolArgs"]).unwrap(),
+                format!("expired|{}", anchor),
+                meeting_id,
+                item_key,
+                identity.item_key,
+                identity.token,
+                identity.item_text_hash,
+                quote,
+                quote_offset,
+                data["meetingDate"].as_str().unwrap_or(""),
+                value,
+                supersede,
+            ],
+        )
+        .expect("seed expired parent");
+    }
 }

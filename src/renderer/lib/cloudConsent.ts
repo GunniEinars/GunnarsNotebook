@@ -40,7 +40,8 @@ export type CloudConsentTrigger =
   | 'history_compression'
   | 'vision'
   | 'follow_up'
-  | 'communications_analysis';
+  | 'communications_analysis'
+  | 'meeting_extraction';
 
 /**
  * `background` is not a UI surface. It is the ONE explicit opt-in a background

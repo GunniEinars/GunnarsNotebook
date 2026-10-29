@@ -44,7 +44,9 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
           ? 'ai:cloudConsentFollowUpTitle'
           : req.trigger === 'communications_analysis'
             ? 'ai:cloudConsentCommunicationsTitle'
-            : 'ai:cloudConsentTitle';
+            : req.trigger === 'meeting_extraction'
+              ? 'ai:cloudConsentMeetingExtractionTitle'
+              : 'ai:cloudConsentTitle';
 
   return (
     <div

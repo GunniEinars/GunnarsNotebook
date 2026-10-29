@@ -69,6 +69,7 @@
   "cloudConsentToolResults": "{{n}} niðurstöður tóla bættust við",
   "cloudConsentFollowUpTitle": "Senda niðurstöður tóla til skýjalíkansins?",
   "cloudConsentCommunicationsTitle": "Senda þessi skilaboð til skýjalíkansins til greiningar?",
+  "cloudConsentMeetingExtractionTitle": "Senda fundargerðina til skýjalíkansins til að finna verkþætti?",
   "cloudConsentProject": "Verkefni: {{project}}",
   "cloudConsentNoProject": "Öll verkefni (safnsvið)",
   "cloudConsentDocuments": "{{n}} valin skjöl fylgja",

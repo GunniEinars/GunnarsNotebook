@@ -1312,7 +1312,7 @@ function walkFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe('P-6 is production-unwired', () => {
+describe('P-6 is wired only to the P-10 extraction service', () => {
   it('imports ONLY the existing pure hedging helper — no IPC, storage, executor or approval integration', () => {
     const source = readFileSync(
       join(process.cwd(), 'src', 'renderer', 'lib', 'projectIntelligence', 'b3Proposals.ts'),
@@ -1335,15 +1335,20 @@ describe('P-6 is production-unwired', () => {
     );
   });
 
-  it('is imported by no production module except its own barrel', () => {
+  it('is imported only by its own barrel and the P-10 extraction service', () => {
     const root = join(process.cwd(), 'src', 'renderer');
     const importers = walkFiles(root)
       .filter((file) => !file.endsWith('b3Proposals.ts'))
       .filter((file) => /from\s+['"].*b3Proposals['"]/.test(readFileSync(file, 'utf8')))
       .map((file) => file.replace(/\\/g, '/'));
-    expect(importers).toEqual([
-      join(root, 'lib', 'projectIntelligence', 'index.ts').replace(/\\/g, '/'),
-    ]);
+    expect(importers.sort()).toEqual(
+      [
+        join(root, 'lib', 'projectIntelligence', 'index.ts'),
+        join(root, 'lib', 'meetingMinutesTaskExtraction.ts'),
+      ]
+        .map((file) => file.replace(/\\/g, '/'))
+        .sort(),
+    );
   });
 
   it('is not reachable from the tool executor or the tool catalogue', () => {

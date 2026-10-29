@@ -649,24 +649,49 @@ function identityFieldFor(kind: MeetingProposalKind): string {
   return kind === 'create_task' ? 'create' : '';
 }
 
+/**
+ * The content anchor for a saved item, shared with a stored proposal row.
+ *
+ * P-10 needs to recompute the anchor of a row that is already in SQLite (to
+ * prove an expired occurrence tip) without constructing a throw-away proposal
+ * or inventing a token. This is the ONE formula; `proposalContentAnchor`
+ * delegates to it so a row and a live proposal can never disagree.
+ */
+export function contentAnchorForSavedItem(input: {
+  meetingId: string;
+  itemTextHash: string;
+  quoteOffset: number;
+  toolName: string;
+  identityField: string;
+}): string {
+  const toolName = String(input.toolName ?? '');
+  const identityField = String(input.identityField ?? '');
+  if (!toolName || !identityField) return '';
+  if (!input.meetingId) return '';
+  if (!/^[0-9a-f]{64}$/.test(input.itemTextHash)) return '';
+  if (!Number.isInteger(input.quoteOffset) || input.quoteOffset < 0) return '';
+  return [
+    'meeting',
+    encodeKeyComponent(input.meetingId),
+    input.itemTextHash,
+    String(input.quoteOffset),
+    encodeKeyComponent(toolName),
+    encodeKeyComponent(identityField),
+  ].join('|');
+}
+
 /** The content anchor. Content only; the token is deliberately absent. */
 export function proposalContentAnchor(proposal: MeetingProposal): string {
   const toolName = toolNameFor(proposal.kind);
   const identityField = identityFieldFor(proposal.kind);
   if (!toolName || !identityField) return '';
-  if (!proposal.source.meetingId) return '';
-  if (!/^[0-9a-f]{64}$/.test(proposal.source.itemTextHash)) return '';
-  if (!Number.isInteger(proposal.source.quoteOffset) || proposal.source.quoteOffset < 0) {
-    return '';
-  }
-  return [
-    'meeting',
-    encodeKeyComponent(proposal.source.meetingId),
-    proposal.source.itemTextHash,
-    String(proposal.source.quoteOffset),
-    encodeKeyComponent(toolName),
-    encodeKeyComponent(identityField),
-  ].join('|');
+  return contentAnchorForSavedItem({
+    meetingId: proposal.source.meetingId,
+    itemTextHash: proposal.source.itemTextHash,
+    quoteOffset: proposal.source.quoteOffset,
+    toolName,
+    identityField,
+  });
 }
 
 /** The identity a NEW value for the same content + token supersedes. */
