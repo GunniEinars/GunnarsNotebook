@@ -456,11 +456,13 @@ fn is_meeting_source(id: &str) -> Result<bool, String> {
 /// Refuse a generic lifecycle transition on a meeting proposal.
 ///
 /// The three apply-gate transitions (`claim`, `mark_applied`, `mark_failed`)
-/// belong to the Mission/communication flow, which has no meeting-specific
-/// transactional receipt. Until P-8b implements that receipt, a meeting row must
-/// not be claimable or markable through the generic path: a `claim` that
-/// succeeded would authorise a caller to execute frozen arguments with no
-/// meeting revalidation and no atomic task link.
+/// belong to the Mission/communication flow. A meeting row's lifecycle is owned
+/// by the meeting-specific commands in `meeting_proposals.rs`
+/// (`atlas_meeting_proposal_claim` / `_dispatch` / `_fail` / `_expire`), and its
+/// task receipt is written atomically by `apply_proposal_task_in` inside the
+/// `task_create` transaction. The generic path therefore refuses a meeting row:
+/// a generic `claim` would authorise a caller to execute frozen arguments with
+/// no meeting revalidation, no owning claim token and no atomic task link.
 fn refuse_generic_meeting_lifecycle(id: &str, command: &str) -> Result<(), String> {
     if is_meeting_source(id)? {
         return Err(format!(
@@ -543,8 +545,11 @@ pub fn atlas_proposal_expire_for_commitment(commitment_id: String) -> Result<usi
 #[command]
 pub fn atlas_proposal_expire(id: String, reason: String) -> Result<bool, String> {
     let now = now_ms();
+    // A meeting row has its own claim/lease-bound expiry
+    // (`atlas_meeting_proposal_expire`). This generic command must not be able
+    // to expire an approved meeting proposal without its owning claim token.
     let rows = database::execute(
-        "UPDATE atlas_action_proposals SET status = 'expired', failed_at = ?1, failure_reason = ?2 WHERE id = ?3 AND status IN ('pending', 'approved')",
+        "UPDATE atlas_action_proposals SET status = 'expired', failed_at = ?1, failure_reason = ?2 WHERE id = ?3 AND status IN ('pending', 'approved') AND source_kind <> 'meeting'",
         &[&now, &reason, &id],
     )
     .map_err(|e| e.to_string())?;

@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView, MeetingProposalPage, MeetingProposalUpsertResult, MeetingProposalReconcileResult } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView, MeetingProposalPage, MeetingProposalUpsertResult, MeetingProposalReconcileResult, MeetingProposalOutcome, MeetingProposalRecoveryResult } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
 import type { ProjectMemoryAssertion } from './assertions/types';
 
@@ -416,6 +416,55 @@ export const ipc = {
       tauriAdapter.invoke<T>('atlas_meeting_proposal_reconcile', {
         meetingId,
         proposalId,
+        cursor,
+      }),
+    // ── P-9 apply lifecycle. These are trusted execution-context calls, never
+    // model tools. The claim owner/token/lease are app-minted; a model cannot
+    // supply them. `outcome` is the authoritative read after ANY execution.
+    claim: <T = boolean>(id: string, owner: string, token: string, leaseUntil: number) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_claim', { id, owner, token, leaseUntil }),
+    dispatch: <T = boolean>(id: string, token: string, leaseUntil: number) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_dispatch', { id, token, leaseUntil }),
+    expire: <T = boolean>(
+      id: string,
+      expectedStatus: string,
+      claimToken: string,
+      reason: string,
+    ) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_expire', {
+        id,
+        expectedStatus,
+        claimToken,
+        reason,
+      }),
+    fail: <T = boolean>(
+      id: string,
+      claimToken: string,
+      reason: string,
+      resultType = '',
+      resultId = '',
+      resultSummary = '',
+    ) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_fail', {
+        id,
+        claimToken,
+        reason,
+        resultType,
+        resultId,
+        resultSummary,
+      }),
+    outcome: <T = MeetingProposalOutcome>(id: string) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_outcome', { id }),
+    recover: <T = MeetingProposalRecoveryResult>(
+      meetingId: string,
+      owner: string,
+      activeClaimTokens: string[],
+      cursor?: string,
+    ) =>
+      tauriAdapter.invoke<T>('atlas_meeting_proposal_recover', {
+        meetingId,
+        owner,
+        activeClaimTokens,
         cursor,
       }),
   },

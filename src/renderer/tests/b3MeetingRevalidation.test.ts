@@ -252,21 +252,22 @@ describe('P-12 display and correlation', () => {
   });
 });
 
-describe('P-12 critical authority invariant', () => {
-  it('the generic approve/apply path cannot execute a meeting proposal', async () => {
+describe('P-12/P-9 authority boundary', () => {
+  it('a meeting proposal requires its review surface before any claim or execution', async () => {
     const result = await approveAndApplyProposal(PROPOSAL_ID);
 
     expect(result.ok).toBe(false);
-    expect(result.status).toBe('blocked');
-    expect(result.message).toContain('Meeting proposals cannot be applied');
-    // It fails closed BEFORE any state transition or execution.
+    expect(result.status).toBe('refused');
+    expect(result.message).toContain('review surface');
+    // P-9 exists, but a call without the live reviewed project fails closed
+    // BEFORE any state transition or execution.
     expect(claimCalls).toEqual([]);
     expect(expireCalls).toEqual([]);
     expect(executeCalls).toEqual([]);
     expect(stored?.status).toBe('pending');
   });
 
-  it('refuses even when reconciliation would return a valid source', async () => {
+  it('refuses even when reconciliation would return a valid source, until the review project is supplied', async () => {
     reconcileResult = reconciliation('pending');
     const result = await approveAndApplyProposal(PROPOSAL_ID);
     expect(result.ok).toBe(false);

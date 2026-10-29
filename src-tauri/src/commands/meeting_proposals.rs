@@ -198,6 +198,68 @@ pub struct MeetingProposalReconcileResult {
     pub rows: Vec<MeetingProposalReconcileRow>,
 }
 
+/// P-9 — the AUTHORITATIVE outcome of one meeting proposal.
+///
+/// The apply calls this after execution (and after a thrown execution or a lost
+/// IPC response) BEFORE classifying anything. `linkedTaskId` is the only proof
+/// of a write: `status='applied'` without it is a data fault, never success.
+/// A row with `status='approved'` and a link is reconciled here to `applied`
+/// from the linked row; recovery never executes `create_task`.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingProposalOutcome {
+    pub proposal_id: String,
+    pub status: String,
+    pub proposal_project_id: String,
+    pub source_meeting_id: String,
+    pub claim_owner: String,
+    pub claim_token: String,
+    pub claim_lease_until: Option<i64>,
+    pub dispatch_started_at: Option<i64>,
+    pub linked_task_id: String,
+    pub linked_task_title: String,
+    pub linked_task_project_id: String,
+    pub result_type: String,
+    pub result_id: String,
+    pub result_summary: String,
+    pub failure_reason: String,
+    pub applied_at: Option<i64>,
+    /// The clock used for this read. A caller comparing a lease must use the
+    /// same clock, so the decision is not taken from the renderer's wall clock.
+    pub read_at: i64,
+}
+
+/// One row of bounded recovery. `action` is
+/// `reconciled_applied` | `failed_expired_claim` | `skipped_live_claim` |
+/// `skipped_unknown` | `observed`.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingProposalRecoveryRow {
+    pub proposal_id: String,
+    pub action: String,
+    pub status: String,
+    pub reason: String,
+    pub linked_task_id: String,
+}
+
+/// P-9 — the truthful result of one bounded recovery run.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingProposalRecoveryResult {
+    pub meeting_id: String,
+    pub examined: i64,
+    pub reconciled_applied: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    pub truncated: bool,
+    pub next_cursor: Option<String>,
+    pub rows: Vec<MeetingProposalRecoveryRow>,
+    pub read_at: i64,
+}
+
 // ── Stored meeting ───────────────────────────────────────────────────────────
 
 struct StoredMeeting {
@@ -275,6 +337,7 @@ fn is_terminal_project_status(raw: &str) -> bool {
 struct ProjectLifecycleRow {
     lifecycle: ProjectLifecycleState,
     status: String,
+    lifecycle_changed_at: Option<i64>,
 }
 
 fn read_project_lifecycle(
@@ -282,7 +345,7 @@ fn read_project_lifecycle(
     project_id: &str,
 ) -> Result<Option<ProjectLifecycleRow>, String> {
     conn.query_row(
-        "SELECT lifecycle, status FROM projects WHERE id = ?1",
+        "SELECT lifecycle, status, lifecycle_changed_at FROM projects WHERE id = ?1",
         [project_id],
         |row| {
             let lifecycle: Option<String> = row.get(0)?;
@@ -290,11 +353,43 @@ fn read_project_lifecycle(
             Ok(ProjectLifecycleRow {
                 lifecycle: parse_project_lifecycle(lifecycle.as_deref().unwrap_or("")),
                 status: status.unwrap_or_default(),
+                lifecycle_changed_at: row.get(2).unwrap_or(None),
             })
         },
     )
     .optional()
     .map_err(|e| format!("could not read the project lifecycle: {}", e))
+}
+
+/// Revision 4 §2.1 step 4 — compare the fresh project row to the EXACT
+/// lifecycle/status/`lifecycle_changed_at` snapshot the renderer authorised.
+///
+/// This is equality, not a second lifecycle engine: the vocabulary and the
+/// two-axis rule stay in `projectLifecycle.ts`/`lifecycle_expiry_reason`. A
+/// mismatch (including a freeze→unfreeze, which moves the stamp) refuses
+/// conservatively. `None` means the snapshot still holds.
+pub(crate) fn project_snapshot_refusal(
+    conn: &Connection,
+    project_id: &str,
+    expected_lifecycle: &str,
+    expected_status: &str,
+    expected_lifecycle_changed_at: Option<i64>,
+) -> Result<Option<String>, String> {
+    let Some(row) = read_project_lifecycle(conn, project_id)? else {
+        return Ok(Some(EXPIRY_PROJECT_MISSING.to_string()));
+    };
+    let expected = parse_project_lifecycle(expected_lifecycle);
+    if expected == ProjectLifecycleState::Unknown
+        || row.lifecycle != expected
+        || row.status.trim() != expected_status.trim()
+        || row.lifecycle_changed_at != expected_lifecycle_changed_at
+    {
+        return Ok(Some(
+            "the project's lifecycle or status changed after this action was approved; nothing was created"
+                .to_string(),
+        ));
+    }
+    Ok(lifecycle_expiry_reason(&row).map(|reason| reason.to_string()))
 }
 
 /// The refusal for a project Atlas may not manage, or `None` when it may.
@@ -1757,7 +1852,7 @@ fn upsert_in(
     })
 }
 
-fn read_proposal(conn: &Connection, id: &str) -> Result<Option<AtlasActionProposal>, String> {
+pub(crate) fn read_proposal(conn: &Connection, id: &str) -> Result<Option<AtlasActionProposal>, String> {
     let mut stmt = conn
         .prepare("SELECT * FROM atlas_action_proposals WHERE id = ?1")
         .map_err(|e| format!("could not read the proposal: {}", e))?;
@@ -2023,6 +2118,142 @@ pub(crate) fn apply_promotion(
     Ok(())
 }
 
+/// P-9 — the immutable link is the proof of application, never a title or a
+/// metadata hint. The unique partial index makes this at most one row.
+pub(crate) struct LinkedTask {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) project_id: String,
+}
+
+pub(crate) fn linked_task_for(
+    conn: &Connection,
+    proposal_id: &str,
+) -> Result<Option<LinkedTask>, String> {
+    conn.query_row(
+        "SELECT id, title, project_id FROM tasks
+          WHERE created_by_proposal_id = ?1 LIMIT 1",
+        [proposal_id],
+        |row| {
+            Ok(LinkedTask {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                project_id: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("could not read the task link: {}", e))
+}
+
+/// `approved -> applied` with the receipt derived from the linked task.
+///
+/// Used only where a link already exists. The status CAS is the guard: a row
+/// that is no longer `approved` (because the transaction committed, or another
+/// window reconciled first) is left untouched and the caller re-reads.
+pub(crate) fn receipt_applied_from_link_in(
+    conn: &Connection,
+    proposal_id: &str,
+    task_id: &str,
+    title: &str,
+    now: i64,
+) -> Result<bool, String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET status = 'applied', applied_at = ?1, target_type = 'task', target_id = ?2,
+                    result_type = 'task', result_id = ?2, result_summary = ?3
+              WHERE id = ?4 AND status = 'approved' AND source_kind = 'meeting'",
+            rusqlite::params![now, task_id, title, proposal_id],
+        )
+        .map_err(|e| format!("could not reconcile the applied receipt: {}", e))?;
+    Ok(updated == 1)
+}
+
+/// The receipt CAS inside the apply transaction. It includes the claim token, so
+/// a row re-claimed by another attempt can never be receipted by this one.
+pub(crate) fn receipt_applied_for_claim_in(
+    conn: &Connection,
+    proposal_id: &str,
+    claim_token: &str,
+    task_id: &str,
+    title: &str,
+    now: i64,
+) -> Result<bool, String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET status = 'applied', applied_at = ?1, target_type = 'task', target_id = ?2,
+                    result_type = 'task', result_id = ?2, result_summary = ?3
+              WHERE id = ?4 AND status = 'approved' AND claim_token = ?5
+                AND source_kind = 'meeting'",
+            rusqlite::params![now, task_id, title, proposal_id, claim_token],
+        )
+        .map_err(|e| format!("could not record the applied receipt: {}", e))?;
+    Ok(updated == 1)
+}
+
+/// A transaction-side expiry, bound to the claim that is executing.
+pub(crate) fn expire_for_claim_in(
+    conn: &Connection,
+    proposal_id: &str,
+    claim_token: &str,
+    reason: &str,
+    now: i64,
+) -> Result<bool, String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET status = 'expired', failed_at = ?1, failure_reason = ?2
+              WHERE id = ?3 AND status = 'approved' AND claim_token = ?4
+                AND source_kind = 'meeting'",
+            rusqlite::params![now, reason, proposal_id, claim_token],
+        )
+        .map_err(|e| format!("could not expire the meeting proposal: {}", e))?;
+    Ok(updated == 1)
+}
+
+/// The one permitted `no:` -> `id:` completion, applied to the row being
+/// claimed. `apply_promotion` is pending-only (the reconciliation path); an
+/// apply holds `approved`, so it needs the same identity rewrite under the claim.
+pub(crate) fn apply_promotion_for_claim(
+    conn: &Connection,
+    row_id: &str,
+    claim_token: &str,
+    promotion: &PromotedIdentity,
+) -> Result<(), String> {
+    let updated = conn
+        .execute(
+            "UPDATE atlas_action_proposals
+                SET source_item_key = ?1,
+                    source_item_token = ?2,
+                    source_item_ref = ?3,
+                    source_meeting_updated_at = ?4,
+                    supersede_key = ?5,
+                    dedupe_key = ?6
+              WHERE id = ?7 AND status = 'approved' AND claim_token = ?8
+                AND source_kind = 'meeting'",
+            rusqlite::params![
+                promotion.item_key,
+                promotion.token,
+                promotion.item_ref,
+                promotion.meeting_updated_at,
+                promotion.supersede_key,
+                promotion.dedupe_key,
+                row_id,
+                claim_token
+            ],
+        )
+        .map_err(|e| format!("could not complete the meeting item identity: {}", e))?;
+    if updated != 1 {
+        return Err(format!(
+            "the meeting proposal {} changed while it was being applied; nothing was written",
+            row_id
+        ));
+    }
+    Ok(())
+}
+
 fn reconcile_in(
     conn: &Connection,
     meeting_id: &str,
@@ -2160,6 +2391,419 @@ pub fn atlas_meeting_proposal_reconcile(
             proposal_id.as_deref(),
             cursor.as_deref(),
         )
+    })
+}
+
+// ── P-9 claim / dispatch / outcome / recovery ────────────────────────────────
+
+fn meeting_proposal_outcome_in(
+    conn: &Connection,
+    proposal_id: &str,
+    now: i64,
+) -> Result<MeetingProposalOutcome, String> {
+    database::b3_storage_readiness(conn)?;
+    let mut proposal = read_proposal(conn, proposal_id)?
+        .ok_or_else(|| "the meeting proposal does not exist".to_string())?;
+    if proposal.source_kind != b3_contract::SOURCE_KIND_MEETING {
+        return Err("the outcome read applies only to a meeting proposal".to_string());
+    }
+
+    // An existing link is proof. If the row is still `approved` (possible only
+    // from a non-atomic/legacy path), reconcile it to `applied` from the linked
+    // row. This never executes `create_task`.
+    let link = linked_task_for(conn, proposal_id)?;
+    if proposal.status == "approved" {
+        if let Some(task) = link.as_ref() {
+            receipt_applied_from_link_in(conn, proposal_id, &task.id, &task.title, now)?;
+            proposal = read_proposal(conn, proposal_id)?
+                .ok_or_else(|| "the meeting proposal disappeared".to_string())?;
+        }
+    }
+    let link = linked_task_for(conn, proposal_id)?;
+
+    Ok(MeetingProposalOutcome {
+        proposal_id: proposal.id,
+        status: proposal.status,
+        proposal_project_id: proposal.project_id.unwrap_or_default(),
+        source_meeting_id: proposal.source_meeting_id,
+        claim_owner: proposal.claim_owner,
+        claim_token: proposal.claim_token,
+        claim_lease_until: proposal.claim_lease_until,
+        dispatch_started_at: proposal.dispatch_started_at,
+        linked_task_id: link.as_ref().map(|task| task.id.clone()).unwrap_or_default(),
+        linked_task_title: link.as_ref().map(|task| task.title.clone()).unwrap_or_default(),
+        linked_task_project_id: link
+            .as_ref()
+            .map(|task| task.project_id.clone())
+            .unwrap_or_default(),
+        result_type: proposal.result_type,
+        result_id: proposal.result_id,
+        result_summary: proposal.result_summary,
+        failure_reason: proposal.failure_reason,
+        applied_at: proposal.applied_at,
+        read_at: now,
+    })
+}
+
+/// Claim a MEETING proposal for one apply attempt: `pending -> approved`.
+///
+/// The owner/token/lease are trusted execution context, never model arguments.
+/// A lost race returns `false`; the caller re-reads and reports the actual row.
+#[tauri::command]
+pub fn atlas_meeting_proposal_claim(
+    id: String,
+    owner: String,
+    token: String,
+    lease_until: i64,
+) -> Result<bool, String> {
+    let id = id.trim().to_string();
+    let owner = owner.trim().to_string();
+    let token = token.trim().to_string();
+    if id.is_empty() || owner.is_empty() || token.is_empty() {
+        return Err("a meeting claim requires a proposal, an owner and a token".to_string());
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    if lease_until <= now {
+        return Err("the meeting claim lease is already expired".to_string());
+    }
+    database::with_transaction(|conn| {
+        database::b3_storage_readiness(conn)?;
+        let rows = conn
+            .execute(
+                "UPDATE atlas_action_proposals
+                    SET status = 'approved', approved_at = ?1,
+                        claim_owner = ?2, claim_token = ?3, claim_lease_until = ?4
+                  WHERE id = ?5 AND status = 'pending' AND source_kind = 'meeting'
+                    AND source_item_token <> ''",
+                rusqlite::params![now, owner, token, lease_until, id],
+            )
+            .map_err(|e| format!("could not claim the meeting proposal: {}", e))?;
+        Ok(rows == 1)
+    })
+}
+
+/// Mark dispatch immediately before the executor is called. The CAS requires
+/// the owning token, an un-dispatched row and a live lease. Zero rows means the
+/// caller must re-read and MUST NOT execute.
+#[tauri::command]
+pub fn atlas_meeting_proposal_dispatch(
+    id: String,
+    token: String,
+    lease_until: i64,
+) -> Result<bool, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    if id.trim().is_empty() || token.trim().is_empty() || lease_until <= now {
+        return Ok(false);
+    }
+    database::with_transaction(|conn| {
+        database::b3_storage_readiness(conn)?;
+        let rows = conn
+            .execute(
+                "UPDATE atlas_action_proposals
+                    SET dispatch_started_at = ?1, claim_lease_until = ?2
+                  WHERE id = ?3 AND status = 'approved' AND claim_token = ?4
+                    AND dispatch_started_at IS NULL AND source_kind = 'meeting'
+                    AND claim_lease_until IS NOT NULL AND claim_lease_until >= ?1",
+                rusqlite::params![now, lease_until, id.trim(), token.trim()],
+            )
+            .map_err(|e| format!("could not mark dispatch: {}", e))?;
+        Ok(rows == 1)
+    })
+}
+
+/// Expire a meeting proposal with an expected status and the claim token.
+///
+/// Terminal-state integrity (M3): expiry is permitted ONLY from `pending` or
+/// `approved`. `pending` is the pre-claim expiry and takes no token; `approved`
+/// is the post-claim expiry and requires the matching owning token. A terminal
+/// row (`applied`, `denied`, `failed`, `expired`) can NEVER be expired, even by
+/// a caller holding a token that was previously valid for it.
+#[tauri::command]
+pub fn atlas_meeting_proposal_expire(
+    id: String,
+    expected_status: String,
+    claim_token: String,
+    reason: String,
+) -> Result<bool, String> {
+    let expected = expected_status.trim().to_string();
+    let token = claim_token.trim().to_string();
+    match expected.as_str() {
+        "pending" => {
+            if !token.is_empty() {
+                return Err(
+                    "a pending meeting-proposal expiry does not take a claim token".to_string(),
+                );
+            }
+        }
+        "approved" => {
+            if token.is_empty() {
+                return Err(
+                    "an approved meeting-proposal expiry requires its owning claim token"
+                        .to_string(),
+                );
+            }
+        }
+        "applied" | "denied" | "failed" | "expired" => {
+            return Err(format!(
+                "a meeting proposal that is {} cannot be expired",
+                expected
+            ));
+        }
+        _ => {
+            return Err(
+                "an expected meeting-proposal status of pending or approved is required"
+                    .to_string(),
+            );
+        }
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    database::with_transaction(|conn| {
+        database::b3_storage_readiness(conn)?;
+        // Status-checked CAS. `pending` has no token predicate (there is no
+        // claim yet); `approved` is bound to the owning token.
+        let rows = (if expected == "pending" {
+            conn.execute(
+                "UPDATE atlas_action_proposals
+                    SET status = 'expired', failed_at = ?1, failure_reason = ?2
+                  WHERE id = ?3 AND status = 'pending'
+                    AND source_kind = 'meeting'",
+                rusqlite::params![now, reason, id.trim()],
+            )
+        } else {
+            conn.execute(
+                "UPDATE atlas_action_proposals
+                    SET status = 'expired', failed_at = ?1, failure_reason = ?2
+                  WHERE id = ?3 AND status = 'approved' AND claim_token = ?4
+                    AND source_kind = 'meeting'",
+                rusqlite::params![now, reason, id.trim(), token],
+            )
+        })
+        .map_err(|e| format!("could not expire the meeting proposal: {}", e))?;
+        Ok(rows == 1)
+    })
+}
+
+/// Mark a meeting proposal `failed` after a PROVEN no-write. `result_type` is
+/// `existing` for a duplicate refusal, otherwise empty. The claim token is part
+/// of the CAS, so another attempt's row is never overwritten.
+#[tauri::command]
+pub fn atlas_meeting_proposal_fail(
+    id: String,
+    claim_token: String,
+    reason: String,
+    result_type: String,
+    result_id: String,
+    result_summary: String,
+) -> Result<bool, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    database::with_transaction(|conn| {
+        database::b3_storage_readiness(conn)?;
+        let rows = conn
+            .execute(
+                "UPDATE atlas_action_proposals
+                    SET status = 'failed', failed_at = ?1, failure_reason = ?2,
+                        result_type = ?3, result_id = ?4, result_summary = ?5
+                  WHERE id = ?6 AND status = 'approved' AND claim_token = ?7
+                    AND source_kind = 'meeting'",
+                rusqlite::params![
+                    now,
+                    reason,
+                    result_type,
+                    result_id,
+                    result_summary,
+                    id.trim(),
+                    claim_token.trim()
+                ],
+            )
+            .map_err(|e| format!("could not mark the meeting proposal failed: {}", e))?;
+        Ok(rows == 1)
+    })
+}
+
+/// The authoritative outcome read. Call this after ANY execution (success,
+/// error, throw or lost IPC) before classifying. A read failure is UNKNOWN to
+/// the caller; it never proves the task was not written.
+#[tauri::command]
+pub fn atlas_meeting_proposal_outcome(id: String) -> Result<MeetingProposalOutcome, String> {
+    if id.trim().is_empty() {
+        return Err("a proposal id is required".to_string());
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    database::with_transaction(|conn| meeting_proposal_outcome_in(conn, id.trim(), now))
+}
+
+/// Bounded recovery over the `approved` rows for one meeting.
+///
+/// It NEVER executes `create_task`. A link is reconciled to `applied`; a live
+/// claim (or this window's in-memory attempt) is skipped; an expired claim with
+/// no link is failed with a CAS bound to the OBSERVED owner/token and an expired
+/// lease (M-2), so a renewal cannot be raced. `unknown` is the state the caller
+/// must re-read, never a failure.
+#[tauri::command]
+pub fn atlas_meeting_proposal_recover(
+    meeting_id: String,
+    owner: String,
+    active_claim_tokens: Vec<String>,
+    cursor: Option<String>,
+) -> Result<MeetingProposalRecoveryResult, String> {
+    if meeting_id.trim().is_empty() {
+        return Err("meetingId is required".to_string());
+    }
+    let meeting_id = meeting_id.trim().to_string();
+    let owner = owner.trim().to_string();
+    let active: HashSet<String> = active_claim_tokens
+        .into_iter()
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+        .collect();
+    let (cursor_at, cursor_id) = match cursor.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        None => (None, String::new()),
+        Some(raw) => {
+            let (at, id) = raw
+                .split_once(':')
+                .ok_or_else(|| "the recovery cursor is invalid".to_string())?;
+            let at = at
+                .parse::<i64>()
+                .map_err(|_| "the recovery cursor is invalid".to_string())?;
+            (Some(at), id.to_string())
+        }
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::with_transaction(|conn| {
+        database::b3_storage_readiness(conn)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, created_at, claim_owner, claim_token, claim_lease_until,
+                        dispatch_started_at
+                   FROM atlas_action_proposals
+                  WHERE source_kind = 'meeting' AND source_meeting_id = ?1
+                    AND status = 'approved'
+                    AND (?2 IS NULL OR created_at > ?2 OR (created_at = ?2 AND id > ?3))
+                  ORDER BY created_at ASC, id ASC
+                  LIMIT 201",
+            )
+            .map_err(|e| format!("could not read approved meeting proposals: {}", e))?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![meeting_id, cursor_at, cursor_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>("id")?,
+                        row.get::<_, i64>("created_at")?,
+                        row.get::<_, Option<String>>("claim_owner")
+                            .unwrap_or(None)
+                            .unwrap_or_default(),
+                        row.get::<_, Option<String>>("claim_token")
+                            .unwrap_or(None)
+                            .unwrap_or_default(),
+                        row.get::<_, Option<i64>>("claim_lease_until").unwrap_or(None),
+                        row.get::<_, Option<i64>>("dispatch_started_at").unwrap_or(None),
+                    ))
+                },
+            )
+            .map_err(|e| format!("could not read approved meeting proposals: {}", e))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("could not read approved meeting proposals: {}", e))?;
+
+        let truncated = rows.len() > 200;
+        let rows = rows.into_iter().take(200).collect::<Vec<_>>();
+        let mut out = Vec::with_capacity(rows.len());
+        let mut reconciled = 0i64;
+        let mut failed = 0i64;
+        let mut skipped = 0i64;
+        let mut last_cursor: Option<String> = None;
+
+        for (id, created_at, row_owner, row_token, lease, dispatch_started_at) in rows {
+            last_cursor = Some(format!("{}:{}", created_at, id));
+            let link = linked_task_for(conn, &id)?;
+            if let Some(task) = link.as_ref() {
+                receipt_applied_from_link_in(conn, &id, &task.id, &task.title, now)?;
+                reconciled += 1;
+                out.push(MeetingProposalRecoveryRow {
+                    proposal_id: id,
+                    action: "reconciled_applied".to_string(),
+                    status: "applied".to_string(),
+                    reason: "the immutable task link proves this was applied".to_string(),
+                    linked_task_id: task.id.clone(),
+                });
+                continue;
+            }
+
+            let live = lease.map(|until| until >= now).unwrap_or(false);
+            if live || (row_owner == owner && active.contains(&row_token)) {
+                skipped += 1;
+                out.push(MeetingProposalRecoveryRow {
+                    proposal_id: id,
+                    action: "skipped_live_claim".to_string(),
+                    status: "approved".to_string(),
+                    reason: if live {
+                        "a live claim owns this proposal".to_string()
+                    } else {
+                        "this window is still applying this proposal".to_string()
+                    },
+                    linked_task_id: String::new(),
+                });
+                continue;
+            }
+
+            // M-2: bind the recovery CAS to the OBSERVED owner/token AND an
+            // already-expired lease, so a renewal between the read and the CAS
+            // cannot be overwritten.
+            //
+            // M4 — the reason is derived from the PERSISTED dispatch marker. A
+            // row that never dispatched cannot have created a task; a row that
+            // did dispatch has no link, which is a different fact and must not
+            // be reported as a pre-dispatch expiry.
+            let reason = if dispatch_started_at.is_some() {
+                "the claim expired after dispatch, with no committed task link"
+            } else {
+                "the claim expired before dispatch; no task exists"
+            };
+            let updated = conn
+                .execute(
+                    "UPDATE atlas_action_proposals
+                        SET status = 'failed', failed_at = ?1, result_type = '',
+                            failure_reason = ?5
+                      WHERE id = ?2 AND status = 'approved' AND source_kind = 'meeting'
+                        AND claim_owner = ?3 AND claim_token = ?4
+                        AND (claim_lease_until IS NULL OR claim_lease_until < ?1)",
+                    rusqlite::params![now, id, row_owner, row_token, reason],
+                )
+                .map_err(|e| format!("could not recover the expired claim: {}", e))?;
+            if updated == 1 {
+                failed += 1;
+                out.push(MeetingProposalRecoveryRow {
+                    proposal_id: id,
+                    action: "failed_expired_claim".to_string(),
+                    status: "failed".to_string(),
+                    reason: reason.to_string(),
+                    linked_task_id: String::new(),
+                });
+            } else {
+                skipped += 1;
+                out.push(MeetingProposalRecoveryRow {
+                    proposal_id: id,
+                    action: "skipped_unknown".to_string(),
+                    status: "approved".to_string(),
+                    reason: "the row changed during recovery; re-read it".to_string(),
+                    linked_task_id: String::new(),
+                });
+            }
+        }
+
+        let examined = out.len() as i64;
+        Ok(MeetingProposalRecoveryResult {
+            meeting_id,
+            examined,
+            reconciled_applied: reconciled,
+            failed,
+            skipped,
+            truncated,
+            next_cursor: if truncated { last_cursor } else { None },
+            rows: out,
+            read_at: now,
+        })
     })
 }
 
@@ -2472,7 +3116,7 @@ mod tests {
     fn zero_canonical_task_rows_are_written() {
         init_test_db("notasks");
         meeting("m1", "p1", "2026-03-12", json!([item("i-1", "1.1", "Steypa", "í kjallara")]));
-        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa")).unwrap();
+        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa í kjallara")).unwrap();
         assert_eq!(result.disposition, "created");
         assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 0);
         assert_eq!(row_count("SELECT COUNT(*) FROM notes"), 0);
@@ -2908,10 +3552,13 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("atlas_meeting_proposal_upsert"), "{}", err);
 
-        // The three apply-gate transitions are refused for a meeting row.
+        // The generic apply-gate transitions are refused for a meeting row. The
+        // generic expire is a no-op even on a pending row: meeting expiry is
+        // claim-token-bound.
         assert!(crate::commands::atlas_proposal_claim(id.clone()).is_err());
         assert!(crate::commands::atlas_proposal_mark_applied(id.clone()).is_err());
         assert!(crate::commands::atlas_proposal_mark_failed(id.clone(), "x".into()).is_err());
+        assert!(!crate::commands::atlas_proposal_expire(id.clone(), "generic".into()).unwrap());
 
         let guard = database::get_connection();
         let status: String = guard
@@ -3948,5 +4595,668 @@ mod tests {
             .map(|row| row.proposal_id.as_str())
             .collect();
         assert_eq!(repeated_ids, second_order);
+    }
+
+    // ── P-9 apply / outcome / recovery ───────────────────────────────────────
+
+    fn now() -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+
+    fn task_rows(proposal_id: &str) -> i64 {
+        row_count(&format!(
+            "SELECT COUNT(*) FROM tasks WHERE created_by_proposal_id = '{}'",
+            proposal_id.replace('\'', "''")
+        ))
+    }
+
+    fn claim_for(proposal: &AtlasActionProposal, token: &str, lease_until: i64) -> bool {
+        atlas_meeting_proposal_claim(
+            proposal.id.clone(),
+            "w1:main".to_string(),
+            token.to_string(),
+            lease_until,
+        )
+        .expect("claim")
+    }
+
+    /// The exact frozen args plus the trusted execution context the app passes.
+    fn apply_payload(proposal: &AtlasActionProposal, token: &str) -> serde_json::Value {
+        let frozen: serde_json::Value =
+            serde_json::from_str(&proposal.tool_args).expect("frozen args");
+        let mut payload = frozen.as_object().expect("object").clone();
+        payload.insert("proposalId".into(), json!(proposal.id));
+        payload.insert("proposalClaimToken".into(), json!(token));
+        payload.insert("proposalExpectedLifecycle".into(), json!("active"));
+        payload.insert("proposalExpectedProjectStatus".into(), json!("active"));
+        payload.insert(
+            "proposalExpectedLifecycleChangedAt".into(),
+            serde_json::Value::Null,
+        );
+        payload.insert("proposalAuthorityCanApplyMutation".into(), json!(true));
+        serde_json::Value::Object(payload)
+    }
+
+    fn prepared_claimed(meeting_id: &str, token: &str) -> AtlasActionProposal {
+        let result = upsert(base(meeting_id, "id:i-1", "steypa", 0, "Steypa í kjallara"))
+            .expect("upsert");
+        let proposal = result.proposal.expect("row");
+        assert!(claim_for(&proposal, token, now() + 180_000));
+        assert!(
+            atlas_meeting_proposal_dispatch(
+                proposal.id.clone(),
+                token.to_string(),
+                now() + 180_000,
+            )
+            .expect("dispatch"),
+            "the test helper dispatches exactly as the apply does"
+        );
+        stored_row(&proposal.id)
+    }
+
+    #[test]
+    fn p9_apply_commits_the_task_and_the_receipt_together() {
+        init_test_db("p9_apply");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-1");
+        let payload = apply_payload(&proposal, "tok-1");
+
+        let task = crate::commands::task_create(payload).expect("the transaction commits");
+        assert_eq!(task.title, "Steypa í kjallara");
+        assert_eq!(task.project_id, "p1");
+        assert_eq!(task_rows(&proposal.id), 1);
+
+        let stored = stored_row(&proposal.id);
+        assert_eq!(stored.status, "applied");
+        assert_eq!(stored.result_type, "task");
+        assert_eq!(stored.result_id, task.id);
+        assert_eq!(stored.result_summary, "Steypa í kjallara");
+        assert!(stored.applied_at.is_some());
+
+        // Replaying the same command is idempotent: the link is proof.
+        let again = apply_payload(&stored, "tok-1");
+        let second = crate::commands::task_create(again).expect("already applied");
+        assert_eq!(second.id, task.id);
+        assert_eq!(task_rows(&proposal.id), 1);
+        assert_eq!(stored_row(&proposal.id).status, "applied");
+    }
+
+    #[test]
+    fn p9_a_freeze_after_the_snapshot_expires_and_writes_nothing() {
+        init_test_db("p9_freeze");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-freeze");
+        database::execute(
+            "UPDATE projects SET lifecycle = 'frozen', lifecycle_changed_at = 222 WHERE id = 'p1'",
+            &[],
+        )
+        .unwrap();
+
+        let error = crate::commands::task_create(apply_payload(&proposal, "tok-freeze"))
+            .expect_err("a frozen project must refuse");
+        assert!(error.contains("b3_meeting_apply_refused"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0, "zero canonical writes");
+        let stored = stored_row(&proposal.id);
+        assert_eq!(stored.status, "expired");
+        assert!(stored.failure_reason.to_lowercase().contains("frozen"));
+    }
+
+    #[test]
+    fn p9_a_tampered_project_is_refused_and_rolled_back_leaving_approved() {
+        init_test_db("p9_tamper_project");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-tamper");
+        let mut payload = apply_payload(&proposal, "tok-tamper");
+        payload["projectId"] = json!("p2");
+
+        let error = crate::commands::task_create(payload).expect_err("project mismatch");
+        assert!(error.contains("project_mismatch"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(
+            stored_row(&proposal.id).status,
+            "approved",
+            "a rolled-back mismatch never writes a terminal state"
+        );
+    }
+
+    #[test]
+    fn p9_executed_task_fields_must_equal_the_frozen_fields() {
+        init_test_db("p9_field_mismatch");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-fields");
+        let mut payload = apply_payload(&proposal, "tok-fields");
+        payload["title"] = json!("Steypa á þaki");
+
+        let error = crate::commands::task_create(payload).expect_err("field mismatch");
+        assert!(error.contains("field_mismatch"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0, "the insert rolled back");
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+    }
+
+    #[test]
+    fn p9_a_changed_meeting_item_expires_inside_the_apply_transaction() {
+        init_test_db("p9_source_changed");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-source");
+        edit_item_text(
+            "m1",
+            item("i-1", "1", "Steypa", "í kjallara og á þaki"),
+        );
+
+        let error = crate::commands::task_create(apply_payload(&proposal, "tok-source"))
+            .expect_err("stale source");
+        assert!(error.contains("b3_meeting_apply_refused"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(stored_row(&proposal.id).status, "expired");
+    }
+
+    #[test]
+    fn p9_a_missing_authority_snapshot_is_refused_with_no_write() {
+        init_test_db("p9_missing_snapshot");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-snapshot");
+        let mut payload = apply_payload(&proposal, "tok-snapshot");
+        payload.as_object_mut().unwrap().remove("proposalExpectedLifecycle");
+
+        let error = crate::commands::task_create(payload).expect_err("no snapshot");
+        assert!(error.contains("lifecycle snapshot"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+    }
+
+    #[test]
+    fn p9_no_task_is_written_before_the_dispatch_cas() {
+        init_test_db("p9_not_dispatched");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa í kjallara")).unwrap();
+        let proposal = result.proposal.unwrap();
+        assert!(claim_for(&proposal, "tok-undispatched", now() + 180_000));
+
+        let claimed = stored_row(&proposal.id);
+        let error = crate::commands::task_create(apply_payload(&claimed, "tok-undispatched"))
+            .expect_err("dispatch is required");
+        assert!(error.contains("not dispatched"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+
+        assert!(
+            atlas_meeting_proposal_dispatch(
+                proposal.id.clone(),
+                "tok-undispatched".to_string(),
+                now() + 180_000,
+            )
+            .unwrap()
+        );
+        let dispatched = stored_row(&proposal.id);
+        crate::commands::task_create(apply_payload(&dispatched, "tok-undispatched")).unwrap();
+        assert_eq!(task_rows(&proposal.id), 1);
+    }
+
+    #[test]
+    fn p9_an_expired_claim_refuses_and_writes_nothing() {
+        init_test_db("p9_expired_claim");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-expired");
+        database::execute(
+            "UPDATE atlas_action_proposals SET claim_lease_until = ?1 WHERE id = ?2",
+            &[&(now() - 1_000), &proposal.id],
+        )
+        .unwrap();
+
+        let error = crate::commands::task_create(apply_payload(&proposal, "tok-expired"))
+            .expect_err("expired lease");
+        assert!(error.contains("lease expired"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+    }
+
+    #[test]
+    fn p9_a_model_supplied_proposal_id_cannot_select_the_branch() {
+        init_test_db("p9_model_proposal");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-model");
+        // No claim token: the proposal branch requires trusted context.
+        let no_token = json!({
+            "projectId": "p1",
+            "title": "Steypa",
+            "proposalId": proposal.id,
+        });
+        let error = crate::commands::task_create(no_token).expect_err("no token");
+        assert!(error.contains("claim token"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+
+        // A guessed token does not own the claim.
+        let guessed = json!({
+            "projectId": "p1",
+            "title": "Steypa",
+            "proposalId": proposal.id,
+            "proposalClaimToken": "guessed",
+            "proposalExpectedLifecycle": "active",
+            "proposalExpectedProjectStatus": "active",
+            "proposalExpectedLifecycleChangedAt": null,
+            "proposalAuthorityCanApplyMutation": true,
+        });
+        let error = crate::commands::task_create(guessed).expect_err("wrong token");
+        assert!(error.contains("claim token"), "{error}");
+        assert_eq!(task_rows(&proposal.id), 0);
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+    }
+
+    #[test]
+    fn p9_the_outcome_reconciles_an_existing_link_without_executing() {
+        init_test_db("p9_outcome_link");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-outcome");
+        let task = crate::commands::task_create(apply_payload(&proposal, "tok-outcome")).unwrap();
+        // Simulate a non-atomic/legacy state: the link exists while the row is
+        // still approved. The outcome read must reconcile it, never re-execute.
+        database::execute(
+            "UPDATE atlas_action_proposals SET status = 'approved', applied_at = NULL WHERE id = ?1",
+            &[&proposal.id],
+        )
+        .unwrap();
+
+        let outcome = atlas_meeting_proposal_outcome(proposal.id.clone()).unwrap();
+        assert_eq!(outcome.status, "applied");
+        assert_eq!(outcome.linked_task_id, task.id);
+        assert_eq!(outcome.linked_task_title, "Steypa í kjallara");
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 1);
+    }
+
+    #[test]
+    fn p9_an_applied_status_without_a_link_is_never_success() {
+        init_test_db("p9_no_link");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa í kjallara")).unwrap();
+        let proposal = result.proposal.unwrap();
+        database::execute(
+            "UPDATE atlas_action_proposals SET status = 'applied' WHERE id = ?1",
+            &[&proposal.id],
+        )
+        .unwrap();
+
+        let outcome = atlas_meeting_proposal_outcome(proposal.id).unwrap();
+        assert_eq!(outcome.status, "applied");
+        assert_eq!(outcome.linked_task_id, "", "the caller must refuse this as unproven");
+    }
+
+    #[test]
+    fn p9_recovery_never_fails_a_live_claim_and_fails_an_expired_one() {
+        init_test_db("p9_recovery");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-recovery");
+
+        let live = atlas_meeting_proposal_recover(
+            "m1".to_string(),
+            "w2:main".to_string(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(live.skipped, 1);
+        assert_eq!(live.failed, 0);
+        assert_eq!(live.rows[0].action, "skipped_live_claim");
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+
+        database::execute(
+            "UPDATE atlas_action_proposals SET claim_lease_until = ?1 WHERE id = ?2",
+            &[&(now() - 1_000), &proposal.id],
+        )
+        .unwrap();
+        let expired = atlas_meeting_proposal_recover(
+            "m1".to_string(),
+            "w2:main".to_string(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(expired.failed, 1);
+        assert_eq!(expired.rows[0].action, "failed_expired_claim");
+        let stored = stored_row(&proposal.id);
+        assert_eq!(stored.status, "failed");
+        assert_eq!(stored.result_type, "");
+        assert_eq!(task_rows(&proposal.id), 0);
+    }
+
+    #[test]
+    fn p9_recovery_reconciles_a_link_and_never_executes_create_task() {
+        init_test_db("p9_recovery_link");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-recovery-link");
+        let task = crate::commands::task_create(apply_payload(&proposal, "tok-recovery-link"))
+            .unwrap();
+        database::execute(
+            "UPDATE atlas_action_proposals SET status = 'approved' WHERE id = ?1",
+            &[&proposal.id],
+        )
+        .unwrap();
+
+        let recovered = atlas_meeting_proposal_recover(
+            "m1".to_string(),
+            "w2:main".to_string(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(recovered.reconciled_applied, 1);
+        assert_eq!(recovered.rows[0].action, "reconciled_applied");
+        assert_eq!(recovered.rows[0].linked_task_id, task.id);
+        assert_eq!(stored_row(&proposal.id).status, "applied");
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 1);
+    }
+
+    #[test]
+    fn p9_two_windows_claim_one_proposal_and_only_one_task_results() {
+        init_test_db("p9_two_windows");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa í kjallara")).unwrap();
+        let proposal = result.proposal.unwrap();
+
+        assert!(claim_for(&proposal, "token-a", now() + 180_000));
+        assert!(
+            !claim_for(&proposal, "token-b", now() + 180_000),
+            "the loser of the claim race must not take the row"
+        );
+        assert_eq!(stored_row(&proposal.id).claim_token, "token-a");
+        assert!(
+            !atlas_meeting_proposal_dispatch(
+                proposal.id.clone(),
+                "token-b".to_string(),
+                now() + 180_000
+            )
+            .unwrap(),
+            "a different token cannot dispatch the claim"
+        );
+
+        assert!(
+            atlas_meeting_proposal_dispatch(
+                proposal.id.clone(),
+                "token-a".to_string(),
+                now() + 180_000,
+            )
+            .unwrap()
+        );
+        let owned = stored_row(&proposal.id);
+        let first = crate::commands::task_create(apply_payload(&owned, "token-a")).unwrap();
+        // The loser's command finds the committed link. It reports the SAME task
+        // (already_applied) and cannot create a second one.
+        let second = crate::commands::task_create(apply_payload(&owned, "token-b")).unwrap();
+        assert_eq!(second.id, first.id);
+        assert_eq!(task_rows(&proposal.id), 1, "exactly one task");
+        assert_eq!(stored_row(&proposal.id).status, "applied");
+    }
+
+    #[test]
+    fn p9_a_task_edit_keeps_the_link_and_the_original_receipt() {
+        init_test_db("p9_task_edited");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "í kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-edited");
+        let task = crate::commands::task_create(apply_payload(&proposal, "tok-edited")).unwrap();
+        database::execute(
+            "UPDATE tasks SET title = 'Steypa (breytt)' WHERE id = ?1",
+            &[&task.id],
+        )
+        .unwrap();
+
+        let outcome = atlas_meeting_proposal_outcome(proposal.id.clone()).unwrap();
+        assert_eq!(outcome.status, "applied");
+        assert_eq!(outcome.linked_task_id, task.id);
+        assert_eq!(outcome.linked_task_title, "Steypa (breytt)");
+        assert_eq!(outcome.result_summary, "Steypa í kjallara", "the receipt keeps the applied title");
+        assert_eq!(task_rows(&proposal.id), 1);
+    }
+
+    #[test]
+    fn p9_the_unique_link_refuses_a_second_task_for_one_proposal() {
+        init_test_db("p9_unique_link");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "Ã­ kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-unique");
+        let task = crate::commands::task_create(apply_payload(&proposal, "tok-unique")).unwrap();
+
+        let duplicate = database::execute(
+            "INSERT INTO tasks (id, project_id, title, created_at, updated_at, created_by_proposal_id)
+             VALUES ('second', 'p1', 'Steypa 2', 1, 1, ?1)",
+            &[&proposal.id],
+        );
+        assert!(duplicate.is_err(), "the unique task link is the final guard");
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 1);
+        assert_eq!(task.title, "Steypa í kjallara");
+    }
+
+    // ── M3 — terminal-state integrity ────────────────────────────────────────
+
+    #[test]
+    fn p9_terminal_status_expiry_cannot_change_an_applied_proposal_or_its_link() {
+        init_test_db("p9_terminal_expiry");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "Ã­ kjallara")]),
+        );
+        let proposal = prepared_claimed("m1", "tok-terminal");
+        let task = crate::commands::task_create(apply_payload(&proposal, "tok-terminal")).unwrap();
+        let applied = stored_row(&proposal.id);
+        assert_eq!(applied.status, "applied");
+        assert!(applied.applied_at.is_some());
+
+        // Even the token that genuinely owned the claim cannot expire a row
+        // that has reached a terminal state.
+        for terminal in ["applied", "failed", "expired", "denied"] {
+            let result = atlas_meeting_proposal_expire(
+                proposal.id.clone(),
+                terminal.to_string(),
+                "tok-terminal".to_string(),
+                "a terminal row must never be expired".to_string(),
+            );
+            assert!(
+                result.is_err(),
+                "expiry from {} must be refused, not applied",
+                terminal
+            );
+        }
+
+        let after = stored_row(&proposal.id);
+        assert_eq!(after.status, "applied");
+        assert_eq!(after.applied_at, applied.applied_at);
+        assert_eq!(after.result_id, task.id);
+        assert_eq!(task_rows(&proposal.id), 1);
+        let guard = database::get_connection();
+        let linked: String = guard
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT created_by_proposal_id FROM tasks WHERE id = ?1",
+                [&task.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked, proposal.id, "the immutable link is untouched");
+    }
+
+    #[test]
+    fn p9_expiry_needs_the_matching_token_for_the_permitted_state() {
+        init_test_db("p9_expiry_token");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "Ã­ kjallara")]),
+        );
+        let result = upsert(base("m1", "id:i-1", "steypa", 0, "Steypa Ã­ kjallara")).unwrap();
+        let proposal = result.proposal.unwrap();
+
+        // Pending takes no token.
+        assert!(
+            atlas_meeting_proposal_expire(
+                proposal.id.clone(),
+                "pending".to_string(),
+                "invented".to_string(),
+                "x".to_string(),
+            )
+            .is_err(),
+            "a pending expiry must not accept a claim token"
+        );
+
+        assert!(claim_for(&proposal, "tok-owner", now() + 180_000));
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+
+        // Approved requires a token, and the CAS must match the owner.
+        assert!(
+            atlas_meeting_proposal_expire(
+                proposal.id.clone(),
+                "approved".to_string(),
+                String::new(),
+                "x".to_string(),
+            )
+            .is_err(),
+            "an approved expiry requires its claim token"
+        );
+        assert!(
+            !atlas_meeting_proposal_expire(
+                proposal.id.clone(),
+                "approved".to_string(),
+                "tok-other".to_string(),
+                "x".to_string(),
+            )
+            .unwrap(),
+            "another attempt's token cannot expire the claim"
+        );
+        assert_eq!(stored_row(&proposal.id).status, "approved");
+        assert!(atlas_meeting_proposal_expire(
+            proposal.id.clone(),
+            "approved".to_string(),
+            "tok-owner".to_string(),
+            "the approved action is no longer valid".to_string(),
+        )
+        .unwrap());
+        assert_eq!(stored_row(&proposal.id).status, "expired");
+    }
+
+    // ── M4 — truthful recovery reason ────────────────────────────────────────
+
+    #[test]
+    fn p9_recovery_reports_a_post_dispatch_expiry_truthfully() {
+        init_test_db("p9_recovery_dispatched");
+        meeting(
+            "m1",
+            "p1",
+            "2026-03-12",
+            json!([item("i-1", "1", "Steypa", "Ã­ kjallara")]),
+        );
+        // `prepared_claimed` dispatches, so the persisted marker says the
+        // executor could have been reached.
+        let proposal = prepared_claimed("m1", "tok-post-dispatch");
+        assert!(proposal.dispatch_started_at.is_some());
+
+        database::execute(
+            "UPDATE atlas_action_proposals SET claim_lease_until = ?1 WHERE id = ?2",
+            &[&(now() - 1_000), &proposal.id],
+        )
+        .unwrap();
+        let recovered = atlas_meeting_proposal_recover(
+            "m1".to_string(),
+            "w2:main".to_string(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(recovered.failed, 1);
+        assert_eq!(recovered.rows[0].action, "failed_expired_claim");
+        assert!(
+            recovered.rows[0].reason.contains("after dispatch"),
+            "{}",
+            recovered.rows[0].reason
+        );
+        let stored = stored_row(&proposal.id);
+        assert_eq!(stored.status, "failed");
+        assert!(
+            stored.failure_reason.contains("after dispatch"),
+            "{}",
+            stored.failure_reason
+        );
+        assert_eq!(stored.result_type, "");
+        assert_eq!(task_rows(&proposal.id), 0, "no link, so no task exists");
     }
 }

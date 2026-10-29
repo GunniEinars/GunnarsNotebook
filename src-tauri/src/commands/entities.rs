@@ -4,6 +4,7 @@ use crate::database;
 use chrono::{Datelike, Timelike};
 use rusqlite::types::Null;
 use rusqlite::params;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -724,35 +725,33 @@ pub fn project_get_linked_knowledge_bases(id: String) -> Result<Vec<KnowledgeBas
 // TASK COMMANDS
 // ============================================================================
 
-#[command]
-pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
+/// Next `sort_order` for a project, read on the caller's connection.
+fn next_task_sort_order(conn: &rusqlite::Connection, project_id: &str) -> i32 {
+    let max_order: Option<i32> = conn
+        .query_row(
+            "SELECT MAX(sort_order) FROM tasks WHERE project_id = ?1",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .ok();
+    max_order.unwrap_or(0) + 1
+}
+
+/// Build the canonical Task from `task_create` input.
+///
+/// ONE builder for the ordinary chat path and the B3 proposal-bound transaction:
+/// both must produce the same columns/defaults, or the frozen equality check in
+/// the transaction would compare two different application behaviours.
+fn task_from_data(
+    data: &serde_json::Value,
+    project_id: String,
+    sort_order: i32,
+) -> Result<Task, String> {
     let now = chrono::Utc::now().timestamp_millis();
     let id = Uuid::new_v4().to_string();
 
-    // Get project_id for sort_order calculation
-    let project_id = data
-        .get("projectId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or("projectId is required for task creation")?
-        .to_string();
-
-    // Calculate sort_order: get max + 1 for this project (or 0 if no tasks exist)
-    let sort_order = {
-        let guard = database::get_connection();
-        let conn = guard.as_ref().ok_or("Database not initialized")?;
-        let max_order: Option<i32> = conn
-            .query_row(
-                "SELECT MAX(sort_order) FROM tasks WHERE project_id = ?1",
-                params![&project_id],
-                |row| row.get(0),
-            )
-            .ok();
-        max_order.unwrap_or(0) + 1
-    };
-
-    let task = Task {
-        id: id.clone(),
+    Ok(Task {
+        id,
         project_id,
         title: data
             .get("title")
@@ -853,15 +852,397 @@ pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
         created_at: now,
         updated_at: now,
         metadata: data.get("metadata").cloned(),
-    };
+    })
+}
 
+/// ONE task INSERT. The ordinary path writes `created_by_proposal_id=''`; the B3
+/// proposal-bound transaction writes the proposal id, which the UNIQUE partial
+/// index turns into the immutable exactly-once link.
+fn insert_task_row(
+    conn: &rusqlite::Connection,
+    task: &Task,
+    created_by_proposal_id: &str,
+) -> Result<(), String> {
     let metadata_json = task.metadata.clone().unwrap_or(serde_json::json!({}));
+    conn.execute(
+        "INSERT INTO tasks (id, project_id, title, description, status, priority, assignee, estimated_hours, actual_hours, dependencies, tags, due_date, start_date, kanban_column, sort_order, completed_at, created_at, updated_at, metadata, created_by_proposal_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+        params![
+            &task.id,
+            &task.project_id,
+            &task.title,
+            &task.description,
+            &task.status,
+            &task.priority,
+            &task.assignee,
+            &task.estimated_hours,
+            &task.actual_hours,
+            &"[]",
+            &"[]",
+            &task.due_date,
+            &task.start_date,
+            &task.kanban_column,
+            &task.sort_order,
+            &task.completed_at,
+            &task.created_at,
+            &task.updated_at,
+            metadata_json.to_string(),
+            created_by_proposal_id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
-    database::execute(
-        "INSERT INTO tasks (id, project_id, title, description, status, priority, assignee, estimated_hours, actual_hours, dependencies, tags, due_date, start_date, kanban_column, sort_order, completed_at, created_at, updated_at, metadata) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
-        &[&task.id, &task.project_id, &task.title, &task.description, &task.status, &task.priority, &task.assignee, &task.estimated_hours, &task.actual_hours, &"[]", &"[]", &task.due_date, &task.start_date, &task.kanban_column, &task.sort_order, &task.completed_at, &task.created_at, &task.updated_at, &metadata_json.to_string()]
-    ).map_err(|e| e.to_string())?;
+fn read_task_by_id(conn: &rusqlite::Connection, id: &str) -> Result<Option<Task>, String> {
+    conn.query_row("SELECT * FROM tasks WHERE id = ?1", [id], map_task_row)
+        .optional()
+        .map_err(|e| format!("could not read the task: {}", e))
+}
 
+/// The transaction's verdict. A `Refused` outcome is COMMITTED (the proposal
+/// was expired inside the transaction) and is mapped to the command's `Err` only
+/// after `with_transaction` returns Ok — M-1.
+enum ProposalTaskOutcome {
+    Applied(Task),
+    AlreadyApplied(Task),
+    Refused { code: &'static str, reason: String },
+}
+
+fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
+    a.unwrap_or("") == b.unwrap_or("")
+}
+
+/// Revision 4 §2.1 — the ONE authoritative apply transaction.
+///
+/// Everything database-dependent is inside the transaction and uses the HELD
+/// connection. It never calls `database::execute` (the same global mutex would
+/// deadlock). Any `Err` rolls the whole thing back, including a task insert that
+/// has not yet been receipted.
+fn apply_proposal_task_in(
+    conn: &rusqlite::Connection,
+    data: &serde_json::Value,
+    proposal_id: &str,
+    claim_token: &str,
+) -> Result<ProposalTaskOutcome, String> {
+    database::b3_storage_readiness(conn)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let proposal = super::meeting_proposals::read_proposal(conn, proposal_id)?
+        .ok_or_else(|| "the meeting proposal does not exist".to_string())?;
+
+    // ── 1. PROPOSAL + IMMUTABLE LINK (checked BEFORE status/claim) ───────────
+    if proposal.source_kind != "meeting"
+        || proposal.tool_name != "create_task"
+        || proposal.action_type != "create_task"
+    {
+        return Err(
+            "this task path accepts only an approved meeting create_task proposal".to_string(),
+        );
+    }
+    let proposal_project = proposal
+        .project_id
+        .clone()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if proposal_project.is_empty() || proposal.source_item_token.trim().is_empty() {
+        return Err("the proposal is missing its project or saved item identity".to_string());
+    }
+    if let Some(link) = super::meeting_proposals::linked_task_for(conn, proposal_id)? {
+        if link.project_id != proposal_project {
+            return Err(format!(
+                "conflict: the immutable task link points at project {}, not the proposal's project",
+                link.project_id
+            ));
+        }
+        return match proposal.status.as_str() {
+            "applied" => match read_task_by_id(conn, &link.id)? {
+                Some(task) => Ok(ProposalTaskOutcome::AlreadyApplied(task)),
+                None => Err("the proposal's task link points at a missing row".to_string()),
+            },
+            "approved" => {
+                if !super::meeting_proposals::receipt_applied_from_link_in(
+                    conn,
+                    proposal_id,
+                    &link.id,
+                    &link.title,
+                    now,
+                )? {
+                    return Err(
+                        "the proposal changed while its link was being reconciled".to_string(),
+                    );
+                }
+                match read_task_by_id(conn, &link.id)? {
+                    Some(task) => Ok(ProposalTaskOutcome::AlreadyApplied(task)),
+                    None => Err("the proposal's task link points at a missing row".to_string()),
+                }
+            }
+            other => Err(format!(
+                "conflict: a task link exists while the proposal is {}",
+                other
+            )),
+        };
+    }
+    if proposal.status != "approved" {
+        return Err(format!("the proposal is {}; it cannot be applied", proposal.status));
+    }
+    if proposal.claim_token.is_empty() || proposal.claim_token != claim_token {
+        return Err("the claim token does not own this proposal".to_string());
+    }
+    if proposal.claim_lease_until.map(|until| until < now).unwrap_or(true) {
+        return Err("the claim lease expired before the transaction; no task was written".to_string());
+    }
+    // INV-C4: no write before a successful dispatch CAS. The TS apply always
+    // dispatches first; this makes a direct IPC caller unable to skip it with a
+    // stolen/observed claim token.
+    if proposal.dispatch_started_at.is_none() {
+        return Err("the proposal was not dispatched; no task was written".to_string());
+    }
+
+    // ── 2. PROJECT BINDING (§3 P1/P2/P3/P6) ─────────────────────────────────
+    let incoming_project = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if incoming_project != proposal_project {
+        return Err(
+            "project_mismatch: the executed action names a different project than the proposal"
+                .to_string(),
+        );
+    }
+    let frozen_value: serde_json::Value = serde_json::from_str(&proposal.tool_args)
+        .map_err(|_| "the frozen action arguments are unreadable".to_string())?;
+    let frozen = frozen_value
+        .as_object()
+        .ok_or_else(|| "the frozen action arguments are not an object".to_string())?;
+    let frozen_project = frozen.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
+    if frozen_project != proposal_project {
+        return Err(
+            "project_mismatch: the frozen action is bound to a different project".to_string(),
+        );
+    }
+    let meeting_id = proposal.source_meeting_id.trim().to_string();
+    let source_context =
+        super::meeting_proposals::MeetingSourceContext::load(conn, &meeting_id)?;
+
+    // ── 3. MEETING + SOURCE FRESHNESS (the P-12 verdict, same helper) ───────
+    // The verdict enforces §3 P2 itself: a missing meeting, an unbound meeting
+    // and a meeting moved to another project all expire the proposal inside this
+    // transaction (a committed refusal), rather than rolling back and leaving it
+    // approved.
+    match super::meeting_proposals::verify_meeting_proposal_source(conn, &source_context, &proposal)? {
+        verdict
+            if verdict.outcome == super::meeting_proposals::MeetingSourceOutcome::Expire =>
+        {
+            if !super::meeting_proposals::expire_for_claim_in(
+                conn,
+                proposal_id,
+                claim_token,
+                &verdict.reason,
+                now,
+            )? {
+                return Err("conflict: the proposal changed while it was being verified".to_string());
+            }
+            return Ok(ProposalTaskOutcome::Refused {
+                code: "stale",
+                reason: verdict.reason,
+            });
+        }
+        verdict
+            if verdict.outcome == super::meeting_proposals::MeetingSourceOutcome::Promote =>
+        {
+            let promotion = verdict.promotion.ok_or_else(|| {
+                "a promotion verdict carried no completed identity".to_string()
+            })?;
+            if super::meeting_proposals::promotion_collides(
+                conn,
+                proposal_id,
+                &meeting_id,
+                &promotion,
+            )? {
+                let reason = "the item number completed to a saved id that another proposal already holds";
+                if !super::meeting_proposals::expire_for_claim_in(
+                    conn,
+                    proposal_id,
+                    claim_token,
+                    reason,
+                    now,
+                )? {
+                    return Err(
+                        "conflict: the proposal changed while its identity was completing"
+                            .to_string(),
+                    );
+                }
+                return Ok(ProposalTaskOutcome::Refused {
+                    code: "stale",
+                    reason: reason.to_string(),
+                });
+            }
+            super::meeting_proposals::apply_promotion_for_claim(
+                conn,
+                proposal_id,
+                claim_token,
+                &promotion,
+            )?;
+        }
+        _ => {}
+    }
+
+    // ── 4. CURRENT LIFECYCLE AGAINST THE DATABASE ───────────────────────────
+    let expected_lifecycle = data
+        .get("proposalExpectedLifecycle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let expected_status = data
+        .get("proposalExpectedProjectStatus")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let expected_changed_at = match data.get("proposalExpectedLifecycleChangedAt") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => value
+            .as_i64()
+            .ok_or_else(|| "the authorised lifecycle stamp is invalid".to_string())
+            .map(Some)?,
+    };
+    let can_apply_mutation = data
+        .get("proposalAuthorityCanApplyMutation")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !can_apply_mutation || expected_lifecycle.is_empty() || expected_status.is_empty() {
+        return Err(
+            "the proposal-bound task path requires the full authorised lifecycle snapshot"
+                .to_string(),
+        );
+    }
+    if let Some(reason) = super::meeting_proposals::project_snapshot_refusal(
+        conn,
+        &proposal_project,
+        expected_lifecycle,
+        expected_status,
+        expected_changed_at,
+    )? {
+        if !super::meeting_proposals::expire_for_claim_in(
+            conn,
+            proposal_id,
+            claim_token,
+            &reason,
+            now,
+        )? {
+            return Err("conflict: the proposal changed while the project was re-read".to_string());
+        }
+        return Ok(ProposalTaskOutcome::Refused {
+            code: "lifecycle_refused",
+            reason,
+        });
+    }
+
+    // ── 5. EXECUTED ARGS MUST EQUAL THE FROZEN ARGS (no re-aim) ─────────────
+    if !same_text(
+        data.get("title").and_then(|v| v.as_str()).map(str::trim),
+        frozen.get("title").and_then(|v| v.as_str()).map(str::trim),
+    ) || !same_text(
+        data.get("description").and_then(|v| v.as_str()),
+        frozen.get("description").and_then(|v| v.as_str()),
+    ) || !same_text(
+        data.get("assignee").and_then(|v| v.as_str()),
+        frozen.get("assignee").and_then(|v| v.as_str()),
+    ) || !same_text(
+        data.get("dueDate").and_then(|v| v.as_str()),
+        frozen.get("dueDate").and_then(|v| v.as_str()),
+    ) {
+        return Err(
+            "field_mismatch: the executed task fields differ from the approved action; nothing was written"
+                .to_string(),
+        );
+    }
+
+    // ── 6. INSERT + RECEIPT IN THE SAME TRANSACTION ─────────────────────────
+    let mut task_data = serde_json::Map::new();
+    task_data.insert(
+        "projectId".to_string(),
+        serde_json::Value::String(proposal_project.clone()),
+    );
+    for key in ["title", "description", "assignee", "dueDate"] {
+        if let Some(value) = data.get(key) {
+            task_data.insert(key.to_string(), value.clone());
+        }
+    }
+    let sort_order = next_task_sort_order(conn, &proposal_project);
+    let task = task_from_data(
+        &serde_json::Value::Object(task_data),
+        proposal_project,
+        sort_order,
+    )?;
+    insert_task_row(conn, &task, proposal_id)?;
+    if !super::meeting_proposals::receipt_applied_for_claim_in(
+        conn,
+        proposal_id,
+        claim_token,
+        &task.id,
+        &task.title,
+        now,
+    )? {
+        return Err(
+            "conflict: the applied receipt could not be recorded; the task insert was rolled back"
+                .to_string(),
+        );
+    }
+    Ok(ProposalTaskOutcome::Applied(task))
+}
+
+fn create_task_from_proposal(
+    data: &serde_json::Value,
+    proposal_id: &str,
+    claim_token: &str,
+) -> Result<Task, String> {
+    let outcome = database::with_transaction(|conn| {
+        apply_proposal_task_in(conn, data, proposal_id, claim_token)
+    })?;
+    match outcome {
+        ProposalTaskOutcome::Applied(task) | ProposalTaskOutcome::AlreadyApplied(task) => Ok(task),
+        // M-1: a COMMITTED refusal is mapped to the command's Err only AFTER the
+        // transaction wrapper has committed the expiry. The apply never trusts
+        // this text; it reads the authoritative outcome.
+        ProposalTaskOutcome::Refused { code, reason } => {
+            Err(format!("b3_meeting_apply_refused:{}: {}", code, reason))
+        }
+    }
+}
+
+#[command]
+pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
+    // The proposal branch is selected ONLY by trusted internal fields. A model
+    // cannot mint an approved claim token, so guessing `proposalId` selects
+    // nothing and reaches no task field.
+    let proposal_id = data
+        .get("proposalId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(proposal_id) = proposal_id {
+        let claim_token = data
+            .get("proposalClaimToken")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("the proposal-bound task path requires its claim token")?;
+        return create_task_from_proposal(&data, proposal_id, claim_token);
+    }
+
+    let project_id = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("projectId is required for task creation")?
+        .to_string();
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sort_order = next_task_sort_order(conn, &project_id);
+    let task = task_from_data(&data, project_id, sort_order)?;
+    insert_task_row(conn, &task, "")?;
     Ok(task)
 }
 

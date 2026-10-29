@@ -3430,6 +3430,25 @@ export interface ExecutionContext {
    */
   jarvisTurnAuthority?: unknown;
   /**
+   * B3 P-9 — TRUSTED internal execution context for a meeting proposal apply.
+   * None of these is a model argument: the approval surface mints them from the
+   * persisted proposal and the app's own claim. `create_task` strips any
+   * model-supplied proposal field before reading these.
+   *
+   * The lifecycle snapshot is the exact lifecycle/status/`lifecycleChangedAt`
+   * the app authorised. The Rust transaction compares it to the fresh project
+   * row inside `BEGIN IMMEDIATE`; `proposalAuthorityCanApplyMutation` must be
+   * true, so an unreadable/frozen/closed/unknown project can never apply.
+   */
+  proposalApplicationId?: string;
+  proposalClaimToken?: string;
+  proposalExpectedLifecycle?: string;
+  proposalExpectedProjectStatus?: string;
+  proposalExpectedLifecycleChangedAt?: number | null;
+  proposalAuthorityCanApplyMutation?: boolean;
+  /** The live project the review surface is showing; must equal `projectId`. */
+  proposalReviewProjectId?: string;
+  /**
    * Set only by the JARVIS engine for an action it executes. The human-approval
    * card records `goalId: jarvis:<runId>` so a later execution can refuse a
    * stale card whose run is no longer waiting on that exact approval.
@@ -4494,7 +4513,7 @@ export class ToolExecutor {
           `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. ` +
           `Switch to Supervised or Autonomous mode in Settings to allow AI modifications. ` +
           `Nothing was changed.`,
-        metadata: { notApplied: true, outcomeCode: 'WRITE_NOT_AUTHORIZED' },
+        metadata: { notApplied: true, outcomeCode: 'WRITE_NOT_AUTHORIZED', sandboxBlocked: true },
       };
     }
 
@@ -5106,60 +5125,132 @@ export class ToolExecutor {
         case 'create_task': {
           const { _projectName, task_name, deadline, ...taskData } = toolCall.args;
 
-          // Map model output field names to expected field names
-          if (task_name) taskData.title = task_name;
-          if (deadline) taskData.dueDate = deadline;
-
-          if (taskData.title)
-            taskData.title = recoverTitle(taskData.title, context?.rawUserMessage);
-
-          // This used to fall back to "the most recently updated project" the
-          // moment name-lookup failed — silently filing work wherever a human
-          // or Atlas had last touched something, then reporting success under
-          // the project the user actually asked for. Proven live: with two
-          // projects open, a create with no projectId at all landed in the
-          // LAST-TOUCHED one even when ToolContext.projectId named the one the
-          // user had open. resolveTargetProject fixes both: it consults the
-          // active project, and it never guesses.
-          const taskProjRes = await resolveTargetProject(
-            { projectId: taskData.projectId, _projectName },
-            context
-          );
-          if (taskProjRes.kind !== 'resolved') return projectResolutionError(taskProjRes);
-          taskData.projectId = taskProjRes.id;
-
-          // A model may not invent a canonical date. Keep a supplied date only
-          // when the user's OWN message carries a date expression — the model
-          // parses a date the user gave; it does not choose one (P2-2A/2B).
-          const taskMessage = context?.rawUserMessage;
-          if (taskData.dueDate && !shouldPersistModelDate(taskMessage, taskData.dueDate)) {
-            delete taskData.dueDate;
-          }
-          if (taskData.startDate && !shouldPersistModelDate(taskMessage, taskData.startDate)) {
-            delete taskData.startDate;
+          // ── B3 P-9: proposal-bound branch ────────────────────────────────
+          // Selected ONLY by app-minted execution context. Every proposal-shaped
+          // field is stripped from the model/arguments first: a model-supplied
+          // `proposalId` selects nothing and reaches no task field.
+          const proposalApplicationId =
+            typeof context?.proposalApplicationId === 'string'
+              ? context.proposalApplicationId.trim()
+              : '';
+          const proposalClaimToken =
+            typeof context?.proposalClaimToken === 'string'
+              ? context.proposalClaimToken.trim()
+              : '';
+          const proposalBound = proposalApplicationId.length > 0;
+          for (const key of [
+            'proposalId',
+            '_proposalId',
+            'proposalApplicationId',
+            'proposalClaimToken',
+            'proposalExpectedLifecycle',
+            'proposalExpectedProjectStatus',
+            'proposalExpectedLifecycleChangedAt',
+            'proposalAuthorityCanApplyMutation',
+            'proposalReviewProjectId',
+          ]) {
+            delete taskData[key];
           }
 
-          // P2-2A/2B — the same rule for non-date canonical fields on CREATE.
-          // A supplied status/priority equal to the register's own default is
-          // owned by the application and kept; any other invented value, or an
-          // invented owner, is dropped so the register default applies.
-          dropModelInferredFields(
-            taskData,
-            { assignee: 'person', status: 'status', priority: 'priority' },
-            taskMessage,
-            { status: ['todo'], priority: ['medium'] }
-          );
+          if (proposalBound) {
+            const projectId = String(context?.projectId ?? '').trim();
+            const reviewProjectId = String(context?.proposalReviewProjectId ?? '').trim();
+            const expectedLifecycle = String(context?.proposalExpectedLifecycle ?? '').trim();
+            const expectedStatus = String(context?.proposalExpectedProjectStatus ?? '').trim();
+            const canApply = context?.proposalAuthorityCanApplyMutation === true;
+            if (
+              !proposalClaimToken ||
+              !projectId ||
+              !reviewProjectId ||
+              !expectedLifecycle ||
+              !expectedStatus ||
+              !canApply
+            ) {
+              return {
+                content:
+                  'Error: the approved meeting action is missing its trusted execution context, so it was not applied. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'PROPOSAL_CONTEXT_MISSING' },
+              };
+            }
+            if (reviewProjectId !== projectId) {
+              return {
+                content: 'Error: this proposal belongs to another project. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'PROJECT_MISMATCH' },
+              };
+            }
+            if (taskData.projectId && String(taskData.projectId) !== projectId) {
+              return {
+                content:
+                  'Error: the approved action names a different project than the one being applied. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'PROJECT_MISMATCH' },
+              };
+            }
+            taskData.projectId = projectId;
+            if (!taskData.title || !String(taskData.title).trim()) {
+              return {
+                content: 'Error: the approved action has no task title. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'VALIDATION_FAILED' },
+              };
+            }
+            // The frozen arguments are already canonical. Do NOT run
+            // recoverTitle / dropModelInferredFields / parseNaturalLanguageDate /
+            // normalizeTaskStatus here: any of them would change what was approved.
+          } else {
+            // Map model output field names to expected field names
+            if (task_name) taskData.title = task_name;
+            if (deadline) taskData.dueDate = deadline;
 
-          // Normalize dates (using AI if needed)
-          if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
-          if (taskData.startDate)
-            taskData.startDate = await parseNaturalLanguageDate(taskData.startDate);
+            if (taskData.title)
+              taskData.title = recoverTitle(taskData.title, context?.rawUserMessage);
 
-          // Normalize status to a valid TaskStatus enum value — LLMs often output
-          // 'in progress', 'completed', 'doing' etc. which silently drop from KanbanBoard.
-          taskData.status = normalizeTaskStatus(taskData.status);
-          // Keep kanbanColumn in sync with status so both columns in Rust DB agree.
-          taskData.kanbanColumn = taskData.status;
+            // This used to fall back to "the most recently updated project" the
+            // moment name-lookup failed — silently filing work wherever a human
+            // or Atlas had last touched something, then reporting success under
+            // the project the user actually asked for. Proven live: with two
+            // projects open, a create with no projectId at all landed in the
+            // LAST-TOUCHED one even when ToolContext.projectId named the one the
+            // user had open. resolveTargetProject fixes both: it consults the
+            // active project, and it never guesses.
+            const taskProjRes = await resolveTargetProject(
+              { projectId: taskData.projectId, _projectName },
+              context
+            );
+            if (taskProjRes.kind !== 'resolved') return projectResolutionError(taskProjRes);
+            taskData.projectId = taskProjRes.id;
+
+            // A model may not invent a canonical date. Keep a supplied date only
+            // when the user's OWN message carries a date expression — the model
+            // parses a date the user gave; it does not choose one (P2-2A/2B).
+            const taskMessage = context?.rawUserMessage;
+            if (taskData.dueDate && !shouldPersistModelDate(taskMessage, taskData.dueDate)) {
+              delete taskData.dueDate;
+            }
+            if (taskData.startDate && !shouldPersistModelDate(taskMessage, taskData.startDate)) {
+              delete taskData.startDate;
+            }
+
+            // P2-2A/2B — the same rule for non-date canonical fields on CREATE.
+            // A supplied status/priority equal to the register's own default is
+            // owned by the application and kept; any other invented value, or an
+            // invented owner, is dropped so the register default applies.
+            dropModelInferredFields(
+              taskData,
+              { assignee: 'person', status: 'status', priority: 'priority' },
+              taskMessage,
+              { status: ['todo'], priority: ['medium'] }
+            );
+
+            // Normalize dates (using AI if needed)
+            if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
+            if (taskData.startDate)
+              taskData.startDate = await parseNaturalLanguageDate(taskData.startDate);
+
+            // Normalize status to a valid TaskStatus enum value — LLMs often output
+            // 'in progress', 'completed', 'doing' etc. which silently drop from KanbanBoard.
+            taskData.status = normalizeTaskStatus(taskData.status);
+            // Keep kanbanColumn in sync with status so both columns in Rust DB agree.
+            taskData.kanbanColumn = taskData.status;
+          }
 
           // ── Duplicate detection ──────────────────────────────────────────
           // Block creation when an identical or very similar non-done task already exists.
@@ -5182,7 +5273,12 @@ export class ToolExecutor {
                 );
                 return {
                   content: `Blocked: task "${exactMatch.title}" already exists (id: ${exactMatch.id}, status: ${exactMatch.status}). Use update_task with id="${exactMatch.id}" to change priority, update description, or escalate — do not create a duplicate.`,
-                  metadata: { skipped: true, reason: 'duplicate', existingId: exactMatch.id },
+                  metadata: {
+                    skipped: true,
+                    reason: 'duplicate',
+                    existingId: exactMatch.id,
+                    existingTitle: exactMatch.title,
+                  },
                 };
               }
 
@@ -5211,7 +5307,12 @@ export class ToolExecutor {
                 );
                 return {
                   content: `Blocked: a very similar task "${fuzzyMatch.title}" already exists (id: ${fuzzyMatch.id}, status: ${fuzzyMatch.status}). Use update_task with id="${fuzzyMatch.id}" to modify the existing task — do not create a duplicate.`,
-                  metadata: { skipped: true, reason: 'similar_exists', existingId: fuzzyMatch.id },
+                  metadata: {
+                    skipped: true,
+                    reason: 'similar_exists',
+                    existingId: fuzzyMatch.id,
+                    existingTitle: fuzzyMatch.title,
+                  },
                 };
               }
             }
@@ -5220,17 +5321,47 @@ export class ToolExecutor {
             // Continue with creation — don't block on check failure
           }
 
+          if (proposalBound) {
+            // Trusted internal fields ride INSIDE the same task payload; the
+            // Rust command reads them, and the model's copies were stripped above.
+            taskData.proposalId = proposalApplicationId;
+            taskData.proposalClaimToken = proposalClaimToken;
+            taskData.proposalExpectedLifecycle = String(context?.proposalExpectedLifecycle);
+            taskData.proposalExpectedProjectStatus = String(
+              context?.proposalExpectedProjectStatus
+            );
+            taskData.proposalExpectedLifecycleChangedAt =
+              context?.proposalExpectedLifecycleChangedAt ?? null;
+            taskData.proposalAuthorityCanApplyMutation = true;
+          }
           result = await tauriAdapter.invoke<any>('task:create', taskData);
           if (!result) return { content: 'Error: Failed to create task.' };
 
-          // Emit change event for UI refresh
-          emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
-          // The next turn must be able to address the row it just made.
-          recordCreatedTo('task', result.id, result.title);
-          if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
+          if (proposalBound) {
+            // The task row and its receipt are the durable truth. A UI or
+            // telemetry failure after the commit must not turn a committed
+            // create into "not applied" — the apply reads the outcome by link.
+            try {
+              emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
+              recordCreatedTo('task', result.id, result.title);
+              if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
+              eventBus.emit('task:created', { task: result }, taskData.projectId);
+            } catch (sideEffectError) {
+              appWarn('[ToolExecutor]', 'Post-commit meeting-task side effect failed (non-fatal)', {
+                taskId: result.id,
+                error: String(sideEffectError),
+              });
+            }
+          } else {
+            // Emit change event for UI refresh
+            emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
+            // The next turn must be able to address the row it just made.
+            recordCreatedTo('task', result.id, result.title);
+            if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
 
-          // Emit to event bus for AI agents
-          eventBus.emit('task:created', { task: result }, taskData.projectId);
+            // Emit to event bus for AI agents
+            eventBus.emit('task:created', { task: result }, taskData.projectId);
+          }
 
           const dueDateStr = taskData.dueDate
             ? ` due ${formatDate(taskData.dueDate)}`

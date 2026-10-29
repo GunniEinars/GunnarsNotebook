@@ -824,6 +824,12 @@ fn main() {
             commands::atlas_meeting_proposal_upsert,
             commands::atlas_meeting_proposal_list,
             commands::atlas_meeting_proposal_reconcile,
+            commands::atlas_meeting_proposal_claim,
+            commands::atlas_meeting_proposal_dispatch,
+            commands::atlas_meeting_proposal_expire,
+            commands::atlas_meeting_proposal_fail,
+            commands::atlas_meeting_proposal_outcome,
+            commands::atlas_meeting_proposal_recover,
             // Live Communications Intelligence — the communications ledger
             // (read-only external source, exactly-once by provider identity).
             commands::communication_upsert,
