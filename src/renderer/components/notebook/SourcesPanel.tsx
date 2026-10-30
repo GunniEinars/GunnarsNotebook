@@ -399,6 +399,7 @@ export function SourcesPanel({
                         size="icon"
                         className="h-5 w-5 opacity-40 hover:opacity-100 transition-opacity"
                         title={t('notebook:sourcesViewDocument')}
+                        data-testid="notebook-view-document"
                         onClick={(e) => {
                           e.stopPropagation();
                           onViewDocument(doc);

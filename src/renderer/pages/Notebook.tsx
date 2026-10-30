@@ -14,11 +14,16 @@ import {
   JobProgressPanel,
   INGEST_JOBS_CHANGED_EVENT,
 } from '../components/notebook/JobProgressPanel';
-import { NotebookChatSurface } from '../components/notebook/NotebookChatSurface';
+import {
+  NotebookAtlasRail,
+  NotebookChatSurface,
+} from '../components/notebook/NotebookChatSurface';
 import {
   createAtlasOneShotDispatch,
   type AtlasOneShotDispatch,
 } from '../lib/atlasSurfaceContext';
+import { unifiedNotebookAtlasEnabled } from '../lib/atlasNotebookMode';
+import { useAtlasDockStore } from '../store/useAtlasDockStore';
 import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { KBLoadIndicator } from '../components/notebook/KBLoadIndicator';
 import { DigestModal } from '../components/notebook/DigestModal';
@@ -162,11 +167,21 @@ export function Notebook() {
     // operation override must not leak into it.
     setOperationProjectId(null);
   }, [linkedProjectForArtifacts, selectedKbId]);
-  const [showChat, setShowChat] = useState(true);
-  // PHASE A TRANSITION — the unified ATLAS surface is available for comparison
-  // during development only. The existing Notebook panel remains the default
-  // production surface until Phase B's independent acceptance.
-  const [showUnifiedAtlas, setShowUnifiedAtlas] = useState(false);
+  const dockOpen = useAtlasDockStore((state) => state.open);
+  const setDockOpen = useAtlasDockStore((state) => state.setOpen);
+  const toggleDock = useAtlasDockStore((state) => state.toggleOpen);
+  // A contextual "Ask ATLAS" request: open the dock and focus the composer.
+  // It carries no query and sends nothing.
+  const [askAtlasNonce, setAskAtlasNonce] = useState(0);
+  // PHASE B — the new layout's ONE ATLAS dock renders the unified surface in
+  // development, where native acceptance runs. The production default stays
+  // behind `unifiedNotebookAtlasEnabled()` until acceptance and owner
+  // authorisation; the legacy panel remains the rollback path until then.
+  const [showUnifiedAtlas, setShowUnifiedAtlas] = useState(() => unifiedNotebookAtlasEnabled());
+  const askAtlas = useCallback(() => {
+    setDockOpen(true);
+    setAskAtlasNonce((nonce) => nonce + 1);
+  }, [setDockOpen]);
   const notebookResult = useNotebookResultStore((s) => s.result);
   const [ollamaHealthy, setOllamaHealthy] = useState<boolean | null>(null);
 
@@ -833,14 +848,14 @@ export function Notebook() {
 
   const handleSelectTemplate = (prompt: string) => {
     setTemplateQuery(prompt);
-    setShowChat(true);
+    setDockOpen(true);
     // The EnhancedChatPanel will pick up templateQuery via its initialQuery prop
   };
 
   const handleStudioGenerate = (_toolId: string, config: any) => {
     if (config.prompt) {
       setTemplateQuery(config.prompt);
-      setShowChat(true);
+      setDockOpen(true);
     }
   };
 
@@ -993,7 +1008,7 @@ export function Notebook() {
     setAutoSendOperation(operation);
     setAutoSendQuery(buildNotebookOperationPrompt(operation));
     setAutoSendNonce((n) => n + 1); // increment so the effect fires even for identical prompt text
-    setShowChat(true);
+    setDockOpen(true);
     setActiveTab('guide'); // switch back so the chat sidebar is visible
   };
 
@@ -1111,6 +1126,7 @@ export function Notebook() {
               size="sm"
               onClick={() => setActiveTab('guide')}
               className="h-7 text-[10px] px-3 rounded-full font-medium"
+              data-testid="nb-guide-tab"
             >
               {t('notebook:nbGuideTab')}
             </Button>
@@ -1179,14 +1195,28 @@ export function Notebook() {
           )}
 
           <div className="w-px h-4 bg-border mx-1" />
+          {/* The one contextual ATLAS entry point. It opens the dock and puts
+              the cursor in the composer without sending anything. */}
           <Button
-            variant={showChat ? 'default' : 'outline'}
+            variant="outline"
             size="sm"
-            onClick={() => setShowChat(!showChat)}
+            onClick={askAtlas}
+            disabled={!selectedKb}
+            className="h-8 gap-2 rounded-full text-[10px] font-medium border-primary/30 text-primary hover:bg-primary/5"
+            data-testid="notebook-ask-atlas"
+            title={t('notebook:nbAskAtlasTooltip')}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {t('notebook:nbAskAtlas')}
+          </Button>
+          <Button
+            variant={dockOpen ? 'default' : 'outline'}
+            size="sm"
+            onClick={toggleDock}
             className="h-8 gap-2 rounded-full text-[10px] font-medium"
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            {showChat ? t('notebook:nbHideChat') : t('notebook:nbChat')}
+            {dockOpen ? t('notebook:nbHideChat') : t('notebook:nbChat')}
           </Button>
           <Button
             variant="outline"
@@ -1250,6 +1280,7 @@ export function Notebook() {
                   size="sm"
                   className="h-7 flex-1 text-[10px] px-2 rounded-full font-medium"
                   onClick={() => { scopeChosenRef.current = true; setBrowseScope('project'); }}
+                  data-testid="nb-project-library"
                 >
                   <Folder className="h-3 w-3 mr-1" />
                   {t('notebook:nbProjectLibrary')}
@@ -1259,6 +1290,7 @@ export function Notebook() {
                   size="sm"
                   className="h-7 flex-1 text-[10px] px-2 rounded-full font-medium"
                   onClick={() => { scopeChosenRef.current = true; setBrowseScope('library'); }}
+                  data-testid="nb-my-library"
                 >
                   <Library className="h-3 w-3 mr-1" />
                   {t('notebook:nbMyLibrary')}
@@ -1525,7 +1557,10 @@ export function Notebook() {
         </aside>
 
         {/* Center: Notebook Guide / Studio / Results */}
-        <main className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative border-r">
+        <main
+          className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative border-r"
+          data-testid="notebook-workspace"
+        >
           {selectedKb ? (
             <div className="flex-1 flex flex-col min-h-0">
               {/* Work products: the artifact workspace. Project-scoped — a
@@ -1705,14 +1740,14 @@ export function Notebook() {
                                     {t('notebook:nbInteractWithSourcesHint')}
                                   </p>
                                 </div>
-                                {!showChat && (
+                                {!dockOpen && (
                                   <Button
-                                    onClick={() => setShowChat(true)}
+                                    onClick={askAtlas}
                                     size="lg"
                                     className="rounded-full px-8 gap-2"
                                   >
-                                    {t('notebook:nbOpenChatPanel')}
-                                    <MessageSquare className="h-4 w-4" />
+                                    {t('notebook:nbAskAtlas')}
+                                    <Sparkles className="h-4 w-4" />
                                   </Button>
                                 )}
                               </div>
@@ -1756,11 +1791,15 @@ export function Notebook() {
           )}
         </main>
 
-        {/* Right Sidebar: Chat Panel */}
-        {showChat && selectedKb && (
+        {/* ONE ATLAS dock. Closed -> a narrow rail; open -> the resizable dock.
+            Never both, and never a second visible chat panel. */}
+        {selectedKb && !dockOpen && <NotebookAtlasRail onOpen={() => setDockOpen(true)} />}
+        {selectedKb && dockOpen && (
           <NotebookChatSurface
             knowledgeBaseId={selectedKb.id}
+            knowledgeBaseName={selectedKb.name}
             projectId={atlasProjectId}
+            projectName={projects.find((project) => project.id === atlasProjectId)?.name}
             documents={kbDocuments}
             selectedDocuments={selectedDocuments}
             onDocumentsChange={setSelectedDocuments}
@@ -1773,7 +1812,8 @@ export function Notebook() {
             oneShotDispatch={oneShotDispatch}
             showUnified={showUnifiedAtlas}
             onShowUnifiedChange={setShowUnifiedAtlas}
-            onClose={() => setShowChat(false)}
+            focusRequestNonce={askAtlasNonce}
+            onClose={() => setDockOpen(false)}
             onScaffoldSessionCreated={(sessionId, _projectId) => {
               // Open scaffold review when AI creates a scaffold session from chat.
               import('../lib/scaffoldSessionService').then(({ getSession }) => {

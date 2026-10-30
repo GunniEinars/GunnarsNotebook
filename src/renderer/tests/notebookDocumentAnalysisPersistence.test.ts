@@ -134,6 +134,11 @@ vi.mock('../lib/ragService', () => ({
 import { agentController } from '../lib/agentController';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useAtlasContextStore } from '../store/useAtlasContextStore';
+import {
+  buildNotebookOperationPrompt,
+  notebookOperationInstruction,
+  type NotebookTurnOperation,
+} from '../lib/notebookTurnOperation';
 
 function analysisPrompt(query: string): string {
   return [
@@ -187,6 +192,27 @@ async function runTurn(options: {
   return chunks;
 }
 
+async function runOperationTurn(operation: NotebookTurnOperation): Promise<any[]> {
+  const chunks: any[] = [];
+  const prompt = buildNotebookOperationPrompt(operation);
+  const stream = agentController.processMessageStream(prompt, {
+    userMessage: notebookOperationInstruction(operation),
+    turnOperation: operation,
+    conversationId: `doc_analysis_${Date.now()}`,
+    projectId: A,
+    conversationProjectId: A,
+    knowledgeBaseId: KB,
+    documentsSelected: true,
+    sourceDocuments: [{ id: 'doc-1', name: 'Doc One', type: 'pdf' }],
+    visibleConversationId: `nb_${KB}`,
+    visibleConversationProjectId: A,
+    cloudConsentSurface: 'interactive',
+    cloudConsentConversationId: `nb_${KB}`,
+  });
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
 beforeEach(() => {
   state.rows.clear();
   state.saves.length = 0;
@@ -216,6 +242,7 @@ describe('F4 — document-analysis persistence under the stable Notebook identit
     const messages = visibleSaves[0].messages;
     const user = messages.find((message: any) => message.role === 'user');
     const assistant = messages.find((message: any) => message.role === 'assistant');
+    expect(messages.filter((message: any) => message.role === 'user')).toHaveLength(1);
     expect(user.content).toBe(query);
     // The internal analysis prompt is NEVER an ordinary user message.
     expect(user.content).not.toContain('[DOCUMENT ANALYSIS MODE]');
@@ -224,6 +251,51 @@ describe('F4 — document-analysis persistence under the stable Notebook identit
     expect(assistant.content).not.toContain('[DOCUMENT ANALYSIS MODE]');
     expect(assistant.documentReferences).toEqual(['Doc One']);
     expect(visibleSaves[0].projectId).toBe(A);
+  });
+
+  it('a typed operation persists the operator instruction ONCE, never the composed prompt', async () => {
+    const operation: NotebookTurnOperation = {
+      kind: 'extract_tasks',
+      projectId: A,
+      analysisContent:
+        'Action item: pour the slab on Monday. Owner: Anna. Action item: order rebar.',
+    };
+    await runOperationTurn(operation);
+
+    const visibleSaves = state.saves.filter((row) => row.id === VISIBLE);
+    expect(visibleSaves).toHaveLength(1);
+    const messages = visibleSaves[0].messages;
+    const userMessages = messages.filter((message: any) => message.role === 'user');
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0].content).toBe(notebookOperationInstruction(operation));
+    // The model prompt carries the internal action-format instructions. It is
+    // DATA for the model, never a second visible user message.
+    expect(userMessages[0].content).not.toContain('For each action item found');
+  });
+
+  it('never adds the composed model prompt as a second visible user message', async () => {
+    const instruction = 'Búðu til verkþætti úr greiningunni.';
+    const context: any = {
+      conversationId: 'doc_analysis_phase_b',
+      projectId: A,
+      history: [
+        { role: 'user', kind: 'user', content: instruction, messageId: 'operator-entry' },
+      ],
+      // The native one-shot path proved this can differ from the pushed entry.
+      activeUserMessageId: 'a-different-id',
+      visibleConversationId: `nb_${KB}`,
+      visibleConversationProjectId: A,
+      visibleConversationClearEpoch: 0,
+    };
+    await (agentController as any).updateContext(
+      context,
+      `${instruction}\n\nFor each action item found, use this EXACT format: ...`,
+      { content: 'ANSWER', agentName: 'Atlas', toolCalls: [], metadata: {} }
+    );
+
+    const userMessages = context.history.filter((entry: any) => entry.role === 'user');
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0].content).toBe(instruction);
   });
 
   it('reloads the finished turn after navigation (a fresh readable context)', async () => {

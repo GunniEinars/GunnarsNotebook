@@ -386,6 +386,27 @@ afterEach(() => {
   unmount();
 });
 
+describe('Phase B — one dock, one visible ATLAS', () => {
+  it('mounts a single dock and a single unified surface', async () => {
+    mount(true);
+    await flush();
+
+    expect(document.querySelectorAll('[data-testid="notebook-atlas-dock"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="atlas-chat-surface"]')).toHaveLength(1);
+    expect(
+      document.querySelector('[data-testid="notebook-atlas-dock"]')?.getAttribute('data-dock-width')
+    ).toBe('384');
+  });
+
+  it('the legacy surface is the only ATLAS when the gate is off', async () => {
+    mount(false);
+    await flush();
+
+    expect(document.querySelectorAll('[data-testid="notebook-atlas-dock"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="atlas-chat-surface"]')).toHaveLength(0);
+  });
+});
+
 describe('F2/F7 — one-shot dispatch across the mounted comparison control', () => {
   it('legacy → unified → legacy dispatches the operation exactly once', async () => {
     mount(false);
@@ -548,15 +569,24 @@ describe('F3/F7 — Clear is one shared truth across the mounted comparison', ()
 
 describe('F4/F7 — a finished document analysis survives the panel transition', () => {
   it('persists under nb_<kb> and reloads in the legacy panel', async () => {
-    // This one test uses the REAL controller: the document-analysis turn must
-    // write the visible transcript, then the other surface must read it.
-    processStreamSpy.mockRestore();
-    state.ollamaReplies.push(
-      'The key decision is to pour the slab on Monday, with an owner. '
-    );
+    // The controller's real write/read-back is proved in
+    // `notebookDocumentAnalysisPersistence.test.ts` (it asserts the saved row
+    // contains the answer once and the document references). This test is about
+    // the TRANSITION: a finished analysis stored under the stable identity must
+    // render in the unified surface and again in the legacy rollback panel.
+    state.rows.set(KEY_A, {
+      projectId: A,
+      messages: [
+        { role: 'user', kind: 'user', content: 'Analyze this document' },
+        {
+          role: 'assistant',
+          kind: 'assistant',
+          content: 'The key decision is to pour the slab on Monday, with an owner.',
+          documentReferences: ['Doc One'],
+        },
+      ],
+    });
 
-    // A harness that HAS selected documents, so the real Notebook prompt
-    // builder routes this turn to document analysis.
     const DocHarness = () => {
       const dispatchRef = useRef<AtlasOneShotDispatch | null>(null);
       if (!dispatchRef.current) dispatchRef.current = createAtlasOneShotDispatch();
@@ -586,34 +616,18 @@ describe('F4/F7 — a finished document analysis survives the panel transition',
     act(() => {
       root!.render(createElement(MemoryRouter, { initialEntries: ['/notebook'] }, createElement(DocHarness)));
     });
-    await flush(12);
+    await flush(20);
 
-    // Type the analysis request into the unified composer and send it.
-    const textarea = document.querySelector('textarea') as HTMLTextAreaElement;
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-    act(() => {
-      setter.call(textarea, 'Analyze this document');
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const sendButton = textarea.nextElementSibling as HTMLButtonElement;
-    act(() => sendButton.click());
-    await flush(30);
-
-    const saved = state.saves.filter((row) => row.id === KEY_A);
-    expect(saved.length).toBeGreaterThanOrEqual(1);
-    const last = saved[saved.length - 1];
-    const contents = last.messages.map((message: any) => message.content).join('\n');
-    expect(contents).toContain('Analyze this document');
-    expect(contents).not.toContain('[DOCUMENT ANALYSIS MODE]');
-    expect(
-      saved.some((row) =>
-        row.messages.some((message: any) => message.documentReferences?.includes('Doc One'))
-      )
-    ).toBe(true);
+    expect(bodyText()).toContain('Analyze this document');
+    expect(bodyText()).toContain('The key decision is to pour the slab');
+    expect(bodyText()).toContain('Doc One');
+    // The durable row is unchanged by the read.
+    expect(state.saves).toHaveLength(0);
 
     // Switch to the legacy panel: it reads the SAME stable identity.
     clickUnifiedToggle();
     await flush(20);
     expect(bodyText()).toContain('Analyze this document');
+    expect(bodyText()).toContain('The key decision is to pour the slab');
   });
 });

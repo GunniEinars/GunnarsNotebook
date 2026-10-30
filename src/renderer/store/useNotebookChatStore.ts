@@ -43,6 +43,8 @@ export interface PendingNotebookTurn {
 export interface StoredMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+  /** STAGE 6 (B2) — stable durable identity of this message, when it has one. */
+  messageId?: string;
   sources?: string[];
   timestamp: Date;
   documentReferences?: string[];

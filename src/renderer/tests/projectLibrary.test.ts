@@ -300,9 +300,14 @@ describe('Notebook wiring', () => {
     // The single derived value, from the existing canonical state.
     expect(src).toContain('resolveAtlasProjectId({');
     expect(src).toContain('notebookProjectId: linkedProjectIds[0]');
-    // The EnhancedChatPanel invocation gets the aligned value — its projectId is
-    // immediately followed by its surface-artifact props, so this pairing is the
-    // chat only (ArtifactWorkspace keeps its own folder-derived scope).
-    expect(src).toMatch(/projectId=\{atlasProjectId\}\s+surfaceArtifactId=\{openArtifactId\}/);
+    // The Phase B dock receives the aligned project and the open artifact; the
+    // dock forwards the same pair to both the unified surface and the legacy
+    // rollback panel (ArtifactWorkspace keeps its own folder-derived scope).
+    expect(src).toContain('projectId={atlasProjectId}');
+    expect(src).toContain('openArtifactId={openArtifactId}');
+
+    const dock = read('components/notebook/NotebookChatSurface.tsx');
+    expect(dock).toMatch(/notebookSurface\(\{[\s\S]*?projectId,/);
+    expect(dock).toMatch(/surfaceArtifactId=\{openArtifactId\}/);
   });
 });

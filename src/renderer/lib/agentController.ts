@@ -7133,30 +7133,67 @@ User's original request: "${message}"`;
     await this.saveContext(visible);
   }
 
+  /**
+   * Publish the durable message ids of this turn onto the response metadata.
+   *
+   * The live chat surface keeps the COMPLETE answer (the durable row is
+   * deliberately trimmed, and a claim correction is stored as its own typed
+   * entry). The ids are what let `chatHistoryMerge` see that the two
+   * representations are one assistant turn. They are identifiers only — no
+   * content, no authority — and a response with none is left untouched.
+   */
+  private attachTurnMessageIds(
+    response: AgentResponse,
+    ids: {
+      userMessageId?: string;
+      assistantMessageId?: string;
+      correctionMessageId?: string;
+    }
+  ): void {
+    const turnMessageIds: Record<string, string> = {};
+    if (ids.userMessageId) turnMessageIds.userMessageId = ids.userMessageId;
+    if (ids.assistantMessageId) turnMessageIds.assistantMessageId = ids.assistantMessageId;
+    if (ids.correctionMessageId) turnMessageIds.correctionMessageId = ids.correctionMessageId;
+    if (Object.keys(turnMessageIds).length === 0) return;
+    response.metadata = { ...(response.metadata ?? {}), turnMessageIds };
+  }
+
   private async updateContext(context: AgentContext, userInput: string, response: AgentResponse) {
     // Add user message if not already in history
     const cleanMessage = this.extractCleanMessage(userInput);
     const lastUserMsg = [...context.history].reverse().find((h) => h.role === 'user');
-    // F4 — a visible turn has ALREADY pushed the operator's own message (with
+    // F4 — a turn has ALREADY pushed the operator's own message (with
     // `activeUserMessageId`) before the model ran. `extractCleanMessage` on the
     // composed analysis prompt can return more than the question, and adding
     // that as a second user message would put internal analysis text into the
-    // visible transcript. The operator entry is the visible request; never
-    // duplicate it.
-    const operatorUserEntry = context.visibleConversationId
-      ? [...context.history]
-          .reverse()
-          .find(
-            (entry) =>
-              entry.role === 'user' &&
-              context.activeUserMessageId !== undefined &&
-              entry.messageId === context.activeUserMessageId
-          )
-      : undefined;
+    // visible transcript. The operator entry is the request; never duplicate it.
+    //
+    // This check is NOT limited to a separate visible identity. On an ordinary
+    // Notebook turn the model conversation IS the visible one, so the composed
+    // prompt was written as a second durable user message — the Phase B one-shot
+    // path proved it (the model prompt carried the action-format instructions).
+    const operatorUserEntry =
+      context.activeUserMessageId !== undefined
+        ? [...context.history]
+            .reverse()
+            .find(
+              (entry) =>
+                entry.role === 'user' && entry.messageId === context.activeUserMessageId
+            )
+        : undefined;
     // Strip document blobs BEFORE saving to history (critical for token budget)
     const { cleaned: strippedUserMsg } = this.stripDocumentBlobs(cleanMessage);
+    // The operator's own text is the PREFIX of a composed prompt (the typed
+    // operation is its first line; a document analysis appends context). If the
+    // id lookup missed, recognising that keeps the transcript to one user turn
+    // and never leaks internal instructions.
+    const operatorFromPrompt =
+      lastUserMsg && strippedUserMsg.startsWith(lastUserMsg.content) ? lastUserMsg : undefined;
+    const existingOperatorEntry = operatorUserEntry ?? operatorFromPrompt;
+    let userMessageIdForResponse = existingOperatorEntry?.messageId;
     if (
-      !operatorUserEntry &&
+      !existingOperatorEntry &&
+      !context.visibleConversationId &&
       (!lastUserMsg || lastUserMsg.content !== strippedUserMsg)
     ) {
       // Enforce max message size - truncate if over 2000 chars after stripping
@@ -7166,6 +7203,7 @@ User's original request: "${message}"`;
           ? strippedUserMsg.slice(0, maxUserMsgSize) + '...[truncated]'
           : strippedUserMsg;
       const userMessageId = newConversationMessageId();
+      userMessageIdForResponse = userMessageId;
       context.activeUserMessageId = userMessageId;
       context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId });
     }
@@ -7174,7 +7212,7 @@ User's original request: "${message}"`;
     // operator's own message (already pushed by the caller/above); everything
     // after `visibleAssistantStart` is this turn's answer.
     const visibleUserEntry = context.visibleConversationId
-      ? [...context.history].reverse().find((entry) => entry.role === 'user')
+      ? existingOperatorEntry
       : undefined;
     const visibleAssistantStart = context.visibleConversationId
       ? context.history.length
@@ -7247,13 +7285,21 @@ User's original request: "${message}"`;
       if (!historyContent.trim()) historyContent = answerForHistory.trim();
     }
 
+    // Phase B — the live answer and its durable row are ONE turn. The id is
+    // assigned here, where the durable entry is created, and published on the
+    // response so the mounted surface can give its in-memory copy the same
+    // identity. Without it the merge compared (role, content), and a 1500-char
+    // local answer could never equal its 1200-char durable copy.
+    let assistantMessageId: string | undefined;
+    let correctionMessageId: string | undefined;
     if (historyContent.trim()) {
+      assistantMessageId = newConversationMessageId();
       context.history.push({
         role: 'assistant',
         kind: 'assistant',
         content: historyContent,
         projectId: context.projectId,
-        messageId: newConversationMessageId(),
+        messageId: assistantMessageId,
         agentName: response.agentName,
         sources: response.sources,
         metadata,
@@ -7283,16 +7329,26 @@ User's original request: "${message}"`;
     }
 
     if (correctionNotice.trim()) {
+      correctionMessageId = newConversationMessageId();
       context.history.push({
         role: 'assistant',
         kind: 'claim_correction',
         content: correctionNotice,
         projectId: context.projectId,
-        messageId: newConversationMessageId(),
+        messageId: correctionMessageId,
         agentName: 'System',
         metadata: { claimCorrection: true, at: Date.now() },
       });
     }
+
+    // The durable ids travel with the response. They carry no authority and no
+    // content: they let the live surface reconcile its complete in-memory copy
+    // with the truncated/typed durable entries as ONE turn.
+    this.attachTurnMessageIds(response, {
+      userMessageId: userMessageIdForResponse,
+      assistantMessageId,
+      correctionMessageId,
+    });
 
     // F4 — for an ephemeral MODEL conversation, persist ONLY the user-visible
     // turn into the stable conversation and never the internal analysis prompt.

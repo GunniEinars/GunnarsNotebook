@@ -93,6 +93,10 @@ export interface AtlasSurfaceContext {
   projectId?: string;
   /** The Notebook's knowledge base. Notebook surface only. */
   knowledgeBaseId?: string;
+  /** Human-readable notebook name, shown as surface context. Never an identity. */
+  knowledgeBaseName?: string;
+  /** Human-readable project name, shown as surface context. Never an identity. */
+  projectName?: string;
   /** Every document in the open knowledge base. Notebook surface only. */
   documents?: KnowledgeBaseDocument[];
   /** Documents the user explicitly selected for the next turn. */
@@ -104,6 +108,11 @@ export interface AtlasSurfaceContext {
   openArtifactTitle?: string;
   /** Templates, Studio prompts and Results-panel operations. */
   oneShot?: AtlasSurfaceOneShot;
+  /**
+   * A monotonic request to focus the composer. The Notebook page increments it
+   * for its "Ask ATLAS" action; it carries no authority and changes no identity.
+   */
+  focusRequestNonce?: number;
   /** A scaffold session created by a turn in THIS surface. */
   onScaffoldSessionCreated?: (sessionId: string, projectId: string) => void;
 }
@@ -126,26 +135,32 @@ export function notebookConversationId(knowledgeBaseId?: string | null): string 
  */
 export function notebookSurface(input: {
   knowledgeBaseId?: string;
+  knowledgeBaseName?: string;
   projectId?: string;
+  projectName?: string;
   documents?: KnowledgeBaseDocument[];
   selectedDocuments?: KnowledgeBaseDocument[];
   onDocumentsChange?: (documents: KnowledgeBaseDocument[]) => void;
   openArtifactId?: string;
   openArtifactTitle?: string;
   oneShot?: AtlasSurfaceOneShot;
+  focusRequestNonce?: number;
   onScaffoldSessionCreated?: (sessionId: string, projectId: string) => void;
 }): AtlasSurfaceContext {
   return {
     kind: 'notebook',
     conversationId: notebookConversationId(input.knowledgeBaseId),
     knowledgeBaseId: input.knowledgeBaseId,
+    knowledgeBaseName: input.knowledgeBaseName,
     projectId: input.projectId,
+    projectName: input.projectName,
     documents: input.documents ?? [],
     selectedDocuments: input.selectedDocuments ?? [],
     onDocumentsChange: input.onDocumentsChange,
     openArtifactId: input.openArtifactId,
     openArtifactTitle: input.openArtifactTitle,
     oneShot: input.oneShot,
+    focusRequestNonce: input.focusRequestNonce,
     onScaffoldSessionCreated: input.onScaffoldSessionCreated,
   };
 }

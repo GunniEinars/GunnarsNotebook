@@ -1485,7 +1485,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
     : null;
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <div className="h-full flex flex-col bg-background" data-testid="notebook-legacy-chat-panel">
       {/* Header */}
       <div className="p-3 border-b bg-muted/30">
         <div className="flex items-center justify-between mb-2">

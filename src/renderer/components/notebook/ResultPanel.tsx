@@ -484,6 +484,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                 className="h-7 px-2 text-[10px] gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950"
                 onClick={handleExtractClick}
                 disabled={extracting}
+                data-testid="notebook-extract-tasks"
                 title={t('notebook:resultExtractTasksTooltip')}
               >
                 <ListTodo className="h-3 w-3" />

@@ -23,6 +23,8 @@ import {
   X,
   Paperclip,
   FileText,
+  BookOpen,
+  Link2,
   ChevronDown,
   ChevronUp,
   Sparkles,
@@ -76,6 +78,7 @@ import {
   extractNotebookDocumentReferences,
   formatDocumentCitations,
 } from '../../lib/notebookDocumentContext';
+import { mergeHistoryWithLocal } from '../../lib/chatHistoryMerge';
 import type { NotebookTurnOperation } from '../../lib/notebookTurnOperation';
 import { notebookOperationInstruction } from '../../lib/notebookTurnOperation';
 import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
@@ -91,6 +94,12 @@ interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
+  /**
+   * STAGE 6 (B2) — the stable durable identity of this message. A live answer
+   * carries the id of the row the controller persisted, so a truncated durable
+   * copy and the complete in-memory answer reconcile as ONE turn.
+   */
+  messageId?: string;
   model?: string;
   agentName?: string;
   fromCache?: boolean;
@@ -237,6 +246,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
   // Pending images for the next message (ephemeral — never persisted to DB)
   const [pendingImages, setPendingImages] = useState<Array<{ id: string; dataUrl: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const MAX_IMAGES = 4;
   const [loading, setLoading] = useState(false);
   // B2 reliability closeout — Stop is a REQUEST, not an instant. The surface
@@ -447,17 +457,20 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
     };
   }, [surface.oneShot?.dispatch]);
 
+  const welcomeText = isNotebook
+    ? t('notebook:chatWelcomeMessage')
+    : t('ai:welcomeGreetingChat');
+
   const welcomeMessage = (): Message => ({
     role: 'assistant',
-    content: isNotebook
-      ? t('notebook:chatWelcomeMessage')
-      : t('ai:welcomeGreetingChat'),
+    content: welcomeText,
     timestamp: new Date(),
   });
 
   const messageFromHistory = (m: any): Message => ({
     role: m.role as 'user' | 'assistant' | 'system',
     kind: m.kind,
+    messageId: typeof m.messageId === 'string' ? m.messageId : undefined,
     content: m.content,
     timestamp: new Date(),
     agentName: m.agentName,
@@ -507,9 +520,12 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
     let cancelled = false;
     const identity = projectIdentityKey;
     const notebookKey = displayedConversationIdentity;
-    const notebookHasContent = () =>
-      isNotebook &&
-      useNotebookChatStore.getState().getMessages(notebookKey).length > 0;
+    // The generation this read belongs to. A successful durable Clear of the
+    // same identity advances it; from that moment this read is stale and must
+    // not write the pre-clear transcript back into the cleared conversation.
+    const notebookGenerationAtStart = isNotebook
+      ? useNotebookChatStore.getState().getTranscriptGeneration(notebookKey)
+      : 0;
 
     // A different identity is now on screen. The global surface resets its
     // local transcript. The Notebook surface deliberately KEEPS every identity's
@@ -519,15 +535,6 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
       loadedIdentityKeyRef.current = identity;
       resolvedScopeRef.current = null;
       if (!isNotebook) setMessages([welcomeMessage()]);
-    }
-
-    // A restored Notebook stream (or any content already cached for this
-    // identity) is the visible truth; a durable read would race it.
-    if (notebookHasContent()) {
-      historyLoadPromiseRef.current = Promise.resolve();
-      return () => {
-        cancelled = true;
-      };
     }
 
     const loadHistory = async () => {
@@ -553,12 +560,26 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
           .map(messageFromHistory);
         if (isNotebook) {
+          const store = useNotebookChatStore.getState();
+          // A Clear that settled while this read was in flight owns the newer
+          // truth; the read carries the conversation that no longer exists.
+          if (store.getTranscriptGeneration(notebookKey) !== notebookGenerationAtStart) return;
           // A turn may have been dispatched while the durable read was in
-          // flight. Its optimistic messages are newer than the row.
-          if (useNotebookChatStore.getState().getMessages(notebookKey).length > 0) return;
-          useNotebookChatStore.getState().setMessages(notebookKey, formattedMessages);
+          // flight, or the bucket may hold a completed transcript from a
+          // remount. The merge preserves the active/newer turn and keeps each
+          // durable message once.
+          const current = store.getMessages(notebookKey);
+          store.setMessages(notebookKey, mergeHistoryWithLocal(formattedMessages, current));
         } else {
-          setMessages(formattedMessages.length > 0 ? formattedMessages : [welcomeMessage()]);
+          setMessages((current) => {
+            // The initial welcome bubble is a placeholder, not a turn. Drop it
+            // before merging so the loaded history is not preceded by it.
+            const local = current.filter(
+              (message) => !(message.role === 'assistant' && message.content === welcomeText)
+            );
+            const merged = mergeHistoryWithLocal(formattedMessages, local);
+            return merged.length > 0 ? merged : [welcomeMessage()];
+          });
         }
       } catch (error) {
         if (cancelled || seq !== historySeqRef.current) return;
@@ -587,6 +608,16 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
     if (!isNotebook || !initialQuery?.trim()) return;
     setInput(initialQuery);
   }, [surface.oneShot?.initialQuery, isNotebook]);
+
+  // The Notebook page's "Ask ATLAS" action opens the dock and asks the surface
+  // to put the cursor in the composer. It is presentation only: no send, no
+  // identity change and no authority. `requestAnimationFrame` waits for the
+  // dock's mount animation to lay the textarea out before focusing it.
+  useEffect(() => {
+    if (!isNotebook || !surface.focusRequestNonce) return;
+    const frame = requestAnimationFrame(() => composerRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [surface.focusRequestNonce, isNotebook]);
 
   // A Results-panel operation is a typed, app-owned request and DOES send. It
   // must wait for the identity's history load, then fire exactly once per
@@ -697,25 +728,45 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
       typeof last.metadata?.responseDurationMs === 'number'
         ? (last.metadata.responseDurationMs as number)
         : undefined;
+    // Phase B — the durable ids this turn was persisted under. They are what
+    // make the complete in-memory answer and its truncated durable row ONE
+    // turn after a remount (`lib/chatHistoryMerge.ts`).
+    const turnMessageIds = finalResponse.metadata?.turnMessageIds as
+      | { userMessageId?: string; assistantMessageId?: string; correctionMessageId?: string }
+      | undefined;
+    const assistantMessageId =
+      typeof turnMessageIds?.assistantMessageId === 'string'
+        ? turnMessageIds.assistantMessageId
+        : last.messageId;
 
-    store.setMessages(key, [
-      ...current.slice(0, -1),
-      {
-        ...last,
-        content: finalContent,
-        agentName: finalResponse.agentName,
-        model: finalResponse.agentName,
-        fromCache: finalResponse.metadata?.fromCache || false,
-        sources: finalResponse.sources,
-        toolCalls: finalResponse.toolCalls,
-        documentReferences:
-          citedDocumentReferences.length > 0 ? citedDocumentReferences : undefined,
-        metadata: {
-          ...(finalResponse.metadata || {}),
-          ...(responseDurationMs !== undefined ? { responseDurationMs } : {}),
-        },
+    const nextMessages = [...current.slice(0, -1), {
+      ...last,
+      messageId: assistantMessageId,
+      content: finalContent,
+      agentName: finalResponse.agentName,
+      model: finalResponse.agentName,
+      fromCache: finalResponse.metadata?.fromCache || false,
+      sources: finalResponse.sources,
+      toolCalls: finalResponse.toolCalls,
+      documentReferences:
+        citedDocumentReferences.length > 0 ? citedDocumentReferences : undefined,
+      metadata: {
+        ...(finalResponse.metadata || {}),
+        ...(responseDurationMs !== undefined ? { responseDurationMs } : {}),
       },
-    ]);
+    }];
+    // The operator message this turn belongs to. An id is never invented here:
+    // it is copied from the durable entry the controller just wrote.
+    if (typeof turnMessageIds?.userMessageId === 'string') {
+      for (let i = nextMessages.length - 2; i >= 0; i -= 1) {
+        if (nextMessages[i].role !== 'user') continue;
+        if (!nextMessages[i].messageId) {
+          nextMessages[i] = { ...nextMessages[i], messageId: turnMessageIds.userMessageId };
+        }
+        break;
+      }
+    }
+    store.setMessages(key, nextMessages);
 
     // Sync to the shared conversation store for cross-context continuity. The
     // durable Notebook transcript is written by the controller; this is the
@@ -1899,11 +1950,20 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               selectedDocuments.length > 0 ? selectedDocuments : notebookDocuments
             )
           : undefined;
+        // Phase B — propagate the durable ids so the complete live answer and
+        // its trimmed/typed durable row reconcile as ONE turn after a remount.
+        const turnMessageIds = finalResponse.metadata?.turnMessageIds as
+          | { userMessageId?: string; assistantMessageId?: string; correctionMessageId?: string }
+          | undefined;
         setMessages((prev) => {
           const newMessages = [...prev];
           const lastIdx = newMessages.length - 1;
           newMessages[lastIdx] = {
             ...newMessages[lastIdx],
+            messageId:
+              typeof turnMessageIds?.assistantMessageId === 'string'
+                ? turnMessageIds.assistantMessageId
+                : newMessages[lastIdx].messageId,
             content: finalContent,
             agentName: finalResponse.agentName,
             model: finalResponse.agentName,
@@ -1917,6 +1977,15 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               responseDurationMs,
             },
           };
+          if (typeof turnMessageIds?.userMessageId === 'string') {
+            for (let i = lastIdx - 1; i >= 0; i -= 1) {
+              if (newMessages[i].role !== 'user') continue;
+              if (!newMessages[i].messageId) {
+                newMessages[i] = { ...newMessages[i], messageId: turnMessageIds.userMessageId };
+              }
+              break;
+            }
+          }
           return newMessages;
         });
 
@@ -2087,7 +2156,12 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
     : messages;
 
   return (
-    <div className="flex flex-col h-full rounded-lg border bg-card overflow-hidden">
+    <div
+      className="flex flex-col h-full rounded-lg border bg-card overflow-hidden"
+      data-testid="atlas-chat-surface"
+      data-atlas-surface-kind={surface.kind}
+      data-atlas-conversation-identity={displayedConversationIdentity}
+    >
       <div className="p-4 border-b bg-muted/50">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-primary" />
@@ -2163,6 +2237,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
             className="h-7 px-2 text-muted-foreground hover:text-destructive"
             onClick={() => setShowClearConfirm(true)}
             disabled={isClearingDisplayed}
+            data-testid="atlas-clear"
             title={
               isClearingDisplayed
                 ? t('ai:clearChatInProgress')
@@ -2174,6 +2249,48 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           </Button>
         </div>
       </div>
+
+      {/* Notebook surface context. A user must be able to tell WHICH notebook,
+          project and open document an answer is about without guessing from the
+          transcript. These are labels only — the canonical ids remain the
+          surface identity and the turn scope. */}
+      {isNotebook && (
+        <div
+          className="px-4 py-2 border-b bg-muted/20 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+          data-testid="atlas-surface-context"
+        >
+          <span className="inline-flex items-center gap-1 min-w-0">
+            <BookOpen className="h-3 w-3 shrink-0" />
+            <span className="truncate font-medium" data-testid="atlas-context-notebook">
+              {surface.knowledgeBaseName || t('notebook:nbNotebookBadge')}
+            </span>
+          </span>
+          {surface.projectName && (
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <Link2 className="h-3 w-3 shrink-0" />
+              <span className="truncate" data-testid="atlas-context-project">
+                {surface.projectName}
+              </span>
+            </span>
+          )}
+          {surface.openArtifactTitle && (
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <FileText className="h-3 w-3 shrink-0" />
+              <span className="truncate" data-testid="atlas-context-document">
+                {surface.openArtifactTitle}
+              </span>
+            </span>
+          )}
+          {selectedDocuments.length > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <Quote className="h-3 w-3 shrink-0" />
+              {selectedDocuments.length === 1
+                ? t('notebook:chatSelectedDocsOne', { n: selectedDocuments.length })
+                : t('notebook:chatSelectedDocsOther', { n: selectedDocuments.length })}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Local-mode operating hint — shown once until dismissed */}
       {aiProvider === 'ollama' && !localHintDismissed && (
@@ -2566,6 +2683,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
             <Paperclip className="h-4 w-4" />
           </Button>
           <Textarea
+            ref={composerRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyPress}
@@ -2587,6 +2705,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               if (showLoading && !isClearingDisplayed) handleStop();
               else handleSend();
             }}
+            data-testid="atlas-send-stop"
             disabled={
               cancelling ||
               isClearingDisplayed ||

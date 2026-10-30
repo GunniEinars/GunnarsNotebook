@@ -33,11 +33,40 @@ const toastCalls = vi.hoisted(() => ({
 }));
 const clearCalls = vi.hoisted(() => [] as string[]);
 const ingestState = vi.hoisted(() => ({ jobs: [] as any[] }));
+/**
+ * A controllable delay for the FIRST durable history read. Phase B's race is
+ * only reachable when a turn is sent while that read is still in flight.
+ */
+const historyGate = vi.hoisted(() => ({
+  active: false,
+  promise: Promise.resolve(),
+  release: null as null | (() => void),
+}));
+
+function openHistoryGate(): () => void {
+  let release!: () => void;
+  historyGate.active = true;
+  historyGate.promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  historyGate.release = () => {
+    historyGate.active = false;
+    release();
+  };
+  return historyGate.release;
+}
 
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: vi.fn(async (command: string, args?: any) => {
-      if (command === 'ai:getConversation') return rows.get(String(args)) ?? null;
+      if (command === 'ai:getConversation') {
+        // The read captures the row BEFORE an injected delay: the race under
+        // test is a slow response for a transcript that a Clear or a newer turn
+        // has since superseded, not a read that starts after it.
+        const snapshot = rows.get(String(args)) ?? null;
+        if (historyGate.active) await historyGate.promise;
+        return snapshot;
+      }
       if (command === 'ai:saveConversation') {
         rows.set(String(args?.id), {
           id: args?.id,
@@ -237,10 +266,45 @@ function doc(id: string, name: string): KnowledgeBaseDocument {
   } as KnowledgeBaseDocument;
 }
 
+function storedMessage(
+  role: 'user' | 'assistant' | 'system',
+  content: string,
+  messageId?: string,
+  extra?: Record<string, any>
+) {
+  return {
+    role,
+    content,
+    timestamp: new Date(),
+    ...(messageId ? { messageId } : {}),
+    ...(extra ?? {}),
+  };
+}
+
+function seedNotebookBucket(key: string, messages: any[]) {
+  useNotebookChatStore.setState({
+    messagesByConversation: { [key]: messages },
+  } as any);
+}
+
+function occurrences(text: string, needle: string): number {
+  return needle ? text.split(needle).length - 1 : 0;
+}
+
+function longAnswer(length: number, opener: string, tail: string): string {
+  const unit = 'Steypa og burðarvirki. ';
+  const markerLength = opener.length + 1 + 1 + tail.length;
+  const body = unit.repeat(Math.ceil(length / unit.length)).slice(0, Math.max(0, length - markerLength));
+  return `${opener} ${body} ${tail}`;
+}
+
 beforeEach(() => {
   rows.clear();
   clearCalls.length = 0;
   ingestState.jobs = [];
+  historyGate.active = false;
+  historyGate.release = null;
+  historyGate.promise = Promise.resolve();
   toastCalls.error.mockClear();
   toastCalls.warning.mockClear();
   toastCalls.success.mockClear();
@@ -292,6 +356,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  historyGate.release?.();
+  historyGate.active = false;
   act(() => root?.unmount());
   root = null;
   if (host) host.remove();
@@ -413,6 +479,423 @@ describe('Phase A — Notebook surface identity', () => {
   });
 });
 
+describe('Phase B — delayed first history load', () => {
+  it('keeps older durable Notebook history that arrives after a newer turn', async () => {
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(4);
+
+    // Send BEFORE the first durable read resolves.
+    await typeAndSend('NEW NOTEBOOK TURN BEFORE HISTORY');
+    await flush(8);
+    expect(bodyText()).toContain('MODEL ANSWER');
+    expect(bodyText()).not.toContain('NOTEBOOK ALPHA HISTORY');
+
+    release();
+    await flush(12);
+
+    const text = bodyText();
+    const older = text.indexOf('NOTEBOOK ALPHA HISTORY');
+    const newer = text.indexOf('NEW NOTEBOOK TURN BEFORE HISTORY');
+    expect(older, 'older durable history is visible after the late load').toBeGreaterThanOrEqual(0);
+    expect(newer, 'the active/newer turn is preserved').toBeGreaterThanOrEqual(0);
+    expect(older, 'durable history stays before the newer turn').toBeLessThan(newer);
+    expect(occurrences(text, 'NEW NOTEBOOK TURN BEFORE HISTORY')).toBe(1);
+    expect(occurrences(text, 'MODEL ANSWER')).toBe(1);
+  });
+
+  it('keeps older durable global history that arrives after a newer turn', async () => {
+    const release = openHistoryGate();
+    renderSurface(undefined, '/');
+    await flush(4);
+
+    await typeAndSend('NEW GLOBAL TURN BEFORE HISTORY');
+    await flush(8);
+    expect(bodyText()).toContain('MODEL ANSWER');
+    expect(bodyText()).not.toContain('GLOBAL HISTORY ONLY');
+
+    release();
+    await flush(12);
+
+    const text = bodyText();
+    const older = text.indexOf('GLOBAL HISTORY ONLY');
+    const newer = text.indexOf('NEW GLOBAL TURN BEFORE HISTORY');
+    expect(older, 'older durable history is visible after the late load').toBeGreaterThanOrEqual(0);
+    expect(newer, 'the active/newer turn is preserved').toBeGreaterThanOrEqual(0);
+    expect(older, 'durable history stays before the newer turn').toBeLessThan(newer);
+  });
+
+  it('keeps both turns when identical text is sent during a delayed first load', async () => {
+    // The rejected merge matched step 2 by (role, content) even when the two
+    // sides carried DIFFERENT stable ids, so this exact first-load race
+    // silently replaced the older durable turn with the newer one.
+    const key = `${CONV}::${A}`;
+    const question = 'SAMA SPURNING';
+    const answer = 'SAMA SVAR';
+    rows.set(key, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u1', { kind: 'user' }),
+        storedMessage('assistant', answer, 'a1', { kind: 'assistant' }),
+      ],
+    });
+    processStreamSpy.mockImplementation(async function* () {
+      yield answer;
+      yield {
+        content: answer,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: { turnMessageIds: { userMessageId: 'u2', assistantMessageId: 'a2' } },
+      };
+    });
+
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(2);
+
+    // Send the identical prompt while the initial durable read is in flight.
+    await typeAndSend(question);
+    await flush(8);
+    expect(occurrences(bodyText(), question)).toBe(1);
+    expect(occurrences(bodyText(), answer)).toBe(1);
+
+    release();
+    await flush(14);
+
+    const text = bodyText();
+    expect(occurrences(text, question), 'older and newer user turns both remain').toBe(2);
+    expect(occurrences(text, answer), 'older and newer answers both remain').toBe(2);
+
+    const firstQuestion = text.indexOf(question);
+    const firstAnswer = text.indexOf(answer);
+    const secondQuestion = text.indexOf(question, firstQuestion + 1);
+    const secondAnswer = text.indexOf(answer, firstAnswer + 1);
+    expect(firstQuestion).toBeGreaterThanOrEqual(0);
+    expect(firstQuestion).toBeLessThan(firstAnswer);
+    expect(firstAnswer).toBeLessThan(secondQuestion);
+    expect(secondQuestion).toBeLessThan(secondAnswer);
+
+    // A remount must keep the same four messages, with no loss and no repeat.
+    unmountSurface();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(14);
+
+    const remounted = bodyText();
+    expect(occurrences(remounted, question)).toBe(2);
+    expect(occurrences(remounted, answer)).toBe(2);
+    expect(useNotebookChatStore.getState().getMessages(key).map((m) => m.messageId)).toEqual([
+      'u1',
+      'a1',
+      'u2',
+      'a2',
+    ]);
+  });
+});
+
+describe('Phase B — legacy id-less transcript remount', () => {
+  it('keeps a repeated ID-less legacy turn through a Notebook remount', async () => {
+    const key = `${CONV}::${A}`;
+    const question = 'LEGACY ENDURTEKIÐ SPURNING';
+    const answer = 'LEGACY ENDURTEKIÐ SVAR';
+    rows.set(key, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, undefined, { kind: 'user' }),
+        storedMessage('assistant', answer, undefined, { kind: 'assistant' }),
+        storedMessage('user', question, undefined, { kind: 'user' }),
+        storedMessage('assistant', answer, undefined, { kind: 'assistant' }),
+      ],
+    });
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(14);
+    expect(occurrences(bodyText(), question)).toBe(2);
+    expect(occurrences(bodyText(), answer)).toBe(2);
+    expect(useNotebookChatStore.getState().getMessages(key)).toHaveLength(4);
+
+    // A fresh mount re-runs the history read over the store's own copy. Without
+    // stable ids the repeated tail is ambiguous, so it must be RETAINED: the
+    // duplicate is cosmetic, a deleted legacy turn is lost content.
+    unmountSurface();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(14);
+
+    const remounted = bodyText();
+    expect(occurrences(remounted, question)).toBe(2);
+    expect(occurrences(remounted, answer)).toBe(2);
+    expect(useNotebookChatStore.getState().getMessages(key)).toHaveLength(4);
+  });
+});
+
+describe('Phase B — durable/live message reconciliation', () => {
+  it('renders ONE assistant turn for a 1,201-char durable answer and its 1,500-char local answer', async () => {
+    const question = 'RECONCILE-Q1 hvað segir skjalið?';
+    const full = longAnswer(1500, 'RECONCILE-ONE', 'LOKAL-ENDI');
+    rows.set(`${CONV}::${A}`, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u-r1', { kind: 'user' }),
+        storedMessage('assistant', `${full.slice(0, 1200)}…`, 'a-r1', { kind: 'assistant' }),
+      ],
+    });
+    processStreamSpy.mockImplementation(async function* () {
+      yield full;
+      yield {
+        content: full,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: { turnMessageIds: { userMessageId: 'u-r1', assistantMessageId: 'a-r1' } },
+      };
+    });
+
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(2);
+    await typeAndSend(question);
+    await flush(8);
+    expect(bodyText()).toContain('LOKAL-ENDI');
+
+    release();
+    await flush(14);
+    const text = bodyText();
+    expect(occurrences(text, 'RECONCILE-ONE')).toBe(1);
+    expect(occurrences(text, 'LOKAL-ENDI')).toBe(1);
+    expect(occurrences(text, question)).toBe(1);
+  });
+
+  it('reconciles a cloud answer truncated at the 2,000-character boundary', async () => {
+    const question = 'CLOUD-Q hvað er langt svar?';
+    const full = longAnswer(2600, 'CLOUD-RECONCILE', 'CLOUD-ENDI');
+    rows.set(`${CONV}::${A}`, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u-cloud', { kind: 'user' }),
+        storedMessage('assistant', `${full.slice(0, 2000)}…`, 'a-cloud', { kind: 'assistant' }),
+      ],
+    });
+    processStreamSpy.mockImplementation(async function* () {
+      yield full;
+      yield {
+        content: full,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: {
+          turnMessageIds: { userMessageId: 'u-cloud', assistantMessageId: 'a-cloud' },
+        },
+      };
+    });
+
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(2);
+    await typeAndSend(question);
+    await flush(8);
+    release();
+    await flush(14);
+
+    const text = bodyText();
+    expect(occurrences(text, 'CLOUD-RECONCILE')).toBe(1);
+    expect(occurrences(text, 'CLOUD-ENDI')).toBe(1);
+  });
+
+  it('does not duplicate a claim correction the live answer already carries', async () => {
+    const question = 'CLAIM-Q lokaðu verkefninu';
+    const answer = 'CLAIM-ANSWER: Verkefninu var ekki breytt.';
+    const correction = '\n\n⚠️ Leiðrétting: Ekkert var gert. Nothing was changed.';
+    rows.set(`${CONV}::${A}`, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u-c', { kind: 'user' }),
+        storedMessage('assistant', answer, 'a-c', { kind: 'assistant' }),
+        storedMessage('assistant', correction, 'c-c', {
+          kind: 'claim_correction',
+          metadata: { claimCorrection: true },
+        }),
+      ],
+    });
+    processStreamSpy.mockImplementation(async function* () {
+      yield answer;
+      yield correction;
+      yield {
+        content: `${answer}${correction}`,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: {
+          claimCorrection: correction,
+          answerWithoutCorrection: answer,
+          turnMessageIds: { userMessageId: 'u-c', assistantMessageId: 'a-c', correctionMessageId: 'c-c' },
+        },
+      };
+    });
+
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(2);
+    await typeAndSend(question);
+    await flush(8);
+    release();
+    await flush(14);
+
+    const text = bodyText();
+    expect(occurrences(text, 'CLAIM-ANSWER')).toBe(1);
+    expect(occurrences(text, 'Leiðrétting')).toBe(1);
+  });
+
+  it('keeps two legitimate assistant turns with identical content distinct', async () => {
+    const key = `${CONV}::${A}`;
+    const messages = [
+      storedMessage('user', 'Spurning eitt', 'u-1', { kind: 'user' }),
+      storedMessage('assistant', 'SAMA-SVAR-A', 'a-1', { kind: 'assistant' }),
+      storedMessage('user', 'Spurning tvö', 'u-2', { kind: 'user' }),
+      storedMessage('assistant', 'SAMA-SVAR-A', 'a-2', { kind: 'assistant' }),
+    ];
+    rows.set(key, { projectId: A, messages });
+    seedNotebookBucket(key, messages);
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(12);
+
+    expect(occurrences(bodyText(), 'SAMA-SVAR-A')).toBe(2);
+  });
+
+  it('keeps two different answers that share a long prefix', async () => {
+    const key = `${CONV}::${A}`;
+    const prefix = 'LANGUR-SAMEIGINLEGUR-TEXTI '.repeat(60);
+    const local = [
+      storedMessage('user', 'Fyrri spurning', 'u-p1', { kind: 'user' }),
+      storedMessage('assistant', `${prefix}FYRRA-SVAR`, 'a-p1', { kind: 'assistant' }),
+      storedMessage('user', 'Seinni spurning', 'u-p2', { kind: 'user' }),
+      storedMessage('assistant', `${prefix}SEINNA-SVAR`, 'a-p2', { kind: 'assistant' }),
+    ];
+    rows.set(key, {
+      projectId: A,
+      messages: [
+        storedMessage('user', 'Gömul spurning', 'u-old', { kind: 'user' }),
+        storedMessage('assistant', `${prefix}GAMALT-SVAR`, 'a-old', { kind: 'assistant' }),
+        local[0],
+        local[1],
+      ],
+    });
+    seedNotebookBucket(key, local);
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(12);
+
+    const text = bodyText();
+    expect(occurrences(text, 'FYRRA-SVAR')).toBe(1);
+    expect(occurrences(text, 'SEINNA-SVAR')).toBe(1);
+    expect(occurrences(text, 'GAMALT-SVAR')).toBe(1);
+  });
+
+  it('keeps the complete answer once across a real unmount/remount with a truncated durable row', async () => {
+    const question = 'REMOUNT-Q hvað segir skjalið?';
+    const full = longAnswer(1500, 'REMOUNT-ANSWER', 'REMOUNT-ENDI');
+    processStreamSpy.mockImplementation(async function* () {
+      yield full;
+      yield {
+        content: full,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: {
+          turnMessageIds: { userMessageId: 'u-remount', assistantMessageId: 'a-remount' },
+        },
+      };
+    });
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(8);
+    await typeAndSend(question);
+    await flush(10);
+    expect(bodyText()).toContain('REMOUNT-ENDI');
+    const beforeUnmount = useNotebookChatStore.getState().getMessages(`${CONV}::${A}`);
+    const liveAssistant = beforeUnmount[beforeUnmount.length - 1];
+    expect(liveAssistant?.messageId).toBe('a-remount');
+    expect(liveAssistant?.content).toContain('REMOUNT-ENDI');
+
+    unmountSurface();
+    rows.set(`${CONV}::${A}`, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u-remount', { kind: 'user' }),
+        storedMessage('assistant', `${full.slice(0, 1200)}…`, 'a-remount', { kind: 'assistant' }),
+      ],
+    });
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(14);
+
+    const text = bodyText();
+    expect(occurrences(text, 'REMOUNT-ANSWER')).toBe(1);
+    expect(occurrences(text, 'REMOUNT-ENDI')).toBe(1);
+    expect(occurrences(text, question)).toBe(1);
+  });
+
+  it('a Clear during a delayed history load does not resurrect the transcript', async () => {
+    const release = openHistoryGate();
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(4);
+
+    clickButtonByTitle('Clear chat history');
+    await flush(2);
+    clickConfirmClear();
+    await flush(4);
+
+    release();
+    await flush(14);
+
+    expect(useNotebookChatStore.getState().getTranscriptGeneration(`${CONV}::${A}`)).toBeGreaterThan(0);
+    expect(bodyText()).not.toContain('NOTEBOOK ALPHA HISTORY');
+  });
+
+  it('keeps reconciled turns isolated between Notebook projects', async () => {
+    const keyA = `${CONV}::${A}`;
+    const question = 'ISO-Q hvað segir skjalið?';
+    const full = longAnswer(1500, 'ISO-ANSWER-A', 'ISO-ENDI-A');
+    rows.set(keyA, {
+      projectId: A,
+      messages: [
+        storedMessage('user', question, 'u-iso', { kind: 'user' }),
+        storedMessage('assistant', `${full.slice(0, 1200)}…`, 'a-iso', { kind: 'assistant' }),
+      ],
+    });
+    seedNotebookBucket(keyA, [
+      storedMessage('user', question, 'u-iso', { kind: 'user' }),
+      storedMessage('assistant', full, 'a-iso', { kind: 'assistant' }),
+    ]);
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(12);
+    expect(occurrences(bodyText(), 'ISO-ANSWER-A')).toBe(1);
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: B }));
+    await flush(10);
+    const bravo = bodyText();
+    expect(bravo).toContain('NOTEBOOK BRAVO HISTORY');
+    expect(bravo).not.toContain('ISO-ANSWER-A');
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(10);
+    expect(occurrences(bodyText(), 'ISO-ANSWER-A')).toBe(1);
+  });
+
+  it('a fresh session with no local cache shows the authoritative durable transcript', async () => {
+    rows.set(`${CONV}::${A}`, {
+      projectId: A,
+      messages: [
+        storedMessage('user', 'RESTART-Q', 'u-restart', { kind: 'user' }),
+        storedMessage('assistant', 'RESTART-DURABLE-ANSWER', 'a-restart', { kind: 'assistant' }),
+      ],
+    });
+
+    renderSurface(notebookSurface({ knowledgeBaseId: KB, projectId: A }));
+    await flush(12);
+
+    const text = bodyText();
+    expect(occurrences(text, 'RESTART-DURABLE-ANSWER')).toBe(1);
+    expect(occurrences(text, 'RESTART-Q')).toBe(1);
+  });
+});
+
 describe('Phase A — Notebook feature parity', () => {
   it('a template populates the composer without sending', async () => {
     renderSurface(
@@ -475,6 +958,30 @@ describe('Phase A — Notebook feature parity', () => {
     );
     await flush(12);
     expect(processStreamSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the notebook, project and open document as surface context', async () => {
+    renderSurface(
+      notebookSurface({
+        knowledgeBaseId: KB,
+        knowledgeBaseName: 'Phase B Notebook',
+        projectId: A,
+        projectName: 'Alpha Phase A',
+        openArtifactTitle: 'Framkvæmdaáætlun',
+      })
+    );
+    await flush();
+
+    const notebook = document.querySelector('[data-testid="atlas-context-notebook"]');
+    const project = document.querySelector('[data-testid="atlas-context-project"]');
+    const documentName = document.querySelector('[data-testid="atlas-context-document"]');
+    expect(notebook?.textContent).toContain('Phase B Notebook');
+    expect(project?.textContent).toContain('Alpha Phase A');
+    expect(documentName?.textContent).toContain('Framkvæmdaáætlun');
+    // Exactly one visible ATLAS surface for this mount.
+    expect(
+      document.querySelectorAll('[data-testid="atlas-chat-surface"]')
+    ).toHaveLength(1);
   });
 
   it('document selection is the existing surface callback', async () => {
