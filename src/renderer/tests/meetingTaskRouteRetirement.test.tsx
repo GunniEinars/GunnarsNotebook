@@ -80,6 +80,18 @@ vi.mock('../lib/exportUtils', () => ({
   printHtmlReport: () => true,
   esc: (s: string) => s,
 }));
+// P-11 mounts the review surface behind the saved-meeting action. This guard
+// renders MeetingIntelligence but never opens that dialog; the service seams are
+// stubbed so evaluation stays inert and the P-3 assertions remain the subject.
+vi.mock('../lib/meetingMinutesTaskExtraction', () => ({
+  extractMeetingTasks: vi.fn(),
+  meetingExtractionConversationId: (id: string) => `meeting-extraction:${id}`,
+}));
+vi.mock('../lib/actionProposals', () => ({
+  approveAndApplyProposal: vi.fn(),
+  denyProposal: vi.fn(),
+  recoverMeetingProposals: vi.fn(),
+}));
 
 import '../i18n';
 import { ToastProvider } from '../components/ui/toast';

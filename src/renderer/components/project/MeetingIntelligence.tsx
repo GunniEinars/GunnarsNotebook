@@ -46,6 +46,7 @@ import {
     Printer,
     Edit2,
     Trash2,
+    Sparkles,
 } from 'lucide-react';
 import { useToast } from '../ui/toast';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -54,6 +55,7 @@ import { ollamaService } from '../../lib/ollamaService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { ipc } from '../../lib/ipc';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
+import { MeetingTaskProposalReview } from '../meetings/MeetingTaskProposalReview';
 import { buildMeetingMinutesHtml } from '../meetings/MeetingMinutesPrint';
 import { recordToMeeting, meetingNoteTitle, meetingNoteSummary } from '../meetings/meetingMinutesTypes';
 import type { MeetingMinutesData } from '../meetings/meetingMinutesTypes';
@@ -72,6 +74,8 @@ interface SavedMeeting {
     date: string;
     meetingNo: string;
     isLinked: boolean; // false = saved as standalone (no projectId)
+    /** The saved row's own project. Never inferred from the title. */
+    projectId: string;
     data: MeetingMinutesData;
 }
 
@@ -112,6 +116,7 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
     const [editingMinutes, setEditingMinutes] = useState<{ noteId: string; data: MeetingMinutesData } | null>(null);
     const [savedMeetings, setSavedMeetings] = useState<SavedMeeting[]>([]);
     const [deletingMeeting, setDeletingMeeting] = useState<SavedMeeting | null>(null);
+    const [taskReviewMeeting, setTaskReviewMeeting] = useState<SavedMeeting | null>(null);
 
     // Load available knowledge bases when project changes
     useEffect(() => {
@@ -163,6 +168,7 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
                         date: data.date || '',
                         meetingNo: data.meetingNo || '',
                         isLinked: !!rec.projectId,
+                        projectId: rec.projectId ?? '',
                         data,
                     };
                 });
@@ -919,6 +925,15 @@ ${(analysis.actionItems || []).length > 0 ? `
                                         </Button>
                                     )}
                                     <Button
+                                        variant="ghost" size="sm" className="h-7 text-xs gap-1"
+                                        title={m.isLinked ? t('project:mtFindTasksButton') : t('project:mtUnlinkedFindTooltip')}
+                                        disabled={!m.isLinked}
+                                        onClick={() => setTaskReviewMeeting(m)}
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        {t('project:mtFindTasksButton')}
+                                    </Button>
+                                    <Button
                                         variant="ghost" size="icon" className="h-7 w-7"
                                         title={t('project:miPrintTooltip')}
                                         onClick={() => {
@@ -948,6 +963,19 @@ ${(analysis.actionItems || []).length > 0 ? `
                     </div>
                 </div>
             )}
+
+            {/* P-11 — meeting-task proposal review (P-10 extraction + P-9 apply) */}
+            <MeetingTaskProposalReview
+                open={!!taskReviewMeeting}
+                onOpenChange={v => !v && setTaskReviewMeeting(null)}
+                meeting={taskReviewMeeting ? {
+                    id: taskReviewMeeting.noteId,
+                    title: taskReviewMeeting.title,
+                    date: taskReviewMeeting.date,
+                    projectId: taskReviewMeeting.projectId,
+                } : null}
+                projectName={projectName}
+            />
 
             {/* Meeting Minutes Dialog */}
             <MeetingMinutesDialog
