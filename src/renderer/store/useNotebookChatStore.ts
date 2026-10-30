@@ -21,6 +21,7 @@
  */
 
 import { create } from 'zustand';
+import { setLiveConversationTranscript } from '../lib/conversationMessage';
 
 /**
  * ONE submitted Notebook turn that is still preparing (RAG, document reads,
@@ -619,3 +620,18 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
     return abort;
   },
 }));
+
+/**
+ * The Notebook store is the ONE live transcript for this app. Registering it
+ * here (module scope, not a component effect) means the controller's
+ * persistence boundary can reflect stable ids onto the bucket even while NO
+ * panel is mounted — which is exactly the navigation/remount window these ids
+ * exist for. Keyed by the canonical conversation identity inside the store.
+ */
+setLiveConversationTranscript({
+  read: (conversationKey) => useNotebookChatStore.getState().getMessages(conversationKey),
+  write: (conversationKey, messages) =>
+    useNotebookChatStore
+      .getState()
+      .setMessages(conversationKey, messages as unknown as StoredMessage[]),
+});

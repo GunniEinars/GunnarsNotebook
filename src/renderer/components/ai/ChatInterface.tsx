@@ -1478,6 +1478,30 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
       );
     };
 
+    // A1 — the controller generates the operator message's durable id at TURN
+    // START and publishes it immediately. Assign it to THIS turn's optimistic
+    // user bubble now, so a navigation/remount during the stream reconciles the
+    // durable row and the live bubble as ONE message. The marker identifies the
+    // row (never its text), so two identical prompts stay two messages, and the
+    // generation guard means a Clear cannot be repopulated by a late callback.
+    let turnUserMessageId: string | undefined;
+    const adoptTurnUserMessageId = (messageId: string) => {
+      if (!messageId) return;
+      turnUserMessageId = messageId;
+      if (!isNotebook || !optimisticTurnTag) return;
+      writeTurnMessages((prev) => {
+        let changed = false;
+        const next = prev.map((message) => {
+          if (message.role !== 'user' || message.messageId) return message;
+          const tag = (message.metadata as Record<string, any> | undefined)?.pendingTurnTag;
+          if (tag !== optimisticTurnTag) return message;
+          changed = true;
+          return { ...message, messageId };
+        });
+        return changed ? next : prev;
+      });
+    };
+
     /** True once the Notebook stream belongs to the shared store. */
     let handedToNotebookStore = false;
 
@@ -1696,7 +1720,11 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
       // and hand it to the model. A programmatic Notebook operation (Extract
       // Tasks) is a real visible turn, unlike the global cloud-retry override.
       if (!overrideQuery || (isNotebook && !!operation)) {
-        appendTurnMessage(tagTurnMessage(userMessage));
+        appendTurnMessage(
+          tagTurnMessage(
+            turnUserMessageId ? { ...userMessage, messageId: turnUserMessageId } : userMessage
+          )
+        );
         if (isNotebook) {
           // The shared cross-context mirror, exactly as the legacy panel does.
           try {
@@ -1833,6 +1861,9 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
         // failed retry cannot poison the visible notebook history. The display
         // conversation (consent, clear, citations) stays the stable one.
         conversationId: notebookPromptResult?.agentConversationId ?? conversationId,
+        // A1 — the operator turn's durable id, published by the controller the
+        // moment it is assigned. The optimistic bubble adopts it immediately.
+        onTurnUserMessageId: adoptTurnUserMessageId,
         // The VALIDATED, pinned identity for this turn. A standalone register
         // page has no route id; passing the route id here made its history and
         // persistence portfolio-scoped while the prompt was project-scoped.

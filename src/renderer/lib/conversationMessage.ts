@@ -108,6 +108,109 @@ export function normalizeAnchorText(value: unknown): string {
 }
 
 /**
+ * The live in-memory transcript of ONE conversation identity.
+ *
+ * A surface registers this so the persistence boundary can give its messages
+ * the SAME stable ids it just assigned to the durable rows. Without it, a
+ * legacy row is stamped in SQLite while the mounted bucket still holds the
+ * earlier id-less copy, and a remount (which reconciles by id) renders the one
+ * logical turn twice.
+ *
+ * Deliberately keyed by the canonical `conversationStorageId`: a save for one
+ * conversation can never stamp a message in another project's bucket.
+ */
+export interface LiveConversationTranscript {
+  read: (conversationStorageId: string) => readonly IdentifiableMessage[];
+  write: (conversationStorageId: string, messages: IdentifiableMessage[]) => void;
+}
+
+let liveTranscript: LiveConversationTranscript | null = null;
+
+/** Register the ONE live transcript owner (the Notebook store in production). */
+export function setLiveConversationTranscript(
+  transcript: LiveConversationTranscript | null
+): void {
+  liveTranscript = transcript;
+}
+
+export interface AdoptedMessageIds<T> {
+  messages: T[];
+  adopted: number;
+}
+
+/**
+ * Adopt stable ids assigned by ONE persistence operation onto the live messages
+ * at the SAME POSITIONS.
+ *
+ * The persistence operation loaded this transcript through the owning
+ * controller and stamped it in place; the live bucket holds the same ordered
+ * transcript (possibly with newer optimistic messages appended). Correspondence
+ * is therefore positional, never a text search:
+ *
+ *   • only a message that is ID-LESS locally may adopt an id;
+ *   • the roles and contents at that exact position must be equal — the first
+ *     divergence stops the walk, so a newer/truncated/edited copy is never
+ *     stamped from a different message;
+ *   • a local message that already carries a DIFFERENT id is a conflict and
+ *     stops the walk — identity is never overwritten;
+ *   • nothing is reordered, removed or merged.
+ *
+ * Returns `null` when no id can be adopted (the common case).
+ */
+export function adoptStampedMessageIds<T extends IdentifiableMessage>(
+  local: readonly T[],
+  persisted: readonly IdentifiableMessage[]
+): AdoptedMessageIds<T> | null {
+  const limit = Math.min(local.length, persisted.length);
+  if (limit === 0) return null;
+  let next: T[] | null = null;
+  let adopted = 0;
+  for (let i = 0; i < limit; i += 1) {
+    const durable = persisted[i];
+    const live = local[i];
+    if (!live || !durable) break;
+    if ((live.role ?? undefined) !== (durable.role ?? undefined)) break;
+    if (String(live.content ?? '') !== String(durable.content ?? '')) break;
+    const durableId = idOf(durable);
+    const liveId = idOf(live);
+    if (liveId) {
+      // An existing identity is authoritative. The same id confirms the
+      // alignment; a different id means the two lists have diverged.
+      if (durableId && durableId !== liveId) break;
+      continue;
+    }
+    if (!durableId) continue;
+    if (!next) next = [...local];
+    next[i] = { ...live, messageId: durableId };
+    adopted += 1;
+  }
+  return next ? { messages: next, adopted } : null;
+}
+
+/**
+ * Reflect the ids a persistence operation just assigned onto the registered
+ * live transcript for the SAME conversation identity.
+ *
+ * Called at the persistence boundary (before the durable row becomes readable),
+ * so a navigation/remount can never observe durable ids the in-memory bucket
+ * does not already carry. Returns how many messages adopted an id.
+ */
+export function adoptPersistedMessageIds(
+  conversationStorageId: string,
+  persisted: readonly IdentifiableMessage[]
+): number {
+  if (!liveTranscript) return 0;
+  const key = typeof conversationStorageId === 'string' ? conversationStorageId.trim() : '';
+  if (!key || persisted.length === 0) return 0;
+  const local = liveTranscript.read(key);
+  if (local.length === 0) return 0;
+  const result = adoptStampedMessageIds(local, persisted);
+  if (!result) return 0;
+  liveTranscript.write(key, result.messages);
+  return result.adopted;
+}
+
+/**
  * Verify a model-supplied anchor against the RESOLVED message's canonical
  * content. The anchor is a consistency check, never the source of truth:
  *

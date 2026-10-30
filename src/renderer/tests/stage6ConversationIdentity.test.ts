@@ -32,6 +32,7 @@ vi.mock('../lib/tauriAdapter', () => ({
 
 import { resolvePromotionSource } from '../lib/assertions/repository';
 import {
+  adoptStampedMessageIds,
   findMessageByStableId,
   newConversationMessageId,
   stampMessageIds,
@@ -196,5 +197,77 @@ describe('Stage 6 B2 — the identity helpers', () => {
     expect(verifySourceAnchor(null, 'anything')).toBe(true);
     expect(verifySourceAnchor('  THE ONE  ', 'U2 the one to remember')).toBe(true);
     expect(verifySourceAnchor('not present', 'U2 the one to remember')).toBe(false);
+  });
+});
+
+describe('Stage 6 B2 — stamped ids are reflected by POSITION, never by text', () => {
+  it('adopts a persisted id onto the same-position id-less live message', () => {
+    const live = [
+      { role: 'user', content: 'Q' },
+      { role: 'assistant', content: 'A' },
+    ];
+    const persisted = [
+      { role: 'user', content: 'Q', messageId: 'u1' },
+      { role: 'assistant', content: 'A', messageId: 'a1' },
+    ];
+    const result = adoptStampedMessageIds(live, persisted);
+    expect(result?.adopted).toBe(2);
+    expect(result?.messages.map((message) => message.messageId)).toEqual(['u1', 'a1']);
+    // The live objects keep their own fields/content.
+    expect(result?.messages[1].content).toBe('A');
+  });
+
+  it('stops at the first divergence instead of searching for equal text elsewhere', () => {
+    const live = [
+      { role: 'user', content: 'SAME TEXT' },
+      { role: 'assistant', content: 'LIVE ANSWER' },
+      { role: 'user', content: 'OTHER' },
+      { role: 'assistant', content: 'SAME TEXT' },
+    ];
+    const persisted = [
+      { role: 'user', content: 'SAME TEXT', messageId: 'u-first' },
+      { role: 'assistant', content: 'DURABLE ANSWER', messageId: 'a-first' },
+      { role: 'user', content: 'OTHER', messageId: 'u-other' },
+      { role: 'assistant', content: 'SAME TEXT', messageId: 'a-last' },
+    ];
+    const result = adoptStampedMessageIds(live, persisted);
+    expect(result?.adopted).toBe(1);
+    expect(result?.messages[0].messageId).toBe('u-first');
+    expect(result?.messages[1].messageId).toBeUndefined();
+    expect(result?.messages[3].messageId).toBeUndefined();
+  });
+
+  it('never overwrites an existing identity, and a conflicting id stops the walk', () => {
+    const live = [
+      { role: 'user', content: 'Q', messageId: 'local-id' },
+      { role: 'assistant', content: 'A' },
+    ];
+    const persisted = [
+      { role: 'user', content: 'Q', messageId: 'different-id' },
+      { role: 'assistant', content: 'A', messageId: 'a1' },
+    ];
+    expect(adoptStampedMessageIds(live, persisted)).toBeNull();
+
+    const aligned = adoptStampedMessageIds(
+      [{ role: 'user', content: 'Q', messageId: 'same-id' }, { role: 'assistant', content: 'A' }],
+      [
+        { role: 'user', content: 'Q', messageId: 'same-id' },
+        { role: 'assistant', content: 'A', messageId: 'a1' },
+      ]
+    );
+    expect(aligned?.adopted).toBe(1);
+    expect(aligned?.messages[0].messageId).toBe('same-id');
+    expect(aligned?.messages[1].messageId).toBe('a1');
+  });
+
+  it('does not reorder or drop anything when the persisted list is longer', () => {
+    const live = [{ role: 'user', content: 'Q' }];
+    const persisted = [
+      { role: 'user', content: 'Q', messageId: 'u1' },
+      { role: 'assistant', content: 'NOT YET IN THE LIVE BUCKET', messageId: 'a1' },
+    ];
+    const result = adoptStampedMessageIds(live, persisted);
+    expect(result?.messages).toHaveLength(1);
+    expect(result?.messages[0].messageId).toBe('u1');
   });
 });

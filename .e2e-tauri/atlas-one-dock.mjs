@@ -93,6 +93,10 @@ const LONG_MARK = 'LONG-RESPONSE';
 const LONG_ANSWER_MARK = 'LONG-ANSWER-BODY';
 const LONG_TAIL = 'LONG-ANSWER-END';
 const ASK_MARK = 'ASK-ATLAS-NO-SEND';
+const IDENTICAL_TURN_MARK = 'NATIVE-PHASE-B-IDENTICAL-TURN';
+const IMMEDIATE_ANSWER = 'NATIVE ATLAS ANSWER';
+const LEGACY_REPEAT_MARK = 'NATIVE-PHASE-B-LEGACY-REPEAT';
+const LEGACY_REPEAT_ANSWER = 'NATIVE-PHASE-B-LEGACY-ANSWER';
 const WORK_PRODUCT_TITLE = 'ONE ATLAS Native Work Product';
 const WORK_PRODUCT_BODY = 'WORK-PRODUCT-BODY-NOT-CLIPPED';
 const ACCEPTANCE_BUILD_ENV = 'VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1';
@@ -608,6 +612,11 @@ async function activeIdentity(driver) {
     `const el = document.querySelector('[data-testid="atlas-chat-surface"]');
      return el ? el.getAttribute('data-atlas-conversation-identity') : null;`
   );
+}
+
+/** Occurrences of `needle` in `text` (a plain count, not a substring search). */
+function countOccurrences(text, needle) {
+  return (String(text ?? '').split(needle).length - 1);
 }
 
 /** Text of the ONE visible ATLAS surface, excluding an exiting route copy. */
@@ -1219,6 +1228,61 @@ async function main() {
     const restarted = await bodyText(driver);
     check('document-analysis history survives restart', restarted.includes(HISTORY_MARK) && restarted.includes(CITATION_MARK));
 
+    // ── Stable message identity: two DISTINCT turns with IDENTICAL text must
+    // stay two turns with two stable ids, through a real remount merge. With no
+    // ids/text-identity shortcut they would collapse into one rendered answer.
+    const identityForIdentical = await activeIdentity(driver);
+    await sendText(driver, IDENTICAL_TURN_MARK);
+    await waitFor(
+      async () => countOccurrences(await visibleSurfaceText(driver), IDENTICAL_TURN_MARK) === 1,
+      30000,
+      'first identical-text turn did not render'
+    );
+    await waitFor(
+      async () => countOccurrences(await visibleSurfaceText(driver), IMMEDIATE_ANSWER) === 1,
+      30000,
+      'first identical-text turn did not finish'
+    );
+    await sendText(driver, IDENTICAL_TURN_MARK);
+    await waitFor(
+      async () => countOccurrences(await visibleSurfaceText(driver), IDENTICAL_TURN_MARK) === 2,
+      30000,
+      'second identical-text turn did not render'
+    );
+    await waitFor(
+      async () => countOccurrences(await visibleSurfaceText(driver), IMMEDIATE_ANSWER) === 2,
+      30000,
+      'second identical-text turn did not finish'
+    );
+    await navigate(driver, '#/projects');
+    await sleep(600);
+    await navigate(driver, '#/notebook');
+    await waitForDock(driver);
+    await waitFor(
+      async () => (await visibleSurfaceText(driver)).includes(IDENTICAL_TURN_MARK),
+      45000,
+      'identical-text turns did not return after remount'
+    );
+    const identicalText = await visibleSurfaceText(driver);
+    const identicalRow = identityForIdentical ? readConversation(identityForIdentical) : null;
+    const identicalUserRows = (identicalRow?.messages ?? []).filter(
+      (m) => m.role === 'user' && String(m.content ?? '') === IDENTICAL_TURN_MARK
+    );
+    const identicalAnswerRows = (identicalRow?.messages ?? []).filter(
+      (m) => m.role === 'assistant' && String(m.content ?? '').includes(IMMEDIATE_ANSWER)
+    );
+    const identicalIds = identicalAnswerRows.map((m) => m.messageId).filter(Boolean);
+    check(
+      'two distinct turns with identical text stay two user turns',
+      countOccurrences(identicalText, IDENTICAL_TURN_MARK) === 2 && identicalUserRows.length === 2,
+      `visible=${countOccurrences(identicalText, IDENTICAL_TURN_MARK)} durable=${identicalUserRows.length}`
+    );
+    check(
+      'identical-text answers keep distinct stable message ids',
+      identicalAnswerRows.length === 2 && identicalIds.length === 2 && new Set(identicalIds).size === 2,
+      `${identicalAnswerRows.length} answer(s), ${identicalIds.length} id(s), ${new Set(identicalIds).size} distinct`
+    );
+
     // Exactly-once Results-panel operation: opening the document populates the
     // Results panel through the production path; Extract Tasks dispatches ONE
     // typed turn, and navigating away and back must not dispatch it again.
@@ -1299,6 +1363,72 @@ async function main() {
       'durable conversation is empty after Clear',
       !durableAfterClear || durableAfterClear.messages.length === 0,
       `${durableAfterClear?.messages.length ?? 0} message(s) in ${identity}`
+    );
+
+    // ── Legacy ID-less repeated turns must be PRESERVED through a remount
+    // merge. Equal (role, content) is not identity: two legacy messages saying
+    // the same thing are two messages, and collapsing them hides real content.
+    const legacyMessages = [
+      { role: 'user', kind: 'user', content: LEGACY_REPEAT_MARK },
+      { role: 'assistant', kind: 'assistant', content: LEGACY_REPEAT_ANSWER },
+      { role: 'user', kind: 'user', content: LEGACY_REPEAT_MARK },
+      { role: 'assistant', kind: 'assistant', content: LEGACY_REPEAT_ANSWER },
+    ];
+    await invoke(driver, 'conversation_save', {
+      data: {
+        id: identity,
+        projectId: seeded.project.id,
+        title: 'ONE ATLAS legacy repeated turns',
+        messages: legacyMessages,
+      },
+    });
+    const legacySeeded = identity ? readConversation(identity) : null;
+    check(
+      'legacy repeated history is seeded without stable ids',
+      (legacySeeded?.messages ?? []).length === 4 &&
+        (legacySeeded?.messages ?? []).every((m) => !m.messageId),
+      `${(legacySeeded?.messages ?? []).length} message(s)`
+    );
+    // First remount loads the durable transcript into an empty live bucket.
+    await navigate(driver, '#/projects');
+    await sleep(600);
+    await navigate(driver, '#/notebook');
+    await waitForDock(driver);
+    await waitFor(
+      async () => (await visibleSurfaceText(driver)).includes(LEGACY_REPEAT_MARK),
+      45000,
+      'legacy repeated history did not load'
+    );
+    // Second remount runs the merge with a NON-EMPTY live bucket, which is the
+    // path that could drop the repeated tail.
+    await navigate(driver, '#/projects');
+    await sleep(600);
+    await navigate(driver, '#/notebook');
+    await waitForDock(driver);
+    await waitFor(
+      async () => (await visibleSurfaceText(driver)).includes(LEGACY_REPEAT_MARK),
+      45000,
+      'legacy repeated history did not survive the merge'
+    );
+    const legacyText = await visibleSurfaceText(driver);
+    const legacyRow = identity ? readConversation(identity) : null;
+    const legacyUserRows = (legacyRow?.messages ?? []).filter(
+      (m) => m.role === 'user' && String(m.content ?? '') === LEGACY_REPEAT_MARK
+    );
+    const legacyAnswerRows = (legacyRow?.messages ?? []).filter(
+      (m) => m.role === 'assistant' && String(m.content ?? '') === LEGACY_REPEAT_ANSWER
+    );
+    check(
+      'legacy ID-less repeated turns are preserved through the merge',
+      countOccurrences(legacyText, LEGACY_REPEAT_MARK) === 2 &&
+        legacyUserRows.length === 2 &&
+        legacyAnswerRows.length === 2,
+      `visible=${countOccurrences(legacyText, LEGACY_REPEAT_MARK)} durable users=${legacyUserRows.length} answers=${legacyAnswerRows.length}`
+    );
+    check(
+      'legacy repeated turns kept distinct row identity (no id invented by the merge)',
+      legacyUserRows.every((m) => !m.messageId) && legacyAnswerRows.every((m) => !m.messageId),
+      `${legacyUserRows.length} user row(s), ${legacyAnswerRows.length} answer row(s)`
     );
 
     // Production unchanged.

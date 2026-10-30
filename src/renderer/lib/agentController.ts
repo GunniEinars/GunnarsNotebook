@@ -32,7 +32,11 @@ import {
   sweepDurableConversations,
   createTauriConversationIo,
 } from './conversationRetentionSweep';
-import { newConversationMessageId, stampMessageIds } from './conversationMessage';
+import {
+  adoptPersistedMessageIds,
+  newConversationMessageId,
+  stampMessageIds,
+} from './conversationMessage';
 import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
 import { attachmentPreflightHint } from './attachments/read';
 // STAGE 6 PHASE 7 — the situation and assistant-context READERS are consumed by
@@ -1374,7 +1378,17 @@ export class AgentController {
       // ordinary turn, where the model conversation is the visible one.
       visibleConversationId: rawVisibleConversationId,
       visibleConversationProjectId: rawVisibleConversationProjectId,
+      // A1 — the live surface's early-publication hook. The operator message id
+      // is generated at TURN START; handing it over immediately (before the
+      // durable write) is what lets the optimistic bubble carry the SAME
+      // identity through a navigation/remount, instead of waiting for the final
+      // response metadata that a remount never sees.
+      onTurnUserMessageId: rawOnTurnUserMessageId,
     } = options;
+    const onTurnUserMessageId =
+      typeof rawOnTurnUserMessageId === 'function'
+        ? (rawOnTurnUserMessageId as (messageId: string) => void)
+        : undefined;
 
     // M2 (B2 closeout) - the conversation the surface is DISPLAYING. A chat
     // surface supplies it explicitly (a project id, or null for the portfolio)
@@ -2204,6 +2218,9 @@ export class AgentController {
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
       crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId });
+      // A1 — the persisted identity exists NOW. Publish it before the save so
+      // the live surface is never behind the durable row.
+      onTurnUserMessageId?.(crudMessageId);
       if (!this.visiblePersistenceTarget(crudContext)) {
         await this.saveContext(crudContext);
       }
@@ -2301,6 +2318,12 @@ export class AgentController {
     const currentUserMessageId = newConversationMessageId();
     context.activeUserMessageId = currentUserMessageId;
     context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId });
+    // A1 — publish the operator turn's durable identity at the earliest safe
+    // point: right after it exists and BEFORE the save below. The live bubble
+    // displayed by the surface (which may not see the final response at all) is
+    // stamped with this exact id, so the durable row and the optimistic row are
+    // one message when a navigation/remount reconciles them.
+    onTurnUserMessageId?.(currentUserMessageId);
     // F4 — an ephemeral MODEL conversation is not a durable transcript. When a
     // stable visible identity is attached, only the completed visible turn is
     // written there, by `updateContext`; the internal analysis prompt is never
@@ -7591,6 +7614,12 @@ User's original request: "${message}"`;
       );
       return;
     }
+    // A1/A2 — this operation just assigned stable ids to the durable rows
+    // (`stampMessageIds` above). Reflect them onto the live in-memory transcript
+    // for the SAME conversation identity BEFORE the durable row is written, so a
+    // navigation/remount can never read ids the bucket does not already carry.
+    // Positional only; the helper refuses to guess, reorder or overwrite.
+    adoptPersistedMessageIds(storageId, context.history);
     try {
       await tauriAdapter.invoke('ai:saveConversation', {
         id: storageId,
