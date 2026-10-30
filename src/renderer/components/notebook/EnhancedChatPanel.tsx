@@ -37,13 +37,13 @@ import { agentController } from '../../lib/agentController';
 import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
 import { getHelpByKeyword } from '../../lib/appHelp';
 import {
-  classifyProjectDocument,
-  isTrustedGeneratedProjectDoc,
-  type GeneratedDocLineage,
-} from '../../lib/evidence/generatedProjectDocs';
-import { renderSemanticTokens } from '../../lib/evidence/vocabulary';
+  buildLocalMapReduceDocumentPrompt,
+  buildNotebookDocumentContext,
+  classifyNotebookQueryIntent,
+  extractNotebookDocumentReferences,
+  formatDocumentCitations,
+} from '../../lib/notebookDocumentContext';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
-import { ollamaService } from '../../lib/ollamaService';
 import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { useDebugStore, RequestRoute, RequestMode } from '../../store/useDebugStore';
 import { KnowledgeBaseDocument } from '@/shared/types';
@@ -70,6 +70,8 @@ import {
   notebookOperationInstruction,
   type NotebookTurnOperation,
 } from '../../lib/notebookTurnOperation';
+import type { AtlasOneShotDispatch } from '../../lib/atlasSurfaceContext';
+import { useGlobalChatClearStore } from '../../store/useGlobalChatClearStore';
 import { documentSizeLabel } from '../../lib/documentSize';
 import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
 import { appWarn } from '../../store/useLogStore';
@@ -82,27 +84,10 @@ import {
 } from '../../lib/visionInput';
 
 /**
- * STAGE 6 (Phase 6) — the header a selected document gets in the model prompt.
- *
- * A trusted generated document (Digest / PROJECT_STATE) is CLASSIFIED BEFORE
- * rendering: it carries the Stage-5 semantic tokens plus `[model-generated]`, so
- * the model can never mistake a projection for project evidence. Any other
- * document keeps its plain `[DOCUMENT: name]` header unchanged.
+ * STAGE 6 (Phase 6) — document headers and document context now live in the
+ * shared `notebookDocumentContext` module, so the unified ATLAS surface and this
+ * panel cannot drift into two different prompts.
  */
-function renderClassifiedDocHeader(
-  doc: KnowledgeBaseDocument,
-  lineage: GeneratedDocLineage
-): string {
-  const classification = classifyProjectDocument(doc, lineage);
-  if (!classification.modelGenerated) return `[DOCUMENT: ${doc.name}]`;
-  const semantics = renderSemanticTokens({
-    sourceClass: classification.sourceClass,
-    epistemic: classification.epistemic,
-    evidenceBasis: classification.evidenceBasis,
-    currentness: classification.currentness,
-  });
-  return `[DOCUMENT: ${doc.name}]${semantics}[model-generated]`;
-}
 
 interface EnhancedChatPanelProps {
   knowledgeBaseId?: string;
@@ -119,6 +104,12 @@ interface EnhancedChatPanelProps {
    * which contains the prior model analysis — is the authority for the turn.
    */
   autoSendOperation?: NotebookTurnOperation | null;
+  /**
+   * PHASE A F2 — the PAGE-owned exactly-once tracker shared with the unified
+   * surface. A local ref cannot survive the panel switch the Notebook page
+   * performs when the comparison control toggles.
+   */
+  oneShotDispatch?: AtlasOneShotDispatch;
   onDocumentsChange?: (docs: KnowledgeBaseDocument[]) => void;
   /** Called when a scaffold session is created from chat — parent should open ScaffoldReviewModal */
   onScaffoldSessionCreated?: (sessionId: string, projectId: string) => void;
@@ -141,6 +132,7 @@ export function EnhancedChatPanel({
   autoSendQuery,
   autoSendNonce,
   autoSendOperation,
+  oneShotDispatch,
   onDocumentsChange,
   onScaffoldSessionCreated,
   projectId,
@@ -207,9 +199,17 @@ export function EnhancedChatPanel({
   // shared store, so it survives the confirmation dialog closing and the panel
   // unmounting: a reopened panel for the same conversation is still blocked,
   // and a different conversation keeps sending.
-  const isClearing = useNotebookChatStore(
+  // PHASE A F3 — a Clear is one shared truth. The legacy panel's own store and
+  // the Global-Atlas registry (used by the unified surface) are both consulted,
+  // so a Clear started on either surface blocks the other for the SAME
+  // canonical identity. Clearing project A never blocks project B or global.
+  const notebookClearing = useNotebookChatStore(
     (state) => (state.clearingByConversation[conversationKey] ?? 0) > 0
   );
+  const globalClearing = useGlobalChatClearStore(
+    (state) => (state.clearingByIdentity[conversationKey] ?? 0) > 0
+  );
+  const isClearing = notebookClearing || globalClearing;
 
   const [input, setInput] = useState('');
   const [thinkingStep, setThinkingStep] = useState<string | null>(null);
@@ -251,12 +251,22 @@ export function EnhancedChatPanel({
   // it cleared. A frozen ref alone cannot tell "still showing A" from
   // "unmounted while showing A"; this is the lifecycle half of that authority.
   const liveInstanceRef = useRef(false);
+  // PHASE A F2 — the operation nonce this instance is preparing, so an unmount
+  // can release a claim it never dispatched. Committed nonces are permanent.
+  const pendingOneShotClaimRef = useRef<number | null>(null);
+  const autoSendHandledRef = useRef<number | null>(null);
   useEffect(() => {
     liveInstanceRef.current = true;
+    const dispatch = oneShotDispatch;
     return () => {
       liveInstanceRef.current = false;
+      const claimed = pendingOneShotClaimRef.current;
+      if (dispatch && claimed !== null) {
+        dispatch.release(claimed);
+        pendingOneShotClaimRef.current = null;
+      }
     };
-  }, []);
+  }, [oneShotDispatch]);
   // Identifies the clear attempt whose dialog is open. A slower, earlier clear
   // must not close a dialog the user opened for a later clear, and a dialog
   // opened for a different conversation identity is not this clear's dialog.
@@ -409,6 +419,7 @@ export function EnhancedChatPanel({
               timestamp: new Date(),
               agentName: m.agentName,
               sources: (m as any).sources || [],
+              documentReferences: (m as any).documentReferences,
               metadata: (m as any).metadata,
             }));
           storeSetMessages(identity, formattedMessages);
@@ -476,7 +487,7 @@ export function EnhancedChatPanel({
       sources: finalResponse.sources || [],
       toolCalls: finalResponse.toolCalls,
       metadata: finalResponse.metadata,
-      documentReferences: extractDocumentReferences(
+      documentReferences: extractNotebookDocumentReferences(
         finalResponse.content || msg.content,
         documents
       ),
@@ -534,22 +545,59 @@ export function EnhancedChatPanel({
   }, [initialQuery]);
 
   // Auto-send programmatic queries (e.g. task extraction from results panel).
-  // Depends on autoSendNonce so it fires even when query text is identical on repeat clicks.
+  //
+  // PHASE A F2 — exactly once ACROSS the legacy ↔ unified panel switch. The
+  // page owns `oneShotDispatch`; this panel claims the nonce before preparing
+  // the turn and commits only when the request really reaches the controller.
+  // A refusal before dispatch releases the claim, so a later valid attempt may
+  // still run. The local `autoSendHandledRef` is only the fallback for a
+  // standalone mount without a page tracker (tests/embedding).
   useEffect(() => {
-    if (autoSendNonce && autoSendQuery && autoSendQuery.trim() !== '' && !loading) {
-      // M2 - an operation that targets a different project makes the panel
-      // switch identity first. Wait for that identity's history to load before
-      // appending the operation turn, so the load cannot overwrite it.
-      const identityAtStart = conversationKey;
-      void (async () => {
-        await historyLoadPromiseRef.current;
-        // The panel moved to another project's conversation while this
-        // operation was waiting for its history; do not send into it.
-        if (historyIdentityRef.current !== identityAtStart) return;
-        sendMessage(autoSendQuery, undefined, autoSendOperation ?? undefined);
-      })();
+    if (!autoSendNonce || !autoSendQuery || autoSendQuery.trim() === '' || loading) return;
+    const nonce = autoSendNonce;
+    if (oneShotDispatch) {
+      if (oneShotDispatch.isHandled(nonce)) return;
+      if (!oneShotDispatch.claim(nonce)) return;
+      pendingOneShotClaimRef.current = nonce;
+    } else {
+      if (autoSendHandledRef.current === nonce) return;
+      autoSendHandledRef.current = nonce;
     }
-  }, [autoSendNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+    // M2 - an operation that targets a different project makes the panel
+    // switch identity first. Wait for that identity's history to load before
+    // appending the operation turn, so the load cannot overwrite it.
+    const identityAtStart = conversationKey;
+    const releaseClaim = () => {
+      if (oneShotDispatch && pendingOneShotClaimRef.current === nonce) {
+        oneShotDispatch.release(nonce);
+        pendingOneShotClaimRef.current = null;
+      }
+    };
+    void (async () => {
+      await historyLoadPromiseRef.current;
+      // The panel moved to another project's conversation, or unmounted while
+      // this operation was waiting for its history; do not send into it and do
+      // not consume the operation.
+      if (historyIdentityRef.current !== identityAtStart || !liveInstanceRef.current) {
+        releaseClaim();
+        return;
+      }
+      const dispatched = await sendMessage(
+        autoSendQuery,
+        undefined,
+        autoSendOperation ?? undefined,
+        () => {
+          if (oneShotDispatch) {
+            oneShotDispatch.commit(nonce);
+            pendingOneShotClaimRef.current = null;
+          }
+        }
+      );
+      // A pre-dispatch refusal (a Clear in flight, an invalid identity, an
+      // unreadable document set) did not consume the operation.
+      if (!dispatched) releaseClaim();
+    })();
+  }, [autoSendNonce, oneShotDispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     scrollToBottom();
@@ -586,201 +634,54 @@ export function EnhancedChatPanel({
    * Result: model sees structure + the right sections, not random raw text.
    */
   const buildRefTreeContext = async (_query: string): Promise<string> => {
-    const docsToUse = selectedDocuments.length > 0 ? selectedDocuments : documents;
-
-    if (docsToUse.length === 0) {
-      return 'No documents found in the current library. Please upload some documents to analyze.';
-    }
-
-    // Filter documents with usable text content
-    const validDocs = docsToUse.filter((doc) => {
-      const content = doc.content?.trim() || '';
-      // Skip empty, too-short, or base64-binary content
-      return content.length >= 30 && !/^[A-Za-z0-9+/=\s]{200,}$/.test(content.substring(0, 300));
+    return buildNotebookDocumentContext({
+      query: _query,
+      documents,
+      selectedDocuments,
+      onLoadingContent: () => setThinkingStep(t('notebook:chatLoadingDocumentContent')),
     });
-
-    if (validDocs.length === 0) {
-      return 'Documents are present but content could not be extracted (PDFs may need OCR processing).';
-    }
-
-    // Strategy: include raw document content directly.
-    // For PDFs processed by the ingest pipeline, doc.content is empty (text lives in
-    // chunk tables). Fetch via knowledgebase:getDocumentContent IPC which assembles
-    // chunks into full text. Falls back to legacy content for text-only documents.
-    //
-    // Budget: dynamic — single doc gets more chars, multiple docs get less each.
-    // Synthesis queries (summarize, compare, extract all items) use the full budget.
-    // Specific queries (find X, what is Y) use keyword windowing to extract only
-    // relevant paragraphs — faster TTF, same or better answer quality.
-    setThinkingStep(t('notebook:chatLoadingDocumentContent'));
-
-    const numDocs = validDocs.length;
-    const PER_DOC_CHARS =
-      numDocs === 1
-        ? MODELS.NOTEBOOK.perDocChars.single
-        : numDocs === 2
-          ? MODELS.NOTEBOOK.perDocChars.two
-          : MODELS.NOTEBOOK.perDocChars.many;
-
-    // Classify query: synthesis vs specific — determines context extraction strategy
-    const isSynthesisQuery = (q: string): boolean => {
-      const lower = q.toLowerCase();
-      return (
-        lower.includes('summarize') ||
-        lower.includes('summarise') ||
-        lower.includes('summary') ||
-        lower.includes('compare') ||
-        lower.includes('comparison') ||
-        lower.includes('differences') ||
-        lower.includes('analyze') ||
-        lower.includes('analyse') ||
-        lower.includes('analysis') ||
-        lower.includes('extract all') ||
-        lower.includes('extract tasks') ||
-        lower.includes('action items') ||
-        lower.includes('meeting minutes') ||
-        lower.includes('key decisions') ||
-        lower.includes('key facts') ||
-        lower.includes('what happened') ||
-        lower.includes('overview') ||
-        lower.includes('review document')
-      );
-    };
-
-    // Keyword windowing: for specific queries, extract only paragraphs containing query terms.
-    // Returns up to maxChars of relevant context, or null if no keywords match (fall back to truncation).
-    const extractRelevantContext = (
-      text: string,
-      query: string,
-      maxChars: number
-    ): string | null => {
-      const queryWords = query
-        .toLowerCase()
-        .replace(/[^\w\s]/g, ' ')
-        .split(/\s+/)
-        .filter(
-          (w) =>
-            w.length > 3 &&
-            ![
-              'what',
-              'when',
-              'where',
-              'which',
-              'that',
-              'this',
-              'with',
-              'from',
-              'have',
-              'does',
-              'will',
-              'about',
-            ].includes(w)
-        );
-      if (queryWords.length === 0) return null;
-
-      const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim().length > 20);
-      const matched: string[] = [];
-      let total = 0;
-
-      for (const para of paragraphs) {
-        const lower = para.toLowerCase();
-        if (queryWords.some((w) => lower.includes(w))) {
-          const chunk = para.trim();
-          if (total + chunk.length > maxChars) break;
-          matched.push(chunk);
-          total += chunk.length;
-        }
-      }
-
-      if (matched.length === 0) return null;
-      // Always include first paragraph (usually title/header) if not already matched
-      const firstPara = paragraphs[0]?.trim() || '';
-      if (firstPara && !matched.includes(firstPara)) {
-        matched.unshift(firstPara);
-      }
-      return matched.join('\n\n');
-    };
-
-    const synthesis = isSynthesisQuery(_query);
-    // STAGE 6 (Phase 6): lineage for read-time currentness of a generated doc,
-    // built from the notebook's canonical source documents. Generated docs are
-    // excluded — a digest never counts itself as its own source.
-    const lineage: GeneratedDocLineage = {
-      sources: documents
-        .filter((d) => !isTrustedGeneratedProjectDoc(d))
-        .map((d) => {
-          const meta = (d.metadata ?? {}) as Record<string, unknown>;
-          return {
-            id: String(d.id),
-            revision: typeof meta.revision === 'string' ? meta.revision : null,
-            updatedAt: Number(d.updatedAt ?? 0) || null,
-          };
-        }),
-    };
-    const parts: string[] = [];
-    for (const doc of validDocs) {
-      let raw = (doc.content || '').trim();
-      // For asset-pipeline PDFs, doc.content is empty — fetch from chunks via IPC
-      if (raw.length < 30) {
-        try {
-          const fetched = await tauriAdapter.invoke<any>('knowledgebase:getDocumentContent', {
-            docId: doc.id,
-          });
-          if (fetched?.content && fetched.content.trim().length >= 30) {
-            raw = fetched.content.trim();
-          }
-        } catch (_) {
-          /* ignore — will show as empty below */
-        }
-      }
-      if (raw.length < 30) continue; // truly unreadable — skip
-
-      let excerpt: string;
-      if (!synthesis && raw.length > PER_DOC_CHARS) {
-        // Specific query: try keyword windowing first
-        const windowed = extractRelevantContext(raw, _query, PER_DOC_CHARS);
-        if (windowed && windowed.length >= 100) {
-          excerpt = windowed + '\n...[extracted relevant sections — full document available]';
-        } else {
-          // No keyword match — fall back to beginning truncation
-          excerpt =
-            raw.substring(0, PER_DOC_CHARS) + '\n...[content truncated — document continues]';
-        }
-      } else {
-        // Synthesis query or short doc — use full content up to budget
-        excerpt =
-          raw.length > PER_DOC_CHARS
-            ? raw.substring(0, PER_DOC_CHARS) + '\n...[content truncated — document continues]'
-            : raw;
-      }
-      parts.push(`${renderClassifiedDocHeader(doc, lineage)}\n${excerpt}`);
-    }
-    if (parts.length === 0) {
-      return 'Documents are present but content could not be extracted (PDFs may need more time to process).';
-    }
-    return parts.join('\n\n---\n\n');
   };
 
+  /**
+   * Send one Notebook turn.
+   *
+   * Returns true only when the turn was DISPATCHED (it reached the reasoning
+   * loop or the controller). Every pre-dispatch refusal returns false, which is
+   * what lets a one-shot operation be released instead of consumed (F2).
+   */
   const sendMessage = async (
     overrideQuery?: string,
     forceCloudOverride?: boolean,
-    operation?: NotebookTurnOperation
-  ) => {
+    operation?: NotebookTurnOperation,
+    onDispatched?: () => void
+  ): Promise<boolean> => {
     const query = overrideQuery || input;
-    if (!query.trim() || !knowledgeBaseId) return;
+    if (!query.trim() || !knowledgeBaseId) return false;
 
     // SUBMISSION BOUNDARY - a durable Clear of this conversation is pending, so
     // no new turn may be dispatched into it. This lives here, not only in the
     // disabled Send button, because Enter, an auto-send operation and a
     // reopened panel all reach this function. A blocked send is announced; it is
-    // never left looking submitted.
+    // never left looking submitted. BOTH clear registries are consulted: a
+    // Clear may have been started by the unified surface (global registry) and
+    // the legacy panel must respect the same truth.
     const conversationKeyAtSend = conversationKey;
-    if (useNotebookChatStore.getState().isConversationClearing(conversationKeyAtSend)) {
+    if (
+      useNotebookChatStore.getState().isConversationClearing(conversationKeyAtSend) ||
+      useGlobalChatClearStore.getState().isClearing(conversationKeyAtSend)
+    ) {
       toast.warning(
         t('notebook:chatClearInProgressTitle'),
         t('notebook:chatClearInProgressMessage')
       );
-      return;
+      return false;
+    }
+    // F1 — ONE active operation per conversation identity. Enter can reach this
+    // function while a stream owns the conversation (the Send button is the
+    // Stop button then); it must not dispatch a second turn or append a second
+    // optimistic bubble. The shared store is the owner of that state.
+    if (useNotebookChatStore.getState().isStreaming[conversationKeyAtSend]) {
+      return false;
     }
     // Everything this turn writes belongs to this generation. A Clear that
     // succeeds while the turn is still being prepared advances it.
@@ -911,6 +812,10 @@ export function EnhancedChatPanel({
     }
     abortControllerRef.current = new AbortController();
 
+    // True only after this turn reached a dispatcher. A failure before that
+    // must not consume a one-shot operation (F2).
+    let turnDispatched = false;
+
     try {
       // Build the enhanced prompt based on context
       let enhancedPrompt: string = query.trim();
@@ -923,56 +828,8 @@ export function EnhancedChatPanel({
       const hasSelectedDocuments = selectedDocuments.length > 0;
 
       // Simple intent classifier for document analysis vs source-grounded chat
-      const classifyQueryIntent = (
-        q: string
-      ): 'plain_chat' | 'source_grounded' | 'doc_analysis' => {
-        const lower = q.toLowerCase().trim();
-
-        // Document analysis keywords - these trigger the analysis pipeline
-        const analysisKeywords = [
-          'analyze',
-          'analyse',
-          'analysis',
-          'extract',
-          'extraction',
-          'summarize',
-          'summary',
-          'summarise',
-          'compare',
-          'comparison',
-          'differences',
-          'diff',
-          'what changed',
-          'changes between',
-          'key facts',
-          'key decisions',
-          'action items',
-          'deadlines',
-          'extract tasks',
-          'extract dates',
-          'extract owners',
-          'review document',
-          'review the',
-          'reviewing',
-          'risks',
-          'issues',
-          'blockers',
-          'meeting minutes',
-          'decisions made',
-        ];
-
-        const isAnalysisIntent = analysisKeywords.some((kw) => lower.includes(kw));
-
-        if (isAnalysisIntent && hasSelectedDocuments) {
-          return 'doc_analysis';
-        } else if (hasSelectedDocuments) {
-          return 'source_grounded';
-        } else {
-          return 'plain_chat';
-        }
-      };
-
-      const queryIntent = classifyQueryIntent(query.trim());
+      // (shared with the unified ATLAS surface).
+      const queryIntent = classifyNotebookQueryIntent(query.trim(), hasSelectedDocuments);
       logTiming('route_classified');
       console.log(`[EnhancedChatPanel] Query intent:`, {
         queryIntent,
@@ -1091,7 +948,7 @@ export function EnhancedChatPanel({
                 timestamp: new Date(),
               });
               setThinkingStep(null);
-              return;
+              return false;
             }
 
             // LOCAL MODE ANALYSIS
@@ -1104,225 +961,38 @@ export function EnhancedChatPanel({
 
             if (numDocs >= 2) {
               // ── STAGED MAP-REDUCE FOR MULTI-DOC LOCAL ANALYSIS ──
-              // Stage 1 (MAP): Summarize each doc individually with a small prompt.
-              // Stage 2 (REDUCE): Synthesize the summaries into the final answer.
-              // This keeps each individual AI request small enough for the 4B model
-              // to handle within reasonable time (15-30s per stage vs 3-5 min single-pass).
-              const perDocBudget = MODELS.NOTEBOOK.perDocChars.two;
-              const summaries: { name: string; summary: string }[] = [];
-
-              // Detect language from user's prompt for output language matching
-              const detectPromptLanguage = (q: string): string => {
-                // Icelandic characters: þ, ð, æ, á, é, í, ó, ú, ý
-                if (/[þðæáéíóúýÞÐÆÁÉÍÓÚÝ]/.test(q)) return 'Icelandic';
-                // If the prompt is in English but docs may be in Icelandic, default to
-                // "match documents" which the synthesis prompt will handle
-                return 'match documents';
-              };
-              const outputLanguage = detectPromptLanguage(query.trim());
-
-              for (let i = 0; i < selectedDocuments.length; i++) {
-                // Check if user aborted the request between docs, or if a
-                // durable Clear has overtaken this turn.
-                if (abortControllerRef.current?.signal?.aborted) break;
-                if (!turnGenerationIsCurrent()) break;
-
-                const doc = selectedDocuments[i];
-                const progressMsg = t('notebook:chatStepExtracting', { current: i + 1, total: numDocs, name: doc.name });
-                setThinkingStep(progressMsg);
-                // Update the assistant message in chat with visible progress
-                updateLastForTurn((msg) => {
-                  if (msg.role === 'assistant') return { ...msg, content: progressMsg };
-                  return msg;
-                });
-
-                // Fetch doc content
-                let raw = (doc.content || '').trim();
-                if (raw.length < 30 && doc.id) {
-                  try {
-                    const fetched = await tauriAdapter.invoke<any>(
-                      'knowledgebase:getDocumentContent',
-                      {
-                        docId: doc.id,
-                      }
-                    );
-                    if (fetched?.content && fetched.content.trim().length >= 30) {
-                      raw = fetched.content.trim();
-                    }
-                  } catch (_) {
-                    /* ignore */
+              // Shared with the unified ATLAS surface; the helper owns the two
+              // stages and returns the synthesis prompt this controller runs.
+              enhancedPrompt = await buildLocalMapReduceDocumentPrompt({
+                query: query.trim(),
+                selectedDocuments,
+                signal: abortControllerRef.current?.signal,
+                isStillCurrent: () => turnGenerationIsCurrent(),
+                onStage: (stage) => {
+                  if (stage.stage === 'extracting') {
+                    const progressMsg = t('notebook:chatStepExtracting', {
+                      current: stage.index,
+                      total: stage.total,
+                      name: stage.name,
+                    });
+                    setThinkingStep(progressMsg);
+                    updateLastForTurn((msg) => {
+                      if (msg.role === 'assistant') return { ...msg, content: progressMsg };
+                      return msg;
+                    });
+                    return;
                   }
-                }
-
-                if (raw.length < 30) {
-                  summaries.push({ name: doc.name, summary: '(Content could not be extracted)' });
-                  continue;
-                }
-
-                const excerpt =
-                  raw.length > perDocBudget
-                    ? raw.substring(0, perDocBudget) + '\n...[truncated]'
-                    : raw;
-
-                // Stage 1: Per-doc structured extraction — forces same schema per document
-                // so the synthesis stage gets balanced, comparable summaries.
-                // STRUCTURED EXTRACTION SCHEMA ensures every doc produces the same categories,
-                // preventing one doc from dominating the synthesis.
-                const summaryPrompt = `[DOCUMENT ANALYSIS MODE]
-You MUST extract information from this document using the EXACT structure below. Fill in each section. If a section has no relevant content, write "None identified."
-
-IMPORTANT RULES:
-- Do NOT repeat the same point in multiple sections. Each point goes in exactly ONE section.
-- Be FACTUAL — only extract what is explicitly stated. Do not infer or add information.
-- Keep each bullet point to ONE sentence maximum.
-- Status values: ✅ Done | 🔄 In Progress | ⏳ Open | 🚫 Blocked
-
-Document: ${doc.name}
-
-${excerpt}
-
----
-
-Extract using this EXACT structure (keep each section brief):
-
-## Topic
-[1 sentence: what is this document about?]
-
-## Key Decisions
-[List up to 5 decisions made. One per line. Include responsible person if mentioned.]
-
-## Action Items
-[List tasks with owners and deadlines if mentioned. One per line. Mark status with ✅/🔄/⏳/🚫 icons.]
-
-## Status Updates
-[List key progress items or blockers. One per line. Mark status with ✅/🔄/⏳/🚫 icons.]
-
-## Open Issues
-[List unresolved questions or risks. One per line.]
-
-LANGUAGE RULE: Write your output in the SAME LANGUAGE as the document content above. If the document is in Icelandic, write in Icelandic. If English, write in English.
-
-<RESULT>
-[your structured extraction here]
-</RESULT>`;
-
-                try {
-                  // Use streaming call for per-doc summary (abortable, shows progress)
-                  const summaryResult = await ollamaService.streamChatResponse(
-                    [{ role: 'user', content: summaryPrompt }],
-                    useAiSettingsStore.getState().foregroundModel || MODELS.foreground,
-                    abortControllerRef.current?.signal, // allow abort via Stop button
-                    1500, // max tokens for summary
-                    MODELS.NOTEBOOK.ttfFloorMs, // use configured TTF floor (300s)
-                    undefined // no tools
-                  );
-
-                  let summaryText = '';
-                  for await (const token of summaryResult) {
-                    if (token === '__TTF_EXCEEDED__') break;
-                    summaryText += token;
-                  }
-
-                  // Extract <RESULT> content if present
-                  const resultMatch = summaryText.match(/<RESULT>([\s\S]*?)<\/RESULT>/);
-                  const cleanSummary = resultMatch
-                    ? resultMatch[1].trim()
-                    : summaryText.replace(/<RESULT>|<\/RESULT>/g, '').trim();
-
-                  summaries.push({
-                    name: doc.name,
-                    summary:
-                      cleanSummary ||
-                      '(Model produced empty summary — document may be too large for local analysis)',
+                  const synthMsg = t('notebook:chatStepSynthesizing', {
+                    n: numDocs + 1,
+                    docCount: stage.docCount ?? 0,
                   });
-                } catch (err: any) {
-                  console.error(`[Notebook] Per-doc summary failed for ${doc.name}:`, err);
-                  summaries.push({
-                    name: doc.name,
-                    summary: `(Error summarizing: ${err.message || 'unknown'})`,
+                  setThinkingStep(synthMsg);
+                  updateLastForTurn((msg) => {
+                    if (msg.role === 'assistant') return { ...msg, content: synthMsg };
+                    return msg;
                   });
-                }
-              }
-
-              // Stage 2: Synthesize summaries into the final structured output
-              const synthMsg = t('notebook:chatStepSynthesizing', { n: numDocs + 1, docCount: summaries.length });
-              setThinkingStep(synthMsg);
-              // Update the assistant message in chat with visible progress
-              updateLastForTurn((msg) => {
-                if (msg.role === 'assistant') return { ...msg, content: synthMsg };
-                return msg;
+                },
               });
-
-              const summariesText = summaries
-                .map((s) => `[DOCUMENT: ${s.name}]\n${s.summary}`)
-                .join('\n\n---\n\n');
-
-              // Build synthesis instructions that FORCE balanced per-document coverage
-              const docListForPrompt = summaries.map((s) => `"${s.name}"`).join(', ');
-              const perDocSectionHeaders = summaries
-                .map((s) => `- **${s.name}**: (3 key updates max)`)
-                .join('\n');
-
-              // Always use structured synthesis for multi-doc — the user's prompt format
-              // is secondary to ensuring balanced cross-document coverage
-              const synthesisInstructions: string = [
-                `You have structured extractions from ${numDocs} documents: ${docListForPrompt}.`,
-                ``,
-                `CRITICAL RULES:`,
-                `1. You MUST cover ALL ${numDocs} documents. Do NOT skip any document.`,
-                `2. In the "Key Updates" section, list EACH document separately with its name as a subheading.`,
-                `3. Do NOT merge information from different documents into one bullet — keep them attributed.`,
-                `4. In the Status Summary table, include rows from ALL documents.`,
-                `5. If the same topic appears in multiple documents, note it in both places AND add a cross-reference row.`,
-                `6. Do NOT repeat the same point multiple times. Say it ONCE, attribute it correctly.`,
-                `7. Status values MUST be one of: ✅ Done | 🔄 In Progress | ⏳ Open | 🚫 Blocked`,
-                `   - ✅ Done = completed, finished, approved, closed`,
-                `   - 🔄 In Progress = actively being worked on, pending review, under discussion`,
-                `   - ⏳ Open = not yet started, waiting for input, scheduled but not begun`,
-                `   - 🚫 Blocked = stuck, delayed, waiting on external dependency, overdue without action`,
-                `   NEVER use ❌ for a status unless something was explicitly cancelled or rejected.`,
-                ``,
-                `Required sections:`,
-                ``,
-                `### 1. Key Updates`,
-                perDocSectionHeaders,
-                ``,
-                `### 2. Status Summary`,
-                `| Topic | Status | Next Step |`,
-                `|-------|--------|-----------|`,
-                `(Include at least one row per document. Use the 4 status icons above.)`,
-                ``,
-                `### 3. Critical Open Items (max 5)`,
-                `(What's blocking progress, what needs immediate attention)`,
-                ``,
-                `### 4. Progression & Changes`,
-                `(If these documents cover the same project/topic over time, note what CHANGED between them: new decisions, resolved items, escalated issues. If unrelated, skip this section.)`,
-                ``,
-                `### 5. Next Meeting Agenda`,
-                `(3-5 discussion topics, 2-3 questions to answer)`,
-                ``,
-                `LANGUAGE: ${outputLanguage === 'match documents' ? 'Write in the SAME LANGUAGE as the document content. If documents are in Icelandic, write in Icelandic. If English, write in English.' : 'Write your output in ' + outputLanguage + '.'}`,
-                `Keep it concise — executives should be able to read this in 2 minutes.`,
-              ].join('\n');
-
-              enhancedPrompt = `[DOCUMENT ANALYSIS MODE]
-Synthesize the document extractions below into a unified analysis.
-
-Documents: ${docNames}
-
-${summariesText}
-
----
-
-User question: ${query.trim()}
-
-${synthesisInstructions}
-
-OUTPUT FORMAT (CRITICAL): Wrap your ENTIRE analysis in these XML tags:
-<RESULT>
-[your full markdown analysis here]
-</RESULT>
-Do NOT use action blocks or tool calls. Use ONLY the <RESULT> XML tags above.`;
               // Fall through to agentController.processMessageStream below
             } else {
               // Single doc: direct analysis (no map-reduce needed)
@@ -1425,11 +1095,14 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       }
 
       // Handle reasoning mode vs normal mode
-      if (refuseIfTurnOvertaken()) return;
+      if (refuseIfTurnOvertaken()) return false;
       if (reasoningMode) {
         setReasoningLoading(true);
         setThinkingStep(t('notebook:chatReasoningWithTools'));
 
+        // DISPATCH BOUNDARY (F2): the turn is committed from here.
+        turnDispatched = true;
+        onDispatched?.();
         const result = await executeWithReasoningLoop(
           enhancedPrompt,
           {
@@ -1462,7 +1135,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         appendForTurn(reasoningMessage);
         setReasoningLoading(false);
         setThinkingStep(null);
-        return;
+        return true;
       }
 
       // Normal streaming mode — for-await runs in the store (module scope), survives navigation.
@@ -1597,7 +1270,10 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         }
       }
 
-      if (refuseIfTurnOvertaken()) return;
+      if (refuseIfTurnOvertaken()) return false;
+      // DISPATCH BOUNDARY (F2): the turn is committed from here.
+      turnDispatched = true;
+      onDispatched?.();
       const stream = agentController.processMessageStream(enhancedPrompt, {
         // 4th-gate P0 / fifth-gate P0 — the operator's ACTUAL message, separate
         // from the composed prompt above. For a typed Notebook operation the
@@ -1610,6 +1286,16 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         // A turn that resolves to a different project is refused by the
         // controller rather than saved into a transcript the user cannot see.
         conversationProjectId: projectId ?? null,
+        // F4 — a document analysis may keep its ephemeral MODEL conversation,
+        // but the user-visible turn belongs to the stable `nb_<kb>` identity.
+        // The controller persists that turn there ONCE and never stores the
+        // internal analysis prompt as an ordinary user message.
+        ...(agentConversationId !== conversationId
+          ? {
+              visibleConversationId: conversationId,
+              visibleConversationProjectId: projectId ?? null,
+            }
+          : {}),
         knowledgeBaseId,
         // Surface context: the work product open in the workspace, if any.
         surfaceArtifactId,
@@ -1647,6 +1333,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // completely independent of this component's lifecycle. Returns abort fn for Stop button.
       streamAbortRef.current = startStream(conversationKey, stream);
       // sendMessage returns immediately; the store drives all further updates.
+      return true;
     } catch (error: any) {
       if (
         error.name !== 'AbortError' &&
@@ -1660,6 +1347,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           timestamp: new Date(),
         });
       }
+      return turnDispatched;
     } finally {
       setReasoningLoading(false); // No-op for streaming mode; cleans up reasoning mode on error
       setThinkingStep(null); // Clear pre-stream thinking steps
@@ -1668,41 +1356,6 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // needs the ref to remain set so it can abort the ongoing stream.
       // abortControllerRef is cleared inside stopGeneration() instead.
     }
-  };
-
-  const extractDocumentReferences = (content: string, docs: KnowledgeBaseDocument[]): string[] => {
-    const references: string[] = [];
-    const docNames = docs.map((d) => d.name.toLowerCase());
-
-    docNames.forEach((name) => {
-      if (content.toLowerCase().includes(name)) {
-        references.push(docs.find((d) => d.name.toLowerCase() === name)?.name || '');
-      }
-    });
-
-    return references.filter(Boolean);
-  };
-
-  const formatMessageWithCitations = (content: string, references: string[]) => {
-    let formattedContent = content;
-    const citationMap = new Map<string, number>();
-
-    references.forEach((ref, index) => {
-      citationMap.set(ref.toLowerCase(), index + 1);
-    });
-
-    // Add inline citations for document references
-    references.forEach((ref) => {
-      const citationNumber = citationMap.get(ref.toLowerCase());
-      if (citationNumber) {
-        const regex = new RegExp(`\\b${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
-        formattedContent = formattedContent.replace(regex, (match) => {
-          return `${match}[^${citationNumber}]`;
-        });
-      }
-    });
-
-    return formattedContent;
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -1732,6 +1385,10 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
     // panel unmounts. The returned ordinal identifies this attempt: two clears
     // of the same conversation cannot both apply their local completion.
     const attempt = useNotebookChatStore.getState().beginConversationClear(identityAtClear);
+    // F3 — the SAME in-flight Clear is visible to the unified surface through
+    // the global registry, so switching panels mid-clear cannot dispatch a turn
+    // into the conversation being erased.
+    useGlobalChatClearStore.getState().beginClear(identityAtClear);
     clearAttemptRef.current = attempt;
     let succeeded = false;
     try {
@@ -1745,14 +1402,17 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       );
     } finally {
       // Every path releases this attempt. Success mirrors the durable clear into
-      // the SHARED store for its OWN identity (safe after unmount, and it
+      // BOTH shared registries for its OWN identity (safe after unmount, and it
       // advances the generation so stale saves/streams cannot resurrect the
       // thread); failure deliberately touches no message state.
       const store = useNotebookChatStore.getState();
+      const globalStore = useGlobalChatClearStore.getState();
       if (succeeded) {
         store.recordConversationCleared(identityAtClear);
+        globalStore.recordCleared(identityAtClear);
       }
       store.endConversationClear(identityAtClear);
+      globalStore.endClear(identityAtClear);
     }
 
     const isLatestAttempt =
@@ -2008,7 +1668,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         {message.role === 'assistant' &&
                         message.documentReferences &&
                         message.documentReferences.length > 0
-                          ? formatMessageWithCitations(message.content, message.documentReferences)
+                          ? formatDocumentCitations(message.content, message.documentReferences)
                           : message.content}
                       </div>
                     )}

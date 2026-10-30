@@ -22,10 +22,15 @@ import {
   Cpu,
   X,
   Paperclip,
+  FileText,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  Quote,
 } from 'lucide-react';
 // Note: AI Diagnostics and Debug features have been moved to Settings page
 import type { AIProvider } from '@/shared/types';
-import { agentController, MAIN_CHAT_CONVERSATION_ID } from '@/renderer/lib/agentController';
+import { agentController } from '@/renderer/lib/agentController';
 import { getCloudService, initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
 import {
   authorizeCloudDispatchWithConsent,
@@ -42,13 +47,15 @@ import { localModelWaitLabelKey } from '../../lib/localModelStatus';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { useToast } from '../ui/toast';
-import { appError } from '../../store/useLogStore';
+import { appError, appWarn } from '../../store/useLogStore';
 
 import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { useAtlasContextStore } from '../../store/useAtlasContextStore';
+import { useNotebookResultStore } from '../../store/useNotebookResultStore';
+import { useNotebookChatStore } from '../../store/useNotebookChatStore';
 import type { TurnProjectScope } from '../../lib/atlasRuntime/turnProjectScope';
 import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
@@ -60,6 +67,25 @@ import { formatTime } from '../../lib/dateFormat';
 import { notifyOperatorAtlasInteraction } from '../../lib/atlasInteractionSignal';
 import { conversationStorageId } from '../../lib/conversationIdentity';
 import { useGlobalChatClearStore } from '../../store/useGlobalChatClearStore';
+import {
+  GLOBAL_ATLAS_SURFACE,
+  type AtlasSurfaceContext,
+} from '../../lib/atlasSurfaceContext';
+import {
+  buildNotebookTurnPrompt,
+  extractNotebookDocumentReferences,
+  formatDocumentCitations,
+} from '../../lib/notebookDocumentContext';
+import type { NotebookTurnOperation } from '../../lib/notebookTurnOperation';
+import { notebookOperationInstruction } from '../../lib/notebookTurnOperation';
+import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
+import {
+  cloudNativeVisionAvailable,
+  isImageDocument,
+  renderAttachedImagesForPrompt,
+  resolveDocumentsForVision,
+  type ResolvedVisionImage,
+} from '../../lib/visionInput';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -72,6 +98,11 @@ interface Message {
   sources?: string[];
   status?: 'executing' | 'success' | 'error';
   metadata?: Record<string, any>;
+  /**
+   * Notebook document citations for THIS answer. Document names only — the
+   * source of truth stays the knowledge base, never a copy in the transcript.
+   */
+  documentReferences?: string[];
   /**
    * Typed history semantics (3.69.0). A `claim_correction` renders as its own
    * warning card and is never replayed to the model — see
@@ -102,7 +133,20 @@ const modelLabels: Record<string, string> = {
   'OpenRouter-Fallback': 'Cloud Fallback',
 };
 
-export function ChatInterface() {
+export interface ChatInterfaceProps {
+  /**
+   * Where this mounted panel is standing. Defaults to the global Atlas panel;
+   * the Notebook page passes `notebookSurface(...)`. The surface owns the
+   * canonical conversation id, so the panel never invents one.
+   */
+  surface?: AtlasSurfaceContext;
+}
+
+export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceProps = {}) {
+  const isNotebook = surface.kind === 'notebook';
+  const knowledgeBaseId = surface.knowledgeBaseId;
+  const notebookDocuments = surface.documents ?? [];
+  const selectedDocuments = surface.selectedDocuments ?? [];
   // ChatInterface is mounted once, globally, in Layout.tsx — OUTSIDE the
   // <Routes> tree (Layout wraps <Routes> as a child; ChatInterface is a
   // sibling of the routed page, not a descendant of the matched <Route>).
@@ -125,15 +169,48 @@ export function ChatInterface() {
   // The chat panel must use the SAME identity the turn resolves, not the raw
   // route id (which is undefined on those pages).
   const surfaceProjectId = useAtlasContextStore((s) => s.surfaceProjectId);
-  const projectIdentityKey = `${routeProjectId ?? ''}|${surfaceProjectId ?? ''}`;
+  // The Notebook surface carries its project explicitly; the global surface
+  // keeps the existing route-or-standalone-page rule.
+  const notebookProjectId = isNotebook ? surface.projectId : undefined;
+  const projectIdentityKey = isNotebook
+    ? `notebook|${knowledgeBaseId ?? ''}|${notebookProjectId ?? ''}`
+    : `${routeProjectId ?? ''}|${surfaceProjectId ?? ''}`;
   const identityKeyRef = useRef(projectIdentityKey);
   identityKeyRef.current = projectIdentityKey;
   const routeProjectIdRef = useRef<string | undefined>(routeProjectId);
   routeProjectIdRef.current = routeProjectId;
+  const notebookProjectIdRef = useRef<string | undefined>(notebookProjectId);
+  notebookProjectIdRef.current = notebookProjectId;
   /** The validated scope for the identity currently on screen. */
   const resolvedScopeRef = useRef<{ identity: string; scope: TurnProjectScope } | null>(null);
   /** Monotonic guard: a slow history read may never overwrite a newer identity. */
   const historySeqRef = useRef(0);
+  /** The in-flight history read, so a one-shot send waits for its identity. */
+  const historyLoadPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * A one-shot request fires exactly once per identity + nonce. The PAGE
+   * tracker (`surface.oneShot.dispatch`) is the cross-remount authority; this
+   * local key is only the fallback when a surface is mounted without one.
+   */
+  const autoSendHandledRef = useRef<string | null>(null);
+  /** The one-shot nonce this instance is preparing, so unmount can release it. */
+  const pendingOneShotClaimRef = useRef<number | null>(null);
+  /**
+   * True while this instance has already handed a one-shot request to
+   * `handleSend`. An unmount before that point releases the claim (the one-shot
+   * was never started); after it, the SHARED pre-dispatch owner carries the
+   * turn across navigation and the claim must stay held until it commits or
+   * refuses, or the same operation could be dispatched twice.
+   */
+  const oneShotInFlightRef = useRef(false);
+  /**
+   * The one-shot nonce THIS mount has already attempted. A refusal releases the
+   * claim for a LATER mount (F2), but must not make this mount retry in a loop
+   * every time the surface's busy state changes.
+   */
+  const oneShotAttemptedRef = useRef<number | null>(null);
+  /** True only while THIS mounted instance may still dispatch a turn. */
+  const liveInstanceRef = useRef(true);
   const loadedIdentityKeyRef = useRef<string | null>(null);
   /** The identity a turn was sent under, so navigation cannot re-scope it. */
   const sendIdentityKeyRef = useRef<string | null>(null);
@@ -145,12 +222,14 @@ export function ChatInterface() {
   const turnTokenRef = useRef(0);
   /** Canonical conversation identity of the active turn (for Clear scoping). */
   const activeTurnConversationIdentityRef = useRef<string | null>(null);
-  const { t } = useTranslation(['ai', 'common']);
+  const { t } = useTranslation(['ai', 'common', 'notebook']);
   const toast = useToast();
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: t('ai:welcomeGreetingChat'),
+      content: isNotebook
+        ? t('notebook:chatWelcomeMessage')
+        : t('ai:welcomeGreetingChat'),
       timestamp: new Date(),
     },
   ]);
@@ -173,38 +252,97 @@ export function ChatInterface() {
     () => typeof localStorage !== 'undefined' && localStorage.getItem('gunnars-local-mode-hint-dismissed') === '1'
   );
   const [serverStatus, setServerStatus] = useState<any[]>([]);
-  const [conversationId] = useState(MAIN_CHAT_CONVERSATION_ID);
+  // F5 — the SAME truthful ingest state the legacy Notebook panel shows. It is
+  // read from the real ingest queue, so the badge appears only while work is
+  // queued/running and never implies a second execution mode.
+  const [hasActiveIngest, setHasActiveIngest] = useState(false);
+  // The surface owns the canonical conversation id. Global Atlas stays
+  // `default-main-chat`; Notebook stays `nb_<knowledgeBaseId>`.
+  const conversationId = surface.conversationId;
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [notebookReasoningMode, setNotebookReasoningMode] = useState(false);
+  const [showNotebookDocuments, setShowNotebookDocuments] = useState(false);
 
   // B2-C8 — the conversation identity this panel is DISPLAYING, in the SAME
   // canonical form the durable row, the controller's clear epoch and
   // `agentController.clearContext` use. The route project wins over a standalone
   // page's published surface project, exactly as `resolveTurnProjectScope`
   // does; the portfolio has no project and uses the base id.
-  const displayedProjectId = routeProjectId || surfaceProjectId || undefined;
+  const displayedProjectId = isNotebook
+    ? notebookProjectId || undefined
+    : routeProjectId || surfaceProjectId || undefined;
   const displayedConversationIdentity = conversationStorageId(
     conversationId,
     displayedProjectId
   );
+  // ── F1 — the Notebook surface's conversation is OWNED by the shared store ──
+  //
+  // The legacy panel already keeps its stream in `useNotebookChatStore`, whose
+  // `for await` loop runs at module scope. The unified surface joins that ONE
+  // owner instead of holding the reader in component-local state, so an
+  // ordinary navigation does not abort a dispatched turn and a remount reads
+  // the SAME progress and answer from the same bucket. The global surface keeps
+  // its existing local state (and does not touch this store).
+  const notebookMessages = useNotebookChatStore((state) =>
+    isNotebook ? state.messagesByConversation[displayedConversationIdentity] : undefined
+  );
+  const notebookStreaming = useNotebookChatStore((state) =>
+    isNotebook ? state.isStreaming[displayedConversationIdentity] === true : false
+  );
+  /**
+   * A submitted turn for THIS identity is still preparing (RAG, document reads,
+   * vision, map-reduce) and has not reached the controller yet. It is owned by
+   * the shared store, so a remounted panel still sees the surface as busy and
+   * can Stop it even though the initiating component is gone.
+   */
+  const notebookPreparing = useNotebookChatStore((state) =>
+    isNotebook ? !!state.pendingTurnByConversation[displayedConversationIdentity] : false
+  );
+  const notebookPendingResponse = useNotebookChatStore((state) =>
+    isNotebook ? state.pendingResponse[displayedConversationIdentity] : undefined
+  );
   // A durable Clear is pending for THIS identity. Only this conversation is
   // blocked; another project or the portfolio remains fully available.
-  const isClearingDisplayed = useGlobalChatClearStore(
+  const globalClearingDisplayed = useGlobalChatClearStore(
     (state) =>
       (state.clearingByIdentity[displayedConversationIdentity] ?? 0) > 0
   );
+  // F3 — the Notebook store carries the SAME in-flight Clear truth for the
+  // legacy panel, so a Clear started there blocks the unified surface too.
+  const notebookClearingDisplayed = useNotebookChatStore(
+    (state) =>
+      isNotebook && (state.clearingByConversation[displayedConversationIdentity] ?? 0) > 0
+  );
+  const isClearingDisplayed = globalClearingDisplayed || notebookClearingDisplayed;
 
-  // Ensure shared conversation store has this conversation
+  // Ensure shared conversation store has this conversation. The KIND is the
+  // surface's, and a Notebook conversation carries its knowledge base, so the
+  // two surfaces never overwrite each other's shared-context metadata.
   useEffect(() => {
-    useAiConversationStore.getState().getOrCreateConversation(conversationId, 'chat');
+    useAiConversationStore
+      .getState()
+      .getOrCreateConversation(
+        conversationId,
+        isNotebook ? 'notebook' : 'chat',
+        undefined,
+        knowledgeBaseId
+      );
     useAiConversationStore.getState().setActiveConversation(conversationId);
-  }, [conversationId]);
+    if (isNotebook) {
+      useAiConversationStore.getState().updateSharedContext({ knowledgeBaseId });
+    }
+  }, [conversationId, knowledgeBaseId, isNotebook]);
 
   // Atlas can post here on its own — a proactive finding or routine narration
   // from the autonomous loop, not a reply to something typed here. This panel
   // stays mounted for the app's life (Layout only CSS-slides it), so a plain
   // subscription is enough — no "queue while closed" dance needed.
+  //
+  // PROACTIVE MESSAGES BELONG TO THE GLOBAL FEED. The Notebook surface is a
+  // document workspace, not the autonomous feed, so it never absorbs them.
   const proactiveSeenRef = useRef(0);
   useEffect(() => {
+    if (isNotebook) return;
     proactiveSeenRef.current = useAtlasProactiveStore.getState().messages.length;
     const unsubscribe = useAtlasProactiveStore.subscribe((state) => {
       const newOnes = state.messages.slice(proactiveSeenRef.current);
@@ -224,7 +362,7 @@ export function ChatInterface() {
       ]);
     });
     return unsubscribe;
-  }, []);
+  }, [isNotebook]);
   const [warmupStatus, setWarmupStatus] = useState<{ isWarmingUp: boolean; modelName: string }>({
     isWarmingUp: false,
     modelName: '',
@@ -235,6 +373,22 @@ export function ChatInterface() {
   const pendingCloudConsent = usePendingCloudConsent(conversationId);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const tokenReceivedRef = useRef<boolean>(false);
+  /**
+   * F1/F3 — the identity this component has a dispatch IN FLIGHT for, set
+   * synchronously before the first await. `loading` alone is set after the
+   * project scope resolves, so two clicks in the same tick could both pass it;
+   * this ref closes that window and keeps the "one turn per identity" rule.
+   */
+  const sendInFlightIdentityRef = useRef<string | null>(null);
+
+  // F1 — what "busy" means for the surface ON SCREEN. A stream owned by another
+  // Notebook/project identity must not block this one, and a dispatched turn
+  // that is still running after a remount must keep its own surface busy.
+  const showLoading = isNotebook
+    ? notebookStreaming ||
+      notebookPreparing ||
+      (loading && sendIdentityKeyRef.current === projectIdentityKey)
+    : loading;
 
   // Poll warmup status — shows "Loading AI model..." during startup warmup
   useEffect(() => {
@@ -254,9 +408,50 @@ export function ChatInterface() {
     tokenReceivedRef.current = false;
   }, [loading]);
 
+  // A dispatched Notebook turn settles in the shared store, not in this
+  // component's `handleSend` (which returned at hand-off). Release the local
+  // "cancelling" label when the owned stream reaches its terminal state.
+  useEffect(() => {
+    if (isNotebook && !notebookStreaming && !notebookPreparing) setCancelling(false);
+  }, [isNotebook, notebookStreaming, notebookPreparing]);
+
+  // F1/F5 — first-token truth after a remount: the store already holds the
+  // partial text, so the wait label must stop claiming the model has not
+  // answered. Same derivation the legacy panel uses.
+  useEffect(() => {
+    if (!isNotebook || !notebookStreaming || tokenReceivedRef.current) return;
+    const last = notebookMessages?.[notebookMessages.length - 1];
+    if (last?.role === 'assistant' && last.content) {
+      tokenReceivedRef.current = true;
+    }
+  }, [isNotebook, notebookStreaming, notebookMessages]);
+
+  // Only the LIVE instance may START a turn (F2/F7). An unmounted panel whose
+  // one-shot has not yet reached `handleSend` must not send it after the other
+  // surface has taken over — the claim is released so that surface can.
+  //
+  // A turn that HAS reached `handleSend` is owned by the shared pre-dispatch
+  // record instead; unmount no longer abandons it, so its one-shot claim must
+  // stay held until it commits or refuses. Releasing it here would let the
+  // remounted surface dispatch the SAME operation a second time.
+  useEffect(() => {
+    liveInstanceRef.current = true;
+    const dispatch = surface.oneShot?.dispatch;
+    return () => {
+      liveInstanceRef.current = false;
+      const claimed = pendingOneShotClaimRef.current;
+      if (dispatch && claimed !== null && !oneShotInFlightRef.current) {
+        dispatch.release(claimed);
+        pendingOneShotClaimRef.current = null;
+      }
+    };
+  }, [surface.oneShot?.dispatch]);
+
   const welcomeMessage = (): Message => ({
     role: 'assistant',
-    content: t('ai:welcomeGreetingChat'),
+    content: isNotebook
+      ? t('notebook:chatWelcomeMessage')
+      : t('ai:welcomeGreetingChat'),
     timestamp: new Date(),
   });
 
@@ -268,6 +463,7 @@ export function ChatInterface() {
     agentName: m.agentName,
     model: m.model,
     sources: m.sources || [],
+    documentReferences: m.documentReferences,
     // Read-only tool results persist with the entry so a collapsed listing
     // survives a reload; the raw text is never lost.
     toolCalls: m.toolCalls,
@@ -287,7 +483,12 @@ export function ChatInterface() {
     const identity = projectIdentityKey;
     const cached = resolvedScopeRef.current;
     if (cached?.identity === identity) return cached;
-    const scope = await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
+    const scope = isNotebook
+      ? await agentController.resolveSurfaceProjectScope(
+          undefined,
+          notebookProjectIdRef.current ?? null
+        )
+      : await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
     const resolved = { identity, scope };
     resolvedScopeRef.current = resolved;
     return resolved;
@@ -296,17 +497,37 @@ export function ChatInterface() {
   // Load history when the conversation IDENTITY changes — on mount, on a
   // project-page navigation, and when a standalone page selects or clears its
   // project row. Strip stale cloud-consent markers.
+  //
+  // F1 — for the Notebook surface the loaded thread is written into the SHARED
+  // store bucket for this identity, and a bucket that already holds content
+  // (including an in-flight turn restored after navigation) is never
+  // overwritten by a durable read.
   useEffect(() => {
     const seq = ++historySeqRef.current;
     let cancelled = false;
     const identity = projectIdentityKey;
+    const notebookKey = displayedConversationIdentity;
+    const notebookHasContent = () =>
+      isNotebook &&
+      useNotebookChatStore.getState().getMessages(notebookKey).length > 0;
 
-    // A different project is now on screen. Nothing from the previous identity
-    // may remain visible while the new transcript resolves, so clear first.
+    // A different identity is now on screen. The global surface resets its
+    // local transcript. The Notebook surface deliberately KEEPS every identity's
+    // bucket: switching to project B must not erase project A's in-flight turn,
+    // which is exactly the progress the user sees when they return to A.
     if (loadedIdentityKeyRef.current !== identity) {
       loadedIdentityKeyRef.current = identity;
       resolvedScopeRef.current = null;
-      setMessages([welcomeMessage()]);
+      if (!isNotebook) setMessages([welcomeMessage()]);
+    }
+
+    // A restored Notebook stream (or any content already cached for this
+    // identity) is the visible truth; a durable read would race it.
+    if (notebookHasContent()) {
+      historyLoadPromiseRef.current = Promise.resolve();
+      return () => {
+        cancelled = true;
+      };
     }
 
     const loadHistory = async () => {
@@ -318,7 +539,7 @@ export function ChatInterface() {
         // An explicit identity that cannot be read is fail-closed: do not fall
         // back to the portfolio transcript under a project's UI label.
         if (scope.kind === 'invalid') {
-          setMessages([welcomeMessage()]);
+          if (!isNotebook) setMessages([welcomeMessage()]);
           return;
         }
 
@@ -331,14 +552,21 @@ export function ChatInterface() {
         const formattedMessages: Message[] = (context?.history ?? [])
           .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
           .map(messageFromHistory);
-        setMessages(formattedMessages.length > 0 ? formattedMessages : [welcomeMessage()]);
+        if (isNotebook) {
+          // A turn may have been dispatched while the durable read was in
+          // flight. Its optimistic messages are newer than the row.
+          if (useNotebookChatStore.getState().getMessages(notebookKey).length > 0) return;
+          useNotebookChatStore.getState().setMessages(notebookKey, formattedMessages);
+        } else {
+          setMessages(formattedMessages.length > 0 ? formattedMessages : [welcomeMessage()]);
+        }
       } catch (error) {
         if (cancelled || seq !== historySeqRef.current) return;
         console.error('Failed to load chat history:', error);
-        setMessages([welcomeMessage()]);
+        if (!isNotebook) setMessages([welcomeMessage()]);
       }
     };
-    loadHistory();
+    historyLoadPromiseRef.current = loadHistory();
     return () => {
       cancelled = true;
     };
@@ -351,6 +579,182 @@ export function ChatInterface() {
   // The cloud-consent prompt is driven by the live pending store; the old
   // marker effect is gone. Keep filtering the stale marker from OLD history
   // rows above so a marker saved by an earlier build never renders.
+
+  // A template or Studio prompt is placed in the composer WITHOUT sending — the
+  // same contract the existing Notebook panel has. It is REVIEWED by the user.
+  useEffect(() => {
+    const initialQuery = surface.oneShot?.initialQuery;
+    if (!isNotebook || !initialQuery?.trim()) return;
+    setInput(initialQuery);
+  }, [surface.oneShot?.initialQuery, isNotebook]);
+
+  // A Results-panel operation is a typed, app-owned request and DOES send. It
+  // must wait for the identity's history load, then fire exactly once per
+  // operation and never into an identity the user has left.
+  //
+  // PHASE A F2 — the consumed state is the PAGE tracker, not a component ref:
+  // switching to the legacy panel and back unmounts this component, and a local
+  // ref would allow the same operation to dispatch again. The panel CLAIMS the
+  // nonce while preparing and COMMITS only when the request reaches the
+  // controller; a pre-dispatch refusal releases it for a valid retry.
+  useEffect(() => {
+    const oneShot = surface.oneShot;
+    if (!isNotebook || !oneShot?.autoSendNonce || !oneShot.autoSendQuery?.trim()) return;
+    // A turn already running owns the surface. Wait until it settles. This is
+    // the identity-SCOPED busy state: a stream running for another Notebook
+    // project does not block this one.
+    if (showLoading || cancelling) return;
+    const nonce = oneShot.autoSendNonce;
+    const dispatch = oneShot.dispatch;
+    const identityAtStart = projectIdentityKey;
+    // This mount attempts a given nonce at most once. A pre-dispatch refusal
+    // releases the PAGE claim so a LATER mount may dispatch it; retrying it
+    // here would loop on every busy-state change of this same surface.
+    if (oneShotAttemptedRef.current === nonce) return;
+    if (dispatch) {
+      if (dispatch.isHandled(nonce)) return;
+      if (!dispatch.claim(nonce)) return;
+      pendingOneShotClaimRef.current = nonce;
+    } else {
+      const handlerKey = `${identityAtStart}|${nonce}`;
+      if (autoSendHandledRef.current === handlerKey) return;
+      autoSendHandledRef.current = handlerKey;
+    }
+    let dispatched = false;
+    const releaseClaim = () => {
+      if (dispatch && pendingOneShotClaimRef.current === nonce) {
+        dispatch.release(nonce);
+        pendingOneShotClaimRef.current = null;
+      }
+    };
+    void (async () => {
+      await historyLoadPromiseRef.current;
+      if (identityKeyRef.current !== identityAtStart || !liveInstanceRef.current) {
+        releaseClaim();
+        return;
+      }
+      // From here the turn belongs to the shared pre-dispatch owner: an
+      // unmount must not release the claim until `handleSend` commits it or
+      // refuses before dispatch.
+      oneShotAttemptedRef.current = nonce;
+      oneShotInFlightRef.current = true;
+      try {
+        await handleSend(
+          oneShot.autoSendQuery,
+          undefined,
+          oneShot.operation ?? undefined,
+          () => {
+            dispatched = true;
+            if (dispatch) {
+              dispatch.commit(nonce);
+              pendingOneShotClaimRef.current = null;
+            }
+          }
+        );
+        if (!dispatched) releaseClaim();
+      } finally {
+        oneShotInFlightRef.current = false;
+      }
+    })();
+    // The nonce, identity and page tracker are the inputs. `handleSend` reads
+    // the current render's setters; re-running on every render would double-send.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    surface.oneShot?.autoSendNonce,
+    surface.oneShot?.dispatch,
+    isNotebook,
+    projectIdentityKey,
+    showLoading,
+    cancelling,
+  ]);
+
+  // F1 — consume the FINAL AgentResponse of a Notebook stream that was owned by
+  // the shared store. This runs whether the stream completed while this panel
+  // was mounted or while it was away; a pending response is applied exactly
+  // once, only to the identity it belongs to, and only if that identity's
+  // transcript still owns it (a durable Clear removes it).
+  useEffect(() => {
+    if (!isNotebook) return;
+    const key = displayedConversationIdentity;
+    const finalResponse = notebookPendingResponse;
+    if (!finalResponse) return;
+    const store = useNotebookChatStore.getState();
+    if (store.pendingResponse[key] !== finalResponse) return;
+    store.clearPendingResponse(key);
+
+    const current = store.getMessages(key);
+    if (current.length === 0) return; // cleared while the response was in flight
+    const last = current[current.length - 1];
+    if (last.role !== 'assistant') return;
+
+    const streamed = last.content;
+    const finalContent = resolveFinalAssistantContent(finalResponse.content, streamed);
+    const citedDocumentReferences = extractNotebookDocumentReferences(
+      finalContent,
+      selectedDocuments.length > 0 ? selectedDocuments : notebookDocuments
+    );
+    const responseDurationMs =
+      typeof last.metadata?.responseDurationMs === 'number'
+        ? (last.metadata.responseDurationMs as number)
+        : undefined;
+
+    store.setMessages(key, [
+      ...current.slice(0, -1),
+      {
+        ...last,
+        content: finalContent,
+        agentName: finalResponse.agentName,
+        model: finalResponse.agentName,
+        fromCache: finalResponse.metadata?.fromCache || false,
+        sources: finalResponse.sources,
+        toolCalls: finalResponse.toolCalls,
+        documentReferences:
+          citedDocumentReferences.length > 0 ? citedDocumentReferences : undefined,
+        metadata: {
+          ...(finalResponse.metadata || {}),
+          ...(responseDurationMs !== undefined ? { responseDurationMs } : {}),
+        },
+      },
+    ]);
+
+    // Sync to the shared conversation store for cross-context continuity. The
+    // durable Notebook transcript is written by the controller; this is the
+    // in-memory mirror the other surfaces read.
+    try {
+      useAiConversationStore.getState().addMessage(conversationId, {
+        role: 'assistant',
+        content: finalContent,
+        timestamp: Date.now(),
+        model: finalResponse.agentName,
+        toolCalls: finalResponse.toolCalls?.map((tc: any) => ({
+          name: tc.name,
+          args: tc.args,
+          ...(tc.resultContent ? { resultContent: tc.resultContent } : {}),
+        })),
+        sources: finalResponse.sources,
+      });
+    } catch {
+      // Shared store sync is non-critical
+    }
+
+    // React to what the turn ALREADY created. Never re-execute a tool.
+    if (finalResponse.toolCalls && finalResponse.toolCalls.length > 0) {
+      for (const toolCall of finalResponse.toolCalls) {
+        const toolMeta = toolCall.resultMetadata as Record<string, any> | undefined;
+        if (toolMeta?.sessionId && surface.onScaffoldSessionCreated) {
+          const scaffoldProjectId =
+            toolMeta.projectId ||
+            (toolMeta.isCreateProjectFromDocs ? toolMeta.projectId : surface.projectId);
+          if (scaffoldProjectId) {
+            surface.onScaffoldSessionCreated(toolMeta.sessionId, scaffoldProjectId);
+          }
+        }
+      }
+    }
+    // The spread values identify the surface the response belongs to; the
+    // pending object itself is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notebookPendingResponse, displayedConversationIdentity, isNotebook]);
 
   const clearChat = async () => {
     const identity = projectIdentityKey;
@@ -365,10 +769,28 @@ export function ChatInterface() {
     // Global-Atlas-owned registry, not in this component, so switching away
     // and back cannot bypass it.
     const attempt = useGlobalChatClearStore.getState().beginClear(storageIdentity);
+    // F3 — mirror the in-flight Clear into the Notebook store, which is the
+    // legacy panel's authority for this SAME canonical identity. Both surfaces
+    // then see one Clear truth; a failed Clear touches neither conversation.
+    if (isNotebook) {
+      useNotebookChatStore.getState().beginConversationClear(storageIdentity);
+    }
     setShowClearConfirm(false);
 
     // A clear during an in-flight turn (including one waiting on cloud
-    // consent) must stop that turn before its transcript is erased.
+    // consent) must stop that turn before its transcript is erased. The
+    // Notebook stream is owned by the shared store, so it is stopped through
+    // that owner; a pre-dispatch turn still has a local controller.
+    if (isNotebook) {
+      const notebookStore = useNotebookChatStore.getState();
+      notebookStore.cancelStream(storageIdentity);
+      // A turn still PREPARING for this identity belongs to the conversation
+      // being erased too. Stop it at the same boundary as a dispatched stream:
+      // its generation check then refuses any late dispatch or late write. The
+      // durable success path also aborts it, but Clear must not depend on the
+      // durable result to stop work for a conversation the user is clearing.
+      notebookStore.requestPendingTurnStop(storageIdentity);
+    }
     if (abortController) {
       stopRequestedRef.current = true;
       setCancelling(true);
@@ -384,7 +806,12 @@ export function ChatInterface() {
       // resolver reads the route/surface identity synchronously before its
       // first await, so this is the conversation displayed at the click.
       try {
-        scope = await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
+        scope = isNotebook
+          ? await agentController.resolveSurfaceProjectScope(
+              undefined,
+              notebookProjectIdRef.current ?? null
+            )
+          : await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
       } catch (error) {
         appError(
           '[ChatInterface] Clear chat scope could not be resolved',
@@ -426,6 +853,14 @@ export function ChatInterface() {
       const store = useGlobalChatClearStore.getState();
       if (succeeded) store.recordCleared(storageIdentity);
       store.endClear(storageIdentity);
+      if (isNotebook) {
+        // The legacy panel reads `useNotebookChatStore`; advance ITS generation
+        // and drop its cached bucket for the SAME identity, so switching back
+        // after a Clear cannot display the deleted transcript.
+        const notebookStore = useNotebookChatStore.getState();
+        if (succeeded) notebookStore.recordConversationCleared(storageIdentity);
+        notebookStore.endConversationClear(storageIdentity);
+      }
     }
 
     // Every non-durable outcome returned above; reaching here means the
@@ -479,19 +914,26 @@ export function ChatInterface() {
     setMessages([welcomeMessage()]);
   };
 
-  // A pending answer belongs to the project it was sent under. If the user
-  // moves to another conversation identity before it settles, stop it: the
+  // A pending GLOBAL answer belongs to the project it was sent under. If the
+  // user moves to another conversation identity before it settles, stop it: the
   // old project's tokens must never be rendered (or confirmed) under the new
   // project's UI identity.
+  //
+  // The Notebook surface is deliberately exempt. Its turn is PINNED to the
+  // identity it resolved and writes only into that identity's bucket (the
+  // dispatched stream is owned by the shared store), so leaving the page or
+  // switching project is ordinary navigation, not a cancellation — the same
+  // rule F1 already applies to a live Notebook stream. The pre-dispatch record
+  // is what Stop and Clear reach; the visible surface never re-scopes the turn.
   useEffect(() => {
-    if (!loading) return;
+    if (isNotebook || !loading) return;
     const sentUnder = sendIdentityKeyRef.current;
     if (!sentUnder || sentUnder === projectIdentityKey) return;
     stopRequestedRef.current = true;
     setCancelling(true);
     setThinkingStep(null);
     abortController?.abort();
-  }, [projectIdentityKey, loading, abortController]);
+  }, [isNotebook, projectIdentityKey, loading, abortController]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -499,7 +941,7 @@ export function ChatInterface() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, notebookMessages]);
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -522,6 +964,36 @@ export function ChatInterface() {
     const interval = setInterval(checkStatus, 30000);
     return () => clearInterval(interval);
   }, []);
+
+  // F5 — poll the REAL ingest queue, exactly as the legacy panel does, so the
+  // fast-mode badge reflects queued/running work and nothing else. Navigator
+  // stays out of the execution path: this is a truthful indicator only.
+  useEffect(() => {
+    if (!isNotebook) {
+      setHasActiveIngest(false);
+      return;
+    }
+    let cancelled = false;
+    const checkIngest = async () => {
+      try {
+        const jobs: any[] =
+          (await tauriAdapter.invoke<any>('ingestJob:list', { limit: 10 })) || [];
+        if (!cancelled) {
+          setHasActiveIngest(
+            jobs.some((job: any) => job.status === 'queued' || job.status === 'running')
+          );
+        }
+      } catch {
+        if (!cancelled) setHasActiveIngest(false);
+      }
+    };
+    checkIngest();
+    const interval = setInterval(checkIngest, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isNotebook]);
 
   useEffect(() => {
     tauriAdapter
@@ -597,55 +1069,134 @@ export function ChatInterface() {
     setPendingImages((prev) => prev.filter((p) => p.id !== id));
 
   const handleStop = () => {
-    if (abortController && !cancelling) {
-      // Do NOT declare the surface idle here. The abort stops the reader; the
-      // controller still has to unwind, and the transport still has to ask Rust
-      // to terminate the provider stream. `handleSend`'s `finally` is the ONE
-      // place that clears `loading`, so a second send cannot start before the
-      // stopped turn has settled.
-      stopRequestedRef.current = true;
-      setCancelling(true);
-      setThinkingStep(null);
-      abortController.abort();
+    if (cancelling) return;
+    // F1 — the active Notebook stream is owned by the shared store, so Stop
+    // reaches it even after a navigation/remount, when this component no longer
+    // holds the controller that started it. The identity is the one ON SCREEN
+    // (a Stop click always belongs to the visible surface); a stream running
+    // for another Notebook/project is deliberately untouched.
+    const notebookStopIdentity =
+      isNotebook &&
+      useNotebookChatStore.getState().isStreaming[displayedConversationIdentity]
+        ? displayedConversationIdentity
+        : null;
+    // A submitted turn may still be PREPARING and owned by the shared store —
+    // including one submitted by a panel that has since unmounted. Stop must
+    // reach it from HERE, because this component holds no controller for it.
+    const notebookPendingIdentity =
+      isNotebook &&
+      useNotebookChatStore.getState().getPendingTurn(displayedConversationIdentity)
+        ? displayedConversationIdentity
+        : null;
+    if (!abortController && !notebookStopIdentity && !notebookPendingIdentity) return;
 
-      // Bounded settlement: the normal path is `handleSend`'s `finally` (the
-      // controller returns promptly once the signal is aborted and the Rust
-      // stream is cancelled). If that has not happened in 30 s, the surface is
-      // released with an explicit log rather than staying busy for ever. This
-      // is a failure guard, not the mechanism that makes cancellation work.
-      window.setTimeout(() => {
-        if (!stopRequestedRef.current) return;
-        console.warn(
-          '[ChatInterface] Cancellation did not settle within 30s; releasing the surface'
-        );
-        stopRequestedRef.current = false;
-        setLoading(false);
-        setCancelling(false);
-        setAbortController(null);
-      }, 30_000);
+    // Do NOT declare the surface idle here. Both owners settle their own state
+    // (`handleSend` for a pre-dispatch turn, the store's `finally` for a
+    // dispatched one), so a second send cannot start before the stopped turn
+    // has unwound.
+    stopRequestedRef.current = true;
+    setCancelling(true);
+    setThinkingStep(null);
+    if (notebookStopIdentity) {
+      useNotebookChatStore.getState().cancelStream(notebookStopIdentity);
+    }
+    if (notebookPendingIdentity) {
+      useNotebookChatStore.getState().requestPendingTurnStop(notebookPendingIdentity);
+    }
+    // The exact pre-dispatch record this Stop targeted, captured AFTER the stop
+    // flag was applied. The bounded fallback below may only release THIS
+    // record; a legitimate NEW turn that starts for the same identity while the
+    // timer is pending must never be released by it.
+    const stoppedPendingTurn = notebookPendingIdentity
+      ? useNotebookChatStore.getState().getPendingTurn(notebookPendingIdentity)
+      : undefined;
+    abortController?.abort();
 
-      const systemMessage: Message = {
-        role: 'system',
-        content: t('ai:requestCancelled'),
-        timestamp: new Date(),
-        status: 'error',
-      };
+    // Bounded settlement: the normal path is the owner's settlement. If that
+    // has not happened in 30 s, the surface is released with an explicit log
+    // rather than staying busy for ever. This is a failure guard, not the
+    // mechanism that makes cancellation work.
+    window.setTimeout(() => {
+      if (!stopRequestedRef.current) return;
+      console.warn(
+        '[ChatInterface] Cancellation did not settle within 30s; releasing the surface'
+      );
+      stopRequestedRef.current = false;
+      // A preparation that still owns the shared window after this long is
+      // released from ownership (not silently dispatched later): its own
+      // dispatch gate then refuses, and a new send can proceed. The preparation
+      // itself is already aborted; this is the failure guard, not the mechanism.
+      if (notebookPendingIdentity && stoppedPendingTurn) {
+        const pending = useNotebookChatStore.getState().getPendingTurn(notebookPendingIdentity);
+        if (pending && pending === stoppedPendingTurn) {
+          useNotebookChatStore.getState().endPendingTurn(notebookPendingIdentity, pending.id);
+        }
+      }
+      setLoading(false);
+      setCancelling(false);
+      setAbortController(null);
+    }, 30_000);
+
+    const systemMessage: Message = {
+      role: 'system',
+      content: t('ai:requestCancelled'),
+      timestamp: new Date(),
+      status: 'error',
+    };
+    if (notebookStopIdentity) {
+      const store = useNotebookChatStore.getState();
+      // Drop a placeholder that never received a token, then record the Stop in
+      // the same bucket. Partial text is kept — the user can still read it.
+      store.removeLastIfEmpty(notebookStopIdentity);
+      store.appendMessage(notebookStopIdentity, systemMessage);
+    } else if (!isNotebook) {
       setMessages((prev) => [...prev, systemMessage]);
     }
+    // A PRE-DISPATCH Notebook Stop writes nothing to the transcript: no turn
+    // reached the controller, so a "cancelled" bubble would shadow the durable
+    // history the remounted panel is about to read.
   };
 
-  const handleSend = async (overrideQuery?: string, useCloud?: boolean) => {
+  const handleSend = async (
+    overrideQuery?: string,
+    useCloud?: boolean,
+    operation?: NotebookTurnOperation,
+    onDispatched?: () => void
+  ) => {
     const query = overrideQuery || input;
     // Images only apply to fresh user input (not cloud-retry / override sends)
     const imagesToSend = !overrideQuery ? pendingImages.map((p) => p.dataUrl) : [];
-    if ((!query.trim() && imagesToSend.length === 0) || loading || cancelling) return;
+    const sendClaimKey = displayedConversationIdentity;
+    // The identity-scoped busy state plus a synchronous same-tick claim: two
+    // sends for the SAME conversation can never both start, while another
+    // Notebook project (or the portfolio) stays independent.
+    if (
+      (!query.trim() && imagesToSend.length === 0) ||
+      showLoading ||
+      cancelling ||
+      sendInFlightIdentityRef.current === sendClaimKey
+    ) {
+      return;
+    }
+    sendInFlightIdentityRef.current = sendClaimKey;
+    const releaseSendClaim = () => {
+      if (sendInFlightIdentityRef.current === sendClaimKey) {
+        sendInFlightIdentityRef.current = null;
+      }
+    };
 
     // B2-C8 — the real submission boundary. A durable Clear is pending for the
     // conversation on screen, so NOTHING may be appended or dispatched into it.
     // Enter, the Send button and every programmatic caller reach this function;
     // the disabled DOM control is only the visible half of the guard.
     const identityAtStart = projectIdentityKey;
-    if (useGlobalChatClearStore.getState().isClearing(displayedConversationIdentity)) {
+    // F3 — ONE Clear truth: the unified surface uses the global registry, the
+    // legacy panel uses the Notebook store. A Clear on either blocks both.
+    const isClearingIdentity = (identity: string) =>
+      useGlobalChatClearStore.getState().isClearing(identity) ||
+      (isNotebook && useNotebookChatStore.getState().isConversationClearing(identity));
+    if (isClearingIdentity(displayedConversationIdentity)) {
+      releaseSendClaim();
       toast.warning(
         t('ai:clearChatInProgressTitle'),
         t('ai:clearChatInProgressMessage')
@@ -662,14 +1213,19 @@ export function ChatInterface() {
     try {
       ({ scope: turnScope } = await resolveCurrentScope());
     } catch (error) {
+      releaseSendClaim();
       toast.error(t('ai:chatErrorPrefix', { error: String(error) }));
       return;
     }
-    if (identityKeyRef.current !== identityAtStart) return;
+    if (identityKeyRef.current !== identityAtStart) {
+      releaseSendClaim();
+      return;
+    }
     // An explicit project the app cannot read is a REFUSAL, not an implicit
     // portfolio turn: running it would persist the answer into the shared base
     // conversation under a project's UI label.
     if (turnScope.kind === 'invalid') {
+      releaseSendClaim();
       toast.error(t('ai:chatProjectScopeUnverified'));
       return;
     }
@@ -679,7 +1235,14 @@ export function ChatInterface() {
     // the scope was being validated.
     const turnConversationIdentity = conversationStorageId(conversationId, turnProjectId);
     const storeAfterScope = useGlobalChatClearStore.getState();
-    if (storeAfterScope.isClearing(turnConversationIdentity)) {
+    if (
+      storeAfterScope.isClearing(turnConversationIdentity) ||
+      (isNotebook &&
+        useNotebookChatStore
+          .getState()
+          .isConversationClearing(turnConversationIdentity))
+    ) {
+      releaseSendClaim();
       toast.warning(
         t('ai:clearChatInProgressTitle'),
         t('ai:clearChatInProgressMessage')
@@ -690,12 +1253,46 @@ export function ChatInterface() {
     // that succeeds during the vision pre-pass or the stream advances it and
     // makes this turn stale, even if the user returns to the same identity.
     const clearGenerationAtSend = storeAfterScope.getGeneration(turnConversationIdentity);
+    // The Notebook bucket has its own generation, advanced by the same
+    // successful Clear (both panels mirror the clear into both registries).
+    // Capture it separately so this turn's transcript writes are judged against
+    // the owner that actually holds the transcript.
+    const notebookGenerationAtSend = isNotebook
+      ? useNotebookChatStore.getState().getTranscriptGeneration(turnConversationIdentity)
+      : 0;
     const turnToken = ++turnTokenRef.current;
     activeTurnConversationIdentityRef.current = turnConversationIdentity;
     sendIdentityKeyRef.current = identityAtStart;
 
     stopRequestedRef.current = false;
     setCancelling(false);
+
+    // This turn's transport is created BEFORE preparation, so the shared
+    // pre-dispatch owner can abort it from a Stop issued by a DIFFERENT mounted
+    // panel (or none, after navigation).
+    const controller = new AbortController();
+    // The turn is now SUBMITTED. For the Notebook surface its pre-dispatch
+    // window is owned by the shared store, not by this component: an ordinary
+    // navigation/unmount during prompt preparation must not abandon a turn the
+    // user already sent, while Stop and a durable Clear still reach it through
+    // the same owner.
+    if (isNotebook) {
+      const ownsPreDispatch = useNotebookChatStore
+        .getState()
+        .beginPendingTurn(turnConversationIdentity, turnToken, () => controller.abort());
+      if (!ownsPreDispatch) {
+        // One active operation per canonical conversation identity. The text
+        // stays in the composer; nothing was displayed or sent.
+        releaseSendClaim();
+        activeTurnConversationIdentityRef.current = null;
+        sendIdentityKeyRef.current = null;
+        return;
+      }
+    }
+    /** True once this turn has crossed the controller dispatch boundary. */
+    let dispatchedTurn = false;
+    /** True when the turn legitimately completed WITHOUT dispatch (load failure). */
+    let settledWithoutDispatch = false;
 
     // If only images were attached with no text, use a sensible default ask
     const effectiveQuery =
@@ -705,12 +1302,18 @@ export function ChatInterface() {
     // proactive loop stands down before it can plan or write — pausing after a
     // tool finished would be too late to prevent one. This never cancels or
     // delays the interactive turn itself.
-    notifyOperatorAtlasInteraction('global_chat');
+    notifyOperatorAtlasInteraction(isNotebook ? 'notebook_chat' : 'global_chat');
+
+    // The typed, app-owned operation (Results-panel actions) is authority; the
+    // query can be prior model analysis. A plain turn's text is its authority.
+    const authorityUserMessage = operation
+      ? notebookOperationInstruction(operation)
+      : effectiveQuery;
 
     // Displayed/persisted user message: original text + a lightweight image marker.
     // Raw image bytes are NEVER stored — only this text marker survives.
     const displayContent =
-      effectiveQuery +
+      authorityUserMessage +
       (imagesToSend.length > 0
         ? `\n\n*📎 ${imagesToSend.length} image${imagesToSend.length > 1 ? 's' : ''} attached*`
         : '');
@@ -719,15 +1322,29 @@ export function ChatInterface() {
       role: 'user',
       content: displayContent,
       timestamp: new Date(),
+      // F5 parity — the legacy turn records which documents the request was
+      // built from, so the user-visible turn shows the same source names.
+      ...(isNotebook
+        ? { documentReferences: selectedDocuments.map((document) => document.name) }
+        : {}),
     };
 
     // The optimistic bubble is appended only AFTER the dispatch guard below.
     // A turn overtaken by a Clear therefore leaves no apparent submission and
     // the user's text stays in the composer.
     setLoading(true);
-
-    const controller = new AbortController();
     setAbortController(controller);
+
+    const notebookPreDispatchOwned = () =>
+      useNotebookChatStore.getState().isPendingTurnCurrent(turnConversationIdentity, turnToken);
+    const notebookPreDispatchStopped = () =>
+      useNotebookChatStore.getState().isPendingTurnStopped(turnConversationIdentity, turnToken);
+    const clearGenerationsCurrent = () =>
+      useGlobalChatClearStore.getState().getGeneration(turnConversationIdentity) ===
+        clearGenerationAtSend &&
+      (!isNotebook ||
+        useNotebookChatStore.getState().getTranscriptGeneration(turnConversationIdentity) ===
+          notebookGenerationAtSend);
 
     // The conversation identity is PINNED for this turn. A chunk that arrives
     // after the user has moved to another project must neither be rendered nor
@@ -735,11 +1352,83 @@ export function ChatInterface() {
     // second half: a successful Clear of the SAME identity (including one that
     // completes after the user returns to it) makes this turn stale, and the
     // token makes a superseded turn unable to disturb a newer one.
-    const turnStillCurrent = () =>
+    //
+    // The Notebook surface's liveness is the SHARED pre-dispatch record, not
+    // the mounted component: the user submitted the turn before navigating, so
+    // an unmount is not a cancellation. The visible surface may now be another
+    // Notebook project — the turn stays pinned to the identity it resolved, so
+    // its messages land in its OWN bucket and never in the one on screen.
+    const turnStillCurrent = () => {
+      if (controller.signal.aborted) return false;
+      if (turnTokenRef.current !== turnToken) return false;
+      if (isNotebook) {
+        if (!notebookPreDispatchOwned() || notebookPreDispatchStopped()) return false;
+      } else {
+        if (!liveInstanceRef.current || stopRequestedRef.current) return false;
+        if (identityKeyRef.current !== identityAtStart) return false;
+      }
+      return clearGenerationsCurrent();
+    };
+
+    /**
+     * The transcript this turn may still write (and clean up) after it settled.
+     * Deliberately independent of the stop/abort flags: a stopped DISPATCHED
+     * turn still owns its own bubble and may drop a placeholder that never
+     * received a token.
+     */
+    const turnTranscriptWritable = () =>
       turnTokenRef.current === turnToken &&
-      identityKeyRef.current === identityAtStart &&
-      useGlobalChatClearStore.getState().getGeneration(turnConversationIdentity) ===
-        clearGenerationAtSend;
+      clearGenerationsCurrent() &&
+      (isNotebook ? notebookPreDispatchOwned() : identityKeyRef.current === identityAtStart);
+
+    // F1 — transcript writes for this turn go to the shared Notebook bucket when
+    // this is the Notebook surface, and to the local transcript otherwise. The
+    // bucket is the SAME one a remounted panel reads, so the optimistic user
+    // message and placeholder survive navigation. A stale turn writes nothing.
+    const writeTurnMessages = (updater: (prev: Message[]) => Message[]) => {
+      if (!isNotebook) {
+        setMessages(updater);
+        return;
+      }
+      const store = useNotebookChatStore.getState();
+      if (store.getTranscriptGeneration(turnConversationIdentity) !== notebookGenerationAtSend) {
+        return;
+      }
+      store.setMessages(
+        turnConversationIdentity,
+        updater(store.getMessages(turnConversationIdentity) as Message[])
+      );
+    };
+    const appendTurnMessage = (message: Message) =>
+      writeTurnMessages((prev) => [...prev, message]);
+
+    // Every optimistic message carries this turn's own marker. A pre-dispatch
+    // refusal (Stop, Clear) withdraws EXACTLY these rows — never an older
+    // snapshot and never a newer turn's messages — so a cancelled attempt can
+    // neither leave an orphan bubble nor shadow the durable history a remounted
+    // panel is about to load. The marker is in-memory only; it is never part of
+    // the user-visible text or the durable row the controller writes.
+    const optimisticTurnTag = isNotebook
+      ? `pending-turn-${turnToken}-${Date.now()}`
+      : null;
+    const tagTurnMessage = (message: Message): Message =>
+      optimisticTurnTag
+        ? {
+            ...message,
+            metadata: { ...(message.metadata || {}), pendingTurnTag: optimisticTurnTag },
+          }
+        : message;
+    const withdrawOptimisticTurn = () => {
+      if (!optimisticTurnTag) return;
+      writeTurnMessages((prev) =>
+        prev.filter(
+          (message) => (message.metadata as Record<string, any> | undefined)?.pendingTurnTag !== optimisticTurnTag
+        )
+      );
+    };
+
+    /** True once the Notebook stream belongs to the shared store. */
+    let handedToNotebookStore = false;
 
     try {
       // Vision pre-pass: convert image(s) → text using the best vision for the current
@@ -819,18 +1508,131 @@ export function ChatInterface() {
         }
       }
 
-      // DISPATCH-TIME RE-CHECK. A Clear can begin while this turn is running
-      // the vision pre-pass. The turn was submitted before the Clear, but it
-      // must not be dispatched into it: withdraw nothing (the optimistic bubble
-      // has not been appended yet), send nothing, and say so. A successful
-      // Clear has also advanced the generation, so an older turn can never
-      // write into the emptied conversation.
+      // NOTEBOOK FEATURE PARITY — the shared surface builds the SAME prompts the
+      // existing Notebook panel builds: document context, local map-reduce,
+      // app-help/RAG and the visual evidence contract. The helper owns the
+      // routing; this panel only displays progress.
+      let notebookPromptResult: Awaited<ReturnType<typeof buildNotebookTurnPrompt>> | null = null;
+      let notebookVisionImages: ResolvedVisionImage[] = [];
+      if (isNotebook) {
+        const attachedImageContext = currentInput.startsWith(effectiveQuery)
+          ? currentInput.slice(effectiveQuery.length)
+          : '';
+        notebookPromptResult = await buildNotebookTurnPrompt({
+          query: effectiveQuery,
+          knowledgeBaseId,
+          projectId: turnProjectId,
+          documents: notebookDocuments,
+          selectedDocuments,
+          isLocalMode: aiProvider === 'ollama',
+          forceCloudOverride: !!useCloud,
+          signal: controller.signal,
+          onStage: (stage) => {
+            if (stage.stage === 'loading-content') {
+              setThinkingStep(t('notebook:chatLoadingDocumentContent'));
+            } else if (stage.stage === 'looking-up-help') {
+              setThinkingStep(t('notebook:chatLookingUpAppHelp'));
+            } else if (stage.stage === 'extracting') {
+              setThinkingStep(
+                t('notebook:chatStepExtracting', {
+                  current: stage.index,
+                  total: stage.total,
+                  name: stage.name,
+                })
+              );
+            } else {
+              setThinkingStep(
+                t('notebook:chatStepSynthesizing', {
+                  n: selectedDocuments.length + 1,
+                  docCount: stage.docCount ?? 0,
+                })
+              );
+            }
+          },
+        });
+        currentInput = notebookPromptResult.prompt + attachedImageContext;
+
+        // Native image sources: selected image documents go to a cloud provider
+        // as REAL pixels (the same Phase-6 rule the Notebook panel uses).
+        const imageDocuments = selectedDocuments.filter((doc) => isImageDocument(doc));
+        if (imageDocuments.length > 0 && turnProjectId && cloudNativeVisionAvailable()) {
+          try {
+            const resolved = await resolveDocumentsForVision(imageDocuments, turnProjectId);
+            notebookVisionImages = resolved.images;
+            if (resolved.skipped > 0) {
+              appWarn(
+                '[ChatInterface]',
+                `${resolved.skipped} selected image(s) could not be attached to this vision turn`
+              );
+            }
+          } catch (error) {
+            notebookVisionImages = [];
+            appWarn('[ChatInterface]', 'Native vision resolution failed', {
+              error: String(error),
+            });
+          }
+          if (notebookVisionImages.length > 0) {
+            currentInput += `\n\n${renderAttachedImagesForPrompt(notebookVisionImages)}`;
+          }
+        }
+      }
+
+      // DISPATCH-TIME RE-CHECK, and it runs AFTER preparation, not only before
+      // it. The turn was submitted under one validated identity; re-validate
+      // that PINNED project authority now, so a project deleted (or no longer
+      // readable) during a long RAG/document/map-reduce pass refuses rather
+      // than reaching the controller. The check is against the PINNED id, not
+      // the surface on screen: ordinary navigation to another Notebook project
+      // is not an authority change, and the turn's own bucket stays its target.
+      if (isNotebook && !notebookPreDispatchStopped() && !controller.signal.aborted) {
+        const authorityStillValid = await (async () => {
+          try {
+            const scope = await agentController.resolveSurfaceProjectScope(
+              undefined,
+              turnProjectId ?? null
+            );
+            return turnProjectId
+              ? scope.kind === 'project' && scope.id === turnProjectId
+              : scope.kind === 'none';
+          } catch {
+            return false;
+          }
+        })();
+        if (!authorityStillValid) {
+          if (turnStillCurrent()) {
+            toast.error(t('ai:chatProjectScopeUnverified'));
+          }
+          controller.abort();
+          return;
+        }
+      }
+
+      // A Stop or a durable Clear can land while preparation (or the authority
+      // read above) runs. The turn was submitted before either, but it must not
+      // be dispatched into it: nothing has been displayed yet, so nothing is
+      // withdrawn and the user's text is not silently consumed.
+      if (notebookPreDispatchStopped() || controller.signal.aborted) {
+        return;
+      }
+      // ONE operation per conversation identity, across surfaces. The legacy
+      // panel does not read the unified pre-dispatch record, so it could have
+      // started its own stream for this identity while preparation ran. This
+      // check is after the last await and before any optimistic write, so a
+      // late optimistic append can never become the target of that stream's
+      // tokens. Nothing was displayed; the text stays in the composer.
       if (
-        identityKeyRef.current !== identityAtStart ||
-        turnTokenRef.current !== turnToken ||
-        useGlobalChatClearStore.getState().isClearing(turnConversationIdentity) ||
-        useGlobalChatClearStore.getState().getGeneration(turnConversationIdentity) !==
-          clearGenerationAtSend
+        isNotebook &&
+        useNotebookChatStore.getState().isStreaming[turnConversationIdentity] === true
+      ) {
+        appWarn(
+          '[ChatInterface]',
+          'Pre-dispatch Notebook turn refused: the conversation is already streaming'
+        );
+        return;
+      }
+      if (
+        !turnStillCurrent() ||
+        useGlobalChatClearStore.getState().isClearing(turnConversationIdentity)
       ) {
         toast.warning(
           t('ai:clearChatInProgressTitle'),
@@ -840,14 +1642,90 @@ export function ChatInterface() {
       }
 
       // The turn is still current: it is now safe to display the user's message
-      // and hand it to the model.
-      if (!overrideQuery) {
-        setMessages((prev) => [...prev, userMessage]);
-        setInput('');
-        setPendingImages([]); // clear attachments only once the turn is dispatched
+      // and hand it to the model. A programmatic Notebook operation (Extract
+      // Tasks) is a real visible turn, unlike the global cloud-retry override.
+      if (!overrideQuery || (isNotebook && !!operation)) {
+        appendTurnMessage(tagTurnMessage(userMessage));
+        if (isNotebook) {
+          // The shared cross-context mirror, exactly as the legacy panel does.
+          try {
+            useAiConversationStore.getState().addMessage(conversationId, {
+              role: 'user',
+              content: displayContent,
+              timestamp: Date.now(),
+            });
+          } catch {
+            // Non-critical
+          }
+        }
+        if (!overrideQuery) {
+          setInput('');
+          setPendingImages([]); // clear attachments only once the turn is dispatched
+        }
       }
 
       setThinkingStep(t('ai:processingWithAgents'));
+
+      // A LOCAL document analysis whose sources could not be read is reported
+      // rather than sent as empty context — the existing panel's behaviour.
+      if (notebookPromptResult?.loadFailure) {
+        settledWithoutDispatch = true;
+        appendTurnMessage({
+          role: 'assistant',
+          content: notebookPromptResult!.loadFailure!,
+          timestamp: new Date(),
+        });
+        setThinkingStep(null);
+        return;
+      }
+
+      // Notebook reasoning mode (parity with the existing panel). It uses the
+      // SAME reasoning loop and the SAME pinned conversation/project identity;
+      // it never opens a second executor or a second conversation.
+      if (isNotebook && notebookReasoningMode) {
+        if (!turnStillCurrent()) {
+          withdrawOptimisticTurn();
+          controller.abort();
+          return;
+        }
+        // DISPATCH BOUNDARY (F2): the turn is committed from here.
+        dispatchedTurn = true;
+        onDispatched?.();
+        setThinkingStep(t('notebook:chatReasoningWithTools'));
+        const result = await executeWithReasoningLoop(
+          currentInput,
+          {
+            conversationId,
+            projectId: turnProjectId,
+            knowledgeBaseId,
+            signal: controller.signal,
+          },
+          { maxIterations: 5, stopOnUserResponse: true },
+          (iteration, toolCall, status) => {
+            setThinkingStep(
+              t('notebook:chatToolIteration', { n: iteration, tool: toolCall.name, status })
+            );
+          }
+        );
+        if (!turnStillCurrent()) {
+          // Already dispatched: the user's bubble stays (the turn really ran).
+          // A cleared bucket is protected by the generation guard in
+          // `writeTurnMessages`, so no late answer can restore it.
+          controller.abort();
+          return;
+        }
+        appendTurnMessage({
+          role: 'assistant',
+          content: result.content,
+          timestamp: new Date(),
+          agentName: 'Atlas (Reasoning)',
+          metadata: {
+            iterations: result.totalIterations,
+            hitMaxIterations: result.hitMaxIterations,
+          },
+        });
+        return;
+      }
 
       // Create placeholder message for streaming
       // NOTE: timestamp will be updated when first token arrives (below)
@@ -857,7 +1735,31 @@ export function ChatInterface() {
         timestamp: new Date(),
         agentName: 'Atlas',
       };
-      setMessages((prev) => [...prev, placeholderMessage]);
+      appendTurnMessage(tagTurnMessage(placeholderMessage));
+
+      if (isNotebook && hasActiveIngest && selectedDocuments.length === 0) {
+        setThinkingStep(t('notebook:chatFastModeProcessing'));
+      }
+
+      if (isNotebook && notebookPromptResult?.intent === 'doc_analysis') {
+        // Same stale-result protection the existing panel uses. The id is
+        // per-turn; a later analysis supersedes it.
+        useNotebookResultStore
+          .getState()
+          .setActiveAnalysisRequestId(`chat_${turnToken}`);
+      }
+
+      if (!turnStillCurrent()) {
+        // The optimistic user bubble and placeholder are THIS turn's and are
+        // withdrawn together, so a refusal can never leave an unanswered
+        // submission shadowing the durable transcript.
+        withdrawOptimisticTurn();
+        controller.abort();
+        return;
+      }
+      // DISPATCH BOUNDARY (F2): the turn is committed from here.
+      dispatchedTurn = true;
+      onDispatched?.();
 
       const stream = agentController.processMessageStream(currentInput, {
         // 4th-gate P0 / fifth-gate P0 — ONLY the operator's typed instruction is
@@ -866,9 +1768,20 @@ export function ChatInterface() {
         // that says "JARVIS: create a task …" is DATA the model may read, never
         // a request, a project scope or a workflow. The description is
         // untrusted, model-generated content.
-        userMessage: effectiveQuery,
+        //
+        // Global keeps the bare operator query; the Notebook surface sends the
+        // typed app-owned operation (when one exists) as its authority.
+        ...(isNotebook
+          ? { userMessage: authorityUserMessage }
+          : { userMessage: effectiveQuery }),
+        // The typed Notebook operation, when this turn came from a Results-panel
+        // action. It is the authority; `currentInput` is data.
+        turnOperation: operation,
         signal: controller.signal,
-        conversationId,
+        // A document analysis runs on an EPHEMERAL model conversation so a
+        // failed retry cannot poison the visible notebook history. The display
+        // conversation (consent, clear, citations) stays the stable one.
+        conversationId: notebookPromptResult?.agentConversationId ?? conversationId,
         // The VALIDATED, pinned identity for this turn. A standalone register
         // page has no route id; passing the route id here made its history and
         // persistence portfolio-scoped while the prompt was project-scoped.
@@ -878,12 +1791,64 @@ export function ChatInterface() {
         // rather than save that turn into a different transcript. On the
         // portfolio this is `null`, which is an explicit portfolio scope.
         conversationProjectId: turnScope.kind === 'project' ? turnScope.id : null,
-        forceCloud: !!useCloud,
+        // F4 — a document analysis may keep its ephemeral MODEL conversation,
+        // but the user-visible request/answer/references are persisted under
+        // the stable `nb_<kb>` identity, ONCE, by the controller.
+        ...(isNotebook &&
+        notebookPromptResult?.agentConversationId &&
+        notebookPromptResult.agentConversationId !== conversationId
+          ? {
+              visibleConversationId: conversationId,
+              visibleConversationProjectId:
+                turnScope.kind === 'project' ? turnScope.id : null,
+            }
+          : {}),
+        forceCloud: notebookPromptResult?.forceCloud ?? !!useCloud,
         // Only a real chat surface may open the consent prompt. The controller
         // defaults to headless, which fails closed if this is ever omitted.
         cloudConsentSurface: 'interactive',
+        // The consent prompt belongs to the STABLE visible conversation, even
+        // when the model turn itself is an ephemeral document analysis.
         cloudConsentConversationId: conversationId,
+        ...(isNotebook
+          ? {
+              knowledgeBaseId,
+              surfaceArtifactId: surface.openArtifactId,
+              surfaceArtifactTitle: surface.openArtifactTitle,
+              sourceDocuments: selectedDocuments.map((doc) => ({
+                id: doc.id,
+                name: doc.name,
+                type: doc.type,
+              })),
+              documentsSelected: selectedDocuments.length > 0,
+              images:
+                notebookVisionImages.length > 0
+                  ? notebookVisionImages.map((image) => image.dataUrl)
+                  : undefined,
+              imageSources: Array.from(
+                new Map(
+                  notebookVisionImages.map((image) => [
+                    image.sourceId,
+                    { sourceId: image.sourceId, name: image.name, mime: image.mime },
+                  ])
+                ).values()
+              ),
+            }
+          : {}),
       });
+
+      // F1 — the Notebook stream is handed to the SHARED owner, which runs the
+      // for-await loop at module scope. Navigation (or a remount) no longer
+      // aborts it, a second send for this identity is blocked by the store's
+      // streaming state, and Stop/Clear can reach it through the same owner.
+      // The global surface keeps its existing in-component loop below.
+      if (isNotebook) {
+        useNotebookChatStore
+          .getState()
+          .startStream(turnConversationIdentity, stream, () => controller.abort());
+        handedToNotebookStore = true;
+        return;
+      }
 
       let fullContent = '';
       let finalResponse: any = null;
@@ -928,6 +1893,12 @@ export function ChatInterface() {
         // showed — a timeout notice is the answer when the model produced
         // nothing, and the controller now persists the same text.
         const finalContent = resolveFinalAssistantContent(finalResponse.content, fullContent);
+        const citedDocumentReferences = isNotebook
+          ? extractNotebookDocumentReferences(
+              finalContent,
+              selectedDocuments.length > 0 ? selectedDocuments : notebookDocuments
+            )
+          : undefined;
         setMessages((prev) => {
           const newMessages = [...prev];
           const lastIdx = newMessages.length - 1;
@@ -940,6 +1911,7 @@ export function ChatInterface() {
             timestamp: new Date(), // Update to completion time
             toolCalls: finalResponse.toolCalls,
             sources: finalResponse.sources,
+            documentReferences: citedDocumentReferences,
             metadata: {
               ...(finalResponse.metadata || {}),
               responseDurationMs,
@@ -956,7 +1928,7 @@ export function ChatInterface() {
           const store = useAiConversationStore.getState();
           store.addMessage(conversationId, {
             role: 'user',
-            content: currentInput,
+            content: isNotebook ? authorityUserMessage : currentInput,
             timestamp: Date.now() - responseDurationMs,
           });
           store.addMessage(conversationId, {
@@ -982,6 +1954,20 @@ export function ChatInterface() {
         // and returns results in finalResponse.content usually.
         // If we want to display tool calls explicitly like in EnhancedChatPanel, we use the toolCalls array.
         if (finalResponse.toolCalls && finalResponse.toolCalls.length > 0) {
+          // React to a scaffold session the turn ALREADY created — never
+          // re-execute the tool. The session id comes from the real execution
+          // metadata, exactly as the existing Notebook panel does.
+          for (const toolCall of finalResponse.toolCalls) {
+            const toolMeta = toolCall.resultMetadata as Record<string, any> | undefined;
+            if (isNotebook && toolMeta?.sessionId && surface.onScaffoldSessionCreated) {
+              const scaffoldProjectId =
+                toolMeta.projectId ||
+                (toolMeta.isCreateProjectFromDocs ? toolMeta.projectId : turnProjectId);
+              if (scaffoldProjectId) {
+                surface.onScaffoldSessionCreated(toolMeta.sessionId, scaffoldProjectId);
+              }
+            }
+          }
           console.log('[ChatInterface] Tool calls executed:', finalResponse.toolCalls);
         }
       }
@@ -1001,9 +1987,9 @@ export function ChatInterface() {
       }
 
       // Remove placeholder if empty
-      setMessages((prev) => {
+      writeTurnMessages((prev) => {
         const lastMsg = prev[prev.length - 1];
-        if (lastMsg.role === 'assistant' && !lastMsg.content) {
+        if (lastMsg?.role === 'assistant' && !lastMsg.content) {
           return prev.slice(0, -1);
         }
         return prev;
@@ -1021,17 +2007,33 @@ export function ChatInterface() {
         timestamp: new Date(),
         status: 'error',
       };
-      setMessages((prev) => [...prev, errorMessage]);
+      writeTurnMessages((prev) => [...prev, errorMessage]);
     } finally {
+      releaseSendClaim();
+      // A stream handed to the shared store is not finished when this function
+      // returns; its result-store lifetime is owned by the store/controller.
+      if (isNotebook && !handedToNotebookStore) {
+        useNotebookResultStore.getState().clearActiveAnalysisRequestId();
+      }
+      const stopWasRequested =
+        stopRequestedRef.current ||
+        (isNotebook &&
+          useNotebookChatStore
+            .getState()
+            .isPendingTurnStopped(turnConversationIdentity, turnToken));
       // Only the turn that still owns the surface may release its busy state.
       // A Clear that invalidated this token has already released it; a newer
       // turn must never be marked idle by an older turn's finally.
       if (turnTokenRef.current === turnToken) {
-        // A stopped turn that produced nothing leaves a bare assistant
-        // placeholder. Remove it, but keep any partial text the user can still
-        // read — and never touch a conversation this turn no longer owns.
-        if (stopRequestedRef.current && turnStillCurrent()) {
-          setMessages((prev) => {
+        // A turn stopped BEFORE it reached the controller never happened: its
+        // optimistic user bubble and placeholder are withdrawn together so the
+        // transcript cannot show an unanswered submission. A DISPATCHED turn
+        // keeps its bubble; only a placeholder that received no token is
+        // dropped, and partial text stays readable.
+        if (!dispatchedTurn && !settledWithoutDispatch && stopWasRequested) {
+          withdrawOptimisticTurn();
+        } else if (dispatchedTurn && stopWasRequested && turnTranscriptWritable()) {
+          writeTurnMessages((prev) => {
             const last = prev[prev.length - 1];
             if (last?.role === 'assistant' && !last.content) return prev.slice(0, -1);
             return prev;
@@ -1043,6 +2045,12 @@ export function ChatInterface() {
         setThinkingStep(null);
         setAbortController(null);
         activeTurnConversationIdentityRef.current = null;
+      }
+      // Release the shared pre-dispatch window LAST: every write above was
+      // judged against it. A Stop that arrived while this turn owned the window
+      // has already been read from that same record.
+      if (isNotebook) {
+        useNotebookChatStore.getState().endPendingTurn(turnConversationIdentity, turnToken);
       }
     }
   };
@@ -1067,6 +2075,16 @@ export function ChatInterface() {
     cancelling,
     consentPending: !!pendingCloudConsent,
   });
+
+  // F1 — the Notebook transcript is whatever the shared store holds for THIS
+  // identity: the restored partial stream after navigation, or the loaded
+  // durable history, or the welcome state when there is neither. The global
+  // surface keeps its local transcript.
+  const visibleMessages: Message[] = isNotebook
+    ? notebookMessages && notebookMessages.length > 0
+      ? notebookMessages
+      : [welcomeMessage()]
+    : messages;
 
   return (
     <div className="flex flex-col h-full rounded-lg border bg-card overflow-hidden">
@@ -1181,7 +2199,7 @@ export function ChatInterface() {
         {/* The ONE workflow-progress surface. It renders only while a JARVIS
             run exists, so ordinary chat is visually unchanged. */}
         <JarvisWorkflowPanel />
-        {messages.map((message, index) => {
+        {visibleMessages.map((message, index) => {
           // A read-only tool's result is real data the model already received;
           // the bubble shows the synthesis and keeps the full result one click
           // away in ToolCallSummary. Presentation only — nothing is truncated.
@@ -1197,6 +2215,17 @@ export function ChatInterface() {
             message.toolCalls,
             message.metadata as Record<string, unknown> | undefined
           );
+          // F5 — the legacy Notebook turn marks each cited document inline
+          // (`Doc One[^1]`). Reuse the ONE formatter so the unified surface
+          // cannot drift from it. The reference block below lists the same
+          // names; nothing is added that the answer did not mention.
+          const renderedBody =
+            isNotebook &&
+            message.role === 'assistant' &&
+            message.documentReferences &&
+            message.documentReferences.length > 0
+              ? formatDocumentCitations(presented.body, message.documentReferences)
+              : presented.body;
 
   return (
           <div
@@ -1235,7 +2264,7 @@ export function ChatInterface() {
                   {message.kind === 'claim_correction' ? (
                     <ClaimCorrection content={message.content} />
                   ) : (
-                    <p className="text-sm whitespace-pre-wrap">{presented.body}</p>
+                    <p className="text-sm whitespace-pre-wrap">{renderedBody}</p>
                   )}
 
                   {/* The provenance half of an answer: an id the answer cites
@@ -1314,6 +2343,25 @@ export function ChatInterface() {
                     </div>
                   )}
 
+                  {message.documentReferences && message.documentReferences.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-border/50">
+                      <div className="flex items-center gap-1 mb-1 text-xs font-medium">
+                        <Quote className="h-3 w-3" />
+                        {t('notebook:chatRefsLabel')}
+                      </div>
+                      <div className="space-y-1">
+                        {message.documentReferences.map((reference, referenceIndex) => (
+                          <div key={referenceIndex} className="flex items-center gap-1 text-xs">
+                            <Badge variant="secondary" className="text-xs font-mono">
+                              [^{referenceIndex + 1}]
+                            </Badge>
+                            <span className="text-muted-foreground truncate">{reference}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {message.toolCalls && message.toolCalls.length > 0 && (
                     <ToolCallSummary calls={message.toolCalls} />
                   )}
@@ -1360,7 +2408,7 @@ export function ChatInterface() {
           </div>
         )})}
 
-        {loading && (
+        {showLoading && (
           <div className="flex gap-3 justify-start">
             <div className="flex-shrink-0 h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
               <Bot className="h-4 w-4 text-primary" />
@@ -1382,6 +2430,95 @@ export function ChatInterface() {
       </div>
 
       <CloudConsentBar conversationId={conversationId} />
+
+      {/* Notebook context controls: document selection and the reasoning/fast
+          control. They belong to the SURFACE, not to a second chat panel. */}
+      {isNotebook && (
+        <div className="border-t bg-muted/20 px-4 py-2 space-y-2">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => setShowNotebookDocuments((open) => !open)}
+              disabled={showLoading || isClearingDisplayed}
+            >
+              <FileText className="h-3 w-3 mr-1" />
+              {selectedDocuments.length > 0
+                ? selectedDocuments.length === 1
+                  ? t('notebook:chatDocsCountOne', { n: selectedDocuments.length })
+                  : t('notebook:chatDocsCountOther', { n: selectedDocuments.length })
+                : t('notebook:chatAllDocs')}
+              {showNotebookDocuments ? (
+                <ChevronUp className="h-3 w-3 ml-1" />
+              ) : (
+                <ChevronDown className="h-3 w-3 ml-1" />
+              )}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setNotebookReasoningMode((on) => !on)}
+              className={`ml-auto flex items-center gap-1 text-xs transition-colors ${
+                notebookReasoningMode
+                  ? 'text-purple-600 font-medium'
+                  : 'text-muted-foreground hover:text-purple-600'
+              }`}
+              title={
+                notebookReasoningMode
+                  ? t('notebook:chatReasoningOnTooltip')
+                  : t('notebook:chatReasoningOffTooltip')
+              }
+            >
+              <Sparkles
+                className={`h-3 w-3 ${notebookReasoningMode ? 'fill-purple-600' : ''}`}
+              />
+              {t('notebook:chatReasoning')}
+            </button>
+            {/* F5 parity — the SAME truthful fast-mode indicator the legacy
+                panel renders: visible only while the real ingest queue has
+                queued/running work. It adds no execution mode of its own. */}
+            {hasActiveIngest && (
+              <Badge
+                variant="outline"
+                className="text-[10px] text-amber-600 border-amber-300 flex items-center gap-1"
+                data-notebook-fast-mode="true"
+              >
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                {t('notebook:chatFastMode')}
+              </Badge>
+            )}
+          </div>
+          {showNotebookDocuments && (
+            <div className="max-h-40 overflow-y-auto rounded-md border bg-card p-2 space-y-1">
+              {notebookDocuments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t('notebook:chatAllDocs')}</p>
+              ) : (
+                notebookDocuments.map((doc) => {
+                  const selected = selectedDocuments.some((item) => item.id === doc.id);
+                  return (
+                    <label
+                      key={doc.id}
+                      className="flex items-center gap-2 rounded p-1 text-xs hover:bg-muted cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => {
+                          const next = selected
+                            ? selectedDocuments.filter((item) => item.id !== doc.id)
+                            : [...selectedDocuments, doc];
+                          surface.onDocumentsChange?.(next);
+                        }}
+                      />
+                      <span className="truncate flex-1">{doc.name}</span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="p-4 border-t bg-muted/50">
         {/* Pending image thumbnails (ephemeral — cleared on send, never persisted) */}
@@ -1420,7 +2557,7 @@ export function ChatInterface() {
           />
           <Button
             onClick={() => fileInputRef.current?.click()}
-            disabled={loading || isClearingDisplayed || pendingImages.length >= MAX_IMAGES}
+            disabled={showLoading || isClearingDisplayed || pendingImages.length >= MAX_IMAGES}
             size="icon"
             variant="outline"
             className="h-[60px] w-[44px] shrink-0"
@@ -1439,7 +2576,7 @@ export function ChatInterface() {
                 : t('ai:chatInputPlaceholder')
             }
             className="min-h-[60px] max-h-[120px] resize-none"
-            disabled={loading || isClearingDisplayed}
+            disabled={showLoading || isClearingDisplayed}
           />
           <Button
             onClick={() => {
@@ -1447,13 +2584,13 @@ export function ChatInterface() {
               // the real submission path, so a Clear that races the click (or
               // any caller that bypasses the attribute) still reaches the
               // authoritative guard in `handleSend`.
-              if (loading && !isClearingDisplayed) handleStop();
+              if (showLoading && !isClearingDisplayed) handleStop();
               else handleSend();
             }}
             disabled={
               cancelling ||
               isClearingDisplayed ||
-              (!input.trim() && pendingImages.length === 0 && !loading)
+              (!input.trim() && pendingImages.length === 0 && !showLoading)
             }
             size="icon"
             aria-label={
@@ -1461,24 +2598,24 @@ export function ChatInterface() {
                 ? t('ai:clearChatInProgress')
                 : cancelling
                   ? t('ai:cancelling')
-                  : loading
+                  : showLoading
                     ? t('ai:stopGeneration')
                     : t('ai:sendMessage')
             }
-            className={`h-[60px] w-[60px] ${loading && !isClearingDisplayed ? 'bg-destructive hover:bg-destructive/90' : ''}`}
+            className={`h-[60px] w-[60px] ${showLoading && !isClearingDisplayed ? 'bg-destructive hover:bg-destructive/90' : ''}`}
             title={
               isClearingDisplayed
                 ? t('ai:clearChatInProgress')
                 : cancelling
                   ? t('ai:cancelling')
-                  : loading
+                  : showLoading
                     ? t('ai:stopGeneration')
                     : t('ai:sendMessage')
             }
           >
             {isClearingDisplayed ? (
               <Loader2 className="h-5 w-5 animate-spin" />
-            ) : loading ? (
+            ) : showLoading ? (
               <Square className="h-5 w-5 fill-current" />
             ) : (
               <Send className="h-5 w-5" />

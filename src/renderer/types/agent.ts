@@ -85,6 +85,22 @@ export interface AgentContext {
    */
   historyProjectId?: string;
   documentIds?: string[];
+  /**
+   * F4 — the STABLE user-visible conversation that receives the visible turn
+   * when the MODEL conversation is ephemeral (a Notebook `doc_analysis_*`
+   * turn). `undefined` means the model conversation IS the visible one.
+   */
+  visibleConversationId?: string;
+  /** The visible conversation's project scope (`null` = explicit portfolio). */
+  visibleConversationProjectId?: string | null;
+  /**
+   * The visible conversation's clear generation at the moment this context was
+   * loaded. A Clear during the turn advances the durable epoch and makes the
+   * visible persistence a REFUSAL, never a resurrection.
+   */
+  visibleConversationClearEpoch?: number;
+  /** Document names the turn was actually built from (visible references). */
+  visibleDocumentReferences?: string[];
   history: Array<{
     role: 'user' | 'assistant' | 'system';
     /**
@@ -118,6 +134,11 @@ export interface AgentContext {
      * set for a write.
      */
     toolCalls?: Array<{ name: string; args: Record<string, any>; resultContent?: string }>;
+    /**
+     * Presentation-only document citations for a Notebook answer. Persisted so
+     * a document-analysis turn reloads with the references it was built from.
+     */
+    documentReferences?: string[];
   }>;
   /**
    * STAGE 6 (B2) — the stable id of THIS turn's user message, set where that

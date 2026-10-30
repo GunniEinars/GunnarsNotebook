@@ -14,7 +14,11 @@ import {
   JobProgressPanel,
   INGEST_JOBS_CHANGED_EVENT,
 } from '../components/notebook/JobProgressPanel';
-import { EnhancedChatPanel } from '../components/notebook/EnhancedChatPanel';
+import { NotebookChatSurface } from '../components/notebook/NotebookChatSurface';
+import {
+  createAtlasOneShotDispatch,
+  type AtlasOneShotDispatch,
+} from '../lib/atlasSurfaceContext';
 import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { KBLoadIndicator } from '../components/notebook/KBLoadIndicator';
 import { DigestModal } from '../components/notebook/DigestModal';
@@ -133,6 +137,15 @@ export function Notebook() {
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
   const [autoSendNonce, setAutoSendNonce] = useState<number>(0);
   const [autoSendOperation, setAutoSendOperation] = useState<NotebookTurnOperation | null>(null);
+  // PHASE A F2 — exactly-once one-shot dispatch. This tracker is owned by the
+  // PAGE, so it survives the legacy ↔ unified panel unmount/remount. A
+  // component-local ref would be reset by every switch and the same operation
+  // would be dispatched again.
+  const oneShotDispatchRef = useRef<AtlasOneShotDispatch | null>(null);
+  if (!oneShotDispatchRef.current) {
+    oneShotDispatchRef.current = createAtlasOneShotDispatch();
+  }
+  const oneShotDispatch = oneShotDispatchRef.current;
 
   const [activeTab, setActiveTab] = useState<'guide' | 'studio' | 'artifacts' | 'results'>('guide');
   // The open work product, so the notebook chat knows WHICH document the user is in.
@@ -150,6 +163,10 @@ export function Notebook() {
     setOperationProjectId(null);
   }, [linkedProjectForArtifacts, selectedKbId]);
   const [showChat, setShowChat] = useState(true);
+  // PHASE A TRANSITION — the unified ATLAS surface is available for comparison
+  // during development only. The existing Notebook panel remains the default
+  // production surface until Phase B's independent acceptance.
+  const [showUnifiedAtlas, setShowUnifiedAtlas] = useState(false);
   const notebookResult = useNotebookResultStore((s) => s.result);
   const [ollamaHealthy, setOllamaHealthy] = useState<boolean | null>(null);
 
@@ -1741,57 +1758,34 @@ export function Notebook() {
 
         {/* Right Sidebar: Chat Panel */}
         {showChat && selectedKb && (
-          <aside className="w-[450px] flex flex-col shrink-0 bg-card shadow-2xl animate-in slide-in-from-right duration-300">
-            <div className="flex-1 flex flex-col min-h-0 border-l">
-              <div className="p-4 border-b flex items-center justify-between bg-muted/10">
-                <div className="flex items-center gap-2">
-                  <MessageSquare className="h-4 w-4 text-primary" />
-                  <span className="font-bold text-sm uppercase tracking-wider">{t('notebook:nbNotebookChat')}</span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setShowChat(false)}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-              <div className="flex-1 overflow-hidden">
-                <EnhancedChatPanel
-                  knowledgeBaseId={selectedKb.id}
-                  documents={kbDocuments}
-                  selectedDocuments={selectedDocuments}
-                  // 3.78.1 — the chat panel's own checkboxes were dead: the prop
-                  // that persists a toggle was never passed, so a checked box
-                  // reverted on the next render and a user could only select
-                  // documents from the Sources panel.
-                  onDocumentsChange={setSelectedDocuments}
-                  initialQuery={templateQuery}
-                  autoSendQuery={autoSendQuery}
-                  autoSendNonce={autoSendNonce}
-                  autoSendOperation={autoSendOperation}
-                  // The project the user is looking at, not the folder's project
-                  // link: switching the Project Library selector must align Atlas
-                  // immediately, without opening a folder in the new project.
-                  projectId={atlasProjectId}
-                  surfaceArtifactId={openArtifactId}
-                  surfaceArtifactTitle={openArtifactTitle}
-                  onScaffoldSessionCreated={(sessionId, _projId) => {
-                    // Open scaffold review when AI creates a scaffold session from chat
-                    import('../lib/scaffoldSessionService').then(({ getSession }) => {
-                      getSession(sessionId).then((session) => {
-                        if (session) {
-                          setComprehensiveScaffoldSession(session);
-                          setComprehensiveScaffoldOpen(true);
-                        }
-                      });
-                    });
-                  }}
-                />
-              </div>
-            </div>
-          </aside>
+          <NotebookChatSurface
+            knowledgeBaseId={selectedKb.id}
+            projectId={atlasProjectId}
+            documents={kbDocuments}
+            selectedDocuments={selectedDocuments}
+            onDocumentsChange={setSelectedDocuments}
+            openArtifactId={openArtifactId}
+            openArtifactTitle={openArtifactTitle}
+            templateQuery={templateQuery}
+            autoSendQuery={autoSendQuery}
+            autoSendNonce={autoSendNonce}
+            autoSendOperation={autoSendOperation}
+            oneShotDispatch={oneShotDispatch}
+            showUnified={showUnifiedAtlas}
+            onShowUnifiedChange={setShowUnifiedAtlas}
+            onClose={() => setShowChat(false)}
+            onScaffoldSessionCreated={(sessionId, _projectId) => {
+              // Open scaffold review when AI creates a scaffold session from chat.
+              import('../lib/scaffoldSessionService').then(({ getSession }) => {
+                getSession(sessionId).then((session) => {
+                  if (session) {
+                    setComprehensiveScaffoldSession(session);
+                    setComprehensiveScaffoldOpen(true);
+                  }
+                });
+              });
+            }}
+          />
         )}
       </div>
 

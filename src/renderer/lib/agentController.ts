@@ -212,7 +212,11 @@ import {
 } from './atlasRuntime/turnProjectScope';
 // B2 project identity — the ONE durable/display conversation identity. The
 // Notebook store keys its display buckets with the same function.
-import { conversationStorageId } from './conversationIdentity';
+import {
+  conversationStorageId,
+  MAIN_CHAT_CONVERSATION_ID,
+} from './conversationIdentity';
+export { MAIN_CHAT_CONVERSATION_ID };
 import {
   applyProvenanceToWriteEnvelope,
   resolveTurnAuthorityInput,
@@ -761,7 +765,9 @@ function getCurrentDateTime(): {
 // ============================================================================
 
 /** The one Atlas main-chat conversation — the header panel's `ChatInterface` reads this same id. */
-export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
+// `MAIN_CHAT_CONVERSATION_ID` is imported from `conversationIdentity.ts` and
+// re-exported above, so the unified surface adapter and this controller cannot
+// spell the global conversation differently.
 
 /**
  * Each conversation's previous write envelope, so a bare confirmation ("Já,
@@ -1219,10 +1225,22 @@ export class AgentController {
    * page that has just published its open row is honoured. An explicit identity
    * that cannot be read is `invalid`, never silently downgraded to `none`.
    */
-  public async resolveSurfaceProjectScope(routeProjectId?: string): Promise<TurnProjectScope> {
+  public async resolveSurfaceProjectScope(
+    routeProjectId?: string,
+    /**
+     * An explicit project identity supplied by a mounted surface (the unified
+     * Notebook surface). `undefined` preserves the existing behaviour — read the
+     * standalone page's published surface project. `null` means the surface
+     * explicitly has no project and must NOT inherit a stale published one.
+     */
+    explicitProjectId?: string | null
+  ): Promise<TurnProjectScope> {
     return resolveTurnProjectScope({
       routeProjectId,
-      surfaceProjectId: useAtlasContextStore.getState().surfaceProjectId ?? undefined,
+      surfaceProjectId:
+        explicitProjectId !== undefined
+          ? explicitProjectId ?? undefined
+          : useAtlasContextStore.getState().surfaceProjectId ?? undefined,
       projects: await this.readProjectIdentityRows(),
     });
   }
@@ -1351,6 +1369,11 @@ export class AgentController {
       // old "compose a prompt containing the prior analysis" path: the click is
       // authority, the analysis is DATA.
       turnOperation: rawTurnOperation,
+      // PHASE A F4 — the STABLE user-visible conversation for a turn whose
+      // MODEL conversation is ephemeral (`doc_analysis_*`). Omitted on every
+      // ordinary turn, where the model conversation is the visible one.
+      visibleConversationId: rawVisibleConversationId,
+      visibleConversationProjectId: rawVisibleConversationProjectId,
     } = options;
 
     // M2 (B2 closeout) - the conversation the surface is DISPLAYING. A chat
@@ -2171,11 +2194,19 @@ export class AgentController {
         turnMessageProjectId,
         conversationProjectOverride
       );
+      this.attachVisiblePersistence(
+        crudContext,
+        rawVisibleConversationId,
+        rawVisibleConversationProjectId,
+        sourceDocuments
+      );
       const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
       crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId });
-      await this.saveContext(crudContext);
+      if (!this.visiblePersistenceTarget(crudContext)) {
+        await this.saveContext(crudContext);
+      }
       const crudResponse = await this.executeAction(
         directCRUD.action,
         directCRUD.parameters,
@@ -2206,6 +2237,12 @@ export class AgentController {
           conversationId,
           turnMessageProjectId,
           conversationProjectOverride
+        );
+        this.attachVisiblePersistence(
+          context,
+          rawVisibleConversationId,
+          rawVisibleConversationProjectId,
+          sourceDocuments
         );
         // The stored canonical target is authority to execute EXACTLY that
         // mutation. The model's original arguments, and anything the "yes" turn
@@ -2247,6 +2284,12 @@ export class AgentController {
       turnMessageProjectId,
       conversationProjectOverride
     );
+    this.attachVisiblePersistence(
+      context,
+      rawVisibleConversationId,
+      rawVisibleConversationProjectId,
+      sourceDocuments
+    );
 
     // 4. Push current user message to history (clean — strips doc context preambles)
     //    (`cleanMessage` was computed once at the top of this path.)
@@ -2258,7 +2301,13 @@ export class AgentController {
     const currentUserMessageId = newConversationMessageId();
     context.activeUserMessageId = currentUserMessageId;
     context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId });
-    await this.saveContext(context);
+    // F4 — an ephemeral MODEL conversation is not a durable transcript. When a
+    // stable visible identity is attached, only the completed visible turn is
+    // written there, by `updateContext`; the internal analysis prompt is never
+    // persisted as an ordinary user message.
+    if (!this.visiblePersistenceTarget(context)) {
+      await this.saveContext(context);
+    }
 
     // ── B2 reliability closeout — the deterministic project-overview route ───
     //
@@ -6858,6 +6907,64 @@ User's original request: "${message}"`;
    */
   private conversationClearEpoch = new Map<string, number>();
 
+  /**
+   * F4 — where a turn's USER-VISIBLE request/answer must be persisted when the
+   * MODEL conversation is ephemeral. Returns null for every ordinary turn
+   * (model conversation === visible conversation), so nothing changes there.
+   */
+  private visiblePersistenceTarget(context: AgentContext): {
+    conversationId: string;
+    projectId: string | null;
+    storageId: string;
+  } | null {
+    const visibleId = context.visibleConversationId;
+    if (typeof visibleId !== 'string' || !visibleId.trim()) return null;
+    const visibleProjectId = context.visibleConversationProjectId;
+    const visibleStorageProjectId =
+      visibleProjectId === undefined ? context.projectId : visibleProjectId ?? undefined;
+    const modelStorageProjectId =
+      context.conversationProjectId === undefined
+        ? context.projectId
+        : context.conversationProjectId ?? undefined;
+    const visibleStorageId = conversationStorageId(visibleId, visibleStorageProjectId);
+    const modelStorageId = conversationStorageId(context.conversationId, modelStorageProjectId);
+    if (visibleStorageId === modelStorageId) return null;
+    return {
+      conversationId: visibleId,
+      projectId: visibleProjectId ?? null,
+      storageId: visibleStorageId,
+    };
+  }
+
+  /**
+   * F4 — attach the stable visible identity to a context, together with the
+   * clear generation and document references captured AT TURN START. The clear
+   * epoch must be read now, not at save time: a Clear during the turn must
+   * refuse the visible write rather than repopulate the cleared conversation.
+   */
+  private attachVisiblePersistence(
+    context: AgentContext,
+    visibleConversationId?: string,
+    visibleConversationProjectId?: string | null,
+    sourceDocuments?: Array<{ name?: string }>
+  ): void {
+    if (typeof visibleConversationId !== 'string' || !visibleConversationId.trim()) return;
+    context.visibleConversationId = visibleConversationId;
+    context.visibleConversationProjectId = visibleConversationProjectId ?? null;
+    const target = this.visiblePersistenceTarget(context);
+    if (!target) {
+      delete context.visibleConversationId;
+      delete context.visibleConversationProjectId;
+      return;
+    }
+    context.visibleConversationClearEpoch =
+      this.conversationClearEpoch.get(target.storageId) ?? 0;
+    const names = (sourceDocuments ?? [])
+      .map((doc) => (typeof doc?.name === 'string' ? doc.name.trim() : ''))
+      .filter(Boolean);
+    if (names.length > 0) context.visibleDocumentReferences = Array.from(new Set(names));
+  }
+
   async getContext(
     conversationId: string,
     projectId?: string,
@@ -6992,13 +7099,66 @@ User's original request: "${message}"`;
     return context;
   }
 
+  /**
+   * F4 — write the USER-VISIBLE turn into the stable conversation, exactly
+   * once. The model conversation stays ephemeral and is never persisted.
+   *
+   * The write reuses the existing durable read/save APIs and the ONE clear
+   * generation. `clearEpoch` is the value captured at TURN START: a Clear that
+   * landed while the model was answering advances the durable epoch and makes
+   * this save a refusal, never a resurrection.
+   */
+  private async saveVisibleTurn(
+    context: AgentContext,
+    entries: AgentContext['history']
+  ): Promise<void> {
+    const target = this.visiblePersistenceTarget(context);
+    if (!target || entries.length === 0) return;
+    const visible = await this.getContext(
+      target.conversationId,
+      context.projectId,
+      target.projectId
+    );
+    visible.clearEpoch = context.visibleConversationClearEpoch ?? 0;
+    const userEntry = entries.find((entry) => entry.role === 'user');
+    // Idempotent: a completed write (or a late duplicate) cannot add the same
+    // turn twice. The user message id is assigned once, when the turn starts.
+    if (
+      userEntry?.messageId &&
+      visible.history.some((message) => message.messageId === userEntry.messageId)
+    ) {
+      return;
+    }
+    visible.history.push(...entries);
+    await this.saveContext(visible);
+  }
+
   private async updateContext(context: AgentContext, userInput: string, response: AgentResponse) {
     // Add user message if not already in history
     const cleanMessage = this.extractCleanMessage(userInput);
     const lastUserMsg = [...context.history].reverse().find((h) => h.role === 'user');
+    // F4 — a visible turn has ALREADY pushed the operator's own message (with
+    // `activeUserMessageId`) before the model ran. `extractCleanMessage` on the
+    // composed analysis prompt can return more than the question, and adding
+    // that as a second user message would put internal analysis text into the
+    // visible transcript. The operator entry is the visible request; never
+    // duplicate it.
+    const operatorUserEntry = context.visibleConversationId
+      ? [...context.history]
+          .reverse()
+          .find(
+            (entry) =>
+              entry.role === 'user' &&
+              context.activeUserMessageId !== undefined &&
+              entry.messageId === context.activeUserMessageId
+          )
+      : undefined;
     // Strip document blobs BEFORE saving to history (critical for token budget)
     const { cleaned: strippedUserMsg } = this.stripDocumentBlobs(cleanMessage);
-    if (!lastUserMsg || lastUserMsg.content !== strippedUserMsg) {
+    if (
+      !operatorUserEntry &&
+      (!lastUserMsg || lastUserMsg.content !== strippedUserMsg)
+    ) {
       // Enforce max message size - truncate if over 2000 chars after stripping
       const maxUserMsgSize = 2000;
       const finalUserMsg =
@@ -7009,6 +7169,16 @@ User's original request: "${message}"`;
       context.activeUserMessageId = userMessageId;
       context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId });
     }
+
+    // F4 — capture ONLY this turn's visible entries. The user entry is the
+    // operator's own message (already pushed by the caller/above); everything
+    // after `visibleAssistantStart` is this turn's answer.
+    const visibleUserEntry = context.visibleConversationId
+      ? [...context.history].reverse().find((entry) => entry.role === 'user')
+      : undefined;
+    const visibleAssistantStart = context.visibleConversationId
+      ? context.history.length
+      : -1;
 
     // Strip think blocks and tool-call action blocks before saving to history.
     // Think blocks inflate context on every subsequent turn and degrade model quality.
@@ -7087,6 +7257,11 @@ User's original request: "${message}"`;
         agentName: response.agentName,
         sources: response.sources,
         metadata,
+        // F4 — the document references this answer was built from. Names only;
+        // the knowledge base remains the source of truth.
+        ...(context.visibleDocumentReferences?.length
+          ? { documentReferences: context.visibleDocumentReferences }
+          : {}),
         // Read-only results only, and presentation only: the model sees
         // `{ role, content }`, while the chat needs the raw text to expand a
         // collapsed listing after a reload. Not written for writes.
@@ -7117,6 +7292,24 @@ User's original request: "${message}"`;
         agentName: 'System',
         metadata: { claimCorrection: true, at: Date.now() },
       });
+    }
+
+    // F4 — for an ephemeral MODEL conversation, persist ONLY the user-visible
+    // turn into the stable conversation and never the internal analysis prompt.
+    // The visible context is loaded under the clear epoch captured at turn
+    // start, so a Clear during the turn refuses this write.
+    if (context.visibleConversationId && visibleAssistantStart >= 0) {
+      const visibleEntries = context.history.slice(visibleAssistantStart);
+      // A turn with NO answer is not a completed analysis: nothing is written,
+      // so a failed/empty turn cannot be reloaded as a success.
+      if (visibleEntries.some((entry) => entry.role === 'assistant')) {
+        const entriesToPersist = [
+          ...(visibleUserEntry ? [visibleUserEntry] : []),
+          ...visibleEntries,
+        ];
+        await this.saveVisibleTurn(context, entriesToPersist);
+      }
+      return;
     }
 
     // Conversation length management — use policy-driven maxHistoryTurns.

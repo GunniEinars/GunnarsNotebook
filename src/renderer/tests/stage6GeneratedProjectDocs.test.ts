@@ -337,14 +337,25 @@ describe('Notebook surface — no raw ambient PROJECT_STATE, explicit selection 
     'notebook',
     'EnhancedChatPanel.tsx'
   );
+  // The classification moved into the ONE shared document-context builder so
+  // the existing panel and the unified ATLAS surface cannot drift apart.
+  const SHARED_CONTEXT = join(
+    process.cwd(),
+    'src',
+    'renderer',
+    'lib',
+    'notebookDocumentContext.ts'
+  );
 
   it('does not raw-inject PROJECT_STATE and classifies selected documents before rendering', () => {
     const src = readFileSync(PANEL, 'utf8');
+    const shared = readFileSync(SHARED_CONTEXT, 'utf8');
     expect(src).not.toContain('auto-injected');
     expect(src).not.toContain('[PROJECT MEMORY');
-    // The explicit selection path classifies generated docs before rendering.
-    expect(src).toContain('classifyProjectDocument');
-    expect(src).toContain('[model-generated]');
+    // The panel delegates to the shared builder; the builder owns classification.
+    expect(src).toContain('buildNotebookDocumentContext');
+    expect(shared).toContain('classifyProjectDocument');
+    expect(shared).toContain('[model-generated]');
   });
 });
 

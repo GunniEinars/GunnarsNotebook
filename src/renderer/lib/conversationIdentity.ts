@@ -1,4 +1,11 @@
 /**
+ * The one Atlas main-chat conversation. Global Atlas, the header panel and the
+ * unified surface adapter all read this same id, so "global" can never be two
+ * identities that drift apart.
+ */
+export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
+
+/**
  * The ONE conversation identity used for durable transcript storage AND for the
  * Notebook panel's in-memory display bucket.
  *

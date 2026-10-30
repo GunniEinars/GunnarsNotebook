@@ -22,6 +22,24 @@
 
 import { create } from 'zustand';
 
+/**
+ * ONE submitted Notebook turn that is still preparing (RAG, document reads,
+ * vision, local map-reduce) and has not reached the controller yet.
+ *
+ * A component-local flag cannot own this window: the panel may unmount during
+ * preparation, and the turn it submitted must continue — while an explicit
+ * Stop, a durable Clear or a genuine refusal must still reach it. This record
+ * is the shared owner of that window, per canonical conversation identity.
+ */
+export interface PendingNotebookTurn {
+  /** The submitting panel's monotonic turn token (its own staleness guard). */
+  id: number;
+  /** True once an explicit Stop (from any mounted panel) targeted this turn. */
+  stopRequested: boolean;
+  /** Aborts the pre-dispatch controller, so preparation unwinds promptly. */
+  abort: () => void;
+}
+
 export interface StoredMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -29,6 +47,10 @@ export interface StoredMessage {
   timestamp: Date;
   documentReferences?: string[];
   agentName?: string;
+  /** The model/agent label the surface renders beside the answer. */
+  model?: string;
+  /** True when the answer came from the response cache. */
+  fromCache?: boolean;
   toolCalls?: any[];
   status?: 'executing' | 'success' | 'error';
   metadata?: Record<string, any>;
@@ -143,13 +165,70 @@ interface NotebookChatStore {
   recordConversationCleared: (conversationKey: string) => void;
 
   /**
+   * The abort function of the ONE active stream per conversation identity.
+   *
+   * This map is the OWNER of an in-flight stream. A panel that unmounts keeps
+   * no reference to it, so Stop (and a durable Clear) must be able to reach the
+   * operation from the shared store instead of from component-local state.
+   * Without it, a turn that survived navigation could not be stopped by the
+   * panel the user returns to.
+   */
+  streamAbortByConversation: Record<string, () => void>;
+
+  /**
    * Start consuming an AsyncGenerator at MODULE SCOPE (outside React).
    * The for-await loop writes tokens to the store and completes even if
-   * the EnhancedChatPanel component unmounts mid-stream.
+   * the EnhancedChatPanel / ChatInterface component unmounts mid-stream.
+   *
+   * `onAbort` is invoked when the stream is stopped (Stop or a durable Clear),
+   * so the caller can also abort the transport signal it owns.
    *
    * Returns an abort function that stops the loop (useful for "stop" button).
    */
-  startStream: (conversationKey: string, stream: AsyncGenerator<string | any>) => () => void;
+  startStream: (
+    conversationKey: string,
+    stream: AsyncGenerator<string | any>,
+    onAbort?: () => void
+  ) => () => void;
+
+  /**
+   * Cancel the active stream for ONE identity, if there is one. This is the
+   * deliberate Stop path; ordinary navigation never calls it.
+   */
+  cancelStream: (conversationKey: string) => void;
+
+  /**
+   * The ONE submitted turn that is still preparing before dispatch, per
+   * identity. Ordinary navigation never clears it; Stop and a durable Clear do.
+   */
+  pendingTurnByConversation: Record<string, PendingNotebookTurn | undefined>;
+
+  /**
+   * Claim the pre-dispatch window for this identity. Returns false when another
+   * submitted turn already owns it (one active operation per conversation).
+   */
+  beginPendingTurn: (conversationKey: string, id: number, abort: () => void) => boolean;
+
+  /** The pending turn for an identity, if one is still preparing. */
+  getPendingTurn: (conversationKey: string) => PendingNotebookTurn | undefined;
+
+  /** True while this exact turn still owns the pre-dispatch window. */
+  isPendingTurnCurrent: (conversationKey: string, id: number) => boolean;
+
+  /** True when an explicit Stop has targeted this exact turn. */
+  isPendingTurnStopped: (conversationKey: string, id: number) => boolean;
+
+  /**
+   * Record an explicit Stop for the pending turn (optionally only for `id`) and
+   * abort its preparation. Returns true when a matching turn was stopped.
+   */
+  requestPendingTurnStop: (conversationKey: string, id?: number) => boolean;
+
+  /**
+   * Release the pre-dispatch window. Only the turn that still owns it may do
+   * so; a newer turn's ownership is never disturbed.
+   */
+  endPendingTurn: (conversationKey: string, id: number) => void;
 }
 
 export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
@@ -159,6 +238,8 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
   transcriptGeneration: {},
   clearingByConversation: {},
   clearAttemptByConversation: {},
+  streamAbortByConversation: {},
+  pendingTurnByConversation: {},
 
   getMessages: (conversationKey) => get().messagesByConversation[conversationKey] ?? [],
 
@@ -273,7 +354,31 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
       return { clearingByConversation: next };
     }),
 
-  recordConversationCleared: (conversationKey) =>
+  recordConversationCleared: (conversationKey) => {
+    // Stop the stream at its SOURCE before dropping its bookkeeping. The
+    // generation check already prevents it writing, but an aborted reader also
+    // releases the transport instead of finishing work for a conversation that
+    // no longer exists.
+    const streamAbort = get().streamAbortByConversation[conversationKey];
+    if (streamAbort) {
+      try {
+        streamAbort();
+      } catch {
+        /* an abort must never make Clear fail */
+      }
+    }
+    // A submitted turn still PREPARING belongs to the conversation being
+    // erased too. Abort its preparation now and drop the ownership; the turn's
+    // own generation check then refuses any dispatch or late write into the
+    // cleared (or restarted) conversation.
+    const pendingTurn = get().pendingTurnByConversation[conversationKey];
+    if (pendingTurn) {
+      try {
+        pendingTurn.abort();
+      } catch {
+        /* an abort must never make Clear fail */
+      }
+    }
     set((state) => {
       const nextMessages = { ...state.messagesByConversation };
       delete nextMessages[conversationKey];
@@ -284,18 +389,104 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
       // loop's generation check stops it writing anything further.
       const nextStreaming = { ...state.isStreaming };
       delete nextStreaming[conversationKey];
+      const nextAborts = { ...state.streamAbortByConversation };
+      delete nextAborts[conversationKey];
+      const nextPendingTurns = { ...state.pendingTurnByConversation };
+      delete nextPendingTurns[conversationKey];
       return {
         messagesByConversation: nextMessages,
         pendingResponse: nextPending,
         isStreaming: nextStreaming,
+        streamAbortByConversation: nextAborts,
+        pendingTurnByConversation: nextPendingTurns,
         transcriptGeneration: {
           ...state.transcriptGeneration,
           [conversationKey]: (state.transcriptGeneration[conversationKey] ?? 0) + 1,
         },
       };
-    }),
+    });
+  },
 
-  startStream: (conversationKey, stream) => {
+  cancelStream: (conversationKey) => {
+    const abort = get().streamAbortByConversation[conversationKey];
+    if (!abort) return;
+    try {
+      abort();
+    } catch {
+      /* Stop is best-effort; the generation / settlement path remains */
+    }
+  },
+
+  getPendingTurn: (conversationKey) => get().pendingTurnByConversation[conversationKey],
+
+  isPendingTurnCurrent: (conversationKey, id) =>
+    get().pendingTurnByConversation[conversationKey]?.id === id,
+
+  isPendingTurnStopped: (conversationKey, id) =>
+    get().pendingTurnByConversation[conversationKey]?.stopRequested === true &&
+    get().pendingTurnByConversation[conversationKey]?.id === id,
+
+  beginPendingTurn: (conversationKey, id, abort) => {
+    // ONE submitted operation per canonical conversation identity. A panel that
+    // remounts during preparation must not start a second turn into the same
+    // conversation; the surface also stays busy while this record exists.
+    if (get().pendingTurnByConversation[conversationKey]) return false;
+    set((state) => ({
+      pendingTurnByConversation: {
+        ...state.pendingTurnByConversation,
+        [conversationKey]: { id, stopRequested: false, abort },
+      },
+    }));
+    return true;
+  },
+
+  requestPendingTurnStop: (conversationKey, id) => {
+    const pending = get().pendingTurnByConversation[conversationKey];
+    if (!pending) return false;
+    if (id !== undefined && pending.id !== id) return false;
+    set((state) => {
+      const current = state.pendingTurnByConversation[conversationKey];
+      if (!current || (id !== undefined && current.id !== id)) return state;
+      return {
+        pendingTurnByConversation: {
+          ...state.pendingTurnByConversation,
+          [conversationKey]: { ...current, stopRequested: true },
+        },
+      };
+    });
+    // Abort OUTSIDE the state updater: preparation unwinds promptly, and the
+    // stop flag above is what makes the controller dispatch refuse afterwards.
+    try {
+      pending.abort();
+    } catch {
+      /* Stop is best-effort; the stop flag still refuses dispatch */
+    }
+    return true;
+  },
+
+  endPendingTurn: (conversationKey, id) => {
+    set((state) => {
+      const current = state.pendingTurnByConversation[conversationKey];
+      if (!current || current.id !== id) return state;
+      const next = { ...state.pendingTurnByConversation };
+      delete next[conversationKey];
+      return { pendingTurnByConversation: next };
+    });
+  },
+
+  startStream: (conversationKey, stream, onAbort) => {
+    // ONE active operation per conversation identity. The panels already refuse
+    // a second send, but this is the owner's own boundary: a caller that slips
+    // past the UI must not interleave two loops into one assistant bubble. The
+    // refused generator is closed before it starts, so no model work is run.
+    if (get().isStreaming[conversationKey]) {
+      try {
+        void stream.return?.(undefined);
+      } catch {
+        /* closing an unstarted generator must not throw to the caller */
+      }
+      return () => {};
+    }
     let aborted = false;
     let firstTokenTimestamp: Date | null = null;
     const streamStartTime = Date.now();
@@ -310,9 +501,23 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
     const isSameGeneration = () =>
       get().getTranscriptGeneration(conversationKey) === generation;
 
-    // Mark stream as active BEFORE the IIFE starts (synchronous)
+    const abort = () => {
+      aborted = true;
+      try {
+        onAbort?.();
+      } catch {
+        /* the transport signal is best-effort; `aborted` still stops the loop */
+      }
+    };
+
+    // Mark stream as active BEFORE the IIFE starts (synchronous), and publish
+    // the abort owner so a panel that remounts later can still Stop it.
     set((state) => ({
       isStreaming: { ...state.isStreaming, [conversationKey]: true },
+      streamAbortByConversation: {
+        ...state.streamAbortByConversation,
+        [conversationKey]: abort,
+      },
     }));
 
     // Run the for-await loop at MODULE SCOPE — completely independent of
@@ -388,16 +593,27 @@ export const useNotebookChatStore = create<NotebookChatStore>((set, get) => ({
             }
             return msg;
           });
-          set((state) => ({
-            isStreaming: { ...state.isStreaming, [conversationKey]: false },
-          }));
+          set((state) => {
+            const nextAborts = { ...state.streamAbortByConversation };
+            const ownsIdentity = nextAborts[conversationKey] === abort;
+            // Only the stream that still owns this identity may remove the
+            // abort entry or mark it idle; a newer turn for the same identity
+            // keeps its own owner and its own loading state.
+            if (ownsIdentity) delete nextAborts[conversationKey];
+            const nextStreaming = { ...state.isStreaming };
+            if (ownsIdentity) {
+              nextStreaming[conversationKey] = false;
+            }
+            return {
+              isStreaming: nextStreaming,
+              streamAbortByConversation: nextAborts,
+            };
+          });
         }
       }
     })();
 
     // Return abort function for "stop" button
-    return () => {
-      aborted = true;
-    };
+    return abort;
   },
 }));
