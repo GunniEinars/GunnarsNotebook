@@ -1,28 +1,32 @@
 /**
- * ONE ATLAS Phase B — native DEV-mode WebView2 acceptance for the unified dock.
+ * ONE ATLAS Phase B — native WebView2 acceptance for the unified dock.
  *
  * Drives the REAL built application through tauri-driver against a FRESH
  * isolated data root (`GUNNARS_DATA_DIR`), with a localhost OpenAI-compatible
  * model stand-in on `GNN_LLAMA_BASE_URL`. No production database, profile or
  * outbound integration is touched. No installer is built.
  *
- * This is the DEV-mode path: point `GNN_ONE_DOCK_APP_EXE` at a debug binary
- * built with `npx tauri build --debug --no-bundle`. The harness refuses to run
- * without an explicit binary path fallback so a stale release binary is never
- * mistaken for the Phase B surface.
+ * TWO BUILD MODES, both pointed at with `GNN_ONE_DOCK_APP_EXE`:
  *
- * ACCEPTANCE-BUILD ENVIRONMENT (required, exact):
+ *   - ACCEPTANCE DEBUG — an acceptance-only binary that contains the unified
+ *     dock without changing the production default:
  *
- *   PowerShell:  $env:VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE='1'
- *                npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu
+ *       PowerShell:  $env:VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE='1'
+ *                    npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu
  *
- *   cmd.exe:     set VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1
- *                npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu
+ *       cmd.exe:     set VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1
+ *                    npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu
  *
- * The flag exists only so a DEBUG binary contains the unified dock; the release
- * default is unchanged (`ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT = false`).
- * The harness fails closed if the mounted surface is not the unified notebook
- * surface, so a binary built without it cannot pass.
+ *   - PRODUCTION RELEASE — the acceptance variable UNSET, so `import.meta.env.DEV`
+ *     is false and the reviewed `ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT`
+ *     decides the surface:
+ *
+ *       npx tauri build --no-bundle --target x86_64-pc-windows-gnu
+ *
+ * Set `GNN_ONE_DOCK_BUILD_MODE` and `GNN_ONE_DOCK_PRODUCTION_DEFAULT` so the JSON
+ * report names the build it actually drove. The harness fails closed if the
+ * mounted surface is not the unified notebook surface, so a binary built without
+ * it cannot pass.
  *
  * Checks:
  *   1. one visible ATLAS dock, no duplicate chat panel;
@@ -47,9 +51,16 @@
  *  15. every screenshot and the JSON report come from the SAME binary, whose
  *      SHA-256 is recorded before and after the run.
  *
- * Run:
+ * Run (acceptance debug):
  *   $env:VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE='1'
  *   npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu
+ *   node .e2e-tauri/atlas-one-dock.mjs
+ *
+ * Run (production release, acceptance variable unset):
+ *   npx tauri build --no-bundle --target x86_64-pc-windows-gnu
+ *   $env:GNN_ONE_DOCK_APP_EXE=<release exe>
+ *   $env:GNN_ONE_DOCK_BUILD_MODE='production release'
+ *   $env:GNN_ONE_DOCK_PRODUCTION_DEFAULT='true'
  *   node .e2e-tauri/atlas-one-dock.mjs
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -77,8 +88,12 @@ const DEFAULT_APP_EXE = join(
   'gunnars-notebook.exe'
 );
 const APP_EXE = process.env.GNN_ONE_DOCK_APP_EXE || DEFAULT_APP_EXE;
-const ROOT = join(os.tmpdir(), `gn_one_dock_${process.pid}_${Date.now()}`);
-const EVIDENCE = join(REPO, 'docs', 'acceptance-evidence', '2026-10-30-one-atlas-phase-b');
+const ROOT = process.env.GNN_ONE_DOCK_ROOT || join(os.tmpdir(), `gn_one_dock_${process.pid}_${Date.now()}`);
+const EVIDENCE =
+  process.env.GNN_ONE_DOCK_EVIDENCE_DIR ||
+  join(REPO, 'docs', 'acceptance-evidence', '2026-10-30-one-atlas-phase-b');
+const BUILD_MODE = process.env.GNN_ONE_DOCK_BUILD_MODE || 'acceptance-env debug binary';
+const KEEP_ROOT = process.env.GNN_ONE_DOCK_KEEP_ROOT === '1';
 const MODEL = 'qwen3.5:4b';
 
 const NOTEBOOK_NAME = 'ONE ATLAS Native Notebook';
@@ -99,7 +114,10 @@ const LEGACY_REPEAT_MARK = 'NATIVE-PHASE-B-LEGACY-REPEAT';
 const LEGACY_REPEAT_ANSWER = 'NATIVE-PHASE-B-LEGACY-ANSWER';
 const WORK_PRODUCT_TITLE = 'ONE ATLAS Native Work Product';
 const WORK_PRODUCT_BODY = 'WORK-PRODUCT-BODY-NOT-CLIPPED';
-const ACCEPTANCE_BUILD_ENV = 'VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1';
+const ACCEPTANCE_BUILD_ENV =
+  process.env.VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE === '1'
+    ? 'VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1'
+    : '(unset)';
 
 function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex').toUpperCase();
@@ -111,9 +129,16 @@ const report = {
   appExe: APP_EXE,
   binarySha256AtStart: existsSync(APP_EXE) ? sha256File(APP_EXE) : null,
   acceptanceBuildEnv: ACCEPTANCE_BUILD_ENV,
+  buildMode: BUILD_MODE,
+  productionDefault:
+    process.env.GNN_ONE_DOCK_PRODUCTION_DEFAULT === 'true'
+      ? true
+      : process.env.GNN_ONE_DOCK_PRODUCTION_DEFAULT === 'false'
+        ? false
+        : null,
   isolatedRoot: ROOT,
   outboundIntegrations: 'none configured; fresh isolated data root; no production database copied',
-  mode: 'native WebView2 driver chain + acceptance-env debug binary + isolated data root + localhost model stand-in',
+  mode: `native WebView2 driver chain + ${BUILD_MODE} + isolated data root + localhost model stand-in`,
   checks: results,
   providerRequests: [],
   streams: [],
@@ -850,7 +875,7 @@ async function main() {
   const missing = preflight();
   if (missing.length) {
     console.error('[one-dock] NOT VERIFIED — missing prerequisites:\n  - ' + missing.join('\n  - '));
-    console.error('[one-dock] build a DEBUG binary first: npx tauri build --debug --no-bundle --target x86_64-pc-windows-gnu');
+    console.error('[one-dock] build the binary first (debug acceptance or production release), then set GNN_ONE_DOCK_APP_EXE');
     process.exit(2);
   }
 
@@ -1348,6 +1373,7 @@ async function main() {
 
     // Clear during an active stream.
     const identity = await activeIdentity(driver);
+    report.conversationIdentity = identity;
     check('active Notebook identity is canonical', typeof identity === 'string' && identity.startsWith(`nb_${seeded.kb.id}`), String(identity));
     await sendText(driver, `${CLEAR_MARK} clear while streaming`);
     await waitFor(async () => (await bodyText(driver)).includes('STREAM-3'), 30000, 'clear stream did not start');
@@ -1459,10 +1485,14 @@ async function main() {
       join(EVIDENCE, 'one-atlas-phase-b-native.json'),
       JSON.stringify({ ...report, fatal: fatal ? String(fatal) : null, finishedAt: new Date().toISOString() }, null, 2)
     );
-    try {
-      rmSync(ROOT, { recursive: true, force: true });
-    } catch {
-      /* best effort */
+    if (KEEP_ROOT) {
+      console.log(`[one-dock] kept isolated root: ${ROOT}`);
+    } else {
+      try {
+        rmSync(ROOT, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
     }
   }
 

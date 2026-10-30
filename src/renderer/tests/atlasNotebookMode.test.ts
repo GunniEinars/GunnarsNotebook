@@ -1,10 +1,10 @@
 /**
- * The Phase B activation gate must fail closed in a production build.
+ * The Phase B activation gate and its production default.
  *
- * The acceptance-only switch exists so a debug binary can exercise the unified
- * dock without changing the production default. These cases pin the three
- * signals apart, including the exact production build (no DEV, no acceptance
- * flag) that must keep rendering the legacy rollback panel.
+ * The reviewed default is ON. The acceptance-only switch exists so a debug
+ * binary can exercise the unified dock without changing that default, and the
+ * explicit `productionDefault: false` case still resolves to the legacy
+ * rollback panel. These cases pin the three signals apart.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -13,8 +13,8 @@ import {
 } from '../lib/atlasNotebookMode';
 
 describe('unified Notebook ATLAS activation gate', () => {
-  it('the production default is OFF', () => {
-    expect(ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT).toBe(false);
+  it('the production default is ON', () => {
+    expect(ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT).toBe(true);
   });
 
   it('a production build with no acceptance flag stays on the legacy panel', () => {
@@ -33,7 +33,7 @@ describe('unified Notebook ATLAS activation gate', () => {
     expect(
       resolveUnifiedNotebookAtlas({ dev: false, acceptancePreview: true, productionDefault: false })
     ).toBe(true);
-    expect(ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT).toBe(false);
+    expect(ATLAS_UNIFIED_NOTEBOOK_PRODUCTION_DEFAULT).toBe(true);
   });
 
   it('only an explicit reviewed productionDefault change turns it on for a release', () => {
