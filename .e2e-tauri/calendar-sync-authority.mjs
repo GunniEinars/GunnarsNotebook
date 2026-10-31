@@ -14,12 +14,23 @@
  *   D. an unscoped PREVIEW reports the frozen project's meetings as excluded,
  *      with the reason, and writes nothing.
  *
+ * M2-B1 additions (E–F) — occurrence identity and truthful exclusion causes:
+ *
+ *   E. three occurrences of ONE recurring series (which share a series EntryID)
+ *      become three distinct Dagatal rows, each carrying its own composite
+ *      occurrence key; no raw series EntryID is ever stored, and a repeat
+ *      preview/confirmation creates nothing more;
+ *   F. a moved recurrence exception whose original start the provider did not
+ *      prove is excluded as an OCCURRENCE-IDENTITY fact — never described as a
+ *      project-write refusal — and no event or approval card is produced for it.
+ *
  * Stood in for: the model's own words (the existing `fake-model-server.mjs`, as
  * every Atlas native harness does) and the OUTLOOK CALENDAR READER, through the
  * same test-only fixture seam the attachment reader uses
  * (`GNN_OUTLOOK_CALENDAR_FIXTURE`). Every layer above the reader — the calendar
- * sense, association, project authority, the approval preflight, `event_create`
- * and SQLite — runs for real. No live Outlook calendar is read or modified.
+ * sense, occurrence identity, association, project authority, the approval
+ * preflight, `event_create` and SQLite — runs for real. No live Outlook calendar
+ * is read or modified.
  *
  * Isolation: GUNNARS_DATA_DIR points at a throwaway root, so the database and
  * the WebView2 profile are disposable. The installed application is untouched.
@@ -243,7 +254,7 @@ async function applyCloudFake(driver) {
   }
 }
 
-function meeting(entryId, subject, startMs) {
+function meeting(entryId, subject, startMs, overrides = {}) {
   return {
     entryId,
     globalId: `SERIES-${entryId}`,
@@ -256,6 +267,7 @@ function meeting(entryId, subject, startMs) {
     requiredAttendees: 'Jón',
     body: '',
     isRecurring: false,
+    ...overrides,
   };
 }
 
@@ -526,6 +538,154 @@ async function main() {
       check(S, activeEvents.every((e) => e.outlookEntryId !== 'M2A-E4'),
         'a preview wrote nothing to the active project');
       check(S, (frozenEvents || []).length === 0, 'a preview wrote nothing to the frozen project');
+    }
+
+    // ── E. M2-B1 — recurring OCCURRENCE identity ─────────────────────────────
+    //
+    // One recurring series, three occurrences. Outlook returns the SERIES
+    // EntryID for every sibling, so the raw id cannot identify an occurrence.
+    // The sync must keep three distinct rows, each carrying its own occurrence
+    // key, and a repeat preview/sync must create nothing more.
+    {
+      const S = 'E-occurrence';
+      await fakeReset();
+      const RECURRING_ENTRY = 'M2B-S1';
+      const RECURRING_GLOBAL = 'M2B-G1';
+      const siblings = [
+        meeting(RECURRING_ENTRY, 'M2A Active Project samræming', noon, {
+          globalId: RECURRING_GLOBAL,
+          isRecurring: true,
+          recurrenceState: 2,
+        }),
+        meeting(RECURRING_ENTRY, 'M2A Active Project samræming', noon + 86_400_000, {
+          globalId: RECURRING_GLOBAL,
+          isRecurring: true,
+          recurrenceState: 2,
+        }),
+        meeting(RECURRING_ENTRY, 'M2A Active Project samræming', noon + 2 * 86_400_000, {
+          globalId: RECURRING_GLOBAL,
+          isRecurring: true,
+          recurrenceState: 2,
+        }),
+      ];
+      writeCalendarFixture(siblings);
+
+      await fakeQueue(
+        actionBlock('Checking what is missing.', 'sync_calendar', {
+          range: 'today', preview: true, projectId: active.id,
+        }),
+        'Preview complete.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await sleep(1200);
+      const previewTurn = await lastAssistantTurnText(driver);
+      check(S, /Would create 3 event/i.test(previewTurn),
+        `the preview reports three missing occurrences (${JSON.stringify(previewTurn.slice(0, 240))})`);
+
+      await fakeReset();
+      await fakeQueue(
+        actionBlock('Syncing the meetings now.', 'sync_calendar', {
+          range: 'today', preview: false, projectId: active.id,
+        }),
+        'Done.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await waitForApprovalCard(driver);
+      await clickWhenReady(driver, 'approval-approve');
+      await waitForCardGone(driver);
+      await sleep(1200);
+
+      const events = (await invoke(driver, 'event_list', { projectId: active.id })) || [];
+      const siblingRows = events.filter((e) => String(e.outlookEntryId || '').startsWith('occ:v1:'));
+      check(S, siblingRows.length === 3, 'the confirmed sync created exactly three Dagatal rows');
+      const identities = siblingRows.map((e) => String(e.outlookEntryId));
+      check(S, new Set(identities).size === 3, 'the three rows carry three DISTINCT occurrence identities');
+      check(S, identities.every((id) => id.startsWith('occ:v1:')),
+        'every recurring row carries a composite occurrence key, not a raw EntryID');
+      check(S, identities.every((id) => id !== RECURRING_ENTRY),
+        'no row stores the raw series EntryID for a recurring occurrence');
+
+      await fakeReset();
+      await fakeQueue(
+        actionBlock('Checking again.', 'sync_calendar', {
+          range: 'today', preview: true, projectId: active.id,
+        }),
+        'Nothing missing.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await sleep(1200);
+      const repeatTurn = await lastAssistantTurnText(driver);
+      check(S, /Nothing is missing/i.test(repeatTurn),
+        `a repeat preview reports nothing missing (${JSON.stringify(repeatTurn.slice(0, 240))})`);
+
+      const beforeCount = ((await invoke(driver, 'event_list', { projectId: active.id })) || []).length;
+      await fakeReset();
+      await fakeQueue(
+        actionBlock('Syncing again.', 'sync_calendar', {
+          range: 'today', preview: false, projectId: active.id,
+        }),
+        'Finished.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await sleep(1500);
+      const afterCount = ((await invoke(driver, 'event_list', { projectId: active.id })) || []).length;
+      check(S, afterCount === beforeCount,
+        'a repeat confirmed sync creates nothing more (no duplicate siblings)');
+    }
+
+    // ── F. M2-B1 — an UNVERIFIED occurrence is excluded, never written ───────
+    //
+    // A moved recurrence exception with no provider-proven original start cannot
+    // be identified. It must be reported as an OCCURRENCE-IDENTITY exclusion —
+    // not as a project-write refusal — and nothing may be written for it.
+    {
+      const S = 'F-unverified';
+      await fakeReset();
+      const EXCEPTION_SUBJECT = 'M2A Active Project færður fundur';
+      const unverified = meeting('M2B-EXC', EXCEPTION_SUBJECT, noon + 3 * 86_400_000, {
+        globalId: 'M2B-G2',
+        isRecurring: true,
+        recurrenceState: 3,
+        // No originalStartAt: the provider has not proven which occurrence moved.
+      });
+      writeCalendarFixture([unverified]);
+
+      const beforeCards = await invoke(driver, 'agent_approval_list');
+      await fakeQueue(
+        actionBlock('Checking what is missing.', 'sync_calendar', {
+          range: 'today', preview: true, projectId: active.id,
+        }),
+        'Preview complete.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await sleep(1200);
+      const turn = await lastAssistantTurnText(driver);
+      check(S, /excluded/i.test(turn), 'the preview reports the exception as excluded');
+      check(S, /occurrence identity/i.test(turn) && !/by project write authority/i.test(turn),
+        `the exclusion is reported as an occurrence-identity fact, not a project refusal (${JSON.stringify(turn.slice(0, 320))})`);
+
+      const events = (await invoke(driver, 'event_list', { projectId: active.id })) || [];
+      check(S, events.every((e) => e.title !== EXCEPTION_SUBJECT),
+        'no Dagatal event was written for the unverified occurrence');
+
+      await fakeReset();
+      await fakeQueue(
+        actionBlock('Syncing the meetings now.', 'sync_calendar', {
+          range: 'today', preview: false, projectId: active.id,
+        }),
+        'Done.',
+      );
+      await sendChatMessage(driver, 'Bættu fundunum sem vantar í Dagatal fyrir M2A Active Project.');
+      await sleep(1500);
+      const afterCards = await invoke(driver, 'agent_approval_list');
+      const newCards = (afterCards || []).filter(
+        (r) => r.toolName === 'sync_calendar' && !(beforeCards || []).some((b) => b.id === r.id),
+      );
+      const confirmTurn = await lastAssistantTurnText(driver);
+      check(S, newCards.length === 0
+        && /occurrence identity/i.test(confirmTurn)
+        && /Nothing was changed/i.test(confirmTurn),
+        `a confirmed sync for ONLY an unverified occurrence raises no card and refuses truthfully (${JSON.stringify(confirmTurn.slice(0, 320))})`);
     }
 
     // ── Isolation sanity: only the disposable fixtures exist ──────────────

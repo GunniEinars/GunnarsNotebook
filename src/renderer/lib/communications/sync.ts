@@ -49,6 +49,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { appError, appLog, appWarn } from '../../store/useLogStore';
 import type { InboxMessage } from '../inboxWatcher';
 import type { CalendarMeeting } from '../calendarWatcher';
+import { occurrenceKeyForMeeting } from '../calendarOccurrenceIdentity';
 import type { Communication } from './types';
 
 /** `app_state` key holding the sync cursor. Not a record, so not in a table. */
@@ -358,6 +359,12 @@ function upsertPayloadFromMeeting(meeting: CalendarMeeting): Record<string, unkn
     : [];
   return {
     provider: 'outlook',
+    // DELIBERATE LEDGER LIMITATION (M2-B1): the communications ledger's
+    // exactly-once key is `(provider, externalId)`, and for a recurring meeting
+    // Outlook's EntryID is the SERIES id. The ledger therefore has ONE row per
+    // series, not one per occurrence. Changing that key is a deliberate identity
+    // contract change and is deferred; occurrence-level calendar identity lives
+    // on the Dagatal event (`events.outlook_entry_id`), not here.
     externalId: meeting.entryId,
     // A recurring series shares one GlobalAppointmentID: that is the closest thing
     // a calendar has to a thread identity, and it is what lets later occurrences
@@ -375,6 +382,17 @@ function upsertPayloadFromMeeting(meeting: CalendarMeeting): Record<string, unkn
       startText: (meeting as any).startText ?? '',
       location: (meeting as any).location ?? '',
       isRecurring: !!(meeting as any).isRecurring,
+      // Informational only. These do NOT participate in the ledger identity;
+      // they are recorded so a future occurrence-aware ledger migration can see
+      // what the reader knew at ingestion time. `null` means the provider did
+      // not state it — never silently record an unknown state as "single".
+      recurrenceState:
+        typeof (meeting as any).recurrenceState === 'number' &&
+        Number.isFinite((meeting as any).recurrenceState)
+          ? (meeting as any).recurrenceState
+          : null,
+      originalStartAt: Number((meeting as any).originalStartAt) || 0,
+      originalStartVerified: (meeting as any).originalStartVerified === true,
     },
   };
 }
@@ -716,6 +734,12 @@ export interface CalendarBatchRequest {
   daysAhead: number;
   maxItems: number;
   cursorStartMs: number;
+  /**
+   * Third component of the reader's total order. A recurring occurrence can share
+   * both its current start AND its series EntryID with a sibling; the ORIGINAL
+   * occurrence start is what separates them at a page boundary.
+   */
+  cursorOccurrenceStartMs?: number;
   cursorEntryId: string;
   /**
    * EXPLICIT BOUNDED INTERVAL, when the caller asked for one (chat's calendar
@@ -735,8 +759,11 @@ export interface CalendarBatchResult {
   scanned: number;
   truncated: boolean;
   incomplete: boolean;
+  /** Why the reader could not enumerate the whole window, when it could not. */
+  incompleteReason?: string;
   complete: boolean;
   cursorStartMs: number;
+  cursorOccurrenceStartMs?: number;
   cursorEntryId: string;
 }
 
@@ -784,7 +811,18 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
   const ingest = options.ingest ?? ingestCalendarMeetings;
 
   const meetings: CalendarMeeting[] = [];
+  /**
+   * Keys are provider OCCURRENCE identities, not EntryIDs. Three occurrences of
+   * one series share an EntryID; using it here would drop two of them before
+   * either the watcher or the calendar diff could see them.
+   */
   const seenIds = new Set<string>();
+  /**
+   * The communications ledger stays SERIES-level: at most one representative
+   * per EntryID per poll, even when several occurrences of that series appear
+   * on different pages. This preserves the existing identity contract exactly.
+   */
+  const ledgerSeriesSeen = new Set<string>();
   const createdIds: string[] = [];
   let seen = 0;
   let created = 0;
@@ -792,6 +830,7 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
   let failed = 0;
   let batches = 0;
   let cursorStartMs = 0;
+  let cursorOccurrenceStartMs = 0;
   let cursorEntryId = '';
   let complete = false;
   let truncated = false;
@@ -805,6 +844,7 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
         daysAhead,
         maxItems,
         cursorStartMs,
+        cursorOccurrenceStartMs,
         cursorEntryId,
         windowStartMs: options.window?.startMs,
         windowEndMs: options.window?.endMs,
@@ -824,12 +864,30 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
     const page = (batch.meetings ?? []).filter((m) => m && m.entryId);
     if (page.length > 0) {
       for (const meeting of page) {
-        if (seenIds.has(meeting.entryId)) continue;
-        seenIds.add(meeting.entryId);
+        // Occurrence identity, with a deterministic intra-poll fallback ONLY for
+        // an unverified row so it cannot appear twice in one page chain. The
+        // fallback is never written to Dagatal and never used for dedup there.
+        const key =
+          occurrenceKeyForMeeting(meeting) ||
+          `unverified:${meeting.entryId}:${Number(meeting.startAt) || 0}`;
+        if (seenIds.has(key)) continue;
+        seenIds.add(key);
         meetings.push(meeting);
       }
-      const ingestResult = await ingest(page);
-      seen += ingestResult.seen;
+      // The communications ledger is SERIES-level (see `upsertPayloadFromMeeting`).
+      // It keeps one representative per EntryID, while `meetings` above retains
+      // every occurrence for the calendar consumer. This preserves the existing
+      // ledger identity instead of silently redefining it.
+      const forLedger = page.filter((meeting) => {
+        const id = String(meeting.entryId ?? '').trim();
+        if (!id || ledgerSeriesSeen.has(id)) return false;
+        ledgerSeriesSeen.add(id);
+        return true;
+      });
+      const ingestResult = await ingest(forLedger);
+      // `seen` is provider records READ, not rows written: the ledger collapsing
+      // a series must not make the reader look like it returned one occurrence.
+      seen += page.length;
       created += ingestResult.created;
       refreshed += ingestResult.refreshed;
       failed += ingestResult.failed;
@@ -842,7 +900,9 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
     }
     truncated = true;
     if (batch.incomplete) {
-      reason = 'the calendar reader could not enumerate the whole window';
+      reason =
+        String(batch.incompleteReason ?? '').trim() ||
+        'the calendar reader could not enumerate the whole window';
       break;
     }
     if (page.length === 0 || !batch.truncated) {
@@ -850,12 +910,18 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
       break;
     }
     const nextStart = Number(batch.cursorStartMs) || 0;
+    const nextOccurrenceStart = Number(batch.cursorOccurrenceStartMs) || 0;
     const nextId = String(batch.cursorEntryId ?? '');
-    if (nextStart === cursorStartMs && nextId === cursorEntryId) {
+    if (
+      nextStart === cursorStartMs &&
+      nextOccurrenceStart === cursorOccurrenceStartMs &&
+      nextId === cursorEntryId
+    ) {
       reason = 'the calendar continuation cursor did not advance';
       break;
     }
     cursorStartMs = nextStart;
+    cursorOccurrenceStartMs = nextOccurrenceStart;
     cursorEntryId = nextId;
   }
 

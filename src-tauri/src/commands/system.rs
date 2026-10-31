@@ -1916,8 +1916,10 @@ fn calendar_fixture_response(
 /// reaches this process at all.
 ///
 /// PAGING: `max_items` is the page size for the forward window; the returned
-/// JSON carries `truncated`/`complete` plus a `(cursor_start_ms, cursor_entry_id)`
-/// continuation, so a dense calendar is read whole rather than capped.
+/// JSON carries `truncated`/`complete` plus a
+/// `(cursor_start_ms, cursor_entry_id, cursor_occurrence_start_ms)` continuation,
+/// so a dense calendar — including several occurrences of one recurring series
+/// that share an EntryID — is read whole rather than capped.
 ///
 /// EXPLICIT WINDOW: `window_start_ms`/`window_end_ms` override the forward
 /// `days_ahead` window when both are supplied. The autonomous watcher keeps its
@@ -1931,6 +1933,10 @@ pub fn outlook_fetch_calendar(
     days_ahead: Option<i64>,
     max_items: Option<i64>,
     cursor_start_ms: Option<i64>,
+    // Third component of the reader's total order. A recurring occurrence can
+    // share its start AND its series EntryID with a sibling; the original
+    // occurrence start is what keeps the page boundary from skipping it.
+    cursor_occurrence_start_ms: Option<i64>,
     cursor_entry_id: Option<String>,
     max_scan: Option<i64>,
     window_start_ms: Option<i64>,
@@ -1999,6 +2005,9 @@ pub fn outlook_fetch_calendar(
 
     if let Some(cursor_ms) = cursor_start_ms {
         cmd.arg("-CursorStartMs").arg(cursor_ms.to_string());
+    }
+    if let Some(occurrence_ms) = cursor_occurrence_start_ms {
+        cmd.arg("-CursorOccurrenceStartMs").arg(occurrence_ms.to_string());
     }
     if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
         cmd.arg("-CursorEntryId").arg(cursor_id);

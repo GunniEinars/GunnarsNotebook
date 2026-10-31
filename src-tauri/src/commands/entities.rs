@@ -2984,3 +2984,204 @@ pub fn doc_notes_delete(id: String) -> Result<bool, String> {
     database::execute("DELETE FROM doc_notes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod outlook_occurrence_legacy_tests {
+    //! M2-B1: occurrence identity is NOT a schema migration gate.
+    //!
+    //! These tests boot an isolated on-disk SQLite and prove the foundation is
+    //! additive:
+    //!   • legacy `events.outlook_entry_id` values are never rewritten, merged or
+    //!     deleted when new composite occurrence keys are written;
+    //!   • there is still NO UNIQUE(project_id, outlook_entry_id) index and no
+    //!     schema version change;
+    //!   • a project deletion leaves its events with a NULL project_id but keeps
+    //!     their provider identity untouched;
+    //!   • multiple projects, duplicate legacy links, empty/NULL provider ids and
+    //!     manual events all survive.
+    use super::*;
+    use rusqlite::Connection;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    const PROJECT_A: &str = "legacy-project-a";
+    const PROJECT_B: &str = "legacy-project-b";
+
+    fn snapshot(conn: &Connection) -> Vec<(String, Option<String>, Option<String>, String, i64)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, outlook_entry_id, title, start_date \
+                 FROM events ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    }
+
+    fn unique_index_on_project_and_provider(conn: &Connection) -> bool {
+        let mut stmt = conn.prepare("PRAGMA index_list(events)").unwrap();
+        let indexes = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        for (name, unique) in indexes {
+            if unique == 0 {
+                continue;
+            }
+            let mut info = conn.prepare(&format!("PRAGMA index_info({})", name)).unwrap();
+            let columns = info
+                .query_map([], |row| row.get::<_, String>(2))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            if columns.iter().any(|c| c == "project_id")
+                && columns.iter().any(|c| c == "outlook_entry_id")
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn legacy_rows_survive_occurrence_keys_with_no_unique_migration() {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_calendar_occurrence_legacy_{}_{}.db",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+
+        let schema_version_before: i64 = {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, status, created_at, updated_at) \
+                 VALUES (?1,'Project A','active',0,0), (?2,'Project B','active',0,0)",
+                params![PROJECT_A, PROJECT_B],
+            )
+            .unwrap();
+
+            // Legacy rows: a single linked event, two occurrences of one series
+            // sharing an EntryID, duplicate links, NULL/empty provider ids, a
+            // manual event, a row in another project, and a row with no project.
+            let rows: &[(&str, Option<&str>, Option<&str>, &str, i64)] = &[
+                ("legacy-single", Some(PROJECT_A), Some("E-SINGLE"), "Single", 1000),
+                ("legacy-series-1", Some(PROJECT_A), Some("E-SERIES"), "Series one", 2000),
+                ("legacy-series-2", Some(PROJECT_A), Some("E-SERIES"), "Series two", 3000),
+                ("legacy-dup-1", Some(PROJECT_A), Some("E-DUP"), "Duplicate one", 4000),
+                ("legacy-dup-2", Some(PROJECT_A), Some("E-DUP"), "Duplicate two", 5000),
+                ("legacy-null-provider", Some(PROJECT_A), None, "Null provider", 6000),
+                ("legacy-empty-provider", Some(PROJECT_A), Some(""), "Empty provider", 7000),
+                ("legacy-manual", Some(PROJECT_A), None, "Manual", 8000),
+                ("legacy-project-b", Some(PROJECT_B), Some("E-SERIES"), "Project B series", 9000),
+                ("legacy-orphan", None, Some("E-SERIES"), "No project", 10000),
+            ];
+            for (id, project, provider, title, start) in rows {
+                conn.execute(
+                    "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?4, 0, 0, 0, 0, ?5)",
+                    params![id, project, title, start, provider],
+                )
+                .unwrap();
+            }
+
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
+        };
+
+        let before = {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            snapshot(conn)
+        };
+        assert_eq!(before.len(), 10);
+
+        // Three occurrences of one recurring series receive DISTINCT composite
+        // keys; a fourth (single) keeps its raw EntryID. All are writes into the
+        // existing column — the legacy rows are not touched.
+        for (id, key) in [
+            ("new-occ-1", "occ:v1:GLOBAL-SERIES:1000"),
+            ("new-occ-2", "occ:v1:GLOBAL-SERIES:2000"),
+            ("new-occ-3", "occ:v1:GLOBAL-SERIES:3000"),
+            ("new-single", "E-NEW-SINGLE"),
+        ] {
+            event_create(json!({
+                "id": id,
+                "projectId": PROJECT_A,
+                "title": id,
+                "startDate": 12000,
+                "endDate": 12001,
+                "outlookEntryId": key,
+            }))
+            .expect("new occurrence event");
+        }
+
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let after = snapshot(conn);
+
+        // Every legacy row is byte-for-byte identical (identity, project,
+        // provider id, title and start).
+        for row in &before {
+            assert!(
+                after.contains(row),
+                "legacy row was modified or removed: {:?}",
+                row
+            );
+        }
+        assert_eq!(after.len(), before.len() + 4);
+
+        // No UNIQUE(project_id, outlook_entry_id) and no schema bump.
+        assert!(
+            !unique_index_on_project_and_provider(conn),
+            "M2-B1 must not introduce a uniqueness migration"
+        );
+        let schema_version_after: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(schema_version_after, schema_version_before);
+
+        // Duplicate legacy links remain two rows: never merged or retagged.
+        let duplicates: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE outlook_entry_id = 'E-DUP'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(duplicates, 2);
+
+        drop(guard);
+
+        // Deleting a project leaves its event with a NULL project_id, not a
+        // deleted row and not a rewritten provider identity.
+        project_delete(PROJECT_B.to_string()).expect("delete project B");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let (project_id, provider_id): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT project_id, outlook_entry_id FROM events WHERE id = 'legacy-project-b'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(project_id.is_none(), "project deletion must leave project_id NULL");
+        assert_eq!(provider_id.as_deref(), Some("E-SERIES"));
+    }
+}

@@ -39,10 +39,12 @@ interface ReaderResult {
   count: number;
   truncated: boolean;
   incomplete: boolean;
+  incompleteReason?: string;
   complete: boolean;
   cursorTimeMs?: number;
   cursorEntryId?: string;
   cursorStartMs?: number;
+  cursorOccurrenceStartMs?: number;
   scanned: number;
   windowCount?: number;
   skippedPrivate?: number;
@@ -79,6 +81,16 @@ interface MeetingRow {
   endAt: number;
   subject: string;
   sensitivity?: number;
+  globalId?: string;
+  body?: string;
+  location?: string;
+  organizerName?: string;
+  requiredAttendees?: string;
+  isRecurring?: boolean;
+  recurrenceState?: number;
+  originalStartAt?: number;
+  originalStartVerified?: boolean;
+  startText?: string;
 }
 
 function writeMeetingFixture(dir: string, name: string, rows: MeetingRow[]): string {
@@ -111,12 +123,17 @@ function pageAll(
   const ids: string[] = [];
   const batches: ReaderResult[] = [];
   let cursorTimeMs = 0;
+  let cursorOccurrenceStartMs = 0;
   let cursorEntryId = '';
   for (let i = 0; i < 12; i++) {
     const cursorArgs =
       key === 'messages'
         ? ['-CursorTimeMs', String(cursorTimeMs), '-CursorEntryId', cursorEntryId]
-        : ['-CursorStartMs', String(cursorTimeMs), '-CursorEntryId', cursorEntryId];
+        : [
+            '-CursorStartMs', String(cursorTimeMs),
+            '-CursorOccurrenceStartMs', String(cursorOccurrenceStartMs),
+            '-CursorEntryId', cursorEntryId,
+          ];
     const res = runReader(script, fixturePath, [...windowArgs, '-MaxItems', String(maxItems), ...cursorArgs]);
     batches.push(res);
     const rows = (res[key] ?? []) as Array<Record<string, unknown>>;
@@ -124,6 +141,7 @@ function pageAll(
     if (res.complete) break;
     if (rows.length === 0) break;
     cursorTimeMs = Number(key === 'messages' ? res.cursorTimeMs : res.cursorStartMs) || 0;
+    cursorOccurrenceStartMs = Number(res.cursorOccurrenceStartMs) || 0;
     cursorEntryId = String(res.cursorEntryId ?? '');
   }
   return { ids, batches };
@@ -401,6 +419,198 @@ describe.skipIf(!isWindows)('scripts/outlook_calendar.ps1 paging', () => {
       expect(res.complete).toBe(true);
       const ids = (res.meetings ?? []).map((m) => String(m.entryId));
       expect(ids.every((id) => Number(id.slice(5)) >= 21)).toBe(true);
+    },
+    120_000,
+  );
+
+  it(
+    'keeps three occurrences sharing one EntryID as three distinct payloads',
+    () => {
+      // The bug this pins: Pass 2 used a map keyed by EntryID, so every sibling
+      // received one occurrence's start/end. RecurrenceState 2 = occurrence.
+      const rows: MeetingRow[] = [0, 1, 2].map((i) => ({
+        entryId: 'SERIES-ENTRY',
+        globalId: 'GLOBAL-SERIES',
+        subject: 'Weekly coordination',
+        startAt: BASE + i * 7 * 24 * 60 * MINUTE,
+        endAt: BASE + i * 7 * 24 * 60 * MINUTE + 60 * MINUTE,
+        isRecurring: true,
+        recurrenceState: 2,
+      }));
+      const fixture = writeMeetingFixture(dir, 'cal-shared-entry.json', rows);
+      const res = runReader(CALENDAR, fixture, [
+        '-WindowStartMs', String(BASE - MINUTE),
+        '-WindowEndMs', String(BASE + 30 * 24 * 60 * MINUTE),
+        '-MaxItems', '50',
+      ]);
+      expect(res.count).toBe(3);
+      const out = (res.meetings ?? []) as Array<Record<string, unknown>>;
+      expect(out.map((m) => m.entryId)).toEqual([
+        'SERIES-ENTRY',
+        'SERIES-ENTRY',
+        'SERIES-ENTRY',
+      ]);
+      expect(new Set(out.map((m) => Number(m.startAt))).size).toBe(3);
+      expect(new Set(out.map((m) => Number(m.endAt))).size).toBe(3);
+      expect(out.every((m) => m.globalId === 'GLOBAL-SERIES')).toBe(true);
+      expect(out.every((m) => m.recurrenceState === 2)).toBe(true);
+      expect(out.every((m) => m.originalStartVerified === true)).toBe(true);
+    },
+    120_000,
+  );
+
+  it(
+    'keeps two occurrences on the same day distinct',
+    () => {
+      const rows: MeetingRow[] = [
+        {
+          entryId: 'SERIES-DAY',
+          globalId: 'GLOBAL-DAY',
+          subject: 'Same-day series',
+          startAt: BASE + 9 * 60 * MINUTE,
+          endAt: BASE + 10 * 60 * MINUTE,
+          isRecurring: true,
+          recurrenceState: 2,
+        },
+        {
+          entryId: 'SERIES-DAY',
+          globalId: 'GLOBAL-DAY',
+          subject: 'Same-day series',
+          startAt: BASE + 15 * 60 * MINUTE,
+          endAt: BASE + 16 * 60 * MINUTE,
+          isRecurring: true,
+          recurrenceState: 2,
+        },
+      ];
+      const fixture = writeMeetingFixture(dir, 'cal-same-day.json', rows);
+      const res = runReader(CALENDAR, fixture, [
+        '-WindowStartMs', String(BASE - MINUTE),
+        '-WindowEndMs', String(BASE + 24 * 60 * MINUTE),
+        '-MaxItems', '50',
+      ]);
+      expect(res.count).toBe(2);
+      const starts = (res.meetings ?? []).map((m) => Number(m.startAt));
+      expect(starts).toEqual([BASE + 9 * 60 * MINUTE, BASE + 15 * 60 * MINUTE]);
+    },
+    120_000,
+  );
+
+  it(
+    'retains a moved exception current start AND its original occurrence start',
+    () => {
+      const original = BASE + 3 * 24 * 60 * MINUTE;
+      const moved = BASE + 10 * 24 * 60 * MINUTE;
+      const rows: MeetingRow[] = [
+        {
+          entryId: 'SERIES-MOVED',
+          globalId: 'GLOBAL-MOVED',
+          subject: 'Moved exception',
+          startAt: moved,
+          endAt: moved + 60 * MINUTE,
+          isRecurring: true,
+          recurrenceState: 3,
+          originalStartAt: original,
+          originalStartVerified: true,
+        },
+        {
+          entryId: 'SERIES-MOVED',
+          globalId: 'GLOBAL-MOVED',
+          subject: 'Normal sibling',
+          startAt: BASE + 4 * 24 * 60 * MINUTE,
+          endAt: BASE + 4 * 24 * 60 * MINUTE + 60 * MINUTE,
+          isRecurring: true,
+          recurrenceState: 2,
+        },
+      ];
+      const fixture = writeMeetingFixture(dir, 'cal-moved.json', rows);
+      const res = runReader(CALENDAR, fixture, [
+        '-WindowStartMs', String(BASE - MINUTE),
+        '-WindowEndMs', String(BASE + 30 * 24 * 60 * MINUTE),
+        '-MaxItems', '50',
+      ]);
+      expect(res.count).toBe(2);
+      const movedRow = (res.meetings ?? []).find((m) => m.recurrenceState === 3) as
+        | Record<string, unknown>
+        | undefined;
+      expect(movedRow).toBeDefined();
+      expect(Number(movedRow!.startAt)).toBe(moved);
+      expect(Number(movedRow!.originalStartAt)).toBe(original);
+      expect(movedRow!.originalStartVerified).toBe(true);
+    },
+    120_000,
+  );
+
+  it(
+    'pages three occurrences that share a start, an EntryID and differ only in original start',
+    () => {
+      // EntryID alone cannot page these apart. The cursor's third component is
+      // the ORIGINAL occurrence start.
+      const moved = BASE + 10 * 24 * 60 * MINUTE;
+      const rows: MeetingRow[] = [1, 2, 3].map((day) => ({
+        entryId: 'SERIES-PAGE',
+        globalId: 'GLOBAL-PAGE',
+        subject: 'Same instant exceptions',
+        startAt: moved,
+        endAt: moved + 60 * MINUTE,
+        isRecurring: true,
+        recurrenceState: 3,
+        originalStartAt: BASE + day * 24 * 60 * MINUTE,
+        originalStartVerified: true,
+      }));
+      const fixture = writeMeetingFixture(dir, 'cal-tie-occurrence.json', rows);
+      const { batches } = pageAll(
+        CALENDAR,
+        fixture,
+        [
+          '-WindowStartMs', String(BASE - MINUTE),
+          '-WindowEndMs', String(BASE + 30 * 24 * 60 * MINUTE),
+        ],
+        1,
+        'meetings',
+      );
+      expect(batches.map((b) => b.count)).toEqual([1, 1, 1]);
+      const originals = batches
+        .flatMap((b) => (b.meetings ?? []) as Array<Record<string, unknown>>)
+        .map((m) => Number(m.originalStartAt));
+      expect(originals).toEqual([
+        BASE + 1 * 24 * 60 * MINUTE,
+        BASE + 2 * 24 * 60 * MINUTE,
+        BASE + 3 * 24 * 60 * MINUTE,
+      ]);
+      expect(batches[batches.length - 1].complete).toBe(true);
+    },
+    120_000,
+  );
+
+  it(
+    'keeps a same-wall-clock occurrence on either side of a DST change distinct',
+    () => {
+      // The reader carries the provider's instant, never a wall-clock string; a
+      // weekly 10:00 series therefore remains two occurrences when the UTC
+      // offset changes between them.
+      const first = Date.UTC(2026, 2, 22, 10, 0, 0); // before a spring-forward
+      const second = Date.UTC(2026, 2, 29, 9, 0, 0); // same local 10:00, DST offset
+      const rows: MeetingRow[] = [first, second].map((startAt) => ({
+        entryId: 'SERIES-DST',
+        globalId: 'GLOBAL-DST',
+        subject: 'Weekly 10:00',
+        startAt,
+        endAt: startAt + 60 * MINUTE,
+        startText: '10:00',
+        isRecurring: true,
+        recurrenceState: 2,
+        originalStartAt: startAt,
+      }));
+      const fixture = writeMeetingFixture(dir, 'cal-dst.json', rows);
+      const res = runReader(CALENDAR, fixture, [
+        '-WindowStartMs', String(Date.UTC(2026, 2, 20)),
+        '-WindowEndMs', String(Date.UTC(2026, 3, 2)),
+        '-MaxItems', '50',
+      ]);
+      expect(res.count).toBe(2);
+      const starts = (res.meetings ?? []).map((m) => Number(m.startAt));
+      expect(starts).toEqual([first, second]);
+      expect(starts[0]).not.toBe(starts[1]);
     },
     120_000,
   );

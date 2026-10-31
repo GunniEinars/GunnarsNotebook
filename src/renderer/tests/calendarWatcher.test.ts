@@ -90,7 +90,7 @@ describe('the calendar poll interval', () => {
 });
 
 describe('the planning-prompt block', () => {
-  it('carries the Outlook entry id so create_event can set it for dedup', () => {
+  it('never asks the model to supply provider identity', () => {
     const match: CalendarMatch = {
       meeting: meeting({ subject: 'M-Hús samræmingarfundur', entryId: 'CAL-XYZ' }),
       projectId: 'p-menning',
@@ -98,8 +98,31 @@ describe('the planning-prompt block', () => {
       matchedOn: '"m-hús" (abbreviation)',
     };
     const rendered = renderCalendarMatchesForPrompt([match], 'p-menning');
-    expect(rendered).toContain('CAL-XYZ');
-    expect(rendered).toContain('outlookEntryId');
+    expect(rendered).toContain('M-Hús samræmingarfundur');
+    // The occurrence key is application-owned. The old prompt printed the raw
+    // EntryID and told the model to set it — the authority hole this closes.
+    expect(rendered).not.toContain('CAL-XYZ');
+    expect(rendered).not.toContain('outlookEntryId');
+  });
+
+  it('is a recommendation, never an instruction to create an event', () => {
+    const match: CalendarMatch = {
+      meeting: meeting({ subject: 'M-Hús samræmingarfundur' }),
+      projectId: 'p-menning',
+      projectName: 'Menningarhús í Skagafirði',
+      matchedOn: '"m-hús" (abbreviation)',
+    };
+    const rendered = renderCalendarMatchesForPrompt([match], 'p-menning');
+
+    // P1 — a model-authored event carries no occurrence identity, so the next
+    // sync would duplicate it. The watcher must not hand the model that action.
+    expect(rendered).toContain('NOT CREATION INSTRUCTIONS');
+    expect(rendered).not.toMatch(/call create_event/i);
+    expect(rendered).not.toMatch(/create_event/i);
+    // The truthful route the user can take, named without the tool token (the
+    // sync route must stay out of the autonomous write whitelist).
+    expect(rendered).toMatch(/calendar sync preview and approval route/i);
+    expect(rendered).toContain('Nothing has been written to Dagatal by this cycle');
   });
 
   it('is empty for a project with no matches', () => {

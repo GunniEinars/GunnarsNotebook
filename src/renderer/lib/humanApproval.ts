@@ -264,6 +264,10 @@ export interface SyncApprovalSummary {
   projectName: string;
   eligibleCount: number;
   blockedCount: number;
+  /** Exclusions caused by the destination project's write authority. */
+  blockedAuthorityCount?: number;
+  /** Exclusions caused by an unverified Outlook occurrence identity. */
+  blockedIdentityCount?: number;
   /** Why the excluded meetings cannot be written (empty when none are). */
   blockedReason?: string;
   alreadyCount: number;
@@ -327,9 +331,23 @@ export function describeApproval(
   }
   if (toolName === 'sync_calendar') {
     if (sync) {
+      // The two exclusion causes are different facts. Naming one as the other is
+      // how an unverified occurrence reads as a frozen project.
+      const causes = [
+        sync.blockedAuthorityCount
+          ? `${sync.blockedAuthorityCount} because the project is not open for Atlas writes`
+          : '',
+        sync.blockedIdentityCount
+          ? `${sync.blockedIdentityCount} because the Outlook occurrence identity could not be verified`
+          : '',
+      ].filter(Boolean);
       const excluded =
         sync.blockedCount > 0
-          ? ` ${sync.blockedCount} meeting(s) are excluded because ${sync.blockedReason || 'the project is not open for Atlas writes'}.`
+          ? ` ${sync.blockedCount} meeting(s) are excluded${
+              causes.length
+                ? `: ${causes.join('; ')}`
+                : `: ${sync.blockedReason || 'the destination is not open for Atlas writes'}`
+            }.`
           : '';
       return {
         action: `create ${sync.eligibleCount} calendar entr${sync.eligibleCount === 1 ? 'y' : 'ies'} from Outlook`,

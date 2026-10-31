@@ -65,20 +65,24 @@ const meeting = (n: number, startAt: number): CalendarMeeting => ({
 
 /** Earliest-first source with the same flags the calendar script reports. */
 function makeCalendarSource(meetings: CalendarMeeting[], pageSize = CALENDAR_PAGE_SIZE) {
-  const ordered = [...meetings].sort((a, b) =>
-    a.startAt !== b.startAt ? a.startAt - b.startAt : a.entryId < b.entryId ? -1 : 1,
-  );
+  const occurrenceStartOf = (m: CalendarMeeting) =>
+    Number(m.originalStartAt) > 0 ? Number(m.originalStartAt) : Number(m.startAt);
+  const ordered = [...meetings].sort((a, b) => {
+    if (a.startAt !== b.startAt) return a.startAt - b.startAt;
+    if (a.entryId !== b.entryId) return a.entryId < b.entryId ? -1 : 1;
+    return occurrenceStartOf(a) - occurrenceStartOf(b);
+  });
   const reads: CalendarBatchRequest[] = [];
   return {
     reads,
     async fetchBatch(request: CalendarBatchRequest): Promise<CalendarBatchResult> {
       reads.push({ ...request });
-      const afterCursor = ordered.filter(
-        (m) =>
-          request.cursorStartMs === 0 ||
-          m.startAt > request.cursorStartMs ||
-          (m.startAt === request.cursorStartMs && m.entryId > request.cursorEntryId),
-      );
+      const afterCursor = ordered.filter((m) => {
+        if (request.cursorStartMs === 0) return true;
+        if (m.startAt !== request.cursorStartMs) return m.startAt > request.cursorStartMs;
+        if (m.entryId !== request.cursorEntryId) return m.entryId > request.cursorEntryId;
+        return occurrenceStartOf(m) > (Number(request.cursorOccurrenceStartMs) || 0);
+      });
       const page = afterCursor.slice(0, Math.min(request.maxItems, pageSize));
       const truncated = afterCursor.length > page.length;
       const last = page[page.length - 1];
@@ -90,6 +94,7 @@ function makeCalendarSource(meetings: CalendarMeeting[], pageSize = CALENDAR_PAG
         incomplete: false,
         complete: !truncated,
         cursorStartMs: truncated && last ? last.startAt : 0,
+        cursorOccurrenceStartMs: truncated && last ? occurrenceStartOf(last) : 0,
         cursorEntryId: truncated && last ? last.entryId : '',
       };
     },
@@ -202,6 +207,38 @@ describe('the calendar read covers the whole window', () => {
     const second = await runCalendarSync({ fetchBatch: source.fetchBatch, ingest: ledger.ingest, maxBatches: 6 });
     expect(second.complete).toBe(true);
     expect(ledger.rows.size).toBe(300);
+  });
+
+  it('keeps occurrences that share an EntryID, while the ledger stays series-level', async () => {
+    const occurrences: CalendarMeeting[] = [0, 1, 2].map((i) => ({
+      ...meeting(i + 1, BASE + i * 7 * 24 * 60 * MINUTE),
+      entryId: 'SERIES-SHARED',
+      globalId: 'GLOBAL-SHARED',
+      isRecurring: true,
+      recurrenceState: 2,
+    }));
+    const source = makeCalendarSource(occurrences);
+    const ingestCalls: CalendarMeeting[][] = [];
+    const ledger = makeLedger();
+
+    const outcome = await runCalendarSync({
+      fetchBatch: source.fetchBatch,
+      ingest: async (rows) => {
+        ingestCalls.push(rows);
+        return ledger.ingest(rows);
+      },
+      maxBatches: 4,
+    });
+
+    // Three occurrences reached the calendar consumer…
+    expect(outcome.meetings).toHaveLength(3);
+    expect(outcome.seen).toBe(3);
+    expect(new Set(outcome.meetings.map((m) => m.startAt)).size).toBe(3);
+    // …while the communications ledger keeps ONE series row, exactly as before.
+    expect(ingestCalls).toHaveLength(1);
+    expect(ingestCalls[0]).toHaveLength(1);
+    expect(ledger.rows.size).toBe(1);
+    expect([...ledger.rows.keys()]).toEqual(['SERIES-SHARED']);
   });
 
   it('a failed calendar read reports itself and writes nothing', async () => {

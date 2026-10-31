@@ -37,6 +37,12 @@ import { ipc } from './ipc';
 import { formatDate, formatTime } from './dateFormat';
 import { fetchCalendarBatch, type CalendarMeeting } from './calendarWatcher';
 import {
+  buildEventsIndex,
+  matchMeetingToExistingEvent,
+  occurrenceKeyForMeeting,
+  outlookOccurrenceIdentity,
+} from './calendarOccurrenceIdentity';
+import {
   CALENDAR_PAGE_SIZE,
   MAX_CALENDAR_BATCHES_PER_POLL,
   runCalendarSync,
@@ -295,6 +301,12 @@ export interface CalendarDiffRow {
   eventId?: string;
   /** Why a project-matched row cannot be written, when `state === 'blocked'`. */
   blockedReason?: string;
+  /**
+   * Whether the refusal is about the destination project's write authority or
+   * about the PROVIDER OCCURRENCE IDENTITY. They are different facts and the
+   * report must not describe an untrusted occurrence as a frozen project.
+   */
+  blockedKind?: 'authority' | 'identity';
 }
 
 export interface CalendarDiff {
@@ -304,7 +316,11 @@ export interface CalendarDiff {
   projectMatched: number;
   alreadyInDagatal: number;
   missing: CalendarDiffRow[];
-  /** Project-matched rows whose destination is not open for Atlas writes. */
+  /**
+   * Project-matched rows that cannot be written: the destination project's
+   * authority refuses it, OR the provider occurrence identity is unverified.
+   * `blockedKind` says which, and reporting must keep them apart.
+   */
   blocked: CalendarDiffRow[];
   ambiguous: CalendarDiffRow[];
   unmatched: number;
@@ -346,14 +362,33 @@ export function computeCalendarDiff(input: {
 
     let row: CalendarDiffRow;
     if (association.state === 'trusted' && association.projectId) {
-      const existingEventId = eventsFor(association.projectId).get(meeting.entryId);
+      const identity = outlookOccurrenceIdentity(meeting);
+      const match = matchMeetingToExistingEvent(meeting, eventsFor(association.projectId));
+      // Only a provider OCCURRENCE match proves this row is already in Dagatal.
+      // A legacy raw EntryID on a recurring occurrence is the series-level link
+      // an older sync wrote; it cannot identify which occurrence it came from.
+      const existingEventId = match.kind === 'occurrence' ? match.eventId : undefined;
+      const identityBlocked =
+        match.kind === 'unverified' ||
+        match.kind === 'series_master' ||
+        match.kind === 'legacy_series';
+      const identityReason =
+        match.kind === 'unverified' || match.kind === 'series_master'
+          ? match.reason
+          : match.kind === 'legacy_series'
+            ? 'an existing Dagatal event carries this series EntryID only, so it cannot prove which occurrence it represents; review it manually before adding another'
+            : '';
       const authority = authorityFor(association.projectId);
       // When a caller supplies an authority map, EVERY matched row must have an
       // answer: a missing entry is "not verified", never "writable". The only
       // caller without the map is the read-only `check_calendar` analysis,
       // which writes nothing.
       const unresolved = input.authorityByProject !== undefined && authority === undefined;
-      const blocked = !existingEventId && (unresolved || (authority !== undefined && !authority.writable));
+      const authorityBlocked =
+        !existingEventId &&
+        !identityBlocked &&
+        (unresolved || (authority !== undefined && !authority.writable));
+      const blocked = !existingEventId && (identityBlocked || authorityBlocked);
       row = {
         meeting,
         state: existingEventId ? 'in_dagatal' : blocked ? 'blocked' : 'missing',
@@ -364,9 +399,12 @@ export function computeCalendarDiff(input: {
         ...(existingEventId ? { eventId: existingEventId } : {}),
         ...(blocked
           ? {
-              blockedReason: unresolved
-                ? 'the project write authority was not resolved'
-                : (authority as Extract<CalendarProjectWriteAuthority, { writable: false }>).reason,
+              blockedReason: identityBlocked
+                ? identityReason || identity.reason || 'the provider occurrence identity is unverified'
+                : unresolved
+                  ? 'the project write authority was not resolved'
+                  : (authority as Extract<CalendarProjectWriteAuthority, { writable: false }>).reason,
+              blockedKind: identityBlocked ? ('identity' as const) : ('authority' as const),
             }
           : {}),
       };
@@ -547,17 +585,13 @@ async function defaultEventsForProject(projectId: string): Promise<ExistingEvent
   }
 }
 
-export function buildEventsIndex(events: ExistingEvent[]): Map<string, string> {
-  const index = new Map<string, string>();
-  for (const event of events) {
-    const providerId = String(event.outlookEntryId ?? '').trim();
-    // An event with no provider identity can never satisfy the identity check.
-    // Falling back to title/time here is exactly the duplicate this exists to
-    // prevent.
-    if (providerId) index.set(providerId, event.id);
-  }
-  return index;
-}
+/**
+ * Re-exported for callers that already import it from the calendar sense. The
+ * implementation lives in `calendarOccurrenceIdentity.ts` so the watcher uses
+ * the SAME index without importing this module (which would be a runtime cycle:
+ * this module imports the watcher's reader).
+ */
+export { buildEventsIndex };
 
 /**
  * Read the window, ingest it (the ONE ledger), associate with the EXISTING
@@ -663,6 +697,15 @@ function emptyDiff(): CalendarDiff {
  * times as `HH:MM`), so a synced meeting renders like any other event.
  */
 export function eventPayloadForMeeting(meeting: CalendarMeeting, projectId: string): Record<string, unknown> {
+  const occurrenceKey = occurrenceKeyForMeeting(meeting);
+  if (!occurrenceKey) {
+    // Only a verified occurrence may be written. A caller reaching here with an
+    // unverified identity has skipped the diff's fail-closed check.
+    throw new Error(
+      'refusing to write a Dagatal event without a verified Outlook occurrence identity',
+    );
+  }
+
   const attendees = String(meeting.requiredAttendees ?? '')
     .split(/[;,]/)
     .map((p) => p.trim())
@@ -684,8 +727,11 @@ export function eventPayloadForMeeting(meeting: CalendarMeeting, projectId: stri
     location: meeting.location || '',
     ...(attendees.length ? { attendees } : {}),
     projectId,
-    // The exactly-once identity. Also the dedup key the watcher checks.
-    outlookEntryId: meeting.entryId,
+    // The exactly-once OCCURRENCE identity (see calendarOccurrenceIdentity.ts).
+    // For a single appointment this is its EntryID; for a recurring occurrence
+    // it is the series id plus the ORIGINAL occurrence start. Never the shared
+    // series EntryID, and never a model-supplied value.
+    outlookEntryId: occurrenceKey,
   };
 }
 
@@ -695,7 +741,12 @@ export interface CalendarSyncCreated {
   projectName: string;
   projectId: string;
   eventId: string;
-  /** The provider identity the created event carries — the verification key. */
+  /**
+   * The provider OCCURRENCE identity the created event carries — the
+   * verification key. Named `outlookEntryId` for compatibility with the stored
+   * column, but for a recurring occurrence it is the composite occurrence key,
+   * not the shared series EntryID.
+   */
   outlookEntryId: string;
 }
 
@@ -711,15 +762,27 @@ export interface CalendarSyncBlocked {
   projectId: string;
   projectName: string;
   reason: string;
+  /** Why the refusal happened, when it is known. */
+  kind?: 'authority' | 'identity';
   /** The reviewed occurrence this refusal belongs to, when it has one. */
   outlookEntryId?: string;
 }
 
 /**
  * The candidate set a PERSON approved: one destination project and the exact
- * Outlook occurrences reviewed. Confirmed writes are bounded by it, so a
- * meeting that appears between the approval and the execution is reported and
- * NOT created — no silent scope expansion.
+ * Outlook OCCURRENCES reviewed. Confirmed writes are bounded by it, so a meeting
+ * that appears between the approval and the execution is reported and NOT
+ * created — no silent scope expansion.
+ *
+ * IMPORTANT CONTRACT CHANGE (M2-B1): `outlookEntryIds` now carries provider
+ * OCCURRENCE identities:
+ *   • a single appointment's value is still its EntryID (unchanged);
+ *   • a recurring occurrence's value is the composite `occ:v1:…` key, because
+ *     its EntryID is shared with every sibling.
+ * Any approval persisted before this change that reviewed a recurring
+ * occurrence therefore cannot match a current occurrence. It fails closed (no
+ * write) and requires a fresh preview; the field name was kept so the approval
+ * fingerprint and persisted plan shape do not change for single appointments.
  */
 export interface CalendarSyncReviewedScope {
   projectId: string;
@@ -731,6 +794,7 @@ export type CalendarReviewedOutcomeState =
   | 'created'
   | 'already_present'
   | 'blocked_authority'
+  | 'blocked_identity'
   | 'changed_project'
   | 'ambiguous'
   | 'unmatched'
@@ -905,15 +969,31 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
   }
 
   const blockedAtWrite: CalendarSyncBlocked[] = [];
-  const toBlocked = (row: CalendarDiffRow, reason: string): CalendarSyncBlocked => ({
-    title: row.meeting.subject,
-    projectId: String(row.projectId ?? ''),
-    projectName: row.projectName,
-    reason,
-    outlookEntryId: row.meeting.entryId,
-  });
+  const toBlocked = (
+    row: CalendarDiffRow,
+    reason: string,
+    kind?: 'authority' | 'identity',
+  ): CalendarSyncBlocked => {
+    const blockedKind = kind ?? row.blockedKind;
+    return {
+      title: row.meeting.subject,
+      projectId: String(row.projectId ?? ''),
+      projectName: row.projectName,
+      reason,
+      ...(blockedKind ? { kind: blockedKind } : {}),
+      outlookEntryId: occurrenceKeyForMeeting(row.meeting) || undefined,
+    };
+  };
   const analysisBlocked = analysis.diff.blocked.map((row) =>
-    toBlocked(row, row.blockedReason ?? 'the project is not open for Atlas writes'),
+    // `toBlocked` already defaults the kind from the row; the reason fallback must
+    // match that kind, so an identity refusal never reads as a project refusal.
+    toBlocked(
+      row,
+      row.blockedReason ??
+        (row.blockedKind === 'identity'
+          ? 'the Outlook occurrence identity could not be verified'
+          : 'the project is not open for Atlas writes'),
+    ),
   );
 
   let candidates = analysis.diff.missing;
@@ -929,11 +1009,14 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
   let outsideReviewedScope: string[] = [];
   if (reviewedScope) {
     const allowed = new Set(reviewedScope.outlookEntryIds);
+    const keyOf = (row: CalendarDiffRow) => occurrenceKeyForMeeting(row.meeting);
     outsideReviewedScope = candidates
-      .filter((row) => !allowed.has(row.meeting.entryId))
-      .map((row) => row.meeting.entryId);
+      .filter((row) => !allowed.has(keyOf(row)))
+      .map(keyOf)
+      .filter(Boolean);
     candidates = candidates.filter(
-      (row) => allowed.has(row.meeting.entryId) && row.projectId === reviewedScope!.projectId,
+      (row) =>
+        allowed.has(keyOf(row)) && row.projectId === reviewedScope!.projectId,
     );
   }
 
@@ -964,11 +1047,24 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
 
   for (const row of candidates) {
     const projectId = row.projectId;
+    const occurrenceKey = occurrenceKeyForMeeting(row.meeting);
+    if (!occurrenceKey) {
+      // Defensive: the diff should already have blocked this. Never fall back to
+      // the series EntryID here — that is the collapse this contract prevents.
+      blockedAtWrite.push(
+        toBlocked(
+          row,
+          'the provider occurrence identity is unverified, so no Dagatal event was written',
+          'identity',
+        ),
+      );
+      continue;
+    }
     if (!projectId) {
       failed.push({
         title: row.meeting.subject,
         error: 'the meeting has no destination project',
-        outlookEntryId: row.meeting.entryId,
+        outlookEntryId: occurrenceKey,
       });
       continue;
     }
@@ -1002,12 +1098,28 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
       verifiedProjects.set(projectId, buildEventsIndex(await loadEvents(projectId)));
     }
     const fresh = verifiedProjects.get(projectId)!;
-    if (fresh.has(row.meeting.entryId)) {
-      skippedAlreadyAtWrite.add(row.meeting.entryId);
+    // Re-check the OCCURRENCE identity against a fresh read immediately before
+    // the write. A legacy series-level link or an unverified occurrence is a
+    // refusal, not "already there" and not "missing".
+    const existing = matchMeetingToExistingEvent(row.meeting, fresh);
+    if (existing.kind === 'occurrence') {
+      skippedAlreadyAtWrite.add(occurrenceKey);
       appLog('[CalendarSense]', 'Already in Dagatal at write time — skipped', {
         subject: row.meeting.subject,
         projectId,
       });
+      continue;
+    }
+    if (existing.kind !== 'none') {
+      blockedAtWrite.push(
+        toBlocked(
+          row,
+          existing.kind === 'legacy_series'
+            ? 'an existing Dagatal event carries this series EntryID only, so this occurrence cannot be safely created or merged'
+            : existing.reason,
+          'identity',
+        ),
+      );
       continue;
     }
 
@@ -1018,24 +1130,24 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
         failed.push({
           title: row.meeting.subject,
           error: 'the event was not created',
-          outlookEntryId: row.meeting.entryId,
+          outlookEntryId: occurrenceKey,
         });
         continue;
       }
-      fresh.set(row.meeting.entryId, result.id);
+      fresh.set(occurrenceKey, result.id);
       created.push({
         title: row.meeting.subject,
         startAt: row.meeting.startAt,
         projectName: row.projectName,
         projectId,
         eventId: result.id,
-        outlookEntryId: row.meeting.entryId,
+        outlookEntryId: occurrenceKey,
       });
     } catch (e) {
       failed.push({
         title: row.meeting.subject,
         error: String(e),
-        outlookEntryId: row.meeting.entryId,
+        outlookEntryId: occurrenceKey,
       });
     }
   }
@@ -1063,7 +1175,10 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
   // written is named with its precise reason, so the final report cannot claim
   // "everything was already synced" unless that is true for all of them.
   const rowById = new Map<string, CalendarDiffRow>();
-  for (const row of fullAnalysis.diff.rows) rowById.set(row.meeting.entryId, row);
+  for (const row of fullAnalysis.diff.rows) {
+    const key = occurrenceKeyForMeeting(row.meeting);
+    if (key) rowById.set(key, row);
+  }
   const createdById = new Map(created.map((row) => [row.outlookEntryId, row]));
   const failedById = new Map(
     failed
@@ -1100,15 +1215,35 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
       return {
         outlookEntryId: id,
         title: blockedRow.title,
-        state: rowById.get(id)?.projectId &&
+        state:
+          rowById.get(id)?.projectId &&
           rowById.get(id)?.projectId !== reviewedScope?.projectId
-          ? 'changed_project'
-          : 'blocked_authority',
+            ? 'changed_project'
+            : blockedRow.kind === 'identity'
+              ? 'blocked_identity'
+              : 'blocked_authority',
         reason: blockedRow.reason,
       };
     }
     const row = rowById.get(id);
     if (!row) {
+      // A scope persisted before occurrence identity carries the raw series
+      // EntryID. It cannot address any individual occurrence; say so instead of
+      // calling it "not in the window" (which would read as a vanished meeting).
+      const legacySeriesRow = fullAnalysis.diff.rows.find(
+        (candidate) =>
+          candidate.meeting.entryId === id &&
+          outlookOccurrenceIdentity(candidate.meeting).kind !== 'single',
+      );
+      if (legacySeriesRow) {
+        return {
+          outlookEntryId: id,
+          title: legacySeriesRow.meeting.subject,
+          state: 'blocked_identity',
+          reason:
+            'this approval was created before Outlook occurrence identity existed; run a fresh calendar sync preview',
+        };
+      }
       return {
         outlookEntryId: id,
         title: id,
@@ -1147,8 +1282,12 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
         return {
           outlookEntryId: id,
           title: row.meeting.subject,
-          state: 'blocked_authority',
-          reason: row.blockedReason ?? 'the project is not open for Atlas writes',
+          state: row.blockedKind === 'identity' ? 'blocked_identity' : 'blocked_authority',
+          reason:
+            row.blockedReason ??
+            (row.blockedKind === 'identity'
+              ? 'the Outlook occurrence identity could not be verified'
+              : 'the project is not open for Atlas writes'),
         };
       case 'ambiguous':
         return {
@@ -1189,16 +1328,19 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
     }
   });
 
-  // Every reviewed occurrence refused by authority is in the blocked list exactly
-  // once, even when the refusal came from accounting rather than the write loop.
+  // Every reviewed occurrence refused before or at the write is in the blocked
+  // list exactly once, even when the refusal came from accounting rather than
+  // the write loop — and it keeps its CAUSE, so an identity refusal is never
+  // reported as a project-write refusal.
   for (const outcome of reviewedOutcomes) {
-    if (outcome.state !== 'blocked_authority') continue;
+    if (outcome.state !== 'blocked_authority' && outcome.state !== 'blocked_identity') continue;
     if ([...analysisBlocked, ...blockedAtWrite].some((b) => b.outlookEntryId === outcome.outlookEntryId)) continue;
     blockedAtWrite.push({
       title: outcome.title,
       projectId: reviewedScope?.projectId ?? '',
       projectName: '',
       reason: outcome.reason,
+      kind: outcome.state === 'blocked_identity' ? 'identity' : 'authority',
       outlookEntryId: outcome.outlookEntryId,
     });
   }
@@ -1234,8 +1376,17 @@ export interface CalendarSyncScopeSummary {
   projectName: string;
   eligible: number;
   blocked: number;
+  /**
+   * The exclusions split by CAUSE. They are different facts: a project-write
+   * refusal is about authority, an unverified occurrence is about the provider
+   * identity. The preflight must not describe one as the other.
+   */
+  blockedAuthority: number;
+  blockedIdentity: number;
   /** The first exclusion reason for this project, so the card can state WHY. */
   blockedReason: string;
+  /** The first PROJECT-AUTHORITY reason for this project, when there is one. */
+  blockedAuthorityReason: string;
   already: number;
   windowLabel: string;
 }
@@ -1248,12 +1399,19 @@ export function summarizeCalendarSyncScope(
   const nameOf = (rows: CalendarDiffRow[]): string =>
     rows.find((row) => row.projectId === projectId)?.projectName ?? '';
   const blockedForProject = diff.blocked.filter((row) => row.projectId === projectId);
+  const blockedAuthorities = blockedForProject.filter((row) => row.blockedKind !== 'identity');
+  const blockedIdentities = blockedForProject.filter((row) => row.blockedKind === 'identity');
+  const firstReason = (rows: CalendarDiffRow[]): string =>
+    rows.find((row) => row.blockedReason)?.blockedReason ?? '';
   return {
     projectId,
     projectName: nameOf(diff.missing) || nameOf(diff.blocked),
     eligible: diff.missing.filter((row) => row.projectId === projectId).length,
     blocked: blockedForProject.length,
-    blockedReason: blockedForProject.find((row) => row.blockedReason)?.blockedReason ?? '',
+    blockedAuthority: blockedAuthorities.length,
+    blockedIdentity: blockedIdentities.length,
+    blockedReason: firstReason(blockedForProject),
+    blockedAuthorityReason: firstReason(blockedAuthorities),
     already: diff.rows.filter((row) => row.projectId === projectId && row.state === 'in_dagatal').length,
     windowLabel: window.label,
   };
@@ -1272,7 +1430,17 @@ function metricsLine(diff: CalendarDiff): string {
     `${diff.alreadyInDagatal} already in Dagatal`,
     `${diff.missing.length} missing`,
   ];
-  if (diff.blocked.length > 0) parts.push(`${diff.blocked.length} excluded (project not writable)`);
+  if (diff.blocked.length > 0) {
+    // Two different facts, never one label: a project-write refusal is about
+    // authority, an unverified occurrence is about the provider identity.
+    const identity = diff.blocked.filter((row) => row.blockedKind === 'identity').length;
+    const authority = diff.blocked.length - identity;
+    const causes = [
+      authority > 0 ? `${authority} by project write authority` : '',
+      identity > 0 ? `${identity} by unverified occurrence identity` : '',
+    ].filter(Boolean);
+    parts.push(`${diff.blocked.length} excluded (${causes.join(', ')})`);
+  }
   if (diff.ambiguous.length > 0) parts.push(`${diff.ambiguous.length} could not be safely matched to one project`);
   if (diff.unmatched > 0) parts.push(`${diff.unmatched} with no project match`);
   return `${parts.join('; ')}.`;
@@ -1301,8 +1469,9 @@ function describeProjects(rows: CalendarDiffRow[]): string {
 function blockedLines(rows: CalendarDiffRow[]): string[] {
   return rows.map(
     (row) =>
-      `• ${row.meeting.subject} — project ${row.projectName || row.projectId || '(unknown)'}: ` +
-      `${row.blockedReason ?? 'not open for Atlas writes'}`,
+      `• ${row.meeting.subject} — project ${row.projectName || row.projectId || '(unknown)'}` +
+      `${row.blockedKind === 'identity' ? ' (occurrence identity)' : ''}: ` +
+      `${row.blockedReason ?? (row.blockedKind === 'identity' ? 'the Outlook occurrence identity could not be verified' : 'the project is not open for Atlas writes')}`,
   );
 }
 
@@ -1325,7 +1494,7 @@ export function renderCalendarAnalysis(analysis: CalendarAnalysis): string {
     let state: string;
     if (row.state === 'in_dagatal') state = `already in Dagatal (event id ${row.eventId})`;
     else if (row.state === 'missing') state = 'NOT in Dagatal';
-    else if (row.state === 'blocked') state = `NOT in Dagatal — excluded: ${row.blockedReason ?? 'project not writable'}`;
+    else if (row.state === 'blocked') state = `NOT in Dagatal — excluded: ${row.blockedReason ?? (row.blockedKind === 'identity' ? 'the Outlook occurrence identity could not be verified' : 'the project is not open for Atlas writes')}`;
     else if (row.state === 'ambiguous')
       state = `could belong to: ${row.candidates.map((c) => c.projectName).join(' / ')} — not matched to any project`;
     else state = 'no project match';
@@ -1357,7 +1526,7 @@ export function renderCalendarSync(result: CalendarSyncResult): string {
 
   if (result.preview && diff.blocked.length > 0) {
     lines.push(
-      `NOT created — the destination project is not open for Atlas writes ` +
+      `NOT created — excluded for a project-write-authority or occurrence-identity reason ` +
         `(${diff.blocked.length} meeting(s)):`,
       ...blockedLines(diff.blocked).slice(0, 5),
     );
@@ -1445,9 +1614,12 @@ export function renderCalendarSync(result: CalendarSyncResult): string {
   }
 
   if (result.blocked.length > 0) {
-    lines.push(`NOT created at write time — project not writable (${result.blocked.length}):`);
+    lines.push(`NOT created at write time — excluded (${result.blocked.length}):`);
     for (const row of result.blocked.slice(0, 5)) {
-      lines.push(`• ${row.title} — project ${row.projectName || row.projectId || '(unknown)'}: ${row.reason}`);
+      lines.push(
+        `• ${row.title} — project ${row.projectName || row.projectId || '(unknown)'}` +
+          `${row.kind === 'identity' ? ' (occurrence identity)' : ''}: ${row.reason}`,
+      );
     }
   }
 

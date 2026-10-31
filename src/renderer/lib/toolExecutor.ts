@@ -152,6 +152,8 @@ import {
   syncCalendarWindow,
   type CalendarSyncReviewedScope,
 } from './calendarSense';
+import { occurrenceKeyForMeeting } from './calendarOccurrenceIdentity';
+import { refuseEventCreateForCalendarRecommendation } from './calendarWatcher';
 import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
 import { ingestInboxMessages } from './communications/sync';
 // Provider retrieval has ONE implementation: `assistant/progressiveSearch`.
@@ -4379,25 +4381,55 @@ export class ToolExecutor {
       }
       const summary = summarizeCalendarSyncScope(prepared.analysis, scopeProjectId);
       if (summary.eligible === 0) {
+        // Two different refusals, reported as what they are. An unverified
+        // occurrence is NOT a frozen/closed project, and saying so would send the
+        // user to fix a project that is perfectly writable.
+        if (summary.blockedAuthority > 0) {
+          const alsoIdentity =
+            summary.blockedIdentity > 0
+              ? ` ${summary.blockedIdentity} more are excluded because their Outlook occurrence identity could not be verified.`
+              : '';
+          return {
+            content:
+              `No calendar event can be created for "${authority.projectName || scopeProjectId}": ` +
+              `${summary.blockedAuthority} meeting(s) are excluded because the project is not open for Atlas writes.` +
+              `${alsoIdentity} Nothing was changed.`,
+            metadata: {
+              notApplied: true,
+              outcomeCode: 'CALENDAR_PROJECT_NOT_WRITABLE',
+            },
+          };
+        }
+        if (summary.blockedIdentity > 0) {
+          return {
+            content:
+              `No calendar event can be created for "${authority.projectName || scopeProjectId}": ` +
+              `${summary.blockedIdentity} meeting(s) are excluded because the Outlook occurrence ` +
+              `identity could not be verified — ${summary.blockedReason || 'the provider did not prove which occurrence it is'}. ` +
+              'Writing one anyway could duplicate it at the next sync, so nothing was written. ' +
+              'Run a fresh calendar sync preview once the provider supplies an identity. Nothing was changed.',
+            metadata: {
+              notApplied: true,
+              outcomeCode: 'CALENDAR_OCCURRENCE_IDENTITY_UNVERIFIED',
+            },
+          };
+        }
         return {
           content:
-            summary.blocked > 0
-              ? `No calendar event can be created for "${authority.projectName || scopeProjectId}": ` +
-                `${summary.blocked} meeting(s) are excluded because the project is not open for Atlas writes. ` +
-                'Nothing was changed.'
-              : `Nothing is missing for "${authority.projectName || scopeProjectId}" in ` +
-                `${approvalWindow.label}. Nothing was changed.`,
-          metadata: {
-            notApplied: true,
-            ...(summary.blocked > 0 ? { outcomeCode: 'CALENDAR_PROJECT_NOT_WRITABLE' } : {}),
-          },
+            `Nothing is missing for "${authority.projectName || scopeProjectId}" in ` +
+            `${approvalWindow.label}. Nothing was changed.`,
+          metadata: { notApplied: true },
         };
       }
+      // `outlookEntryIds` carries provider OCCURRENCE identities (see
+      // calendarOccurrenceIdentity.ts). A recurring occurrence's key is composite
+      // and distinct per occurrence; a single appointment's key is its EntryID.
       const reviewedScope: CalendarSyncReviewedScope = {
         projectId: scopeProjectId,
         outlookEntryIds: prepared.analysis.diff.missing
           .filter((row) => row.projectId === scopeProjectId)
-          .map((row) => row.meeting.entryId)
+          .map((row) => occurrenceKeyForMeeting(row.meeting))
+          .filter(Boolean)
           .sort(),
       };
       // The SAME object is fingerprinted for the grant and stored in the plan,
@@ -4412,6 +4444,8 @@ export class ToolExecutor {
         projectName: authority.projectName || scopeProjectId,
         eligibleCount: summary.eligible,
         blockedCount: summary.blocked,
+        blockedAuthorityCount: summary.blockedAuthority,
+        blockedIdentityCount: summary.blockedIdentity,
         blockedReason: summary.blockedReason,
         alreadyCount: summary.already,
         windowLabel: summary.windowLabel,
@@ -5714,7 +5748,13 @@ export class ToolExecutor {
         }
 
         case 'create_event': {
+          // Provider occurrence identity is APPLICATION-supplied only. The
+          // calendar sync writes through the canonical `event_create` command
+          // with a verified occurrence key; a model-authored create must never
+          // be able to assert one, so the argument is removed before the payload
+          // reaches Rust. Manual event creation (no identity) is unchanged.
           const { _projectName, agenda, ...eventData } = toolCall.args;
+          delete (eventData as Record<string, unknown>).outlookEntryId;
           if (eventData.title)
             eventData.title = recoverTitle(eventData.title, context?.rawUserMessage);
 
@@ -5781,6 +5821,21 @@ export class ToolExecutor {
           );
           if (eventProjRes.kind !== 'resolved') return projectResolutionError(eventProjRes);
           eventData.projectId = eventProjRes.id;
+
+          // P1 — the calendar watcher's Outlook matches are RECOMMENDATIONS.
+          // This handler cannot carry provider occurrence identity (the argument
+          // is stripped above), so an event created from a watcher match would be
+          // identity-less and the NEXT calendar sync would create a duplicate.
+          // The refusal is enforced HERE, at execution time, because prompt
+          // wording is not an authorization boundary. It is scoped to the
+          // autonomous loop and to a live recommendation, so a genuine manual
+          // event request is unaffected.
+          if (context?.aiSource === 'autonomous_agent') {
+            const recommendationRefusal = await refuseEventCreateForCalendarRecommendation(
+              String(eventData.projectId)
+            );
+            if (recommendationRefusal) return recommendationRefusal;
+          }
 
           // If model provided a full ISO8601 datetime in startTime (old format), extract startDate+startTime
           if (eventData.startTime && !eventData.startDate) {

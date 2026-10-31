@@ -18,9 +18,10 @@
 # ---------------------------------------------------------------------------
 # A forward window (now -> now + DaysAhead) is re-read on every poll, so a
 # truncated read is retried rather than lost. It is still reported: the caller
-# gets one page of at most MaxItems meetings in (Start asc, EntryID asc) order
-# and, when more remain, `truncated: true` plus a continuation cursor
-# (CursorStartMs + CursorEntryId). The caller pages until `complete: true`, so
+# gets one page of at most MaxItems meetings in
+# (Start asc, EntryID asc, OriginalStart asc) order and, when more remain,
+# `truncated: true` plus a continuation cursor
+# (CursorStartMs + CursorEntryId + CursorOccurrenceStartMs). The caller pages until `complete: true`, so
 # one poll covers the WHOLE window - including the case of many meetings at the
 # same start time, where a timestamp-only page boundary would skip the rest of
 # the tie group forever. `incomplete: true` means the enumeration hit MaxScan
@@ -70,6 +71,7 @@ param(
     [long]$WindowStartMs = 0,
     [long]$WindowEndMs = 0,
     [long]$CursorStartMs = 0,
+    [long]$CursorOccurrenceStartMs = 0,
     [string]$CursorEntryId = '',
     [int]$BodyChars = 800,
     [int]$MaxScan = 5000,
@@ -100,16 +102,173 @@ $script:WindowStart = $resolvedStart
 $script:WindowEnd = if ($WindowEndMs -gt 0) { $WindowEndMs } else { $resolvedStart + ([int64]$DaysAhead * 86400000) }
 $script:HasCursor = ($CursorStartMs -gt 0)
 
-# Is (start, entryId) strictly AFTER the continuation cursor? Order is
-# (start asc, entryId asc), so "after" means a later start, or the same start
-# with a larger ordinal id.
-function Test-AfterCursor($ms, $entryId) {
+# Is (start, entryId, originalStart) strictly AFTER the continuation cursor?
+# Order is (start asc, entryId asc, originalStart asc). The third component is
+# REQUIRED: a recurring series gives every occurrence the SAME EntryID, and two
+# moved exceptions can even share a current start, so a two-part cursor cannot
+# page them apart.
+function Test-AfterCursor($ms, $entryId, $occStartMs) {
     if (-not $script:HasCursor) { return $true }
-    if ($ms -gt $script:CursorStartMs) { return $true }
-    if ($ms -eq $script:CursorStartMs) {
-        return ([System.String]::CompareOrdinal([string]$entryId, [string]$script:CursorEntryId) -gt 0)
+    if ($ms -ne $script:CursorStartMs) { return ($ms -gt $script:CursorStartMs) }
+
+    $idCmp = [System.String]::CompareOrdinal([string]$entryId, [string]$script:CursorEntryId)
+    if ($idCmp -ne 0) { return ($idCmp -gt 0) }
+
+    return ([int64]$occStartMs -gt [int64]$script:CursorOccurrenceStartMs)
+}
+
+# Read a value from a fixture row without assuming the property exists. Windows
+# PowerShell 5.1 has no null-coalescing operator, so this stays explicit.
+function Get-FixtureValue($row, [string]$name, $default) {
+    $p = $row.PSObject.Properties[$name]
+    if ($null -eq $p -or $null -eq $p.Value) { return $default }
+    return $p.Value
+}
+
+function Get-RecurrenceState($appt) {
+    try { return [int]$appt.RecurrenceState } catch { return -1 }
+}
+
+function Get-IsRecurring($appt) {
+    try { return [bool]$appt.IsRecurring } catch { return $false }
+}
+
+# Resolve the ORIGINAL occurrence start for a recurrence exception.
+#
+# Outlook does not expose an original start on the occurrence itself. The
+# documented source is Exception.OriginalDate on the series' Exceptions
+# collection. We only accept it when exactly ONE exception matches this
+# occurrence's current start, EntryID and subject; anything ambiguous is
+# unverified, and every consumer fails closed on that.
+function Get-OriginalOccurrenceStart($appt, [int]$recurrenceState, [int64]$startMs, [string]$entryId, [string]$subject) {
+    if ($recurrenceState -eq 0 -or $recurrenceState -eq 2) {
+        # Not recurring, or an unmodified occurrence: current start IS original.
+        return [pscustomobject]@{ ms = $startMs; verified = $true }
     }
-    return $false
+    if ($recurrenceState -ne 3) {
+        return [pscustomobject]@{ ms = [int64]0; verified = $false }
+    }
+
+    $matches = New-Object System.Collections.ArrayList
+    try {
+        $pattern = $appt.GetRecurrencePattern()
+        if ($null -ne $pattern) {
+            $exceptions = $pattern.Exceptions
+            foreach ($ex in $exceptions) {
+                try {
+                    if ([bool]$ex.Deleted) { continue }
+                    $exAppt = $ex.AppointmentItem
+                    if ($null -eq $exAppt) { continue }
+
+                    $exEntryId = ''
+                    try { $exEntryId = [string]$exAppt.EntryID } catch { $exEntryId = '' }
+                    if ($entryId -and $exEntryId -and
+                        ([System.String]::CompareOrdinal($exEntryId, $entryId) -ne 0)) { continue }
+
+                    $exStart = [DateTimeOffset]$exAppt.Start
+                    $exStartMs = $exStart.ToUnixTimeMilliseconds()
+                    # Outlook can round to the minute; a wider window would match a
+                    # different occurrence.
+                    if ([Math]::Abs($exStartMs - $startMs) -gt 60000) { continue }
+
+                    $exSubject = ''
+                    try { $exSubject = [string]$exAppt.Subject } catch { $exSubject = '' }
+                    if (-not [string]::Equals($exSubject, $subject, [System.StringComparison]::Ordinal)) { continue }
+
+                    $original = [DateTimeOffset]$ex.OriginalDate
+                    [void]$matches.Add($original.ToUnixTimeMilliseconds())
+                } catch { }
+            }
+        }
+    } catch { }
+
+    $unique = @($matches | Sort-Object -Unique)
+    if ($unique.Count -eq 1) {
+        return [pscustomobject]@{ ms = [int64]$unique[0]; verified = $true }
+    }
+    return [pscustomobject]@{ ms = [int64]0; verified = $false }
+}
+
+# Fixture rows are already normalized; produce the same payload shape the COM
+# path produces, including the occurrence fields. This is the ONE enrichment
+# point for a fixture row, so a shared EntryID cannot overwrite a sibling.
+function New-FixtureMeeting($row, $item) {
+    $startAt = [int64]$item.ms
+    $text = [string](Get-FixtureValue $row 'startText' '')
+    if (-not $text) {
+        $text = [DateTimeOffset]::FromUnixTimeMilliseconds($startAt).LocalDateTime.ToString('dd.MM.yyyy HH:mm', $Invariant)
+    }
+    $body = [string](Get-FixtureValue $row 'body' '')
+    $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
+    if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
+
+    return [pscustomobject]@{
+        entryId               = [string](Get-FixtureValue $row 'entryId' '')
+        globalId              = [string](Get-FixtureValue $row 'globalId' '')
+        subject               = [string](Get-FixtureValue $row 'subject' '')
+        startAt               = $startAt
+        endAt                 = [int64](Get-FixtureValue $row 'endAt' $startAt)
+        startText             = $text
+        location              = [string](Get-FixtureValue $row 'location' '')
+        organizerName         = [string](Get-FixtureValue $row 'organizerName' '')
+        requiredAttendees     = [string](Get-FixtureValue $row 'requiredAttendees' '')
+        body                  = $body
+        isRecurring           = [bool](Get-FixtureValue $row 'isRecurring' $false)
+        recurrenceState       = [int]$item.recurrenceState
+        originalStartAt       = [int64]$item.occStartMs
+        originalStartVerified = [bool]$item.occStartVerified
+    }
+}
+
+# Build one meeting payload from the COM AppointmentItem stored in Pass 1.
+# Reads the SAME occurrence fields computed there, so the payload cannot drift
+# from the order/pagination decision.
+function New-ComMeeting($appt, $item) {
+    $start = $null
+    try { $start = $appt.Start } catch { return $null }
+    if ($null -eq $start) { return $null }
+
+    $end = $start
+    try { $end = $appt.End } catch { }
+
+    $body = ''
+    try { $body = [string]$appt.Body } catch { $body = '' }
+    $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
+    if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
+
+    $organizerName = ''
+    try { $organizerName = [string]$appt.Organizer } catch { }
+
+    $globalId = ''
+    try { $globalId = [string]$appt.GlobalAppointmentID } catch { }
+
+    $requiredAttendees = ''
+    try { $requiredAttendees = [string]$appt.RequiredAttendees } catch { }
+
+    $location = ''
+    try { $location = [string]$appt.Location } catch { }
+
+    $subject = ''
+    try { $subject = [string]$appt.Subject } catch { }
+
+    return [pscustomobject]@{
+        entryId               = [string]$item.entryId
+        globalId              = $globalId
+        subject               = $subject
+        # Use the ORDERING instant from Pass 1 so the payload, the page order and
+        # the continuation cursor can never disagree if the item moved mid-read.
+        startAt               = [int64]$item.ms
+        endAt                 = [int64]([DateTimeOffset]$end).ToUnixTimeMilliseconds()
+        startText             = ([DateTimeOffset]::FromUnixTimeMilliseconds([int64]$item.ms)).LocalDateTime.ToString('dd.MM.yyyy HH:mm', $Invariant)
+        location              = $location
+        organizerName         = $organizerName
+        requiredAttendees     = $requiredAttendees
+        body                  = $body
+        isRecurring           = [bool]$item.isRecurring
+        recurrenceState       = [int]$item.recurrenceState
+        originalStartAt       = [int64]$item.occStartMs
+        originalStartVerified = [bool]$item.occStartVerified
+    }
 }
 
 $startedByUs = $false
@@ -184,11 +343,16 @@ try {
     $script:Groups = New-Object System.Collections.ArrayList
     $script:Current = $null
     $script:Accumulated = 0
+    # A total order needs a distinct tuple. If two occurrences are identical in
+    # all three provider fields, no cursor can page them apart; report the window
+    # as not fully enumerable instead of silently dropping one.
+    $seenOrder = New-Object 'System.Collections.Generic.HashSet[string]'
     $windowCount = 0
     $skippedPrivate = 0
     $skippedNoId = 0
     $truncated = $false
     $incomplete = $false
+    $incompleteReason = ''
     $reachedEnd = $false
 
     function Close-CurrentGroup {
@@ -197,7 +361,9 @@ try {
         if ($items.Count -gt 1) {
             $cmp = [System.Comparison[object]]{
                 param($x, $y)
-                return ([System.String]::CompareOrdinal([string]$x.entryId, [string]$y.entryId))
+                $idCmp = [System.String]::CompareOrdinal([string]$x.entryId, [string]$y.entryId)
+                if ($idCmp -ne 0) { return $idCmp }
+                return ([int64]$x.occStartMs).CompareTo([int64]$y.occStartMs)
             }
             [Array]::Sort($items, $cmp)
         }
@@ -211,25 +377,56 @@ try {
         $walk = New-Object System.Collections.ArrayList
         foreach ($row in $fixtureRows) {
             if ($null -eq $row) { continue }
+
+            $startAt = [int64](Get-FixtureValue $row 'startAt' 0)
+            $entryId = [string](Get-FixtureValue $row 'entryId' '')
+            $isRecurring = [bool](Get-FixtureValue $row 'isRecurring' $false)
+            $rsRaw = Get-FixtureValue $row 'recurrenceState' $null
+            $recurrenceState = if ($null -ne $rsRaw) { [int]$rsRaw } elseif ($isRecurring) { -1 } else { 0 }
+
+            $origRaw = Get-FixtureValue $row 'originalStartAt' $null
+            $origVerifiedRaw = Get-FixtureValue $row 'originalStartVerified' $null
+            if ($null -ne $origRaw -and [int64]$origRaw -gt 0) {
+                $occStartMs = [int64]$origRaw
+                $occStartVerified = if ($null -ne $origVerifiedRaw) { [bool]$origVerifiedRaw } else { $true }
+            } elseif ($recurrenceState -eq 0 -or $recurrenceState -eq 2) {
+                $occStartMs = $startAt
+                $occStartVerified = $true
+            } else {
+                $occStartMs = [int64]0
+                $occStartVerified = $false
+            }
+
             [void]$walk.Add([pscustomobject]@{
-                ms      = [int64]$row.startAt
-                entryId = [string]$row.entryId
-                sens    = if ($null -ne $row.sensitivity) { [int]$row.sensitivity } else { 0 }
-                row     = $row
+                ms               = $startAt
+                entryId          = $entryId
+                occStartMs       = $occStartMs
+                occStartVerified = $occStartVerified
+                recurrenceState  = $recurrenceState
+                isRecurring      = $isRecurring
+                sens             = [int](Get-FixtureValue $row 'sensitivity' 0)
+                row              = $row
             })
         }
         # Earliest first; equal start times are contiguous and are re-sorted by
-        # id inside Close-CurrentGroup.
+        # (id, originalStart) inside Close-CurrentGroup.
         $walkArr = @($walk | Sort-Object -Property @{ Expression = { $_.ms }; Descending = $false })
 
         foreach ($item in $walkArr) {
             $script:Scanned++
-            if ($script:Scanned -gt $MaxScan) { $incomplete = $true; break }
+            if ($script:Scanned -gt $MaxScan) { $incomplete = $true; $incompleteReason = 'the reader hit MaxScan before enumerating the whole window'; break }
             if ($item.ms -lt $script:WindowStart -or $item.ms -gt $script:WindowEnd) { continue }
             $windowCount++
             if ($item.sens -eq $SENSITIVITY_PRIVATE -or $item.sens -eq $SENSITIVITY_CONFIDENTIAL) { $skippedPrivate++; continue }
             if ([string]::IsNullOrEmpty($item.entryId)) { $skippedNoId++; continue }
-            if (-not (Test-AfterCursor $item.ms $item.entryId)) { continue }
+            if (-not (Test-AfterCursor $item.ms $item.entryId $item.occStartMs)) { continue }
+
+            $tuple = "$($item.ms)|$($item.entryId)|$($item.occStartMs)"
+            if (-not $seenOrder.Add($tuple)) {
+                $incomplete = $true
+                $incompleteReason = 'two occurrences share the same start, EntryID and original start, so the provider does not distinguish them'
+                break
+            }
 
             if ($null -ne $script:Current -and $script:Current.ms -ne $item.ms) {
                 Close-CurrentGroup
@@ -244,7 +441,7 @@ try {
     } else {
         foreach ($appt in $script:ApptItems) {
             $script:Scanned++
-            if ($script:Scanned -gt $MaxScan) { $incomplete = $true; break }
+            if ($script:Scanned -gt $MaxScan) { $incomplete = $true; $incompleteReason = 'the reader hit MaxScan before enumerating the whole window'; break }
 
             $start = $null
             try { $start = $appt.Start } catch { continue }
@@ -263,7 +460,25 @@ try {
             try { $entryId = [string]$appt.EntryID } catch { $entryId = '' }
             if ([string]::IsNullOrEmpty($entryId)) { $skippedNoId++; continue }
 
-            if (-not (Test-AfterCursor $ms $entryId)) { continue }
+            $subject = ''
+            try { $subject = [string]$appt.Subject } catch { $subject = '' }
+
+            $isRecurring = Get-IsRecurring $appt
+            $recurrenceState = Get-RecurrenceState $appt
+            if ($recurrenceState -lt 0 -and -not $isRecurring) { $recurrenceState = 0 }
+
+            $original = Get-OriginalOccurrenceStart $appt $recurrenceState $ms $entryId $subject
+            $occStartMs = [int64]$original.ms
+            $occStartVerified = [bool]$original.verified
+
+            if (-not (Test-AfterCursor $ms $entryId $occStartMs)) { continue }
+
+            $tuple = "$ms|$entryId|$occStartMs"
+            if (-not $seenOrder.Add($tuple)) {
+                $incomplete = $true
+                $incompleteReason = 'two occurrences share the same start, EntryID and original start, so the provider does not distinguish them'
+                break
+            }
 
             if ($null -ne $script:Current -and $script:Current.ms -ne $ms) {
                 Close-CurrentGroup
@@ -273,7 +488,15 @@ try {
                 if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
                 $script:Current = [pscustomobject]@{ ms = $ms; items = (New-Object System.Collections.ArrayList) }
             }
-            [void]$script:Current.items.Add([pscustomobject]@{ ms = $ms; entryId = $entryId; row = $appt })
+            [void]$script:Current.items.Add([pscustomobject]@{
+                ms               = $ms
+                entryId          = $entryId
+                occStartMs       = $occStartMs
+                occStartVerified = $occStartVerified
+                recurrenceState  = $recurrenceState
+                isRecurring      = $isRecurring
+                row              = $appt
+            })
         }
     }
 
@@ -300,69 +523,23 @@ try {
     $newestMs = [int64]0
     $oldestMs = [int64]0
 
-    if ($page.Count -gt 0 -and $FixturePath) {
+    if ($page.Count -gt 0) {
+        # Enrich each PAGE ITEM, never a dictionary keyed by EntryID. Three
+        # occurrences of one recurring series share an EntryID, so a map keyed by
+        # it made every sibling receive the first/last occurrence's start and
+        # payload. Each item here still carries its own row and occurrence fields
+        # from Pass 1.
         foreach ($t in $page) {
-            $row = $t.row
-            if ($null -eq $row) { $truncated = $true; break }
-            [void]$meetings.Add($row)
-            [void]$returned.Add($t)
-        }
-    } elseif ($page.Count -gt 0) {
-        $wanted = New-Object 'System.Collections.Generic.HashSet[string]'
-        foreach ($t in $page) { [void]$wanted.Add([string]$t.entryId) }
-        $byId = @{}
-        foreach ($appt in $script:ApptItems) {
-            if ($wanted.Count -eq 0) { break }
-            $entryId = ''
-            try { $entryId = [string]$appt.EntryID } catch { continue }
-            if (-not $wanted.Contains($entryId)) { continue }
-
-            $start = $null
-            try { $start = $appt.Start } catch { continue }
-            if (-not $start) { continue }
-
-            $end = $start
-            try { $end = $appt.End } catch { }
-
-            $body = ''
-            try { $body = [string]$appt.Body } catch { $body = '' }
-            $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
-            if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
-
-            $organizerName = ''
-            try { $organizerName = [string]$appt.Organizer } catch { }
-
-            $globalId = ''
-            try { $globalId = [string]$appt.GlobalAppointmentID } catch { }
-
-            $isRecurring = $false
-            try { $isRecurring = [bool]$appt.IsRecurring } catch { }
-
-            $requiredAttendees = ''
-            try { $requiredAttendees = [string]$appt.RequiredAttendees } catch { }
-
-            $byId[$entryId] = [pscustomobject]@{
-                entryId           = $entryId
-                globalId          = $globalId
-                subject           = [string]$appt.Subject
-                startAt           = [int64]([DateTimeOffset]$start).ToUnixTimeMilliseconds()
-                endAt             = [int64]([DateTimeOffset]$end).ToUnixTimeMilliseconds()
-                startText         = $start.ToString('dd.MM.yyyy HH:mm', $Invariant)
-                location          = [string]$appt.Location
-                organizerName     = $organizerName
-                requiredAttendees = $requiredAttendees
-                body              = $body
-                isRecurring       = $isRecurring
+            $meeting = $null
+            if ($FixturePath) {
+                if ($null -eq $t.row) { $truncated = $true; break }
+                $meeting = New-FixtureMeeting $t.row $t
+            } else {
+                if ($null -eq $t.row) { $truncated = $true; break }
+                $meeting = New-ComMeeting $t.row $t
             }
-            [void]$wanted.Remove($entryId)
-        }
-
-        # Emit in page order. If a meeting cannot be enriched, drop it and every
-        # meeting after it and keep `truncated` true, so the continuation cursor
-        # can never step over a row that was not actually returned.
-        foreach ($t in $page) {
-            if (-not $byId.ContainsKey([string]$t.entryId)) { $truncated = $true; break }
-            [void]$meetings.Add($byId[[string]$t.entryId])
+            if ($null -eq $meeting) { $truncated = $true; break }
+            [void]$meetings.Add($meeting)
             [void]$returned.Add($t)
         }
     }
@@ -383,32 +560,36 @@ try {
     # The continuation cursor is the LAST RETURNED meeting: everything at or
     # before it in the (start asc, id asc) order is covered by this chain.
     $cursorOutMs = [int64]0
+    $cursorOutOccurrenceStartMs = [int64]0
     $cursorOutId = ''
     if ($truncated -and $returned.Count -gt 0) {
         $last = $returned[$returned.Count - 1]
         $cursorOutMs = [int64]$last.ms
+        $cursorOutOccurrenceStartMs = [int64]$last.occStartMs
         $cursorOutId = [string]$last.entryId
     }
 
     Write-Result ([pscustomobject]@{
-        ok             = $true
-        startedOutlook = $startedByUs
-        daysAhead      = $DaysAhead
-        windowStartMs  = [int64]$script:WindowStart
-        windowEndMs    = [int64]$script:WindowEnd
-        scanned        = $script:Scanned
-        windowCount    = $windowCount
-        skippedPrivate = $skippedPrivate
-        skippedNoId    = $skippedNoId
-        count          = $meetings.Count
-        truncated      = [bool]$truncated
-        incomplete     = [bool]$incomplete
-        complete       = [bool]$complete
-        cursorStartMs  = [int64]$cursorOutMs
-        cursorEntryId  = [string]$cursorOutId
-        oldestMs       = [int64]$oldestMs
-        newestMs       = [int64]$newestMs
-        meetings       = $meetings
+        ok                       = $true
+        startedOutlook           = $startedByUs
+        daysAhead                = $DaysAhead
+        windowStartMs            = [int64]$script:WindowStart
+        windowEndMs              = [int64]$script:WindowEnd
+        scanned                  = $script:Scanned
+        windowCount              = $windowCount
+        skippedPrivate           = $skippedPrivate
+        skippedNoId              = $skippedNoId
+        count                    = $meetings.Count
+        truncated                = [bool]$truncated
+        incomplete               = [bool]$incomplete
+        incompleteReason         = [string]$incompleteReason
+        complete                 = [bool]$complete
+        cursorStartMs            = [int64]$cursorOutMs
+        cursorOccurrenceStartMs  = [int64]$cursorOutOccurrenceStartMs
+        cursorEntryId            = [string]$cursorOutId
+        oldestMs                 = [int64]$oldestMs
+        newestMs                 = [int64]$newestMs
+        meetings                 = $meetings
     })
 }
 catch {

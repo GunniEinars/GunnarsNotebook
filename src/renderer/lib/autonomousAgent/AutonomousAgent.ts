@@ -69,6 +69,7 @@ import {
 import {
   pollCalendar,
   renderCalendarMatchesForPrompt,
+  clearCalendarRecommendations,
   isCalendarPollDue,
   MIN_POLL_MINUTES as CALENDAR_MIN_POLL_MINUTES,
   type CalendarMatch,
@@ -775,12 +776,19 @@ class AutonomousAgent {
 
   /**
    * Check Outlook Calendar for meetings concerning a live project, at most
-   * every `calendarWatchMinutes`. Matches are held for the planning cycle to
-   * decide `create_event` on; the watcher itself never writes to Dagatal.
+   * every `calendarWatchMinutes`. Matches are RECOMMENDATIONS held for the
+   * planning cycle to report to the user; the watcher never writes to Dagatal
+   * and never asks the model to. The only route that writes provider occurrence
+   * identity is the calendar sync preview and approval route, and the executor
+   * refuses an autonomous `create_event` derived from a recommendation.
    */
   private async pollCalendarIfDue(): Promise<void> {
     const { calendarWatchEnabled, calendarWatchMinutes } = useAiSettingsStore.getState();
-    if (!calendarWatchEnabled) return;
+    if (!calendarWatchEnabled) {
+      // No watcher, no live recommendation — and no stale guard left behind.
+      clearCalendarRecommendations();
+      return;
+    }
 
     if (!isCalendarPollDue(this.lastCalendarPollAt, calendarWatchMinutes)) return;
     this.lastCalendarPollAt = Date.now();

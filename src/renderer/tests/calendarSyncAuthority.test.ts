@@ -114,6 +114,11 @@ import {
   type ExistingEvent,
 } from '../lib/calendarSense';
 import type { CalendarMeeting } from '../lib/calendarWatcher';
+import {
+  pollCalendar,
+  __resetCalendarRecommendations,
+  type CalendarBatchResult,
+} from '../lib/calendarWatcher';
 import type { ProjectRef } from '../lib/projectTextMatch';
 
 const projectA: ProjectRef = { id: P_A, name: 'Menningarhús', projectNr: '24017' };
@@ -936,5 +941,254 @@ describe('M2-A — the ONE executor route', () => {
     expect(result.metadata?.approvalTarget).toContain('Menningarhús');
     expect(result.metadata?.approvalAction).toMatch(/1 calendar entr/);
     expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+});
+
+// ── M2-B1 corrective (P1/P2) ─────────────────────────────────────────────────
+//
+// P1: a watcher match is a RECOMMENDATION. The executor refuses an autonomous
+// `create_event` derived from one, because the event cannot carry provider
+// occurrence identity and the next sync would duplicate it.
+//
+// P2: an occurrence-identity exclusion is NOT a project-write-authority refusal,
+// and neither the card nor the receipt may describe it as one.
+
+function identityBlockedMeeting(overrides: Partial<CalendarMeeting> = {}): CalendarMeeting {
+  return meeting({
+    entryId: 'E-UNVERIFIED',
+    // Recurring occurrence with no provider series identity: unverified, so it
+    // can never be written through the sync route.
+    globalId: '',
+    isRecurring: true,
+    recurrenceState: 2,
+    ...overrides,
+  });
+}
+
+function batchOf(meetings: CalendarMeeting[]): CalendarBatchResult {
+  return {
+    ok: true,
+    meetings,
+    scanned: meetings.length,
+    truncated: false,
+    incomplete: false,
+    complete: true,
+    cursorStartMs: 0,
+    cursorOccurrenceStartMs: 0,
+    cursorEntryId: '',
+  };
+}
+
+const noopIngest = async (rows: CalendarMeeting[]) => ({
+  seen: rows.length,
+  created: rows.length,
+  refreshed: 0,
+  failed: 0,
+  createdIds: rows.map((_, index) => `c${index}`),
+});
+
+beforeEach(() => {
+  __resetCalendarRecommendations();
+});
+
+describe('P1 — the watcher recommendation guard in the ONE executor', () => {
+  it('refuses an autonomous create_event derived from a live watcher recommendation', async () => {
+    const { testAuthority } = await import('./helpers/testAuthority');
+    const recommended = meeting({ entryId: 'E-REC', subject: '24017 samræming' });
+    await pollCalendar({
+      fetchBatch: async () => batchOf([recommended]),
+      ingest: noopIngest,
+      now: Date.now(),
+    });
+
+    const result = await runTool(
+      'create_event',
+      {
+        title: '24017 samræming',
+        startDate: new Date(todayNoon()).toISOString().slice(0, 10),
+        startTime: '10:00',
+        projectId: P_A,
+      },
+      { mutationAuthority: testAuthority(['create_event']), aiSource: 'autonomous_agent' },
+    );
+
+    expect(result.metadata?.notApplied).toBe(true);
+    expect(result.content).toMatch(/recommendation/i);
+    expect(result.content).toMatch(/duplicate/i);
+    expect(result.content).toMatch(/Nothing was changed/);
+    expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+
+  it('does not let a queued recommendation become a second event after the sync wrote it', async () => {
+    const { testAuthority } = await import('./helpers/testAuthority');
+    const recommended = meeting({ entryId: 'E-REC2', subject: '24017 samræming' });
+    await pollCalendar({
+      fetchBatch: async () => batchOf([recommended]),
+      ingest: noopIngest,
+      now: Date.now(),
+    });
+
+    // The calendar sync is the only linked write route; it persists the row
+    // carrying the occurrence identity.
+    state.events = [{ id: 'ev-synced', projectId: P_A, outlookEntryId: 'E-REC2' }];
+
+    const result = await runTool(
+      'create_event',
+      {
+        title: '24017 samræming',
+        startDate: new Date(todayNoon()).toISOString().slice(0, 10),
+        startTime: '10:00',
+        projectId: P_A,
+      },
+      { mutationAuthority: testAuthority(['create_event']), aiSource: 'autonomous_agent' },
+    );
+
+    expect(result.metadata?.notApplied).toBe(true);
+    expect(result.content).toMatch(/already in Dagatal/i);
+    expect(result.content).toMatch(/Nothing was changed/);
+    expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+
+  it('leaves independent manual event creation unaffected', async () => {
+    const { testAuthority } = await import('./helpers/testAuthority');
+    const recommended = meeting({ entryId: 'E-REC3', subject: '24017 samræming' });
+    await pollCalendar({
+      fetchBatch: async () => batchOf([recommended]),
+      ingest: noopIngest,
+      now: Date.now(),
+    });
+
+    // A person's own request is not a watcher recommendation: no aiSource.
+    const result = await runTool(
+      'create_event',
+      {
+        title: 'Handbókaður fundur',
+        startDate: new Date(todayNoon()).toISOString().slice(0, 10),
+        startTime: '14:00',
+        projectId: P_A,
+      },
+      { mutationAuthority: testAuthority(['create_event']) },
+    );
+
+    const creates = state.calls.filter((c) => c.command === 'event_create');
+    expect(creates).toHaveLength(1);
+    // A model-authored create never asserts provider identity.
+    expect(creates[0].args.outlookEntryId).toBeUndefined();
+    expect(result.metadata?.notApplied).toBeUndefined();
+  });
+});
+
+describe('P2 — an identity exclusion is never reported as a project refusal', () => {
+  it('reports an unverified occurrence as an identity refusal, not "project not writable"', async () => {
+    const { createSystemAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
+    state.meetings = [identityBlockedMeeting()];
+
+    const result = await runTool(
+      'sync_calendar',
+      { range: 'today', preview: false, projectId: P_A },
+      {
+        mutationAuthority: createSystemAuthority({
+          subsystem: 'autonomous',
+          projectId: P_A,
+          tools: ['sync_calendar'],
+        }),
+      },
+    );
+
+    expect(result.metadata?.notApplied).toBe(true);
+    expect(result.content).toMatch(/occurrence identity could not be verified/i);
+    expect(result.content).not.toMatch(/not open for Atlas writes/i);
+    expect(result.metadata?.outcomeCode).toBe('CALENDAR_OCCURRENCE_IDENTITY_UNVERIFIED');
+    expect(result.metadata?.outcomeCode).not.toBe('CALENDAR_PROJECT_NOT_WRITABLE');
+    expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+
+  it('keeps the lifecycle wording for a frozen project', async () => {
+    const { createSystemAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
+    state.projects = [
+      { id: P_A, name: 'Menningarhús', projectNr: '24017', status: 'active', lifecycle: 'frozen' },
+    ];
+    state.meetings = [identityBlockedMeeting()];
+
+    const result = await runTool(
+      'sync_calendar',
+      { range: 'today', preview: false, projectId: P_A },
+      {
+        mutationAuthority: createSystemAuthority({
+          subsystem: 'autonomous',
+          projectId: P_A,
+          tools: ['sync_calendar'],
+        }),
+      },
+    );
+
+    expect(result.metadata?.notApplied).toBe(true);
+    expect(result.content).toMatch(/frozen/i);
+    expect(result.metadata?.outcomeCode).toBe('PROJECT_FROZEN');
+    expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+
+  it('separates authority and identity exclusions in a mixed preview', async () => {
+    const { testAuthority } = await import('./helpers/testAuthority');
+    state.projects = [
+      { id: P_A, name: 'Menningarhús', projectNr: '24017', status: 'active', lifecycle: 'active' },
+      { id: P_B, name: 'Borgartún 12', projectNr: '22104', status: 'active', lifecycle: 'frozen' },
+    ];
+    state.meetings = [
+      identityBlockedMeeting(),
+      meeting({ entryId: 'E-FROZEN', subject: '22104 Borgartún 12 fundur' }),
+    ];
+
+    const result = await runTool(
+      'sync_calendar',
+      { range: 'today', preview: true },
+      { mutationAuthority: testAuthority(['sync_calendar']) },
+    );
+
+    expect(result.content).toContain('2 excluded');
+    expect(result.content).toMatch(/1 by project write authority/i);
+    expect(result.content).toMatch(/1 by unverified occurrence identity/i);
+    // The frozen reason is still stated for its own row, and the identity row is
+    // not relabelled as a frozen project.
+    expect(result.content).toMatch(/frozen/i);
+    expect(result.content).toMatch(/occurrence identity/i);
+    expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
+  });
+
+  it('names both causes on the approval card when an eligible row and an identity row coexist', async () => {
+    const { eventBus } = await import('../lib/eventBus');
+    const { createSystemAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
+
+    const captured: Array<Record<string, any>> = [];
+    const unsubscribe = eventBus.on('agent:approval_required', (event: any) => {
+      captured.push(event?.data?.approvalRequest);
+    });
+
+    state.meetings = [meeting({ entryId: 'E-OK' }), identityBlockedMeeting()];
+    const raised = await runTool(
+      'sync_calendar',
+      { range: 'today', preview: false, projectId: P_A },
+      {
+        mutationAuthority: createSystemAuthority({
+          subsystem: 'autonomous',
+          projectId: P_A,
+          tools: ['sync_calendar'],
+        }),
+        projectId: P_A,
+      },
+    );
+    unsubscribe();
+
+    expect(raised.metadata?.requiresApproval).toBe(true);
+    expect(raised.metadata?.notApplied).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].plan.syncApprovalSummary).toMatchObject({
+      eligibleCount: 1,
+      blockedCount: 1,
+      blockedAuthorityCount: 0,
+      blockedIdentityCount: 1,
+    });
+    expect(String(captured[0].plan.reasoning)).toMatch(/occurrence identity could not be verified/i);
+    expect(String(captured[0].plan.reasoning)).not.toMatch(/project is not open for Atlas writes/i);
   });
 });

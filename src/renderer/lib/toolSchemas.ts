@@ -571,11 +571,6 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: ['meeting', 'deadline', 'milestone', 'reminder', 'other'],
           },
-          outlookEntryId: {
-            type: 'string',
-            description:
-              'Internal — set only when creating this event from a synced Outlook meeting invite. Do not set for a normally-requested meeting.',
-          },
         },
         required: ['title', 'startDate', 'startTime'],
       },
@@ -678,7 +673,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'sync_calendar',
       description:
-        'Compare the OUTLOOK calendar for a period with Dagatal and create what is missing. ALWAYS call this first with preview=true (the default) and show the user the computed difference — which meetings are missing, to which project they belong, and which are excluded because their project is not open for Atlas writes. Only after the user confirms call it again with preview=false AND the id of the ONE project to write to: a confirmed sync never spans several projects. Creation is exactly-once by Outlook identity, so nothing is ever duplicated; a meeting that cannot be safely matched to ONE project is reported, never created against a guessed project. Outlook is only ever READ; nothing is written back to Outlook.',
+        'Compare the OUTLOOK calendar for a period with Dagatal and create what is missing. ALWAYS call this first with preview=true (the default) and show the user the computed difference — which meetings are missing, to which project they belong, which are excluded because their project is not open for Atlas writes, and which are excluded because the Outlook occurrence identity could not be verified. Only after the user confirms call it again with preview=false AND the id of the ONE project to write to: a confirmed sync never spans several projects. Creation is exactly-once by Outlook identity, so nothing is ever duplicated; a meeting that cannot be safely matched to ONE project is reported, never created against a guessed project. Outlook is only ever READ; nothing is written back to Outlook.',
       parameters: {
         type: 'object',
         properties: {

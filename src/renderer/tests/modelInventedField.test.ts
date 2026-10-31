@@ -93,4 +93,31 @@ describe('P2 — create_event asks for a date rather than inventing one', () => 
     await run('create_event', { title: 'Fundur', startDate: '2026-10-12' }, undefined);
     expect(createdOf('event_create')).toBeDefined();
   });
+
+  it('never lets a model-supplied outlookEntryId become provider identity', async () => {
+    await run(
+      'create_event',
+      {
+        title: 'Fundur',
+        startDate: '2026-10-12',
+        outlookEntryId: 'MODEL-INVENTED-SERIES-ID',
+      },
+      'bókaðu fund á mánudag'
+    );
+    const payload = createdOf('event_create')?.args;
+    expect(payload).toBeDefined();
+    // The key is removed before Rust sees it. Manual creation without an
+    // identity remains available; an application sync supplies the real key by
+    // calling `event_create` directly.
+    expect(payload.outlookEntryId).toBeUndefined();
+  });
+
+  it('does not advertise outlookEntryId on create_event at all', async () => {
+    const { getChatTools } = await import('../lib/toolSchemas');
+    const tool = getChatTools().find((t) => t.function.name === 'create_event');
+    expect(tool).toBeDefined();
+    expect(Object.keys(tool!.function.parameters.properties ?? {})).not.toContain(
+      'outlookEntryId'
+    );
+  });
 });
