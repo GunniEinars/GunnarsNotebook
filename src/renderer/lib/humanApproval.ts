@@ -256,6 +256,21 @@ export interface ApprovalDescription {
 }
 
 /**
+ * The app-computed numbers behind a calendar sync approval. The card must show
+ * what is actually proposed — which project, how many eligible meetings, and
+ * how many are excluded — rather than "the Outlook window named in the request".
+ */
+export interface SyncApprovalSummary {
+  projectName: string;
+  eligibleCount: number;
+  blockedCount: number;
+  /** Why the excluded meetings cannot be written (empty when none are). */
+  blockedReason?: string;
+  alreadyCount: number;
+  windowLabel: string;
+}
+
+/**
  * Describe a gated call honestly.
  *
  * `resolved` is an app-resolved target label (the delete registry's own label,
@@ -266,7 +281,8 @@ export interface ApprovalDescription {
 export function describeApproval(
   toolName: string,
   args: Record<string, unknown> | undefined,
-  resolved?: { label?: string; projectId?: string; projectName?: string }
+  resolved?: { label?: string; projectId?: string; projectName?: string },
+  sync?: SyncApprovalSummary
 ): ApprovalDescription {
   const a = (args ?? {}) as Record<string, any>;
   const named =
@@ -310,11 +326,27 @@ export function describeApproval(
     };
   }
   if (toolName === 'sync_calendar') {
+    if (sync) {
+      const excluded =
+        sync.blockedCount > 0
+          ? ` ${sync.blockedCount} meeting(s) are excluded because ${sync.blockedReason || 'the project is not open for Atlas writes'}.`
+          : '';
+      return {
+        action: `create ${sync.eligibleCount} calendar entr${sync.eligibleCount === 1 ? 'y' : 'ies'} from Outlook`,
+        target: `project ${sync.projectName || resolved?.projectId || '(the named project)'}`,
+        consequences:
+          `${sync.eligibleCount} eligible meeting(s) in ${sync.windowLabel} are created as new Dagatal entries ` +
+          `(${sync.alreadyCount} already in Dagatal).${excluded} This approval covers this ONE project and ` +
+          `exactly these reviewed meetings — a meeting that appears later is NOT created without a new review. ` +
+          'It writes new rows; it does not change Outlook.',
+      };
+    }
     return {
       action: 'create calendar entries from Outlook',
-      target: project ? `project ${project}` : 'the Outlook window named in the request',
+      target: project ? `project ${project}` : 'the named project',
       consequences:
-        'Every meeting found in Outlook in that window that is not already on the calendar is created as a new Dagatal entry. This writes new rows; it does not change Outlook.',
+        'Only the missing meetings of the named project are created as new Dagatal entries. This writes new rows; ' +
+        'it does not change Outlook. A confirmed sync must name ONE project.',
     };
   }
   if (toolName.startsWith('delete_')) {

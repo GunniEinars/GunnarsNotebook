@@ -31,6 +31,40 @@ export interface AuthorityRefusal {
 }
 
 /**
+ * The answer to "may Atlas write to THIS project?", for a caller that needs the
+ * decision itself rather than the tool-handler refusal shape.
+ *
+ * `blockMutationForProjectId` answers the same question, but collapses two
+ * outcomes that a multi-destination writer must tell apart: an absent project is
+ * `null` (the handler's own not-found path) while an allowed project is also
+ * `null`. A writer that resolves its destinations as a LIST — the Outlook →
+ * Dagatal sync across several projects — cannot act on `null` alone: it needs to
+ * know whether "no refusal" means "writable" or "this row no longer exists".
+ */
+export type ProjectWriteAuthorityCode =
+  | 'writable'
+  | 'not-found'
+  | 'unverified'
+  | 'frozen'
+  | 'closed'
+  | 'finished'
+  | 'unknown';
+
+export interface ProjectWriteAuthority {
+  code: ProjectWriteAuthorityCode;
+  writable: boolean;
+  projectId: string;
+  /** The project's own name when the row was readable; `''` otherwise. */
+  projectName: string;
+  /** Short, user-facing summary for a report row; `''` when writable. */
+  reason: string;
+  /** The full refusal sentence (`Nothing was changed.` contract); `''` when writable. */
+  refusal: string;
+  /** Metadata code carried by a refusal, when there is one. */
+  outcomeCode?: string;
+}
+
+/**
  * An unrecognised lifecycle value is diagnosed ONCE per project per session.
  *
  * The refusal itself is per-action and always shown; the LOG line would
@@ -69,44 +103,132 @@ export function reportLifecycleDiagnostics(rows: Array<Project | null | undefine
 }
 
 /**
+ * Resolve the write decision for ONE project, reading the row FRESH.
+ *
+ * This is the strict form used by a writer that must decide per destination
+ * (the calendar sync). It distinguishes:
+ *
+ *   • `writable`   — the row exists and its lifecycle/status permit a write.
+ *   • `not-found`  — no row with that id. A destination that no longer exists
+ *                    must never receive a row, so this is a REFUSAL here even
+ *                    though `blockMutationForProjectId` lets it fall through to
+ *                    the handler's own not-found message.
+ *   • `unverified` — the read failed. FAIL CLOSED, exactly as before.
+ *   • `frozen` / `closed` / `finished` / `unknown` — the lifecycle answer.
+ */
+export async function resolveProjectWriteAuthority(
+  projectId: string | null | undefined,
+): Promise<ProjectWriteAuthority> {
+  const id = String(projectId ?? '').trim();
+  if (!id) {
+    return {
+      code: 'not-found',
+      writable: false,
+      projectId: '',
+      projectName: '',
+      reason: 'no project was named',
+      refusal: 'No project was named, so nothing could be written. Nothing was changed.',
+      outcomeCode: 'PROJECT_NOT_FOUND',
+    };
+  }
+  let project: Project | null;
+  try {
+    project = (await tauriAdapter.invoke<Project | null>('project:get', id)) ?? null;
+  } catch (e) {
+    // FAIL CLOSED on a failed read (3.67.1). "I could not read the project"
+    // does not show that the user authorised Atlas to change it.
+    appWarn('[ProjectLifecycle]', 'Could not read the project to authorise an Atlas write — refused', {
+      projectId: id,
+      error: String(e),
+    });
+    return {
+      code: 'unverified',
+      writable: false,
+      projectId: id,
+      projectName: '',
+      reason: 'the project could not be read',
+      refusal:
+        `Atlas could not read the project's state to confirm it may be changed (${String(e)}). ` +
+        `Try again in a moment. Nothing was changed.`,
+      outcomeCode: 'PROJECT_UNREADABLE',
+    };
+  }
+  reportUnknownLifecycle(project);
+  if (!project) {
+    return {
+      code: 'not-found',
+      writable: false,
+      projectId: id,
+      projectName: '',
+      reason: 'the project no longer exists',
+      refusal: `No project with the id "${id}" was found, so nothing was written. Nothing was changed.`,
+      outcomeCode: 'PROJECT_NOT_FOUND',
+    };
+  }
+  const block = blockProjectMutation(project, project.name);
+  if (block) {
+    return {
+      code: block.reason as ProjectWriteAuthorityCode,
+      writable: false,
+      projectId: id,
+      projectName: String(project.name ?? ''),
+      reason: projectWriteReason(block.reason, String(project.name ?? '')),
+      refusal: block.content,
+      outcomeCode: block.metadata.outcomeCode,
+    };
+  }
+  return {
+    code: 'writable',
+    writable: true,
+    projectId: id,
+    projectName: String(project.name ?? ''),
+    reason: '',
+    refusal: '',
+  };
+}
+
+/** A short report phrase for each refusal, with the project named when known. */
+function projectWriteReason(reason: string, projectName: string): string {
+  const named = projectName ? `"${projectName}"` : 'the project';
+  switch (reason) {
+    case 'frozen':
+      return `${named} is frozen`;
+    case 'closed':
+      return `${named} is closed`;
+    case 'finished':
+      return `${named} is finished (archived, completed or cancelled)`;
+    case 'unknown':
+      return `${named} has an unrecognised lifecycle value`;
+    default:
+      return `${named} is not open for Atlas management`;
+  }
+}
+
+/**
  * Should this write proceed? `null` means yes.
  *
  * The message names the project when the row was readable, because "This
  * project is frozen" is much less useful than '"Menningarhúsið" is frozen'
  * when the turn was about a project the user did not have on screen.
+ *
+ * An ABSENT row still returns `null` here, preserving the established contract
+ * that the handler/registry owns its own not-found message. A caller that must
+ * refuse an absent destination (the calendar sync) uses
+ * `resolveProjectWriteAuthority` instead.
  */
 export async function blockMutationForProjectId(
   projectId: string | null | undefined,
 ): Promise<AuthorityRefusal | null> {
   const id = String(projectId ?? '').trim();
   if (!id) return null;
-  let project: Project | null;
-  try {
-    project = (await tauriAdapter.invoke<Project | null>('project:get', id)) ?? null;
-  } catch (e) {
-    // FAIL CLOSED on a failed read (changed in 3.67.1). This gate stands in
-    // front of ATLAS's writes, not the user's own edits, and "I could not read
-    // the project" does not show that the user authorised Atlas to change it —
-    // the reasoning 3.66.1 applied to an unrecognised lifecycle value applies
-    // equally to no answer at all. The refusal says why and is retryable; a
-    // project that genuinely does not exist (`Ok(None)`) still falls through to
-    // the handler's own not-found refusal.
-    appWarn('[ProjectLifecycle]', 'Could not read the project to authorise an Atlas write — refused', {
-      projectId: id,
-      error: String(e),
-    });
-    return {
-      refused: true,
-      reason: 'unverified',
-      content:
-        `Atlas could not read the project's state to confirm it may be changed (${String(e)}). ` +
-        `Try again in a moment. Nothing was changed.`,
-      metadata: { notApplied: true, outcomeCode: 'PROJECT_UNREADABLE' },
-    };
-  }
-  reportUnknownLifecycle(project);
-  if (!project) return null;
-  return blockProjectMutation(project, project.name);
+  const authority = await resolveProjectWriteAuthority(id);
+  if (authority.writable || authority.code === 'not-found') return null;
+  return {
+    refused: true,
+    reason: authority.code,
+    content: authority.refusal,
+    metadata: { notApplied: true, outcomeCode: authority.outcomeCode },
+  };
 }
 
 /**

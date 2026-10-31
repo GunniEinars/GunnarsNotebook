@@ -1876,6 +1876,34 @@ pub fn outlook_fetch_inbox(
 // OUTLOOK CALENDAR (the forward-looking half of the inbound sense)
 // ============================================================================
 
+/// The calendar reader's test-only fixture seam.
+///
+/// It is honoured ONLY on an isolated data root (`paths::is_isolated()`). A
+/// normal production root ignores `GNN_OUTLOOK_CALENDAR_FIXTURE` entirely and
+/// takes the ordinary Outlook path. On an isolated root a configured fixture is
+/// fail-closed: unreadable or malformed JSON is an error, never a silent
+/// fallback to the real calendar.
+fn calendar_fixture_response(
+    fixture_var: Option<String>,
+    isolated: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    if !isolated {
+        return Ok(None);
+    }
+    let Some(raw) = fixture_var else {
+        return Ok(None);
+    };
+    let fixture = raw.trim();
+    if fixture.is_empty() {
+        return Ok(None);
+    }
+    let body = std::fs::read_to_string(fixture)
+        .map_err(|e| format!("Could not read the calendar fixture: {}", e))?;
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("The calendar fixture is not valid JSON: {}", e))?;
+    Ok(Some(parsed))
+}
+
 /// Read upcoming meetings from classic Outlook and return them as structured JSON.
 ///
 /// The companion to `outlook_fetch_inbox`: that one looks backward at mail
@@ -1912,6 +1940,17 @@ pub fn outlook_fetch_calendar(
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::time::Duration;
+
+    // TEST SEAM ONLY — the same boundary `GNN_ATTACHMENT_FIXTURE` uses, now
+    // CONTAINED to an isolated data root. On an ordinary production launch the
+    // variable is ignored and the real Outlook reader runs; only a native
+    // harness with `GUNNARS_DATA_DIR` / `GUNNARS_DB_PATH` may use it. A
+    // configured-but-unreadable fixture on an isolated root is an error, never
+    // a silent fallback to the real mailbox.
+    let fixture_var = std::env::var("GNN_OUTLOOK_CALENDAR_FIXTURE").ok();
+    if let Some(value) = calendar_fixture_response(fixture_var, crate::paths::is_isolated())? {
+        return Ok(value);
+    }
 
     const SCRIPT: &str = include_str!("../../../scripts/outlook_calendar.ps1");
 
@@ -2047,4 +2086,82 @@ pub fn data_root_status(app: tauri::AppHandle) -> Result<serde_json::Value, Stri
         "isolated": crate::paths::is_isolated(),
         "label": crate::paths::isolation_label(),
     }))
+}
+
+#[cfg(test)]
+mod calendar_fixture_tests {
+    use super::calendar_fixture_response;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_path(label: &str) -> std::path::PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "gn_calendar_fixture_{}_{}_{}.json",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+            label
+        ));
+        path
+    }
+
+    fn fixture_file(label: &str, body: &str) -> std::path::PathBuf {
+        let path = temp_path(label);
+        std::fs::write(&path, body).expect("fixture write");
+        path
+    }
+
+    #[test]
+    fn a_normal_production_root_ignores_a_configured_calendar_fixture() {
+        // Even a PERFECTLY READABLE fixture must not activate outside an
+        // isolated root: the ordinary Outlook path is the only production path.
+        let path = fixture_file("normal", r#"{"ok":true,"meetings":[]}"#);
+        let got = calendar_fixture_response(Some(path.to_string_lossy().into_owned()), false)
+            .expect("a normal root must not error on the variable");
+        assert!(got.is_none(), "production must ignore the calendar fixture");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_isolated_root_may_use_a_readable_calendar_fixture() {
+        let path = fixture_file("isolated", r#"{"ok":true,"meetings":[],"complete":true}"#);
+        let got = calendar_fixture_response(Some(path.to_string_lossy().into_owned()), true)
+            .expect("isolated root accepts a readable fixture")
+            .expect("the fixture must be returned");
+        assert_eq!(got["ok"], true);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_isolated_root_fails_closed_on_an_unreadable_fixture() {
+        let path = temp_path("missing");
+        let err = calendar_fixture_response(Some(path.to_string_lossy().into_owned()), true)
+            .expect_err("an unreadable fixture must fail closed");
+        assert!(err.contains("Could not read the calendar fixture"), "got: {err}");
+    }
+
+    #[test]
+    fn an_isolated_root_fails_closed_on_malformed_fixture_json() {
+        let path = fixture_file("malformed", "{not json");
+        let err = calendar_fixture_response(Some(path.to_string_lossy().into_owned()), true)
+            .expect_err("malformed fixture JSON must fail closed");
+        assert!(err.contains("not valid JSON"), "got: {err}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_isolated_root_ignores_a_blank_fixture_variable() {
+        let got = calendar_fixture_response(Some("   ".to_string()), true).expect("blank is not an error");
+        assert!(got.is_none());
+    }
+
+    #[test]
+    fn the_command_gates_the_fixture_on_the_one_isolation_contract() {
+        let src = include_str!("system.rs");
+        assert!(
+            src.contains("calendar_fixture_response(fixture_var, crate::paths::is_isolated())"),
+            "outlook_fetch_calendar must gate the fixture on paths::is_isolated()"
+        );
+    }
 }

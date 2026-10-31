@@ -37,7 +37,7 @@
  */
 
 import type { RegisterId } from './intent';
-import { isNoWriteRequest, isReminderCommand } from './intent';
+import { REGISTERS, isNoWriteRequest, isReminderCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { normalizeRef } from './entityPreflight';
 import { analyzeWriteBasisClauses } from './writeBasis';
@@ -258,6 +258,11 @@ export function resolveChatMutationAuthority(
       }
     : input;
 
+  // D1 — the ONE clause whose requested operation targets calendar
+  // synchronisation, resolved BEFORE the grant loop so the same clause cannot
+  // also authorise a single `create_event` (see below).
+  const syncCandidate = candidates.find(isCalendarSyncCandidate);
+
   for (const candidate of candidates) {
     // An unsettled family is NOT authorization. `mutationOperationOf`'s update
     // default is never used as a substitute for a settled operation.
@@ -280,6 +285,12 @@ export function resolveChatMutationAuthority(
     if (!spec) continue;
     const operation = candidate.actionFamily as MutationOperation;
     if (!spec.operations.has(operation)) continue;
+
+    // ONE instruction, ONE calendar operation. When the clause's principal
+    // requested object IS calendar synchronisation, the same words do not also
+    // authorise creating a single event: "Bættu við fundi í Dagatal sem vantar."
+    // is settled as the sync, never as sync + `create_event` (D1 case F).
+    if (syncCandidate === candidate && register === 'calendar' && operation === 'create') continue;
 
     const clauseProvenance: GrantClauseProvenance = {
       clause: candidate.provenance.clause,
@@ -331,6 +342,63 @@ export function resolveChatMutationAuthority(
       grant.allowedValues = constraint;
     }
     grants.push(grant);
+  }
+
+  // ── Filling in MISSING Outlook meetings (`sync_calendar`) ──────────────────
+  //
+  // `sync_calendar` is its OWN group key: `toolGroupKey` strips no `sync_`
+  // prefix, so the calendar register's `event` create grant can never match it.
+  // Without this grant the chat route could not execute — or even PREVIEW — the
+  // deterministic Outlook sync it advertises, and the ONLY thing standing in
+  // front of the multi-project write was the lifecycle gate evaluating the
+  // optional route project. The application can settle one thing from the
+  // user's own words with certainty: the request targets a CALENDAR operation
+  // that asks for what is MISSING (or explicitly names Outlook / a sync).
+  //
+  // The grant is ONE create on the `sync_calendar` family. It authorises one
+  // sync operation and nothing else; the handler still requires exactly ONE
+  // writable destination project, revalidates that project before every write,
+  // and the human approval binds the reviewed occurrences.
+  // Two separate traps make the register an unreliable selector here:
+  //
+  //   • the Icelandic imperative "bættu … í Dagatal" is classified `unknown`
+  //     by the generic action-family extractor (dative object, no CRUD synonym),
+  //     though the OPERATION is certain — a sync only ever CREATES;
+  //   • the request nearly always names its DESTINATION too ("… fyrir
+  //     Menningarhús"), and the clause resolver's `firstOf` then reports
+  //     `project`, not `calendar` — the same incidental-noun shape the meeting
+  //     minutes resolver documents.
+  //
+  // What the application CAN settle is the user's OWN instruction: it names a
+  // calendar as the OBJECT of the requested operation, asks for what is missing
+  // from it, and carries an explicit add/sync verb. The clause's raw text is
+  // deliberately NOT used — it includes quoted spans, so `Bættu við verkþætti
+  // ("Bættu fundunum sem vantar í Dagatal")` would authorise a calendar sync the
+  // user only quoted. A delete or update request is likewise not a sync: "Eyða
+  // fundi sem vantar í Dagatal" must not create one. Questions and no-write
+  // requests earn nothing.
+  //
+  // D1 (independent acceptance): the calendar nouns ALONE are not enough. A
+  // task/note/risk instruction routinely mentions meetings and a calendar as
+  // CONTEXT — "Bættu við verkþætti fyrir fundina sem vantar í Dagatal", "Add a
+  // task for the meetings missing from the calendar" — and the original detector
+  // granted `sync_calendar` alongside the task create. The principal requested
+  // object is now resolved from the instruction itself (see
+  // `calendarIsRequestedObject`): the calendar must be the object of the write,
+  // or the only preceding object noun must be a project named as the DESTINATION.
+  if (syncCandidate) {
+    grants.push({
+      operation: 'create',
+      family: 'sync_calendar',
+      register: 'calendar',
+      cardinality: 'single',
+      clauseProvenance: {
+        clause: syncCandidate.provenance.clause,
+        instruction: syncCandidate.provenance.instruction,
+        start: syncCandidate.provenance.start,
+        end: syncCandidate.provenance.end,
+      },
+    });
   }
 
   // ── Creating or attaching a meeting's minutes (fundargerð) ─────────────────
@@ -512,6 +580,142 @@ const MINUTES_WRITE_VERB =
 /** An explicit calendar noun or booking verb — the ONE thing that makes a calendar write legitimate. */
 const EXPLICIT_CALENDAR =
   /dagatal|\bcalendar\b|(?<!\p{L})viðburð\p{L}*|\bevents?\b|(?<!\p{L})bók(?:a|uðu|ið|ar|un)(?!\p{L})/iu;
+
+/**
+ * The marker that separates "create one event" from "fill in the MISSING
+ * Outlook meetings" (`sync_calendar`). Icelandic declines/compounds, so the
+ * stems are loose on purpose; `\b` is deliberately NOT used after a letter
+ * (it is ASCII-only and never fires after á/ö/ð).
+ */
+const CALENDAR_SYNC_MARKER =
+  /(?<!\p{L})(?:outlook|samstill\p{L}*|samstilla\p{L}*|sync\p{L}*|vantar|vanti|vantaði|missing)(?!\p{L})/iu;
+
+/**
+ * The ADD/SYNC imperative that makes a missing-meetings sentence a request to
+ * fill the calendar in. Required on its own, so a delete ("Eyða fundi sem
+ * vantar…") or update ("Uppfærðu fundinn sem vantar…") never becomes a create.
+ */
+const CALENDAR_SYNC_VERB =
+  /(?<!\p{L})(?:bæt(?:a|tu|ir|i|ið|um|ist)|set(?:ja|tu)|samstill\p{L}*|samstilla\p{L}*|sync\p{L}*)(?!\p{L})|\b(?:add|insert|import|sync)\b/iu;
+
+/**
+ * The registers whose noun can be the OBJECT of a requested write. Deliberately
+ * not every register: `openLoop` ("vantar"), `autonomous` and `atlasActivity`
+ * are informational/policy surfaces, and their words ("vantar" = missing) are
+ * exactly the incidental vocabulary a sync sentence carries. Reading them as an
+ * object register would make every legitimate sync look like it had another
+ * object.
+ */
+const SYNC_OBJECT_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
+  'project',
+  'task',
+  'calendar',
+  'note',
+  'rfi',
+  'risk',
+  'changeOrder',
+  'submittal',
+  'transmittal',
+  'procurement',
+  'coordination',
+  'contact',
+  'deliverable',
+  'meeting',
+  'email',
+  'finance',
+  'costEstimate',
+  'notebook',
+  'photo',
+  'schedule',
+  'folder',
+  'artifact',
+  'memory',
+  'reminder',
+  'link',
+]);
+
+interface FirstObjectRegister {
+  register: RegisterId;
+  index: number;
+}
+
+/**
+ * The EARLIEST register noun (of a write-object register) in one instruction.
+ *
+ * Positional, not `intent.registers` order: that set is enumerated in REGISTERS
+ * order and `firstOf` therefore prefers `project`/`task`/`calendar` regardless of
+ * where they sit in the sentence. For "Bættu við verkþætti fyrir fundina sem
+ * vantar í Dagatal" the request's object is the tasks, while the calendar is the
+ * destination of a relative clause; reading the register SET cannot tell those
+ * apart, but their positions can.
+ *
+ * Uses the canonical vocabulary in `REGISTERS`; it introduces no new nouns.
+ */
+function firstWriteObjectRegister(text: string): FirstObjectRegister | null {
+  let best: FirstObjectRegister | null = null;
+  for (const spec of REGISTERS) {
+    if (!SYNC_OBJECT_REGISTERS.has(spec.id)) continue;
+    for (const pattern of spec.patterns) {
+      const re = pattern.global
+        ? new RegExp(pattern.source, pattern.flags.replace(/g/g, ''))
+        : pattern;
+      const match = re.exec(text);
+      if (!match) continue;
+      const index = match.index ?? 0;
+      if (!best || index < best.index) best = { register: spec.id, index };
+    }
+  }
+  return best;
+}
+
+/**
+ * Is this project noun the DESTINATION of the instruction ("fyrir verkefni X",
+ * "for project X") rather than the object of the write? Only the destination
+ * form keeps a calendar sync legitimate when the project is named first.
+ */
+const PROJECT_DESTINATION_LEAD =
+  /(?<!\p{L})(?:fyrir|í|inn\s+í|in|into|for|to|á)\s+(?:\p{L}+\s+){0,2}?$/iu;
+
+function projectIsDestination(text: string, index: number): boolean {
+  return PROJECT_DESTINATION_LEAD.test(text.slice(Math.max(0, index - 40), index));
+}
+
+/**
+ * Is the calendar the OBJECT of the operation this instruction requests?
+ *
+ * The rule the D1 acceptance asks for, and nothing broader: the earliest
+ * write-object noun in the clause must be the calendar itself, or a project that
+ * is named as the DESTINATION ("… fyrir verkefni X"). Any other register noun in
+ * front of the calendar means the clause requests THAT register and merely
+ * mentions meetings/calendar as context, so no sync grant may be minted.
+ */
+function calendarIsRequestedObject(instruction: string): boolean {
+  const first = firstWriteObjectRegister(instruction);
+  if (!first) return false;
+  if (first.register === 'calendar') return true;
+  return first.register === 'project' && projectIsDestination(instruction, first.index);
+}
+
+/**
+ * Is this ONE clause an independent, actionable instruction whose requested
+ * operation targets calendar synchronisation?
+ *
+ * Reuses the clause-scoped candidate provenance (quoted spans already removed),
+ * the candidate's own operation, and the register vocabulary. It is not a second
+ * instruction classifier: it only narrows WHICH already-recognised write clause
+ * may carry the `sync_calendar` grant.
+ */
+function isCalendarSyncCandidate(candidate: ExplicitWriteBasisCandidate): boolean {
+  const instruction = candidate.provenance.instruction;
+  if (!instruction) return false;
+  if (candidate.actionFamily === 'update' || candidate.actionFamily === 'delete') return false;
+  if (/\?/u.test(instruction)) return false;
+  if (isNoWriteRequest(instruction)) return false;
+  if (!EXPLICIT_CALENDAR.test(instruction)) return false;
+  if (!CALENDAR_SYNC_MARKER.test(instruction)) return false;
+  if (!CALENDAR_SYNC_VERB.test(instruction)) return false;
+  return calendarIsRequestedObject(instruction);
+}
 
 /**
  * Is this message a request to CREATE/ATTACH a meeting's minutes? The application

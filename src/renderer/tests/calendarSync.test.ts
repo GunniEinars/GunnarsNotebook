@@ -27,6 +27,7 @@ import type { ProjectRef } from '../lib/projectTextMatch';
 
 const NOW = new Date(2026, 8, 23, 9, 0, 0, 0).getTime();
 const WINDOW = resolveCalendarWindow({ range: 'today' }, NOW);
+const reviewed = (projectId: string, outlookEntryIds: string[]) => ({ projectId, outlookEntryIds });
 
 const projectA: ProjectRef = { id: 'pA', name: 'Menningarhús', projectNr: '24017' };
 const projectB: ProjectRef = { id: 'pB', name: 'Borgartún 12', projectNr: '22104' };
@@ -83,6 +84,7 @@ function harness(meetings: CalendarMeeting[], existing: ExistingEvent[] = []): H
       loadKnownContacts: async () => new Map<string, string[]>(),
       loadThreadProjects: async () => new Map<string, string>(),
       resolveEntityProjects: async () => [],
+      authorizeProject: async () => ({ writable: true }),
       eventsForProject: async () => events,
       createEvent,
     },
@@ -106,7 +108,13 @@ describe('preview first — nothing is created until the user confirms', () => {
 
   it('a confirmed run creates exactly the missing rows, with their Outlook identity', async () => {
     const h = harness([meeting({ entryId: 'E-1' }), meeting({ entryId: 'E-2', subject: '24017 hönnunarfundur' })]);
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-1', 'E-2']),
+      ...h.deps,
+    });
 
     expect(h.createEvent).toHaveBeenCalledTimes(2);
     expect(result.created.map((c) => c.outlookEntryId).sort()).toEqual(['E-1', 'E-2']);
@@ -118,10 +126,22 @@ describe('preview first — nothing is created until the user confirms', () => {
 describe('exactly once, however often it is asked', () => {
   it('a repeated sync creates nothing', async () => {
     const h = harness([meeting({ entryId: 'E-1' })]);
-    await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-1']),
+      ...h.deps,
+    });
     expect(h.createEvent).toHaveBeenCalledTimes(1);
 
-    const second = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const second = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-1']),
+      ...h.deps,
+    });
     expect(h.createEvent).toHaveBeenCalledTimes(1);
     expect(second.created).toHaveLength(0);
     expect(second.analysis.diff.alreadyInDagatal).toBe(1);
@@ -137,7 +157,13 @@ describe('exactly once, however often it is asked', () => {
       ],
       [{ id: 'ev-existing', outlookEntryId: 'E-A' }],
     );
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-B']),
+      ...h.deps,
+    });
 
     expect(result.created).toHaveLength(1);
     expect(result.created[0].outlookEntryId).toBe('E-B');
@@ -147,7 +173,13 @@ describe('exactly once, however often it is asked', () => {
 describe('ambiguity and scope', () => {
   it('an ambiguous meeting is reported and never created', async () => {
     const h = harness([meeting({ entryId: 'E-X', subject: 'Menningarhús og Borgartún 12 sameiginlegur fundur' })]);
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-X']),
+      ...h.deps,
+    });
 
     expect(result.created).toHaveLength(0);
     expect(h.createEvent).not.toHaveBeenCalled();
@@ -166,16 +198,33 @@ describe('ambiguity and scope', () => {
     expect(preview.analysis.diff.ambiguous).toHaveLength(1);
     expect(preview.analysis.diff.rows.find((r) => r.meeting.entryId === 'E-B')).toBeUndefined();
 
-    const confirmed = await syncCalendarWindow({ window: WINDOW, preview: false, projectId: 'pA', ...h.deps });
+    const confirmed = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-A']),
+      ...h.deps,
+    });
     expect(confirmed.created.map((c) => c.outlookEntryId)).toEqual(['E-A']);
     expect(h.createEvent).toHaveBeenCalledTimes(1);
   });
 
-  it('a scoped sync against a project with nothing missing writes nothing', async () => {
+  it('a scoped sync against a project with nothing missing writes nothing — and names the reviewed occurrence', async () => {
     const h = harness([meeting({ entryId: 'E-A', subject: '24017 samræming' })]);
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, projectId: 'pB', ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pB',
+      reviewedScope: reviewed('pB', ['E-NOT-IN-WINDOW']),
+      ...h.deps,
+    });
     expect(result.created).toHaveLength(0);
     expect(h.createEvent).not.toHaveBeenCalled();
+    // D3: the reviewed occurrence is accounted for, not silently dropped.
+    expect(result.reviewedOutcomes).toEqual([
+      expect.objectContaining({ outlookEntryId: 'E-NOT-IN-WINDOW', state: 'not_in_window' }),
+    ]);
+    expect(renderCalendarSync(result)).toContain('not present in the selected Outlook window');
   });
 });
 
@@ -208,7 +257,13 @@ describe('a failure is stated, never a false success', () => {
       if (calls === 1) throw new Error('database is locked');
       return { id: 'ev-late', outlookEntryId: 'E-2' } as ExistingEvent;
     });
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-1', 'E-2']),
+      ...h.deps,
+    });
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0].error).toContain('database is locked');
     expect(result.created).toHaveLength(1);
@@ -220,7 +275,13 @@ describe('a failure is stated, never a false success', () => {
     // "the write returned" is not "the row is there".
     h.deps.createEvent = vi.fn(async () => ({ id: 'ev-1', outlookEntryId: null }) as ExistingEvent);
     h.deps.eventsForProject = async () => [];
-    const result = await syncCalendarWindow({ window: WINDOW, preview: false, ...h.deps });
+    const result = await syncCalendarWindow({
+      window: WINDOW,
+      preview: false,
+      projectId: 'pA',
+      reviewedScope: reviewed('pA', ['E-1']),
+      ...h.deps,
+    });
     expect(result.created).toHaveLength(1);
     expect(result.verified).toBe(false);
     // The report must not claim verification it does not have.

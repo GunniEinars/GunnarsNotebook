@@ -277,6 +277,21 @@ export interface AgentPlan {
    * point of asking. The executor never reads it.
    */
   targetLabel?: string;
+  /**
+   * M2-A — the app-computed numbers behind a calendar-sync approval: the ONE
+   * destination project, eligible count and excluded count/reason. Persisted on
+   * the plan (like `targetLabel`) so a card restored after a restart still
+   * states the reviewed scope instead of re-deriving a generic sentence from
+   * arguments alone. The executor never reads it.
+   */
+  syncApprovalSummary?: {
+    projectName: string;
+    eligibleCount: number;
+    blockedCount: number;
+    blockedReason?: string;
+    alreadyCount: number;
+    windowLabel: string;
+  };
   /** 'ask' when Atlas wants human confirmation before acting */
   action?: 'execute' | 'ask';
   /** The yes/no question to present when action === 'ask' */

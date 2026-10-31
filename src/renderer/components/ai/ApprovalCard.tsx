@@ -50,7 +50,15 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
   // `describeApproval` had the row); the card must show THAT, not re-derive a
   // name from arguments that may carry only an id. `plan.targetLabel` is the
   // persisted copy, so this survives a restart.
-  const description = describeApproval(request.toolName, request.args);
+  const description = describeApproval(
+    request.toolName,
+    request.args,
+    undefined,
+    // Persisted by the executor when it computed the reviewed calendar-sync
+    // scope. Passing it is what makes the card state the eligible/excluded
+    // counts instead of falling back to a generic sentence.
+    (request.plan as any)?.syncApprovalSummary,
+  );
   const targetLabel =
     String((request.plan as any)?.targetLabel || '').trim() || description.target;
   const editable = !gated;

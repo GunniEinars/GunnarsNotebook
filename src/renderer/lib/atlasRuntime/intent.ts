@@ -441,7 +441,7 @@ const WRITE_PATTERNS: RegExp[] = [
   /(?<!\p{L})taktu\s+\p{L}+.{0,20}\s+af(?!\p{L})/iu,
   // English. `bump`/`tick … off` verbs a 4B PM assistant sees constantly for
   // "raise priority" / "mark done" and neither stems onto anything above.
-  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule|bump|tick)\b/i,
+  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule|bump|tick|sync)\b/i,
   // "push the deadline (out/back)", "take it/that off (the board/list/agenda)" —
   // idiomatic English for update/remove that "push"/"take" alone would over-match.
   /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,

@@ -678,7 +678,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'sync_calendar',
       description:
-        'Compare the OUTLOOK calendar for a period with Dagatal and create what is missing. ALWAYS call this first with preview=true (the default) and show the user the computed difference — which meetings are missing and to which project they belong — then ask them to confirm. Only after the user confirms call it again with preview=false. Creation is exactly-once by Outlook identity, so nothing is ever duplicated; a meeting that cannot be safely matched to ONE project is reported, never created against a guessed project. Outlook is only ever READ; nothing is written back to Outlook.',
+        'Compare the OUTLOOK calendar for a period with Dagatal and create what is missing. ALWAYS call this first with preview=true (the default) and show the user the computed difference — which meetings are missing, to which project they belong, and which are excluded because their project is not open for Atlas writes. Only after the user confirms call it again with preview=false AND the id of the ONE project to write to: a confirmed sync never spans several projects. Creation is exactly-once by Outlook identity, so nothing is ever duplicated; a meeting that cannot be safely matched to ONE project is reported, never created against a guessed project. Outlook is only ever READ; nothing is written back to Outlook.',
       parameters: {
         type: 'object',
         properties: {
@@ -698,7 +698,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: {
             type: 'string',
             description:
-              'Restrict to one project (its id). Omit to sync across all live projects. This filter never guesses: meetings belonging to another project, or to none, are reported and not created here.',
+              'The ONE project to write to (its id). Required when preview=false — one approval never authorises writes across several projects. On a preview it restricts the report to that project; omit it to see every project. This filter never guesses: meetings belonging to another project, or to none, are reported and not created here.',
           },
         },
       },

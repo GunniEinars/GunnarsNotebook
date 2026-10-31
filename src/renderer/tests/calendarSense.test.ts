@@ -252,6 +252,7 @@ describe('the rendered report states the computed numbers', () => {
         projectMatched: 1,
         alreadyInDagatal: 0,
         missing: [missingRow],
+        blocked: [],
         ambiguous: [ambiguousRow],
         unmatched: 0,
       },
@@ -267,7 +268,16 @@ describe('the rendered report states the computed numbers', () => {
       reason: '',
       window: resolveCalendarWindow({ range: 'today' }, NOW),
       read: { ok: true, reason: '', meetings: [], complete: false, truncated: true, scanned: 1, ingested: 1, refreshed: 0, failed: 0 },
-      diff: { rows: [], total: 0, projectMatched: 0, alreadyInDagatal: 0, missing: [], ambiguous: [], unmatched: 0 },
+      diff: {
+        rows: [],
+        total: 0,
+        projectMatched: 0,
+        alreadyInDagatal: 0,
+        missing: [],
+        blocked: [],
+        ambiguous: [],
+        unmatched: 0,
+      },
     });
     expect(text).toContain('did NOT prove the whole window was covered');
   });

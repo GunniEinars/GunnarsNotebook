@@ -534,8 +534,11 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // it fans out into nothing. Without this membership the reminder grant could
   // never match, so a chat-created reminder was refused as unauthorised.
   'schedule_reminder',
-  // Calendar
-  'create_event', 'update_event', 'delete_event',
+  // Calendar. `sync_calendar` is ONE deterministic operation whose confirmed
+  // write is bounded to ONE resolved project and the reviewed occurrences
+  // (`calendarSense`), so a single-cardinality chat grant is its correct
+  // identity — without this membership the request could never match it.
+  'create_event', 'update_event', 'delete_event', 'sync_calendar',
   // Meeting minutes / attachment (fundargerð). `attach_meeting_minutes` files
   // a document against ONE resolved meeting and `create_meeting_minutes`
   // creates ONE record — both single-record, both in family `meeting_minute`.

@@ -254,6 +254,21 @@ export const WRITE_FORM_LEMMAS: readonly WriteFormLemma[] = [
     writeOperations: ['create'],
   },
   {
+    // "Samstilltu fundina í Dagatal." — filling the calendar from Outlook is a
+    // write, and without this lemma the imperative was invisible to the
+    // classifier, so the ONE deterministic sync the app advertises could not be
+    // reached by the phrasing a PM actually uses. Accepted forms are the verb
+    // forms only: the participle `samstillt` is framed, never a bare command
+    // (a state — "fundurinn er samstilltur" — is not a request).
+    lemma: 'samstilla',
+    occurrenceStems: ['samstill'],
+    imperatives: ['samstilla', 'samstilltu', 'samstillið'],
+    infinitives: ['samstilla'],
+    finiteRequestForms: ['samstillir'],
+    supines: ['samstillt'],
+    writeOperations: ['create'],
+  },
+  {
     // Not part of the old broad stem set, but the persistence imperative the
     // required homograph set names ("Vistaðu skjalið." must be a write).
     lemma: 'vista',

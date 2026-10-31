@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { findExplicitWriteCandidates } from '../lib/atlasRuntime/writeBasis';
 import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
 import { matchGrant } from '../lib/atlasRuntime/mutationAuthority';
+import { gateWriteGrants, instructionWriteGate } from '../lib/atlasRuntime/instructionWriteGate';
 import type { ExplicitWriteBasisCandidate } from '../lib/atlasRuntime/writeBasis';
 import type { ResolvedEntity } from '../lib/atlasRuntime/entityPreflight';
 
@@ -250,5 +251,241 @@ describe('no grant when the request is not an explicit, resolvable write', () =>
       entityResolution: [],
     });
     expect(grants).toEqual([]);
+  });
+});
+
+// ── M2-A — the Outlook → Dagatal sync is authorised by the request ──────────
+//
+// `sync_calendar` is a group key of its own, so a calendar `event` grant can
+// never match it. Before M2-A the chat route refused the tool outright, which
+// meant the deterministic sync (and its preview) was unreachable while the
+// lifecycle gate's optional route project was the only thing "deciding" where a
+// multi-project write went.
+
+describe('calendar sync — one narrow grant, only for a MISSING-meetings request', () => {
+  it('authorises sync_calendar when the user asks to fill in missing calendar entries', () => {
+    const grants = resolve('Bættu fundunum sem vantar í Dagatal fyrir Menningarhús.');
+    const sync = grants.filter((g) => g.family === 'sync_calendar');
+    expect(sync).toHaveLength(1);
+    expect(sync[0]).toMatchObject({ operation: 'create', register: 'calendar', cardinality: 'single' });
+  });
+
+  it('accepts the English and the explicit-Outlook form', () => {
+    for (const message of [
+      'Add the missing meetings to my calendar.',
+      'Bættu þeim fundum sem vantar í Dagatal úr Outlook.',
+    ]) {
+      const grants = resolve(message);
+      expect(grants.some((g) => g.family === 'sync_calendar'), message).toBe(true);
+    }
+  });
+
+  it('does NOT widen an ordinary calendar create into an Outlook sync', () => {
+    const grants = resolve('Búðu til fund í Dagatal á morgun.');
+    expect(grants.some((g) => g.family === 'sync_calendar')).toBe(false);
+    expect(grants.some((g) => g.family === 'event')).toBe(true);
+  });
+
+  it('a read question authorises nothing at all', () => {
+    expect(resolve('Hvaða fundi vantar í Dagatal?')).toEqual([]);
+  });
+
+  it('the grant can only be matched by sync_calendar, and only for the bound project', () => {
+    const grants = resolve('Bættu fundunum sem vantar í Dagatal fyrir Menningarhús.');
+    expect(matchGrant(grants, 'sync_calendar', { range: 'today', preview: false, projectId: P1 }, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'sync_calendar', { range: 'today', preview: false, projectId: P2 }, P1).ok).toBe(false);
+    expect(matchGrant(grants, 'create_task', { title: 'x', projectId: P1 }, P1).ok).toBe(false);
+  });
+});
+
+// ── M2-A D1 — exact user-instruction authority ───────────────────────────────
+//
+// The sync grant is derived from the user's OWN actionable instruction, not the
+// raw clause (which may contain a quoted command) and not merely from the
+// presence of the word "missing". A delete, an update, a question, a read-only
+// request and a quoted sync inside another request authorise NOTHING here.
+
+describe('calendar sync — D1 exact instruction authority', () => {
+  const families = (message: string) => resolve(message).map((g) => g.family);
+
+  it('a delete request never authorises a calendar create/sync', () => {
+    for (const message of ['Eyða fundi sem vantar í Dagatal.', 'Delete the meeting missing from the calendar.']) {
+      expect(families(message), message).not.toContain('sync_calendar');
+    }
+  });
+
+  it('an update request never authorises a calendar create/sync', () => {
+    for (const message of [
+      'Uppfærðu fundinn sem vantar í Dagatal.',
+      'Update the meeting that is missing from the calendar.',
+    ]) {
+      expect(families(message), message).not.toContain('sync_calendar');
+    }
+  });
+
+  it('a quoted sync instruction inside a task request does not authorise a calendar sync', () => {
+    const isGrants = resolve('Bættu við verkþætti („Bættu fundunum sem vantar í Dagatal“).');
+    expect(isGrants.map((g) => g.family)).toEqual(['task']);
+    expect(isGrants.some((g) => g.family === 'sync_calendar')).toBe(false);
+
+    const enGrants = resolve('Add a task ("Add the missing meetings to my calendar").');
+    expect(enGrants.map((g) => g.family)).toEqual(['task']);
+    expect(enGrants.some((g) => g.family === 'sync_calendar')).toBe(false);
+  });
+
+  it('a question or read-only request authorises nothing', () => {
+    for (const message of [
+      'Hvað vantar í Dagatal?',
+      'Hvaða fundi vantar í Dagatal?',
+      'What is missing from the calendar?',
+      'Which meetings are missing from the calendar?',
+    ]) {
+      expect(resolve(message), message).toEqual([]);
+    }
+  });
+
+  it('a genuine add/sync request authorises exactly one sync grant, and no unrelated write', () => {
+    for (const message of [
+      'Bættu fundunum sem vantar í Dagatal fyrir Menningarhús.',
+      'Add the meetings that are missing from the calendar for project X.',
+    ]) {
+      const grants = resolve(message);
+      expect(grants.filter((g) => g.family === 'sync_calendar'), message).toHaveLength(1);
+      expect(matchGrant(grants, 'create_event', { title: 'x', projectId: P1 }, P1).ok, message).toBe(false);
+      expect(matchGrant(grants, 'create_task', { title: 'x', projectId: P1 }, P1).ok, message).toBe(false);
+      expect(matchGrant(grants, 'sync_calendar', { preview: false, projectId: P1 }, P1).ok).toBe(true);
+    }
+  });
+
+  it('a genuinely mixed request keeps ONLY the operations it explicitly asks for', () => {
+    // "Add the missing meetings … and add a task" = two independent clauses.
+    const grants = resolve(
+      'Bættu fundunum sem vantar í Dagatal fyrir Menningarhús og búðu til verkþátt sem heitir Steypa.',
+    );
+    expect(grants.filter((g) => g.family === 'sync_calendar')).toHaveLength(1);
+    expect(grants.filter((g) => g.family === 'task' && g.operation === 'create')).toHaveLength(1);
+    expect(grants.filter((g) => g.family === 'event')).toHaveLength(0);
+  });
+});
+
+// ── M2-A D1 — the calendar must be the requested OBJECT ─────────────────────
+//
+// The reproduced defect (independent acceptance): the real resolver granted BOTH
+// task creation and `sync_calendar` for
+//
+//   "Bættu við verkþætti fyrir fundina sem vantar í Dagatal."
+//   "Add a task for the meetings missing from the calendar."
+//
+// because the detector required a calendar noun, a missing marker and an
+// add/sync verb — all three of which those sentences carry — but never asked
+// whether the calendar was the OBJECT of the requested operation. These tests
+// exercise the REAL extractor, the REAL resolver and the REAL grant matcher, and
+// assert EXACT grant sets.
+
+describe('calendar sync — D1 principal-object authority', () => {
+  const reviewedScope = { projectId: P1, outlookEntryIds: ['E-1'] };
+  const syncCall = { range: 'today', preview: false, projectId: P1, _reviewedSyncScope: reviewedScope };
+  const taskCall = { title: 'x', projectId: P1 };
+  const families = (message: string) => resolve(message).map((g) => g.family);
+
+  it('A. a task instruction that mentions meetings/calendar as CONTEXT grants only the task', () => {
+    const message = 'Bættu við verkþætti fyrir fundina sem vantar í Dagatal.';
+    // Non-vacuity: every signal the OLD detector required is present, so this
+    // refusal is the principal-object rule, not a phrase that never matched.
+    expect(message).toMatch(/dagatal/i);
+    expect(message).toMatch(/vantar/i);
+    expect(message).toMatch(/bættu/i);
+
+    const grants = resolve(message);
+    expect(families(message)).toEqual(['task']);
+    expect(matchGrant(grants, 'create_task', taskCall, P1).ok).toBe(true);
+    // A wrongly proposed sync is refused even with a valid project AND the
+    // reviewed scope the real handler would accept.
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(false);
+  });
+
+  it('B. the English equivalent grants only the task', () => {
+    const message = 'Add a task for the meetings missing from the calendar.';
+    expect(message).toMatch(/calendar/i);
+    expect(message).toMatch(/missing/i);
+    expect(message).toMatch(/add/i);
+
+    const grants = resolve(message);
+    expect(families(message)).toEqual(['task']);
+    expect(matchGrant(grants, 'create_task', taskCall, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(false);
+  });
+
+  it('C. a sync whose project is a DESTINATION grants only sync_calendar', () => {
+    const message = 'Bættu fundunum sem vantar í Dagatal fyrir verkefni X.';
+    const grants = resolve(message);
+    expect(families(message)).toEqual(['sync_calendar']);
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'create_task', taskCall, P1).ok).toBe(false);
+    expect(matchGrant(grants, 'create_event', taskCall, P1).ok).toBe(false);
+  });
+
+  it('D. an explicit English sync grants only sync_calendar', () => {
+    const message = 'Sync the missing Outlook meetings into the calendar for project X.';
+    const grants = resolve(message);
+    expect(families(message)).toEqual(['sync_calendar']);
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'create_task', taskCall, P1).ok).toBe(false);
+    expect(matchGrant(grants, 'create_event', taskCall, P1).ok).toBe(false);
+  });
+
+  it('E. two independent commands each keep their own grant', () => {
+    // The literal sentence's FIRST command names the PROJECT register
+    // ("verkefni"), for which chat authority issues no grant by design — so the
+    // one ESTABLISHED command is the sync. The equivalent TASK phrasing
+    // establishes both, and neither clause suppresses the other.
+    expect(families('Stofnaðu verkefni og samstilltu fundina í Dagatal fyrir verkefni X.')).toEqual([
+      'sync_calendar',
+    ]);
+
+    const grants = resolve('Stofnaðu verkþátt og samstilltu fundina í Dagatal fyrir verkefni X.');
+    expect(grants.map((g) => g.family)).toEqual(['task', 'sync_calendar']);
+    expect(matchGrant(grants, 'create_task', taskCall, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(true);
+  });
+
+  it('F. one ambiguous calendar instruction never grants BOTH create_event and sync_calendar', () => {
+    const grants = resolve('Bættu við fundi í Dagatal sem vantar.');
+    expect(grants.map((g) => g.family)).toEqual(['sync_calendar']);
+    expect(grants.some((g) => g.family === 'event')).toBe(false);
+    expect(matchGrant(grants, 'sync_calendar', syncCall, P1).ok).toBe(true);
+    expect(matchGrant(grants, 'create_event', taskCall, P1).ok).toBe(false);
+  });
+
+  it('a non-calendar write instruction that mentions the calendar as context never grants sync', () => {
+    for (const message of [
+      'Add a note about the meetings missing from the calendar.',
+      'Skráðu áhættu vegna funda sem vantar í Dagatal.',
+      'Búðu til verkefni fyrir fundina sem vantar í Dagatal.',
+    ]) {
+      expect(resolve(message).some((g) => g.family === 'sync_calendar'), message).toBe(false);
+    }
+  });
+
+  it('G. a quoted or pasted sync instruction never mints a sync grant', () => {
+    // Quoted content is already excluded by the extractor's provenance…
+    expect(resolve('Bættu við verkþætti („Bættu fundunum sem vantar í Dagatal“).')).toEqual([
+      expect.objectContaining({ family: 'task' }),
+    ]);
+    // …and pasted content is excluded by the instruction/content boundary the
+    // chat route applies to the resolver's output.
+    const message = 'Bættu fundunum sem vantar í Dagatal fyrir verkefni X.';
+    const grants = resolve(message);
+    expect(grants.some((g) => g.family === 'sync_calendar')).toBe(true);
+    const pastedOnly = gateWriteGrants(
+      grants,
+      instructionWriteGate({
+        instruction: '',
+        reliable: false,
+        writesAllowed: false,
+        reason: 'pasted content only',
+      })
+    );
+    expect(pastedOnly).toEqual([]);
   });
 });

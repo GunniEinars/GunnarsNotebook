@@ -31,6 +31,7 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import { isTerminalProjectStatus } from './projectLifecycle';
+import { resolveProjectWriteAuthority } from './projectAuthority';
 import { appLog, appWarn } from '../store/useLogStore';
 import { ipc } from './ipc';
 import { formatDate, formatTime } from './dateFormat';
@@ -273,7 +274,15 @@ export function associateMeeting(
 
 // ── Diff (pure) ──────────────────────────────────────────────────────────────
 
-export type CalendarRowState = 'in_dagatal' | 'missing' | 'ambiguous' | 'unmatched';
+export type CalendarRowState = 'in_dagatal' | 'missing' | 'blocked' | 'ambiguous' | 'unmatched';
+
+/**
+ * Whether Atlas may write to a destination project. Read FRESH by the caller —
+ * `calendarSense` never caches it.
+ */
+export type CalendarProjectWriteAuthority =
+  | { writable: true }
+  | { writable: false; reason: string };
 
 export interface CalendarDiffRow {
   meeting: CalendarMeeting;
@@ -284,15 +293,19 @@ export interface CalendarDiffRow {
   candidates: Array<{ projectId: string; projectName: string }>;
   /** The existing Dagatal event, when `in_dagatal`. */
   eventId?: string;
+  /** Why a project-matched row cannot be written, when `state === 'blocked'`. */
+  blockedReason?: string;
 }
 
 export interface CalendarDiff {
   rows: CalendarDiffRow[];
   total: number;
-  /** Rows with exactly one project (missing + already in Dagatal). */
+  /** Rows with exactly one project (missing + blocked + already in Dagatal). */
   projectMatched: number;
   alreadyInDagatal: number;
   missing: CalendarDiffRow[];
+  /** Project-matched rows whose destination is not open for Atlas writes. */
+  blocked: CalendarDiffRow[];
   ambiguous: CalendarDiffRow[];
   unmatched: number;
 }
@@ -310,11 +323,21 @@ export function computeCalendarDiff(input: {
   meetings: CalendarMeeting[];
   associations: MeetingAssociation[];
   eventsByProject: Map<string, Map<string, string>>;
+  /**
+   * The destination authority resolved for each matched project. An entry is
+   * REQUIRED to create: a project absent from this map is treated as
+   * "not verified", never as writable. `analyseCalendarWindow` supplies it for
+   * every sync; the read-only `check_calendar` path supplies nothing and keeps
+   * its unchanged `missing` reporting.
+   */
+  authorityByProject?: Map<string, CalendarProjectWriteAuthority>;
   /** Restrict the result to one project's rows (never assumes it for writes). */
   projectId?: string;
 }): CalendarDiff {
   const rows: CalendarDiffRow[] = [];
   const eventsFor = (projectId: string) => input.eventsByProject.get(projectId) ?? new Map<string, string>();
+  const authorityFor = (projectId: string): CalendarProjectWriteAuthority | undefined =>
+    input.authorityByProject?.get(projectId);
 
   for (let i = 0; i < input.meetings.length; i++) {
     const meeting = input.meetings[i];
@@ -324,14 +347,28 @@ export function computeCalendarDiff(input: {
     let row: CalendarDiffRow;
     if (association.state === 'trusted' && association.projectId) {
       const existingEventId = eventsFor(association.projectId).get(meeting.entryId);
+      const authority = authorityFor(association.projectId);
+      // When a caller supplies an authority map, EVERY matched row must have an
+      // answer: a missing entry is "not verified", never "writable". The only
+      // caller without the map is the read-only `check_calendar` analysis,
+      // which writes nothing.
+      const unresolved = input.authorityByProject !== undefined && authority === undefined;
+      const blocked = !existingEventId && (unresolved || (authority !== undefined && !authority.writable));
       row = {
         meeting,
-        state: existingEventId ? 'in_dagatal' : 'missing',
+        state: existingEventId ? 'in_dagatal' : blocked ? 'blocked' : 'missing',
         projectId: association.projectId,
         projectName: association.projectName,
         matchedOn: association.matchedOn,
         candidates: association.candidates,
         ...(existingEventId ? { eventId: existingEventId } : {}),
+        ...(blocked
+          ? {
+              blockedReason: unresolved
+                ? 'the project write authority was not resolved'
+                : (authority as Extract<CalendarProjectWriteAuthority, { writable: false }>).reason,
+            }
+          : {}),
       };
     } else if (association.state === 'ambiguous') {
       // Two real projects could claim it. Never assigned, never created — the
@@ -361,17 +398,38 @@ export function computeCalendarDiff(input: {
     ? rows.filter((r) => r.projectId === input.projectId || r.state === 'ambiguous' || r.state === 'unmatched')
     : rows;
 
+  return summarizeCalendarRows(scoped);
+}
+
+/** Aggregate a set of diff rows — the ONE definition of the counts. */
+function summarizeCalendarRows(scoped: CalendarDiffRow[]): CalendarDiff {
   const missing = scoped.filter((r) => r.state === 'missing');
+  const blocked = scoped.filter((r) => r.state === 'blocked');
   const ambiguous = scoped.filter((r) => r.state === 'ambiguous');
   return {
     rows: scoped,
     total: scoped.length,
-    projectMatched: scoped.filter((r) => r.state === 'missing' || r.state === 'in_dagatal').length,
+    projectMatched: scoped.filter((r) => r.state === 'missing' || r.state === 'blocked' || r.state === 'in_dagatal')
+      .length,
     alreadyInDagatal: scoped.filter((r) => r.state === 'in_dagatal').length,
     missing,
+    blocked,
     ambiguous,
     unmatched: scoped.filter((r) => r.state === 'unmatched').length,
   };
+}
+
+/**
+ * The project-scoped VIEW of an analysis. The sync computes its diff unscoped
+ * internally so a reviewed occurrence that moved to another project can still
+ * be accounted for (D3); the caller-facing analysis is scoped exactly as
+ * before, so the preview never reports another project's rows.
+ */
+export function scopeCalendarAnalysis(analysis: CalendarAnalysis, projectId: string): CalendarAnalysis {
+  const scoped = analysis.diff.rows.filter(
+    (r) => r.projectId === projectId || r.state === 'ambiguous' || r.state === 'unmatched',
+  );
+  return { ...analysis, diff: summarizeCalendarRows(scoped) };
 }
 
 // ── Orchestration ────────────────────────────────────────────────────────────
@@ -393,6 +451,16 @@ export interface CalendarSenseDeps {
     text: string,
     projects: ProjectRef[],
   ) => Promise<Array<{ reference: string; projectId: string; projectName: string }>>;
+  /**
+   * Resolve whether Atlas may write to a destination project. Read FRESH per
+   * call and per candidate — never cached — because the user can freeze or
+   * close a project between the preview and the confirmation.
+   *
+   * `syncCalendarWindow` defaults this to the real `projectAuthority` check.
+   * Supplying it is what makes the rule testable without IPC; omitting it in
+   * `analyseCalendarWindow` means "read-only analysis, no write candidates".
+   */
+  authorizeProject?: (projectId: string) => Promise<CalendarProjectWriteAuthority>;
 }
 
 export interface CalendarAnalysis {
@@ -452,6 +520,21 @@ async function defaultLoadThreadProjects(): Promise<Map<string, string>> {
     /* thread memory is an optimisation; its absence changes nothing about safety */
   }
   return map;
+}
+
+/**
+ * The production authority check for a destination project.
+ *
+ * It is the SAME `projectAuthority` decision every other write uses, read fresh
+ * — not a calendar-specific lifecycle test. `not-found` is a refusal here: a
+ * destination that no longer exists must never receive an event.
+ */
+export async function defaultCalendarProjectAuthority(
+  projectId: string,
+): Promise<CalendarProjectWriteAuthority> {
+  const authority = await resolveProjectWriteAuthority(projectId);
+  if (authority.writable) return { writable: true };
+  return { writable: false, reason: authority.reason };
 }
 
 async function defaultEventsForProject(projectId: string): Promise<ExistingEvent[]> {
@@ -521,6 +604,29 @@ export async function analyseCalendarWindow(
     eventsByProject.set(projectId, buildEventsIndex(await loadEvents(projectId)));
   }
 
+  // Write authority is resolved for EVERY matched project when a caller asks
+  // for it (the sync preview and every confirmed run). A row whose destination
+  // is frozen, closed, unknown or unreadable becomes `blocked` — it is never a
+  // creation candidate. A failed check fails CLOSED.
+  let authorityByProject: Map<string, CalendarProjectWriteAuthority> | undefined;
+  if (deps.authorizeProject) {
+    authorityByProject = new Map<string, CalendarProjectWriteAuthority>();
+    for (const projectId of projectIds) {
+      try {
+        authorityByProject.set(projectId, await deps.authorizeProject(projectId));
+      } catch (e) {
+        appWarn('[CalendarSense]', 'Could not resolve a destination project authority — excluded', {
+          projectId,
+          error: String(e),
+        });
+        authorityByProject.set(projectId, {
+          writable: false,
+          reason: 'the project write authority could not be read',
+        });
+      }
+    }
+  }
+
   return {
     ok: true,
     reason: '',
@@ -530,13 +636,23 @@ export async function analyseCalendarWindow(
       meetings: read.meetings,
       associations,
       eventsByProject,
+      ...(authorityByProject ? { authorityByProject } : {}),
       ...(scopeProjectId ? { projectId: scopeProjectId } : {}),
     }),
   };
 }
 
 function emptyDiff(): CalendarDiff {
-  return { rows: [], total: 0, projectMatched: 0, alreadyInDagatal: 0, missing: [], ambiguous: [], unmatched: 0 };
+  return {
+    rows: [],
+    total: 0,
+    projectMatched: 0,
+    alreadyInDagatal: 0,
+    missing: [],
+    blocked: [],
+    ambiguous: [],
+    unmatched: 0,
+  };
 }
 
 // ── Creation ─────────────────────────────────────────────────────────────────
@@ -586,6 +702,46 @@ export interface CalendarSyncCreated {
 export interface CalendarSyncFailure {
   title: string;
   error: string;
+  /** The reviewed occurrence this failure belongs to, when it has one. */
+  outlookEntryId?: string;
+}
+
+export interface CalendarSyncBlocked {
+  title: string;
+  projectId: string;
+  projectName: string;
+  reason: string;
+  /** The reviewed occurrence this refusal belongs to, when it has one. */
+  outlookEntryId?: string;
+}
+
+/**
+ * The candidate set a PERSON approved: one destination project and the exact
+ * Outlook occurrences reviewed. Confirmed writes are bounded by it, so a
+ * meeting that appears between the approval and the execution is reported and
+ * NOT created — no silent scope expansion.
+ */
+export interface CalendarSyncReviewedScope {
+  projectId: string;
+  outlookEntryIds: string[];
+}
+
+/** What happened to ONE occurrence the person reviewed. */
+export type CalendarReviewedOutcomeState =
+  | 'created'
+  | 'already_present'
+  | 'blocked_authority'
+  | 'changed_project'
+  | 'ambiguous'
+  | 'unmatched'
+  | 'not_in_window'
+  | 'failed';
+
+export interface CalendarReviewedOutcome {
+  outlookEntryId: string;
+  title: string;
+  state: CalendarReviewedOutcomeState;
+  reason: string;
 }
 
 export interface CalendarSyncResult {
@@ -596,6 +752,21 @@ export interface CalendarSyncResult {
   analysis: CalendarAnalysis;
   created: CalendarSyncCreated[];
   failed: CalendarSyncFailure[];
+  /** Candidates excluded at write time because their project is not writable. */
+  blocked: CalendarSyncBlocked[];
+  /**
+   * What happened to EVERY occurrence the person reviewed. A confirmed run never
+   * drops one silently: a reviewed occurrence that moved project, vanished from
+   * the window, became ambiguous or could not be written appears here with its
+   * precise reason.
+   */
+  reviewedOutcomes: CalendarReviewedOutcome[];
+  /**
+   * Occurrences that are eligible NOW but were NOT part of the reviewed
+   * approval. They are never created and are reported as new/unapproved, so a
+   * new Outlook meeting can never be folded into an existing approval.
+   */
+  outsideReviewedScope: string[];
   /**
    * True when every created event was read back from Dagatal carrying its
    * Outlook identity. False with `created` non-empty means "written but not
@@ -608,8 +779,37 @@ export interface CalendarSyncOptions extends CalendarSenseDeps {
   window: CalendarWindow;
   /** Default TRUE. Only an explicit `preview: false` after user confirmation writes. */
   preview?: boolean;
-  /** Restrict creation to one project. Never inferred from the active route. */
+  /**
+   * Restrict creation to one project. Never inferred from the active route.
+   * REQUIRED for a confirmed write: one approval never authorises a write into
+   * several projects.
+   */
   projectId?: string;
+  /** The reviewed candidate set, when this run is executing an approval. */
+  reviewedScope?: CalendarSyncReviewedScope;
+}
+
+/**
+ * Is a value a well-formed reviewed scope? Persisted plan JSON is NOT trusted
+ * blindly, and an invalid scope is a REFUSAL — never `undefined` (which would
+ * mean "unbounded"). A scope needs one real project and at least one NON-EMPTY,
+ * UNIQUE Outlook occurrence id.
+ */
+export function isCalendarSyncReviewedScope(value: unknown): value is CalendarSyncReviewedScope {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const scope = value as Record<string, unknown>;
+  const projectId = scope.projectId;
+  const ids = scope.outlookEntryIds;
+  if (typeof projectId !== 'string' || projectId.trim().length === 0) return false;
+  if (!Array.isArray(ids) || ids.length === 0) return false;
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (typeof id !== 'string') return false;
+    const trimmed = id.trim();
+    if (!trimmed || seen.has(trimmed)) return false;
+    seen.add(trimmed);
+  }
+  return true;
 }
 
 /**
@@ -618,10 +818,103 @@ export interface CalendarSyncOptions extends CalendarSenseDeps {
  */
 export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<CalendarSyncResult> {
   const preview = options.preview !== false;
-  const analysis = await analyseCalendarWindow(options.window, options, options.projectId);
-  if (!analysis.ok) {
-    return { ok: false, reason: analysis.reason, preview, analysis, created: [], failed: [], verified: false };
+  const authorizeProject = options.authorizeProject ?? defaultCalendarProjectAuthority;
+  // The sync computes its diff UNSCOPED so a reviewed occurrence that moved to
+  // another project can still be accounted for. The caller-facing analysis is
+  // scoped below, exactly as before.
+  const fullAnalysis = await analyseCalendarWindow(options.window, { ...options, authorizeProject });
+  if (!fullAnalysis.ok) {
+    return {
+      ok: false,
+      reason: fullAnalysis.reason,
+      preview,
+      analysis: fullAnalysis,
+      created: [],
+      failed: [],
+      blocked: [],
+      reviewedOutcomes: [],
+      outsideReviewedScope: [],
+      verified: false,
+    };
   }
+  const analysis = options.projectId
+    ? scopeCalendarAnalysis(fullAnalysis, options.projectId)
+    : fullAnalysis;
+
+  // ── Confirmed writes are FAIL-CLOSED on the reviewed scope (D2) ───────────
+  //
+  // One approval = one project + exactly the occurrence ids the person saw.
+  // An absent, malformed, empty, duplicated or cross-project scope is a
+  // REFUSAL, never `undefined` (which would mean "everything"): an old pending
+  // approval from before this contract must run a fresh preview.
+  let reviewedScope: CalendarSyncReviewedScope | undefined;
+  if (!preview) {
+    if (!options.projectId) {
+      return {
+        ok: false,
+        reason:
+          'a confirmed calendar sync must name ONE project. Run the preview, then ask again with ' +
+          'the project the meetings belong to. Nothing was changed.',
+        preview,
+        analysis,
+        created: [],
+        failed: [],
+        blocked: [],
+        reviewedOutcomes: [],
+        outsideReviewedScope: [],
+        verified: false,
+      };
+    }
+    if (!options.reviewedScope || !isCalendarSyncReviewedScope(options.reviewedScope)) {
+      return {
+        ok: false,
+        reason:
+          'a confirmed calendar sync needs the exact reviewed occurrences. Run the preview again ' +
+          'and approve that candidate set; this request carried no valid reviewed scope. ' +
+          'Nothing was changed.',
+        preview,
+        analysis,
+        created: [],
+        failed: [],
+        blocked: [],
+        reviewedOutcomes: [],
+        outsideReviewedScope: [],
+        verified: false,
+      };
+    }
+    if (options.reviewedScope.projectId.trim() !== options.projectId) {
+      return {
+        ok: false,
+        reason:
+          'the approved scope names a different project from this request, so nothing was written. ' +
+          'Run the preview again. Nothing was changed.',
+        preview,
+        analysis,
+        created: [],
+        failed: [],
+        blocked: [],
+        reviewedOutcomes: [],
+        outsideReviewedScope: [],
+        verified: false,
+      };
+    }
+    reviewedScope = {
+      projectId: options.reviewedScope.projectId.trim(),
+      outlookEntryIds: options.reviewedScope.outlookEntryIds.map((id) => id.trim()),
+    };
+  }
+
+  const blockedAtWrite: CalendarSyncBlocked[] = [];
+  const toBlocked = (row: CalendarDiffRow, reason: string): CalendarSyncBlocked => ({
+    title: row.meeting.subject,
+    projectId: String(row.projectId ?? ''),
+    projectName: row.projectName,
+    reason,
+    outlookEntryId: row.meeting.entryId,
+  });
+  const analysisBlocked = analysis.diff.blocked.map((row) =>
+    toBlocked(row, row.blockedReason ?? 'the project is not open for Atlas writes'),
+  );
 
   let candidates = analysis.diff.missing;
   if (options.projectId) {
@@ -631,8 +924,32 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
     candidates = candidates.filter((row) => row.projectId === options.projectId);
   }
 
-  if (preview || candidates.length === 0) {
-    return { ok: true, reason: '', preview, analysis, created: [], failed: [], verified: true };
+  // A reviewed approval bounds BOTH the project and the occurrences. Nothing
+  // outside it is created, and anything new is reported rather than folded in.
+  let outsideReviewedScope: string[] = [];
+  if (reviewedScope) {
+    const allowed = new Set(reviewedScope.outlookEntryIds);
+    outsideReviewedScope = candidates
+      .filter((row) => !allowed.has(row.meeting.entryId))
+      .map((row) => row.meeting.entryId);
+    candidates = candidates.filter(
+      (row) => allowed.has(row.meeting.entryId) && row.projectId === reviewedScope!.projectId,
+    );
+  }
+
+  if (preview) {
+    return {
+      ok: true,
+      reason: '',
+      preview,
+      analysis,
+      created: [],
+      failed: [],
+      blocked: [...analysisBlocked],
+      reviewedOutcomes: [],
+      outsideReviewedScope,
+      verified: true,
+    };
   }
 
   const createEvent =
@@ -642,13 +959,42 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
 
   const created: CalendarSyncCreated[] = [];
   const failed: CalendarSyncFailure[] = [];
+  const skippedAlreadyAtWrite = new Set<string>();
   const verifiedProjects = new Map<string, Map<string, string>>();
 
   for (const row of candidates) {
     const projectId = row.projectId;
-    if (!projectId) continue;
+    if (!projectId) {
+      failed.push({
+        title: row.meeting.subject,
+        error: 'the meeting has no destination project',
+        outlookEntryId: row.meeting.entryId,
+      });
+      continue;
+    }
 
-    // Identity is re-checked against a FRESH read immediately before the write:
+    // Identity: the destination project must be the one this run was scoped to.
+    // A row that now resolves elsewhere is NOT re-homed to the approved project
+    // — the candidate changed, so it is reported and skipped.
+    if (options.projectId && projectId !== options.projectId) {
+      blockedAtWrite.push(toBlocked(row, 'the meeting no longer belongs to the approved project'));
+      continue;
+    }
+    if (reviewedScope && projectId !== reviewedScope.projectId) {
+      blockedAtWrite.push(toBlocked(row, 'the meeting no longer belongs to the approved project'));
+      continue;
+    }
+
+    // Lifecycle/write authority is re-read IMMEDIATELY before this write. A
+    // project frozen after the preview — or after the approval — is refused
+    // here, not trusted from the analysis above.
+    const authority = await authorizeProject(projectId);
+    if (!authority.writable) {
+      blockedAtWrite.push(toBlocked(row, authority.reason));
+      continue;
+    }
+
+    // Dedup is re-checked against a FRESH read immediately before the write:
     // a repeated confirmation, a restart in the middle, or the loop syncing the
     // same occurrence concurrently must all collapse onto one event.
     if (!verifiedProjects.has(projectId)) {
@@ -657,6 +1003,7 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
     }
     const fresh = verifiedProjects.get(projectId)!;
     if (fresh.has(row.meeting.entryId)) {
+      skippedAlreadyAtWrite.add(row.meeting.entryId);
       appLog('[CalendarSense]', 'Already in Dagatal at write time — skipped', {
         subject: row.meeting.subject,
         projectId,
@@ -668,7 +1015,11 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
       const payload = eventPayloadForMeeting(row.meeting, projectId);
       const result = await createEvent(payload);
       if (!result?.id) {
-        failed.push({ title: row.meeting.subject, error: 'the event was not created' });
+        failed.push({
+          title: row.meeting.subject,
+          error: 'the event was not created',
+          outlookEntryId: row.meeting.entryId,
+        });
         continue;
       }
       fresh.set(row.meeting.entryId, result.id);
@@ -681,14 +1032,18 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
         outlookEntryId: row.meeting.entryId,
       });
     } catch (e) {
-      failed.push({ title: row.meeting.subject, error: String(e) });
+      failed.push({
+        title: row.meeting.subject,
+        error: String(e),
+        outlookEntryId: row.meeting.entryId,
+      });
     }
   }
 
   // Verification reads the project's events back rather than trusting the create
   // return: "the write returned" and "the row is there with its identity" are
   // different facts, and the report must claim only the second.
-  let verified = created.length > 0;
+  let verified = true;
   if (created.length > 0) {
     const loadEvents = options.eventsForProject ?? defaultEventsForProject;
     for (const projectId of new Set(created.map((c) => c.projectId))) {
@@ -701,18 +1056,208 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
     }
   }
 
+  // ── Account for EVERY reviewed occurrence (D3) ────────────────────────────
+  //
+  // A reviewed id is never dropped from the outcome. A meeting that moved to
+  // another project, vanished from the window, became ambiguous or could not be
+  // written is named with its precise reason, so the final report cannot claim
+  // "everything was already synced" unless that is true for all of them.
+  const rowById = new Map<string, CalendarDiffRow>();
+  for (const row of fullAnalysis.diff.rows) rowById.set(row.meeting.entryId, row);
+  const createdById = new Map(created.map((row) => [row.outlookEntryId, row]));
+  const failedById = new Map(
+    failed
+      .filter((row) => row.outlookEntryId)
+      .map((row) => [String(row.outlookEntryId), row]),
+  );
+  const blockedWriteById = new Map(
+    blockedAtWrite
+      .filter((row) => row.outlookEntryId)
+      .map((row) => [String(row.outlookEntryId), row]),
+  );
+
+  const reviewedOutcomes: CalendarReviewedOutcome[] = (reviewedScope?.outlookEntryIds ?? []).map((id) => {
+    const createdRow = createdById.get(id);
+    if (createdRow) {
+      return {
+        outlookEntryId: id,
+        title: createdRow.title,
+        state: 'created',
+        reason: `created as Dagatal event ${createdRow.eventId}`,
+      };
+    }
+    const failedRow = failedById.get(id);
+    if (failedRow) {
+      return {
+        outlookEntryId: id,
+        title: failedRow.title,
+        state: 'failed',
+        reason: failedRow.error,
+      };
+    }
+    const blockedRow = blockedWriteById.get(id);
+    if (blockedRow) {
+      return {
+        outlookEntryId: id,
+        title: blockedRow.title,
+        state: rowById.get(id)?.projectId &&
+          rowById.get(id)?.projectId !== reviewedScope?.projectId
+          ? 'changed_project'
+          : 'blocked_authority',
+        reason: blockedRow.reason,
+      };
+    }
+    const row = rowById.get(id);
+    if (!row) {
+      return {
+        outlookEntryId: id,
+        title: id,
+        state: 'not_in_window',
+        reason: 'not present in the selected Outlook window',
+      };
+    }
+    if (skippedAlreadyAtWrite.has(id)) {
+      return {
+        outlookEntryId: id,
+        title: row.meeting.subject,
+        state: 'already_present',
+        reason: 'already present in Dagatal at write time',
+      };
+    }
+    // A reviewed occurrence that now resolves to ANOTHER project is a changed
+    // destination, whatever state that other project's row is in — it is never
+    // silently re-homed or reported as "already synced".
+    if (row.projectId && row.projectId !== reviewedScope?.projectId) {
+      return {
+        outlookEntryId: id,
+        title: row.meeting.subject,
+        state: 'changed_project',
+        reason: `now belongs to ${row.projectName || row.projectId || 'another project'}`,
+      };
+    }
+    switch (row.state) {
+      case 'in_dagatal':
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'already_present',
+          reason: 'already present in Dagatal',
+        };
+      case 'blocked':
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'blocked_authority',
+          reason: row.blockedReason ?? 'the project is not open for Atlas writes',
+        };
+      case 'ambiguous':
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'ambiguous',
+          reason: 'could not be safely matched to one project',
+        };
+      case 'unmatched':
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'unmatched',
+          reason: 'no project match',
+        };
+      case 'missing':
+        if (row.projectId !== reviewedScope?.projectId) {
+          return {
+            outlookEntryId: id,
+            title: row.meeting.subject,
+            state: 'changed_project',
+            reason: `now belongs to ${row.projectName || row.projectId || 'another project'}`,
+          };
+        }
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'failed',
+          reason: 'not created — the write did not run',
+        };
+      default:
+        return {
+          outlookEntryId: id,
+          title: row.meeting.subject,
+          state: 'failed',
+          reason: 'not created for an unrecorded reason',
+        };
+    }
+  });
+
+  // Every reviewed occurrence refused by authority is in the blocked list exactly
+  // once, even when the refusal came from accounting rather than the write loop.
+  for (const outcome of reviewedOutcomes) {
+    if (outcome.state !== 'blocked_authority') continue;
+    if ([...analysisBlocked, ...blockedAtWrite].some((b) => b.outlookEntryId === outcome.outlookEntryId)) continue;
+    blockedAtWrite.push({
+      title: outcome.title,
+      projectId: reviewedScope?.projectId ?? '',
+      projectName: '',
+      reason: outcome.reason,
+      outlookEntryId: outcome.outlookEntryId,
+    });
+  }
+
   if (created.length > 0) {
     appLog('[CalendarSense]', 'Calendar sync created events', {
       created: created.length,
       failed: failed.length,
+      blocked: blockedAtWrite.length,
       verified,
     });
   }
 
-  return { ok: true, reason: '', preview, analysis, created, failed, verified };
+  return {
+    ok: true,
+    reason: '',
+    preview,
+    analysis,
+    created,
+    failed,
+    blocked: [...analysisBlocked, ...blockedAtWrite],
+    reviewedOutcomes,
+    outsideReviewedScope,
+    verified,
+  };
 }
 
 // ── Reporting ────────────────────────────────────────────────────────────────
+
+/** The numbers an approval card shows for ONE destination project. */
+export interface CalendarSyncScopeSummary {
+  projectId: string;
+  projectName: string;
+  eligible: number;
+  blocked: number;
+  /** The first exclusion reason for this project, so the card can state WHY. */
+  blockedReason: string;
+  already: number;
+  windowLabel: string;
+}
+
+export function summarizeCalendarSyncScope(
+  analysis: CalendarAnalysis,
+  projectId: string,
+): CalendarSyncScopeSummary {
+  const { diff, window } = analysis;
+  const nameOf = (rows: CalendarDiffRow[]): string =>
+    rows.find((row) => row.projectId === projectId)?.projectName ?? '';
+  const blockedForProject = diff.blocked.filter((row) => row.projectId === projectId);
+  return {
+    projectId,
+    projectName: nameOf(diff.missing) || nameOf(diff.blocked),
+    eligible: diff.missing.filter((row) => row.projectId === projectId).length,
+    blocked: blockedForProject.length,
+    blockedReason: blockedForProject.find((row) => row.blockedReason)?.blockedReason ?? '',
+    already: diff.rows.filter((row) => row.projectId === projectId && row.state === 'in_dagatal').length,
+    windowLabel: window.label,
+  };
+}
 
 function timeRange(meeting: CalendarMeeting): string {
   const a = formatTime(meeting.startAt, '—');
@@ -727,9 +1272,38 @@ function metricsLine(diff: CalendarDiff): string {
     `${diff.alreadyInDagatal} already in Dagatal`,
     `${diff.missing.length} missing`,
   ];
+  if (diff.blocked.length > 0) parts.push(`${diff.blocked.length} excluded (project not writable)`);
   if (diff.ambiguous.length > 0) parts.push(`${diff.ambiguous.length} could not be safely matched to one project`);
   if (diff.unmatched > 0) parts.push(`${diff.unmatched} with no project match`);
   return `${parts.join('; ')}.`;
+}
+
+/** The distinct projects a set of diff rows would write to, in first-seen order. */
+function projectsOf(rows: CalendarDiffRow[]): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const row of rows) {
+    if (!row.projectId || seen.has(row.projectId)) continue;
+    seen.add(row.projectId);
+    names.push(row.projectName || row.projectId);
+  }
+  return names;
+}
+
+/** "ONE project (X)" or "3 projects (X, Y, Z)" — never an implicit multi-scope. */
+function describeProjects(rows: CalendarDiffRow[]): string {
+  const projects = projectsOf(rows);
+  if (projects.length === 0) return 'no project';
+  if (projects.length === 1) return `ONE project (${projects[0]})`;
+  return `${projects.length} projects (${projects.join(', ')})`;
+}
+
+function blockedLines(rows: CalendarDiffRow[]): string[] {
+  return rows.map(
+    (row) =>
+      `• ${row.meeting.subject} — project ${row.projectName || row.projectId || '(unknown)'}: ` +
+      `${row.blockedReason ?? 'not open for Atlas writes'}`,
+  );
 }
 
 /** One line per meeting, with what the diff decided and why. */
@@ -751,6 +1325,7 @@ export function renderCalendarAnalysis(analysis: CalendarAnalysis): string {
     let state: string;
     if (row.state === 'in_dagatal') state = `already in Dagatal (event id ${row.eventId})`;
     else if (row.state === 'missing') state = 'NOT in Dagatal';
+    else if (row.state === 'blocked') state = `NOT in Dagatal — excluded: ${row.blockedReason ?? 'project not writable'}`;
     else if (row.state === 'ambiguous')
       state = `could belong to: ${row.candidates.map((c) => c.projectName).join(' / ')} — not matched to any project`;
     else state = 'no project match';
@@ -775,6 +1350,19 @@ export function renderCalendarSync(result: CalendarSyncResult): string {
     (read.complete ? '' : ' (The reader did not prove full coverage of the window.)');
 
   const lines: string[] = [header];
+
+  if (result.preview && diff.missing.length > 0) {
+    lines.push(`Scope: this preview covers ${describeProjects(diff.missing)}. Window: ${window.label}.`);
+  }
+
+  if (result.preview && diff.blocked.length > 0) {
+    lines.push(
+      `NOT created — the destination project is not open for Atlas writes ` +
+        `(${diff.blocked.length} meeting(s)):`,
+      ...blockedLines(diff.blocked).slice(0, 5),
+    );
+  }
+
   if (diff.ambiguous.length > 0) {
     lines.push(
       `Not created — could not be safely matched to one project: ` +
@@ -788,23 +1376,57 @@ export function renderCalendarSync(result: CalendarSyncResult): string {
 
   if (result.preview) {
     if (diff.missing.length === 0) {
-      lines.push('Nothing is missing — Dagatal already matches Outlook for this window. Nothing was changed.');
+      lines.push(
+        diff.blocked.length > 0
+          ? 'No meeting can be created — the rest are already in Dagatal, and the meeting(s) above are excluded. Nothing was changed.'
+          : 'Nothing is missing — Dagatal already matches Outlook for this window. Nothing was changed.',
+      );
       return lines.join('\n');
     }
-    lines.push(`Would create ${diff.missing.length} event(s):`);
+    lines.push(`Would create ${diff.missing.length} event(s) in ${describeProjects(diff.missing)}:`);
     for (const row of diff.missing.slice(0, 10)) {
       lines.push(
         `• ${row.meeting.subject} — ${formatDate(row.meeting.startAt)} ${formatTime(row.meeting.startAt)} ` +
           `(project: ${row.projectName})`,
       );
     }
-    lines.push('Nothing has been created yet. Ask the user to confirm, then call sync_calendar again with preview=false.');
+    lines.push(
+      'Nothing has been created yet. A confirmed sync writes to ONE project: after the user confirms, ' +
+        'call sync_calendar again with preview=false AND that project\'s id.',
+    );
     return lines.join('\n');
   }
 
-  if (result.created.length === 0 && result.failed.length === 0) {
-    lines.push('Nothing was created — every missing event had already been synced. Nothing was changed.');
-    return lines.join('\n');
+  if (result.outsideReviewedScope.length > 0) {
+    lines.push(
+      `${result.outsideReviewedScope.length} meeting(s) are NOT part of this approval (new or re-matched ` +
+        'since it was reviewed) and were NOT created: ' +
+        result.outsideReviewedScope.slice(0, 8).join(', ') +
+        (result.outsideReviewedScope.length > 8 ? ', …' : '') +
+        '. Run the preview again to review them.',
+    );
+  }
+
+  const reviewed = result.reviewedOutcomes;
+  const uncreatedReviewed = reviewed.filter((outcome) => outcome.state !== 'created');
+
+  if (
+    result.created.length === 0 &&
+    result.failed.length === 0 &&
+    result.blocked.length === 0 &&
+    result.outsideReviewedScope.length === 0
+  ) {
+    if (reviewed.length === 0) {
+      lines.push('Nothing was created — every missing event had already been synced. Nothing was changed.');
+      return lines.join('\n');
+    }
+    if (uncreatedReviewed.every((outcome) => outcome.state === 'already_present')) {
+      lines.push(
+        'Nothing was created — every reviewed occurrence is already in Dagatal. Nothing was changed.',
+      );
+      return lines.join('\n');
+    }
+    lines.push('Nothing was created. Nothing was changed.');
   }
 
   if (result.created.length > 0) {
@@ -821,8 +1443,28 @@ export function renderCalendarSync(result: CalendarSyncResult): string {
         : 'Note: the event(s) were written but could not be read back for verification.',
     );
   }
+
+  if (result.blocked.length > 0) {
+    lines.push(`NOT created at write time — project not writable (${result.blocked.length}):`);
+    for (const row of result.blocked.slice(0, 5)) {
+      lines.push(`• ${row.title} — project ${row.projectName || row.projectId || '(unknown)'}: ${row.reason}`);
+    }
+  }
+
   for (const failure of result.failed.slice(0, 5)) {
     lines.push(`• FAILED: ${failure.title} — ${failure.error}`);
+  }
+
+  if (uncreatedReviewed.length > 0) {
+    lines.push(`Reviewed occurrences NOT created (${uncreatedReviewed.length}), with their exact reason:`);
+    for (const outcome of uncreatedReviewed.slice(0, 10)) {
+      lines.push(
+        `• [${outcome.outlookEntryId}] ${outcome.title} — ${outcome.reason} (${outcome.state})`,
+      );
+    }
+    if (uncreatedReviewed.length > 10) {
+      lines.push(`… and ${uncreatedReviewed.length - 10} more reviewed occurrence(s) not created.`);
+    }
   }
   return lines.join('\n');
 }

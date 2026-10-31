@@ -33,7 +33,12 @@ import {
 import { isWriteOperationName } from './writePredicate';
 import { toolScopeFor } from './atlasRuntime/toolScope';
 import { cancellationRefusal, type CancellationToken } from './autonomousAgent/cancellation';
-import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
+import {
+  blockMutationForProjectId,
+  blockMutationForRow,
+  reportLifecycleDiagnostics,
+  resolveProjectWriteAuthority,
+} from './projectAuthority';
 import { rowsOnLiveProjects } from './projectVisibility';
 import { manageableProjects, lifecycleOf, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
@@ -139,10 +144,13 @@ import {
 } from './scheduling';
 import {
   analyseCalendarWindow,
+  isCalendarSyncReviewedScope,
   renderCalendarAnalysis,
   renderCalendarSync,
   resolveCalendarWindow,
+  summarizeCalendarSyncScope,
   syncCalendarWindow,
+  type CalendarSyncReviewedScope,
 } from './calendarSense';
 import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
 import { ingestInboxMessages } from './communications/sync';
@@ -205,6 +213,7 @@ import {
   originRequiresHumanApproval,
   requiresHumanApproval,
   requiresHumanApprovalForOrigin,
+  type SyncApprovalSummary,
 } from './humanApproval';
 import type { AgentApprovalRequest, AgentPlan } from './autonomousAgent/types';
 import {
@@ -4298,6 +4307,7 @@ export class ToolExecutor {
     const args = (toolCall.args ?? {}) as Record<string, any>;
 
     let resolvedTarget: { label?: string; projectId?: string; projectName?: string } | undefined;
+    let syncSummary: SyncApprovalSummary | undefined;
     if (toolName.startsWith('delete_')) {
       const resolved = await resolveDeleteTargetForConfirmation(toolName, args, context);
       if (!resolved.ok) {
@@ -4322,6 +4332,90 @@ export class ToolExecutor {
         return { content: resolution.message, metadata: { notApplied: true } };
       }
       resolvedTarget = { label: resolution.title, projectId: resolution.projectId };
+    } else if (toolName === 'sync_calendar') {
+      // A calendar sync WRITES on preview:false, so the card must show what is
+      // actually proposed: the ONE destination project, how many meetings are
+      // eligible, and how many are excluded. It also BINDS the approval to that
+      // candidate set (below), so the execution cannot silently grow.
+      const scopeProjectId = String(args.projectId ?? '').trim();
+      if (!scopeProjectId) {
+        return {
+          content:
+            'A confirmed calendar sync must name ONE project (projectId). Run the preview, then ask ' +
+            'again for the project the missing meetings belong to — one approval never authorises ' +
+            'writes across several projects. Nothing was changed.',
+          metadata: { notApplied: true },
+        };
+      }
+      const authority = await resolveProjectWriteAuthority(scopeProjectId);
+      if (!authority.writable) {
+        return {
+          content: authority.refusal,
+          metadata: { notApplied: true, outcomeCode: authority.outcomeCode },
+        };
+      }
+      let approvalWindow;
+      try {
+        approvalWindow = resolveCalendarWindow({
+          range: args.range,
+          days: args.days,
+          startDate: args.startDate,
+          endDate: args.endDate,
+        });
+      } catch (e) {
+        return { content: `Error: ${String(e)}. Nothing was changed.`, metadata: { notApplied: true } };
+      }
+      // Read-only: the app computes the exact set the card is asking to create.
+      const prepared = await syncCalendarWindow({
+        window: approvalWindow,
+        preview: true,
+        projectId: scopeProjectId,
+      });
+      if (!prepared.ok) {
+        return {
+          content: `Could not prepare the calendar sync for approval: ${prepared.reason} Nothing was changed.`,
+          metadata: { notApplied: true },
+        };
+      }
+      const summary = summarizeCalendarSyncScope(prepared.analysis, scopeProjectId);
+      if (summary.eligible === 0) {
+        return {
+          content:
+            summary.blocked > 0
+              ? `No calendar event can be created for "${authority.projectName || scopeProjectId}": ` +
+                `${summary.blocked} meeting(s) are excluded because the project is not open for Atlas writes. ` +
+                'Nothing was changed.'
+              : `Nothing is missing for "${authority.projectName || scopeProjectId}" in ` +
+                `${approvalWindow.label}. Nothing was changed.`,
+          metadata: {
+            notApplied: true,
+            ...(summary.blocked > 0 ? { outcomeCode: 'CALENDAR_PROJECT_NOT_WRITABLE' } : {}),
+          },
+        };
+      }
+      const reviewedScope: CalendarSyncReviewedScope = {
+        projectId: scopeProjectId,
+        outlookEntryIds: prepared.analysis.diff.missing
+          .filter((row) => row.projectId === scopeProjectId)
+          .map((row) => row.meeting.entryId)
+          .sort(),
+      };
+      // The SAME object is fingerprinted for the grant and stored in the plan,
+      // so the approved execution is bounded by exactly these occurrences.
+      args._reviewedSyncScope = reviewedScope;
+      resolvedTarget = {
+        label: authority.projectName || scopeProjectId,
+        projectId: scopeProjectId,
+        projectName: authority.projectName,
+      };
+      syncSummary = {
+        projectName: authority.projectName || scopeProjectId,
+        eligibleCount: summary.eligible,
+        blockedCount: summary.blocked,
+        blockedReason: summary.blockedReason,
+        alreadyCount: summary.already,
+        windowLabel: summary.windowLabel,
+      };
     }
 
     // The project/lifecycle scope is validated BEFORE the user is asked, so a
@@ -4348,7 +4442,7 @@ export class ToolExecutor {
       }
     }
 
-    const description = describeApproval(toolName, args, resolvedTarget);
+    const description = describeApproval(toolName, args, resolvedTarget, syncSummary);
     const projectId =
       resolvedTarget?.projectId || String(args.projectId ?? context?.projectId ?? '') || '';
     const reasoning =
@@ -4391,6 +4485,11 @@ export class ToolExecutor {
       // Persisted inside plan_json, so a card restored after a restart still
       // names the resolved record rather than only its id.
       targetLabel: description.target,
+      // The app-computed numbers behind a calendar-sync approval. Without this
+      // the card re-derived its description from the ARGS alone and fell back
+      // to the generic sentence, so the user never saw how many meetings would
+      // be created or excluded.
+      ...(syncSummary ? { syncApprovalSummary: syncSummary } : {}),
     };
     const request: AgentApprovalRequest = {
       id: approvalId,
@@ -11065,6 +11164,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
 
+          // ONE approval, ONE project. A confirmed sync that names no project
+          // would spread a single confirmation across every project the
+          // association engine happened to match — destinations nobody
+          // reviewed. The active route is deliberately NOT used as a fallback.
+          if (!preview && !scArgs.projectId) {
+            return {
+              content:
+                'A confirmed calendar sync must name ONE project (projectId). Run the preview, then ' +
+                'ask again for the project the missing meetings belong to — one approval never ' +
+                'authorises writes across several projects. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+
           let scProjectId: string | undefined;
           if (scArgs.projectId) {
             // A supplied project must EXIST. An unknown id would filter every
@@ -11089,15 +11202,46 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             }
           }
 
+          // The approval's reviewed candidate set. A confirmed write is
+          // FAIL-CLOSED here: a missing, malformed, empty, duplicated or
+          // cross-project scope is a refusal, never `undefined` (which would
+          // mean "unbounded"). An old pending approval from before this
+          // contract therefore needs a fresh preview.
+          let reviewedScope: CalendarSyncReviewedScope | undefined;
+          if (!preview) {
+            const rawScope = (scArgs as Record<string, unknown>)._reviewedSyncScope;
+            if (!isCalendarSyncReviewedScope(rawScope)) {
+              return {
+                content:
+                  'A confirmed calendar sync needs the exact reviewed occurrences from its approval. ' +
+                  'This request carried no valid reviewed scope, so nothing was written. ' +
+                  'Run the preview again and approve that candidate set. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            if (rawScope.projectId.trim() !== String(scProjectId ?? '')) {
+              return {
+                content:
+                  'The approved scope names a different project from this request, so nothing was written. ' +
+                  'Run the preview again. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            reviewedScope = {
+              projectId: rawScope.projectId.trim(),
+              outlookEntryIds: rawScope.outlookEntryIds.map((id) => id.trim()),
+            };
+          }
+
           const syncResult = await syncCalendarWindow({
             window: scWindow,
             preview,
             projectId: scProjectId,
+            ...(reviewedScope ? { reviewedScope } : {}),
           });
           if (!syncResult.ok) {
             return {
-              content:
-                `Could not read the Outlook calendar: ${syncResult.reason}. Nothing was changed.`,
+              content: `Calendar sync was not performed: ${syncResult.reason} Nothing was changed.`,
               metadata: { notApplied: true },
             };
           }

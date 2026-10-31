@@ -92,6 +92,38 @@ const invoke = vi.fn(async (channel: string, args: any) => {
       return [...db.projects];
     case 'project:get':
       return db.projects.find((p) => p.id === (typeof args === 'string' ? args : args?.id)) ?? null;
+    case 'outlook_fetch_calendar': {
+      const d = new Date();
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0, 0).getTime();
+      return {
+        ok: true,
+        meetings: [
+          {
+            entryId: 'OUT-APPROVAL-1',
+            globalId: 'OUT-SERIES-1',
+            subject: 'G9 - Ölgerðin hönnunarfundur',
+            startAt: start,
+            endAt: start + 3_600_000,
+            startText: '',
+            location: 'Verkís',
+            organizerName: 'Gunnar',
+            requiredAttendees: 'Jón',
+            body: '',
+            isRecurring: false,
+          },
+        ],
+        scanned: 1,
+        truncated: false,
+        incomplete: false,
+        complete: true,
+        cursorStartMs: 0,
+        cursorEntryId: '',
+      };
+    }
+    case 'event_list':
+      return [];
+    case 'communication_list':
+      return [];
     case 'task:list':
       return [...db.tasks];
     case 'task:get': {
@@ -1071,12 +1103,19 @@ describe('Phase 0 — filesystem and publication gates', () => {
     const { createSystemAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
     const { toolExecutor } = await import('../lib/toolExecutor');
     const authority = createSystemAuthority({ subsystem: 'autonomous', projectId: P1, tools: ['sync_calendar'] });
-    const res = await toolExecutor.execute({ id: 's1', name: 'sync_calendar', args: { preview: false } }, {
-      mutationAuthority: authority,
-      projectId: P1,
-    });
+    const res = await toolExecutor.execute(
+      { id: 's1', name: 'sync_calendar', args: { preview: false, projectId: P1 } },
+      {
+        mutationAuthority: authority,
+        projectId: P1,
+      },
+    );
     expect(res.metadata?.requiresApproval).toBe(true);
     expect(res.metadata?.notApplied).toBe(true);
+    // The card names the ONE project and the number of eligible meetings the
+    // app computed — not "the Outlook window named in the request".
+    expect(res.metadata?.approvalTarget).toContain('G9 - Ölgerðin');
+    expect(res.metadata?.approvalAction).toMatch(/1 calendar entr/);
   });
 });
 

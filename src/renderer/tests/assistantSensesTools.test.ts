@@ -83,6 +83,8 @@ const invoke = vi.fn(async (command: string, args: any) => {
       return [];
     case 'project:list':
       return state.projects.map((p) => ({ ...p }));
+    case 'project:get':
+      return state.projects.find((p) => p.id === (typeof args === 'string' ? args : args?.id)) ?? null;
     case 'emailIntel:list':
       return [];
     case 'event_list':
@@ -112,6 +114,7 @@ vi.mock('../lib/tauriAdapter', () => ({
 }));
 
 const PROJECT = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const reviewedScope = (ids: string[] = ['E-1']) => ({ projectId: PROJECT, outlookEntryIds: ids });
 
 function meeting(overrides: Record<string, unknown> = {}) {
   // Anchored to local noon today: safely inside a "today" window whatever time
@@ -143,7 +146,9 @@ const run = async (name: string, args: Record<string, unknown> = {}) => {
 };
 
 beforeEach(() => {
-  state.projects = [{ id: PROJECT, name: 'Menningarhús', projectNr: '24017', status: 'active' }];
+  state.projects = [
+    { id: PROJECT, name: 'Menningarhús', projectNr: '24017', status: 'active', lifecycle: 'active' },
+  ];
   state.meetings = [meeting()];
   state.events = [];
   state.communications = [];
@@ -233,8 +238,8 @@ describe('sync_calendar — preview first, exactly once, never guessed', () => {
     expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
   });
 
-  it('creates exactly the missing meeting on preview:false and verifies its identity', async () => {
-    const result = await run('sync_calendar', { range: 'today', preview: false });
+  it('creates exactly the missing meeting on preview:false for ONE named project', async () => {
+    const result = await run('sync_calendar', { range: 'today', preview: false, projectId: PROJECT, _reviewedSyncScope: reviewedScope() });
 
     const creates = state.calls.filter((c) => c.command === 'event_create');
     expect(creates).toHaveLength(1);
@@ -246,8 +251,8 @@ describe('sync_calendar — preview first, exactly once, never guessed', () => {
   });
 
   it('a repeat sync creates nothing', async () => {
-    await run('sync_calendar', { range: 'today', preview: false });
-    const second = await run('sync_calendar', { range: 'today', preview: false });
+    await run('sync_calendar', { range: 'today', preview: false, projectId: PROJECT, _reviewedSyncScope: reviewedScope() });
+    const second = await run('sync_calendar', { range: 'today', preview: false, projectId: PROJECT, _reviewedSyncScope: reviewedScope() });
 
     expect(state.calls.filter((c) => c.command === 'event_create')).toHaveLength(1);
     expect(second.content).toContain('Nothing was created');
@@ -265,7 +270,7 @@ describe('sync_calendar — preview first, exactly once, never guessed', () => {
     state.projects.push({ id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'Borgartún 12', projectNr: '22104', status: 'active' });
     state.meetings = [meeting({ entryId: 'E-X', subject: 'Menningarhús og Borgartún 12 sameiginlegur fundur' })];
 
-    const result = await run('sync_calendar', { range: 'today', preview: false });
+    const result = await run('sync_calendar', { range: 'today', preview: false, projectId: PROJECT, _reviewedSyncScope: reviewedScope(['E-X']) });
     expect(result.content).toContain('could not be safely matched to one project');
     expect(state.calls.some((c) => c.command === 'event_create')).toBe(false);
   });
