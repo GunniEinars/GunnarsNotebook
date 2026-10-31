@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { findExplicitWriteCandidates } from '../lib/atlasRuntime/writeBasis';
 import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
+import { matchGrant } from '../lib/atlasRuntime/mutationAuthority';
 import type { ExplicitWriteBasisCandidate } from '../lib/atlasRuntime/writeBasis';
 import type { ResolvedEntity } from '../lib/atlasRuntime/entityPreflight';
 
@@ -52,6 +53,32 @@ const handBuilt = (over: Partial<ExplicitWriteBasisCandidate> = {}): ExplicitWri
 });
 
 describe('creates — an explicit request, no existing target required', () => {
+  it('authorises one reminder creation (M1)', () => {
+    const grants = resolve('Remind me to check the M1 runtime on Friday.');
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({
+      operation: 'create',
+      family: 'schedule_reminder',
+      register: 'reminder',
+      cardinality: 'single',
+    });
+    // The grant actually matches the chat tool, and only that tool.
+    expect(
+      matchGrant(grants, 'schedule_reminder', { title: 'Check the runtime', fireDate: '2026-10-31' }, P1)
+    ).toEqual({ ok: true });
+    expect(matchGrant(grants, 'create_task', { title: 'Check the runtime' }, P1).ok).toBe(false);
+  });
+
+  it('authorises one reminder creation in Icelandic too (M1)', () => {
+    const grants = resolve('Minntu mig á að ítreka þetta á föstudaginn.');
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({ operation: 'create', family: 'schedule_reminder', register: 'reminder' });
+  });
+
+  it('does not authorise a reminder from a question', () => {
+    expect(resolve('Hvenær á ég að minna þig á þetta?')).toHaveLength(0);
+  });
+
   it('authorises one RFI create (Icelandic)', () => {
     const grants = resolve('Skráðu nýtt RFI.');
     expect(grants).toHaveLength(1);

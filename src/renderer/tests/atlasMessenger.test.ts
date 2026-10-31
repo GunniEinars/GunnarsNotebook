@@ -73,7 +73,7 @@ describe('the quality gate applies before any channel is chosen', () => {
     expect(first.status).toBe('sent');
 
     const second = await deliverAtlasMessage({ text: VALID_TEXT });
-    expect(second.status).toBe('duplicate');
+    expect(second).toMatchObject({ status: 'duplicate', kind: 'exact' });
   });
 });
 

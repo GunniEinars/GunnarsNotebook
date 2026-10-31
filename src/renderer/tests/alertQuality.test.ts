@@ -3,6 +3,7 @@ import {
   validateAlertMessage,
   composeAlert,
   isDuplicateAlert,
+  classifyDuplicateAlert,
   rememberAlert,
   hasExcessiveRepetition,
   __resetAlertDedup,
@@ -131,6 +132,25 @@ describe('dedup window', () => {
     rememberAlert(a);
     const b = composeAlert('Budget on Project X is 27% over the approved figure today.', 'X');
     expect(isDuplicateAlert(b)).toBe(true);
+  });
+
+  it('classifies an identical repeat as exact — that precise text WAS delivered', () => {
+    const msg = composeAlert('Budget on X is 27% over — call the client.', 'X');
+    rememberAlert(msg);
+    expect(classifyDuplicateAlert(msg)).toBe('exact');
+  });
+
+  it('classifies a reworded repeat as near — only something similar was delivered', () => {
+    const a = composeAlert('Budget on Project X is 27% over the approved figure now.', 'X');
+    rememberAlert(a);
+    const b = composeAlert('Budget on Project X is 27% over the approved figure today.', 'X');
+    expect(classifyDuplicateAlert(b)).toBe('near');
+  });
+
+  it('classifies a genuinely different alert as not a duplicate', () => {
+    rememberAlert(composeAlert('Budget on X is 27% over.', 'X'));
+    const other = composeAlert('RFI-9 on Y is 30 days overdue and blocking steel.', 'Y');
+    expect(classifyDuplicateAlert(other)).toBeNull();
   });
 
   it('allows a genuinely different alert', () => {

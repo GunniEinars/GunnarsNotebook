@@ -373,6 +373,11 @@ function App() {
       import('./lib/autonomousAgent/AutonomousAgent').then(({ autonomousAgent }) => {
         autonomousAgent.stop();
       });
+      // The commitment runtime is app-level, not part of the proactive loop:
+      // it must stop with the app even when the loop was never started.
+      import('./lib/autonomousAgent/commitmentRuntime').then(({ stopCommitmentRuntime }) => {
+        stopCommitmentRuntime();
+      });
     };
   }, [effectsAllowed]);
 

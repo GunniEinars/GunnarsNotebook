@@ -32,6 +32,7 @@ vi.mock('../lib/ipc', () => ({
         claimCalls.push(id);
         return claimReturns(id);
       },
+      beginDelivery: async () => true,
       release: async (id: string) => {
         releaseCalls.push(id);
         return true;
@@ -40,6 +41,7 @@ vi.mock('../lib/ipc', () => ({
         staleClaimsSwept += 1;
         return 0;
       },
+      recoverStaleDeliveries: async () => [],
       resolve: async (id: string, status: string) => {
         resolved.push({ id, status });
         return { id, status };

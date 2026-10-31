@@ -139,8 +139,8 @@ export function AtlasCommitmentsSection() {
     [load, toast]
   );
 
-  const { missions, watching, routines, deferred, resolved } = splitCommitments(items);
-  const activeCount = routines.length + deferred.length + watching.length + missions.length;
+  const { missions, watching, routines, deferred, unconfirmed, resolved } = splitCommitments(items);
+  const activeCount = routines.length + deferred.length + watching.length + missions.length + unconfirmed.length;
 
   return (
     <div data-testid="atlas-commitments-section">
@@ -222,6 +222,24 @@ export function AtlasCommitmentsSection() {
         </div>
       )}
 
+      {state === 'ready' && unconfirmed.length > 0 && (
+        <div className="mb-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-400/70 mb-1">
+            Delivery unconfirmed
+          </p>
+          <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-unconfirmed">
+            {unconfirmed.map((c) => (
+              <CommitmentRow
+                key={c.intent.id}
+                commitment={c}
+                onSetStatus={handleSetStatus}
+                busy={pendingActionId === c.intent.id}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+
       {state === 'ready' && deferred.length > 0 && (
         <div className="mb-2">
           {routines.length > 0 && (
@@ -277,7 +295,8 @@ function CommitmentRow({
     commitment;
   const navigate = useNavigate();
   const isRoutine = intent.commitmentKind === 'routine';
-  const isActive = intent.status === 'pending' || intent.status === 'paused';
+  const isUnconfirmed = intent.status === 'delivery_unconfirmed';
+  const isActive = intent.status === 'pending' || intent.status === 'paused' || isUnconfirmed;
   // A Mission is addressed by canonical id and its project; the register is the
   // only place a deliverable can be opened, and `?tab=deliverables` is the
   // existing deep-link mechanism — no new routing is invented here.
@@ -382,6 +401,18 @@ function CommitmentRow({
               title="Resume this routine"
             >
               <Play className="h-2.5 w-2.5" /> Resume
+            </button>
+          )}
+          {isUnconfirmed && (
+            <button
+              type="button"
+              data-testid="atlas-commitment-retry-delivery"
+              disabled={busy}
+              onClick={() => onSetStatus(intent.id, 'pending', 'Retry delivery')}
+              className="flex items-center gap-1 text-[10px] text-amber-400/80 hover:text-amber-300 disabled:opacity-40 transition-colors"
+              title="Send this commitment again. It was not re-sent automatically because a previous delivery may have reached you."
+            >
+              <Play className="h-2.5 w-2.5" /> Retry delivery
             </button>
           )}
           <button

@@ -44,7 +44,13 @@ pub struct ScheduledIntent {
     /// `action_payload` is opaque JSON: `{skillId, skillVersion, input}`.
     pub action: String,
     pub action_payload: String,
-    /// `pending` | `claimed` | `paused` | `fired` | `cancelled` | `expired`
+    /// `pending` | `claimed` | `delivering` | `delivery_unconfirmed` |
+    /// `paused` | `fired` | `cancelled` | `expired`.
+    ///
+    /// `delivering` is the durable pre-send marker; `delivery_unconfirmed` is a
+    /// terminal outcome for an attempt that began but could not be confirmed
+    /// (B3). The latter is never retried automatically — only an explicit user
+    /// retry moves it back to `pending`.
     pub status: String,
     pub fired_at: Option<i64>,
     pub result_summary: String,
@@ -341,7 +347,32 @@ pub fn scheduled_intent_due(now: Option<i64>) -> Result<Vec<ScheduledIntent>, St
         .map_err(|e| e.to_string())
 }
 
-/// Atomically claim one due intent before acting on it.
+/// Read the columns a transition has to validate, inside a transaction.
+///
+/// Returns `(status, updated_at, mission_kind)`. `mission_kind` is `''` for
+/// every non-Mission row.
+fn transition_state(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> Result<(String, i64, String), String> {
+    conn.query_row(
+        "SELECT status, updated_at, mission_kind FROM scheduled_intents WHERE id = ?1",
+        rusqlite::params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .map_err(|_| format!("Scheduled intent {} not found", id))
+}
+
+/// The claim-owned transition stamp.
+///
+/// `MAX(now, updated_at + 1)` makes every transition STRICTLY later than the
+/// one before it, so a claim/attempt token can never be reissued — the
+/// property that lets the token below act as caller fencing (see
+/// `scheduled_intent_claim`).
+const STAMP_NEXT: &str = "MAX(?1, updated_at + 1)";
+
+/// Atomically claim one due intent before acting on it, and return the claim
+/// TOKEN.
 ///
 /// Stage 2D (N8): `scheduled_intent_due` and `scheduled_intent_resolve`
 /// together used to form a check-then-act race — anything that could see
@@ -355,18 +386,40 @@ pub fn scheduled_intent_due(now: Option<i64>) -> Result<Vec<ScheduledIntent>, St
 ///
 /// `WHERE id = ?1 AND status = 'pending'` is the atomic compare-and-swap:
 /// SQLite serializes writers, so of two callers racing on the same row,
-/// exactly one UPDATE affects a row and the other affects zero — the
-/// caller checks the returned count, not just that the call succeeded.
-/// Returns `true` only for the caller that actually won the claim.
+/// exactly one UPDATE affects a row and the other affects zero.
+///
+/// **The token is the fence.** `status = 'claimed'` alone proves only that
+/// SOME runner holds the row — a claimant that was released by the stale-claim
+/// sweep and then re-claimed by another runner would still see `claimed`. The
+/// returned value is this claim's `updated_at`, which every transition
+/// (`begin_delivery`, `resolve`, `reschedule`, `release`, `update_mission`)
+/// must present; it is strictly monotonic, so a replaced claim can never
+/// accept the old claimant's token. `None` means this caller did not win.
 #[command]
-pub fn scheduled_intent_claim(id: String) -> Result<bool, String> {
+pub fn scheduled_intent_claim(id: String) -> Result<Option<i64>, String> {
     let now = now_ms();
-    let rows = database::execute(
-        "UPDATE scheduled_intents SET status = 'claimed', updated_at = ?1 WHERE id = ?2 AND status = 'pending'",
-        &[&now, &id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(rows > 0)
+    database::with_transaction(|conn| {
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = 'claimed', updated_at = {} WHERE id = ?2 AND status = 'pending'",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![now, &id],
+            )
+            .map_err(|e| e.to_string())?;
+        if rows == 0 {
+            return Ok(None);
+        }
+        let token: i64 = conn
+            .query_row(
+                "SELECT updated_at FROM scheduled_intents WHERE id = ?1",
+                rusqlite::params![&id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Some(token))
+    })
 }
 
 /// Recover claims a crashed process never got to release.
@@ -384,12 +437,116 @@ pub fn scheduled_intent_claim(id: String) -> Result<bool, String> {
 /// retry. Returns how many were recovered, for logging.
 #[command]
 pub fn scheduled_intent_release_stale_claims(older_than_ms: i64) -> Result<usize, String> {
-    let cutoff = now_ms() - older_than_ms;
+    let now = now_ms();
+    let cutoff = now - older_than_ms;
     database::execute(
-        "UPDATE scheduled_intents SET status = 'pending', updated_at = ?1 WHERE status = 'claimed' AND updated_at < ?2",
-        &[&now_ms(), &cutoff],
+        &format!(
+            "UPDATE scheduled_intents SET status = 'pending', updated_at = {} WHERE status = 'claimed' AND updated_at < ?2",
+            STAMP_NEXT
+        ),
+        &[&now, &cutoff],
     )
     .map_err(|e| e.to_string())
+}
+
+/// Mark that this claimant is BEGINNING an external delivery attempt.
+///
+/// This is the durable pre-send marker the crash window needs. `claim()` alone
+/// cannot distinguish "the process died before anything was sent" from "the
+/// process died after the send began" — and those two states require opposite
+/// recovery. A stale `claimed` row is safe to retry automatically; a stale
+/// `delivering` row is not, because a notification may already have reached the
+/// user.
+///
+/// Guarded by the CLAIM TOKEN (not merely `status = 'claimed'`): only the
+/// caller that still owns the claim may move it to `delivering`. Returns the
+/// DELIVERY token — the new `updated_at` this attempt owns — which the caller
+/// must present to `resolve`/`reschedule` afterwards, because the transition
+/// itself changes the row's stamp. `None` means the claim was lost or the row
+/// is not claimable by this caller.
+#[command]
+pub fn scheduled_intent_begin_delivery(
+    id: String,
+    claim_token: i64,
+) -> Result<Option<i64>, String> {
+    let now = now_ms();
+    database::with_transaction(|conn| {
+        let (status, updated_at, _) = transition_state(conn, &id)?;
+        if status != "claimed" || updated_at != claim_token {
+            return Ok(None);
+        }
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = 'delivering', updated_at = {} WHERE id = ?2 AND status = 'claimed' AND updated_at = ?3",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![now, &id, claim_token],
+            )
+            .map_err(|e| e.to_string())?;
+        if rows == 0 {
+            return Ok(None);
+        }
+        let token: i64 = conn
+            .query_row(
+                "SELECT updated_at FROM scheduled_intents WHERE id = ?1",
+                rusqlite::params![&id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Some(token))
+    })
+}
+
+/// Recover delivery attempts a crashed process never confirmed.
+///
+/// A row left in `delivering` past the stale interval means the app stopped
+/// between "delivery began" and "delivery confirmed". We cannot know whether the
+/// external send happened, so it is marked `delivery_unconfirmed` and is NEVER
+/// automatically re-sent. `result_summary` carries the user-visible evidence;
+/// the caller also records an Activity item. An explicit user retry moves it
+/// back to `pending` through `scheduled_intent_set_status`.
+///
+/// Rows still in `claimed` are untouched here — `scheduled_intent_release_stale_claims`
+/// owns those, and their recovery is a safe automatic retry (no delivery began).
+#[command]
+pub fn scheduled_intent_recover_stale_deliveries(
+    older_than_ms: i64,
+) -> Result<Vec<ScheduledIntent>, String> {
+    let now = now_ms();
+    let cutoff = now - older_than_ms;
+    const SUMMARY: &str = "Delivery unconfirmed — the app stopped after a delivery attempt began, so it was not sent again automatically. Retry it if you want it delivered.";
+    database::with_transaction(|conn| {
+        let ids: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id FROM scheduled_intents WHERE status = 'delivering' AND updated_at < ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([cutoff], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+        let mut recovered = Vec::with_capacity(ids.len());
+        for id in ids {
+            conn.execute(
+                "UPDATE scheduled_intents SET status = 'delivery_unconfirmed', result_summary = ?1, updated_at = MAX(?2, updated_at + 1) \
+                 WHERE id = ?3 AND status = 'delivering'",
+                rusqlite::params![SUMMARY, now, id],
+            )
+            .map_err(|e| e.to_string())?;
+            let row = conn
+                .query_row(
+                    "SELECT * FROM scheduled_intents WHERE id = ?1",
+                    rusqlite::params![id],
+                    map_intent,
+                )
+                .map_err(|e| e.to_string())?;
+            recovered.push(row);
+        }
+        Ok(recovered)
+    })
 }
 
 /// Release a claim back to `pending` after the claimed action failed —
@@ -397,42 +554,108 @@ pub fn scheduled_intent_release_stale_claims(older_than_ms: i64) -> Result<usize
 /// crash between claim and resolve would strand the intent in `claimed`
 /// forever (never retried, never reported) — the exact "stale lock bricks
 /// recovery" failure Stage 2D's crash-recovery principle warns against.
-/// Only releases a row this call itself still finds `claimed` — if it was
-/// already resolved by the time this runs, leave that resolution alone.
+///
+/// Guarded by the CLAIM TOKEN: only a row this caller still owns may be
+/// released. A row that has moved on (resolved by this caller, released by the
+/// stale sweep, or re-claimed by another runner) is left alone and `false` is
+/// returned. A `delivering` row is deliberately NOT releasable here: an attempt
+/// began, so only `scheduled_intent_recover_stale_deliveries` may settle it
+/// (`delivery_unconfirmed`), and an automatic retry must never follow a send
+/// that may already have reached the user.
 #[command]
-pub fn scheduled_intent_release(id: String) -> Result<bool, String> {
+pub fn scheduled_intent_release(id: String, claim_token: i64) -> Result<bool, String> {
     let now = now_ms();
-    let rows = database::execute(
-        "UPDATE scheduled_intents SET status = 'pending', updated_at = ?1 WHERE id = ?2 AND status = 'claimed'",
-        &[&now, &id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(rows > 0)
+    database::with_transaction(|conn| {
+        let (status, updated_at, _) = transition_state(conn, &id)?;
+        if status != "claimed" || updated_at != claim_token {
+            return Ok(false);
+        }
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = 'pending', updated_at = {} WHERE id = ?2 AND status = 'claimed' AND updated_at = ?3",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![now, &id, claim_token],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(rows > 0)
+    })
 }
 
-/// Mark an intent resolved. `status` is `fired`, `cancelled` or `expired`.
+/// Mark a NON-MISSION intent resolved. `status` is `fired` or `expired` — the
+/// two RUNNER outcomes. Everything else is refused:
+///
+///   * `pending`/`paused`/`claimed`/`delivering` are not outcomes at all;
+///   * `fired`/`expired`/`cancelled`/`delivery_unconfirmed` as a SOURCE state
+///     mean the claim is already settled, and resolving again would overwrite
+///     it;
+///   * `cancelled` as a target belongs to the user (`scheduled_intent_set_status`);
+///   * `delivery_unconfirmed` belongs to `scheduled_intent_recover_stale_deliveries`.
+///
+/// Guarded by the CLAIM TOKEN, not merely `status IN ('claimed','delivering')`.
+/// A claimant whose claim was released and replaced by another runner holds a
+/// stale token and is refused — `status = 'claimed'` alone cannot tell the two
+/// runners apart. A Mission row is refused outright: its lifecycle and its
+/// outcome must move together, which `scheduled_intent_update_mission` owns.
 #[command]
 pub fn scheduled_intent_resolve(
     id: String,
     status: String,
     result_summary: Option<String>,
+    claim_token: i64,
 ) -> Result<ScheduledIntent, String> {
+    if status != "fired" && status != "expired" {
+        return Err(format!(
+            "a runner outcome must be \"fired\" or \"expired\", got \"{}\" — user lifecycle changes and delivery recovery have their own commands",
+            status
+        ));
+    }
     let now = now_ms();
     let summary = result_summary.unwrap_or_default();
-    database::execute(
-        "UPDATE scheduled_intents SET status = ?1, fired_at = ?2, result_summary = ?3, updated_at = ?4 WHERE id = ?5",
-        &[&status, &now, &summary, &now, &id],
-    )
-    .map_err(|e| e.to_string())?;
-
-    let guard = database::get_connection();
-    let conn = guard.as_ref().ok_or("Database not initialized")?;
-    conn.query_row(
-        "SELECT * FROM scheduled_intents WHERE id = ?1",
-        [&id],
-        map_intent,
-    )
-    .map_err(|_| format!("Scheduled intent {} not found", id))
+    database::with_transaction(|conn| {
+        let (current, updated_at, mission_kind) = transition_state(conn, &id)?;
+        if updated_at != claim_token {
+            return Err(format!(
+                "cannot resolve commitment {}: its claim was lost or replaced (the caller holds an older claim) — nothing was changed",
+                id
+            ));
+        }
+        if current != "claimed" && current != "delivering" {
+            return Err(format!(
+                "cannot resolve commitment {}: its current status \"{}\" is not an active claim — nothing was changed",
+                id, current
+            ));
+        }
+        if !mission_kind.is_empty() {
+            return Err(format!(
+                "commitment {} is a Mission; its outcome and lifecycle must be written together by scheduled_intent_update_mission",
+                id
+            ));
+        }
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = ?2, fired_at = ?3, result_summary = ?4, updated_at = {} \
+                     WHERE id = ?5 AND status IN ('claimed','delivering') AND updated_at = ?6",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![now, &status, now, &summary, &id, claim_token],
+            )
+            .map_err(|e| e.to_string())?;
+        if rows == 0 {
+            return Err(format!(
+                "cannot resolve commitment {}: the claim changed while it was being resolved — nothing was changed",
+                id
+            ));
+        }
+        conn.query_row(
+            "SELECT * FROM scheduled_intents WHERE id = ?1",
+            rusqlite::params![&id],
+            map_intent,
+        )
+        .map_err(|e| e.to_string())
+    })
 }
 
 /// Re-arm a Routine for its next occurrence — the non-terminal counterpart
@@ -440,39 +663,79 @@ pub fn scheduled_intent_resolve(
 /// `resolve()`; a `routine`'s does not, so this puts it back to `pending`
 /// with `fire_at` advanced rather than moving it to a terminal status.
 ///
-/// ATLAS_EVOLUTION_PLAN.md Delivery 2, §9 (no duplicate execution): guarded
-/// exactly like `scheduled_intent_release` — `WHERE id = ?1 AND status =
-/// 'claimed'` — so this can only succeed on a row the caller itself just
-/// claimed. A stale or duplicate reschedule call against a row that has
-/// since moved on (claimed by another cycle, or already cancelled) affects
-/// zero rows; the caller checks the returned bool, the same contract
-/// `scheduled_intent_claim` already established.
+/// ALLOWED TRANSITIONS — exactly two, both requiring the caller's token:
+///
+///   * `claimed → pending` — the occurrence was evaluated and nothing was
+///     dispatched (condition false, or a failed action that did not begin a
+///     delivery).
+///   * `delivering → pending` — the SAME claimant that began the delivery
+///     attempt has completed the occurrence and re-arms the Routine. This is
+///     not a blind stale-delivery retry: a stale `delivering` row has no live
+///     token (the claimant is gone), so no caller can present it, and the
+///     stale sweep settles the row as `delivery_unconfirmed` instead.
+///
+/// There is deliberately no boolean "confirmed" parameter. Authority is the
+/// attempt TOKEN from `begin_delivery`: only the caller that owned the attempt
+/// can reschedule it, and that caller is the one that observed the outcome.
+/// Nothing else in the schema can distinguish "this attempt completed" from
+/// "this attempt crashed" — the token IS that distinction.
+///
+/// ATLAS_EVOLUTION_PLAN.md Delivery 2, §9 (no duplicate execution): a stale or
+/// duplicate call against a row that has since moved on affects zero rows; the
+/// caller checks the returned bool.
 #[command]
 pub fn scheduled_intent_reschedule(
     id: String,
     next_fire_at: i64,
     result_summary: Option<String>,
+    claim_token: i64,
 ) -> Result<bool, String> {
     let now = now_ms();
     let summary = result_summary.unwrap_or_default();
-    let rows = database::execute(
-        "UPDATE scheduled_intents SET status = 'pending', fire_at = ?1, fired_at = ?2, result_summary = ?3, updated_at = ?4 \
-         WHERE id = ?5 AND status = 'claimed'",
-        &[&next_fire_at, &now, &summary, &now, &id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(rows > 0)
+    database::with_transaction(|conn| {
+        let (status, updated_at, _) = transition_state(conn, &id)?;
+        if updated_at != claim_token {
+            return Ok(false);
+        }
+        if status != "claimed" && status != "delivering" {
+            return Ok(false);
+        }
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = 'pending', fire_at = ?2, fired_at = ?3, result_summary = ?4, updated_at = {} \
+                     WHERE id = ?5 AND status IN ('claimed','delivering') AND updated_at = ?6",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![now, next_fire_at, now, &summary, &id, claim_token],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(rows > 0)
+    })
 }
 
-/// Stamp the outcome of ONE Mission evaluation (ATLAS_EVOLUTION_PLAN.md
-/// Delivery 6). Same claim guard as `scheduled_intent_reschedule`: only the
-/// caller whose `claim()` won may write, so two activations (an event and the
-/// fallback sweep landing together) cannot both apply an evaluation.
+/// Write ONE Mission evaluation — the ONLY writer of a Mission's lifecycle and
+/// outcome (ATLAS_EVOLUTION_PLAN.md Delivery 6).
 ///
-/// Deliberately does NOT touch `status`: a Mission's lifecycle stays
-/// pending/paused/cancelled, and its outcome lives in `mission_status`. Rows
-/// whose Mission has reached a terminal outcome are excluded by the evaluator
-/// itself, not by a second status vocabulary here.
+/// A Mission has TWO durable axes and they must never diverge:
+///
+///   * `mission_status` — the OUTCOME (`active` | `needs_attention` |
+///     `completed` | `blocked`);
+///   * `status` — the ROW lifecycle. A live Mission is `pending` again (so both
+///     activation paths can see it); a terminal one is `fired` (completed) or
+///     `expired` (blocked).
+///
+/// The previous shape stamped the outcome with this command and then terminated
+/// the row with `scheduled_intent_resolve`, a second unconditional write. If the
+/// first write lost its claim, the second still overwrote the newer owner's
+/// result — and if the second failed, the row was left `pending` with a
+/// terminal `mission_status`. Both are now impossible: ONE guarded statement
+/// writes both axes, and the lifecycle is DERIVED here from the outcome rather
+/// than supplied by the caller, so an inconsistent pair cannot be stored.
+///
+/// Guarded by the CLAIM TOKEN, like every other transition: a Mission runner
+/// whose claim was released and replaced is refused and can never overwrite a
+/// newer result. A non-terminal outcome re-arms the row for its fallback sweep.
 #[command]
 pub fn scheduled_intent_update_mission(
     id: String,
@@ -481,22 +744,56 @@ pub fn scheduled_intent_update_mission(
     last_impact: String,
     next_fire_at: i64,
     result_summary: Option<String>,
+    claim_token: i64,
 ) -> Result<bool, String> {
+    // The Mission vocabulary lives in the renderer (`missions.ts`), but a value
+    // this command would derive a lifecycle from must still be enumerable here;
+    // an unknown label would otherwise silently re-arm a Mission forever.
+    let lifecycle = match mission_status.as_str() {
+        "active" | "needs_attention" => "pending",
+        "completed" => "fired",
+        "blocked" => "expired",
+        other => {
+            return Err(format!(
+                "missionStatus must be one of active, needs_attention, completed, blocked — got \"{}\"",
+                other
+            ))
+        }
+    };
     let now = now_ms();
     let summary = result_summary.unwrap_or_default();
-    let rows = database::execute(
-        // `status = 'pending'` is load-bearing and was MISSING in the first cut:
-        // `claim()` moves the row to `claimed`, and without re-arming it here the
-        // Mission stayed `claimed` forever — invisible to BOTH activation paths
-        // (`list(...,'pending')` and the event matcher's pending check) after its
-        // very first evaluation. Caught by the native Mission E2E, which the unit
-        // tests could not see because they stub this command.
-        "UPDATE scheduled_intents SET status = 'pending', mission_status = ?1, mission_last_status = ?2, mission_last_impact = ?3, fire_at = ?4, fired_at = ?5, result_summary = ?6, updated_at = ?7 \
-         WHERE id = ?8 AND status = 'claimed'",
-        &[&mission_status, &last_status, &last_impact, &next_fire_at, &now, &summary, &now, &id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(rows > 0)
+    database::with_transaction(|conn| {
+        let (status, updated_at, mission_kind) = transition_state(conn, &id)?;
+        if mission_kind.is_empty() {
+            return Err(format!("commitment {} is not a Mission", id));
+        }
+        if status != "claimed" || updated_at != claim_token {
+            return Ok(false);
+        }
+        let rows = conn
+            .execute(
+                &format!(
+                    "UPDATE scheduled_intents SET status = ?2, mission_status = ?3, mission_last_status = ?4, mission_last_impact = ?5, \
+                     fire_at = CASE WHEN ?2 = 'pending' THEN ?6 ELSE fire_at END, fired_at = ?7, result_summary = ?8, updated_at = {} \
+                     WHERE id = ?9 AND status = 'claimed' AND updated_at = ?10",
+                    STAMP_NEXT
+                ),
+                rusqlite::params![
+                    now,
+                    lifecycle,
+                    &mission_status,
+                    &last_status,
+                    &last_impact,
+                    next_fire_at,
+                    now,
+                    &summary,
+                    &id,
+                    claim_token
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(rows > 0)
+    })
 }
 
 /// User-initiated lifecycle change — Pause / Resume / Cancel from the Atlas
@@ -510,7 +807,11 @@ pub fn scheduled_intent_update_mission(
 ///
 /// Restricted to the three states a management action can actually set —
 /// never `fired`/`claimed`/`expired`, which are runner-owned outcomes, not
-/// user choices.
+/// user choices. It is also not a back door into the runner's transitions:
+/// `pending` is refused from any settled or runner-owned state except `paused`
+/// (Resume) and `delivery_unconfirmed` (the explicit retry B3 permits), and a
+/// row cannot be PAUSED while a delivery attempt is in flight — that would make
+/// Pause → Resume a blind retry for a send that may already have happened.
 #[command]
 pub fn scheduled_intent_set_status(id: String, status: String) -> Result<ScheduledIntent, String> {
     if status != "pending" && status != "paused" && status != "cancelled" {
@@ -520,11 +821,53 @@ pub fn scheduled_intent_set_status(id: String, status: String) -> Result<Schedul
         ));
     }
     let now = now_ms();
-    database::execute(
-        "UPDATE scheduled_intents SET status = ?1, updated_at = ?2 WHERE id = ?3",
-        &[&status, &now, &id],
-    )
-    .map_err(|e| e.to_string())?;
+    database::with_transaction(|conn| {
+        let current: String = conn
+            .query_row(
+                "SELECT status FROM scheduled_intents WHERE id = ?1",
+                rusqlite::params![&id],
+                |r| r.get(0),
+            )
+            .map_err(|_| format!("Scheduled intent {} not found", id))?;
+        // Resuming is an explicit retry, and it is only safe from a state that
+        // is genuinely stopped:
+        //   • `paused` — the existing Resume action;
+        //   • `delivery_unconfirmed` — the explicit user retry B3 permits;
+        //   • `pending` — idempotent.
+        // Refusing `fired` prevents re-sending a confirmed notification, and
+        // refusing `claimed`/`delivering` prevents a second concurrent delivery
+        // while the runner owns the row.
+        if status == "pending"
+            && current != "pending"
+            && current != "paused"
+            && current != "delivery_unconfirmed"
+        {
+            return Err(format!(
+                "cannot re-arm a commitment whose status is \"{}\" — only a paused or delivery-unconfirmed commitment can be retried",
+                current
+            ));
+        }
+        // Pausing a row mid-delivery would leave a legal route back to
+        // `pending` (Pause → Resume) for an attempt that may already have
+        // reached the user — a blind retry through a different command. An
+        // in-flight attempt must settle first; recovery marks it
+        // `delivery_unconfirmed`, from which an explicit retry is permitted.
+        if status == "paused" && current == "delivering" {
+            return Err(
+                "cannot pause a commitment while a delivery attempt is in flight — wait for it to settle"
+                    .to_string(),
+            );
+        }
+        conn.execute(
+            &format!(
+                "UPDATE scheduled_intents SET status = ?2, updated_at = {} WHERE id = ?3",
+                STAMP_NEXT
+            ),
+            rusqlite::params![now, &status, &id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })?;
 
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
@@ -901,8 +1244,8 @@ mod scheduled_intent_claim_tests {
         let first = scheduled_intent_claim("i1".to_string()).unwrap();
         let second = scheduled_intent_claim("i1".to_string()).unwrap();
 
-        assert!(first, "the first claim must win");
-        assert!(!second, "a second claim on an already-claimed row must lose, not also win");
+        assert!(first.is_some(), "the first claim must win");
+        assert!(second.is_none(), "a second claim on an already-claimed row must lose, not also win");
         assert_eq!(status_of("i1"), "claimed");
     }
 
@@ -912,12 +1255,12 @@ mod scheduled_intent_claim_tests {
     #[test]
     fn claiming_a_nonexistent_or_non_pending_intent_fails() {
         init_test_db("nonexistent");
-        assert!(!scheduled_intent_claim("ghost".to_string()).unwrap());
+        assert!(scheduled_intent_claim("ghost".to_string()).unwrap().is_none());
 
         insert_pending_intent("i2", 0);
         scheduled_intent_release_stale_claims(0).unwrap(); // no-op, nothing claimed yet
-        assert!(scheduled_intent_claim("i2".to_string()).unwrap()); // now claimed
-        assert!(!scheduled_intent_claim("i2".to_string()).unwrap()); // already claimed — fails
+        assert!(scheduled_intent_claim("i2".to_string()).unwrap().is_some()); // now claimed
+        assert!(scheduled_intent_claim("i2".to_string()).unwrap().is_none()); // already claimed — fails
     }
 
     /// release() reverts a claim so the SAME caller can retry after a
@@ -926,15 +1269,15 @@ mod scheduled_intent_claim_tests {
     fn release_reverts_a_claim_to_pending() {
         init_test_db("release");
         insert_pending_intent("i3", 0);
-        assert!(scheduled_intent_claim("i3".to_string()).unwrap());
+        let token = scheduled_intent_claim("i3".to_string()).unwrap().expect("claim");
         assert_eq!(status_of("i3"), "claimed");
 
-        let released = scheduled_intent_release("i3".to_string()).unwrap();
+        let released = scheduled_intent_release("i3".to_string(), token).unwrap();
         assert!(released);
         assert_eq!(status_of("i3"), "pending");
 
         // And now claimable again — the retry this exists to enable.
-        assert!(scheduled_intent_claim("i3".to_string()).unwrap());
+        assert!(scheduled_intent_claim("i3".to_string()).unwrap().is_some());
     }
 
     /// The stale-claim sweep recovers a claim old enough to be an orphan
@@ -946,8 +1289,8 @@ mod scheduled_intent_claim_tests {
         let path = init_test_db("stale");
         insert_pending_intent("old", 0);
         insert_pending_intent("fresh", 0);
-        assert!(scheduled_intent_claim("old".to_string()).unwrap());
-        assert!(scheduled_intent_claim("fresh".to_string()).unwrap());
+        assert!(scheduled_intent_claim("old".to_string()).unwrap().is_some());
+        assert!(scheduled_intent_claim("fresh".to_string()).unwrap().is_some());
 
         // Backdate "old"'s updated_at to look like a claim from 10 minutes
         // ago; leave "fresh" claimed just now.
@@ -963,6 +1306,596 @@ mod scheduled_intent_claim_tests {
         assert_eq!(recovered, 1, "exactly the old claim is recovered");
         assert_eq!(status_of("old"), "pending", "old claim recovered to pending");
         assert_eq!(status_of("fresh"), "claimed", "fresh claim must survive the sweep");
+    }
+}
+
+#[cfg(test)]
+mod delivery_recovery_tests {
+    //! B3 — durable handling of an unconfirmed delivery.
+    //!
+    //! These run against a real on-disk SQLite database, like the claim tests
+    //! above, because the whole point is the persisted state machine:
+    //! pending → claimed → delivering, and a stale `delivering` row becoming
+    //! `delivery_unconfirmed` instead of silently returning to `pending`.
+    use super::*;
+    use crate::database;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!("gn_delivery_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_intent(id: &str, status: &str, updated_at: i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, result_summary, created_at, updated_at, commitment_kind, recurrence_rule) \
+             VALUES (?1, NULL, 'reminder', 'Test', '', 0, 'always', '', 'notify', '{}', ?2, '', 0, ?3, 'deferred', NULL)",
+            rusqlite::params![id, status, updated_at],
+        )
+        .unwrap();
+    }
+
+    fn row(id: &str) -> (String, String, Option<i64>, i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            "SELECT status, result_summary, fired_at, updated_at FROM scheduled_intents WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    }
+
+    fn status_of(id: &str) -> String {
+        row(id).0
+    }
+
+    fn backdate(id: &str, ms_ago: i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "UPDATE scheduled_intents SET updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![chrono::Utc::now().timestamp_millis() - ms_ago, id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn begin_delivery_only_moves_the_row_this_caller_claimed() {
+        init_test_db("begin");
+        insert_intent("d1", "pending", 0);
+        assert!(scheduled_intent_begin_delivery("d1".to_string(), 0).unwrap().is_none(), "pending is not claimed");
+        let token = scheduled_intent_claim("d1".to_string()).unwrap().expect("claim");
+        let delivery = scheduled_intent_begin_delivery("d1".to_string(), token).unwrap().expect("delivery marker");
+        assert!(delivery > token, "the attempt owns a NEW, strictly later token");
+        assert_eq!(status_of("d1"), "delivering");
+        assert!(
+            scheduled_intent_begin_delivery("d1".to_string(), token).unwrap().is_none(),
+            "a second begin with the old claim token must lose"
+        );
+    }
+
+    #[test]
+    fn a_stale_delivering_row_becomes_unconfirmed_and_never_pending() {
+        init_test_db("stale_delivering");
+        insert_intent("d2", "pending", 0);
+        let token = scheduled_intent_claim("d2".to_string()).unwrap().expect("claim");
+        assert!(scheduled_intent_begin_delivery("d2".to_string(), token).unwrap().is_some());
+        backdate("d2", 10 * 60_000);
+
+        let recovered = scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap();
+        assert_eq!(recovered.len(), 1, "exactly the stale attempt is recovered");
+        let (status, summary, fired_at, _) = row("d2");
+        assert_eq!(status, "delivery_unconfirmed");
+        assert!(summary.contains("Delivery unconfirmed"), "the row carries its own evidence: {}", summary);
+        assert_eq!(fired_at, None, "an unconfirmed attempt is not stamped as fired");
+
+        // The claim sweep must NOT turn it back into a deliverable row.
+        scheduled_intent_release_stale_claims(5 * 60_000).unwrap();
+        assert_eq!(status_of("d2"), "delivery_unconfirmed");
+        assert!(
+            scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap().is_empty(),
+            "recovery is idempotent"
+        );
+    }
+
+    #[test]
+    fn a_fresh_delivering_row_survives_the_sweep() {
+        init_test_db("fresh_delivering");
+        insert_intent("d3", "pending", 0);
+        let token = scheduled_intent_claim("d3".to_string()).unwrap().expect("claim");
+        assert!(scheduled_intent_begin_delivery("d3".to_string(), token).unwrap().is_some());
+
+        assert!(
+            scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap().is_empty(),
+            "a live attempt is not a crash"
+        );
+        assert_eq!(status_of("d3"), "delivering");
+    }
+
+    #[test]
+    fn a_claimed_row_that_never_began_delivery_is_still_a_safe_retry() {
+        init_test_db("claimed_only");
+        insert_intent("d4", "pending", 0);
+        assert!(scheduled_intent_claim("d4".to_string()).unwrap().is_some());
+        backdate("d4", 10 * 60_000);
+
+        assert!(scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap().is_empty());
+        assert_eq!(status_of("d4"), "claimed", "crash recovery belongs to the claim sweep");
+        scheduled_intent_release_stale_claims(5 * 60_000).unwrap();
+        assert_eq!(status_of("d4"), "pending", "nothing was sent, so an automatic retry is safe");
+    }
+
+    #[test]
+    fn reschedule_accepts_a_row_whose_delivery_marker_moved_it_to_delivering() {
+        init_test_db("reschedule_delivering");
+        insert_intent("d5", "pending", 0);
+        let token = scheduled_intent_claim("d5".to_string()).unwrap().expect("claim");
+        let delivery = scheduled_intent_begin_delivery("d5".to_string(), token).unwrap().expect("delivery marker");
+        // The attempt's OWN token is what re-arms it — the claim token is stale
+        // the moment the delivery marker moved the row.
+        assert!(
+            !scheduled_intent_reschedule("d5".to_string(), 1_000_000, Some("routed".into()), token).unwrap(),
+            "the pre-delivery claim token must no longer re-arm the row"
+        );
+        assert!(scheduled_intent_reschedule("d5".to_string(), 1_000_000, Some("routed".into()), delivery).unwrap());
+        assert_eq!(status_of("d5"), "pending");
+    }
+
+    #[test]
+    fn explicit_retry_is_allowed_only_from_a_stopped_state() {
+        init_test_db("retry");
+        insert_intent("d6", "delivery_unconfirmed", 0);
+        scheduled_intent_set_status("d6".to_string(), "pending".to_string()).unwrap();
+        assert_eq!(status_of("d6"), "pending", "the operator's explicit retry re-arms it");
+
+        insert_intent("d7", "delivering", 0);
+        assert!(
+            scheduled_intent_set_status("d7".to_string(), "pending".to_string()).is_err(),
+            "a live delivery attempt must not be re-armed underneath the runner"
+        );
+        assert_eq!(status_of("d7"), "delivering");
+
+        insert_intent("d8", "fired", 0);
+        assert!(
+            scheduled_intent_set_status("d8".to_string(), "pending".to_string()).is_err(),
+            "a confirmed delivery must never be re-sent by a status click"
+        );
+        assert_eq!(status_of("d8"), "fired");
+    }
+}
+
+#[cfg(test)]
+mod resolution_authority_tests {
+    //! M1 corrective — resolving a commitment is an AUTHORITY operation.
+    //!
+    //! The proven defect: `scheduled_intent_resolve` was an unconditional
+    //! `UPDATE ... WHERE id = ?`, so it would write ANY status (including
+    //! `pending`, silently re-arming a fired reminder) onto ANY row, with no
+    //! check that the caller still owned the claim it was resolving. And the
+    //! Mission path stamped its outcome and then resolved the lifecycle as a
+    //! second, unguarded write — so a claimant that had lost its claim could
+    //! overwrite a newer runner's result.
+    //!
+    //! These run against a real on-disk SQLite database, like the claim and
+    //! delivery suites above, because the persisted state machine is the thing
+    //! being proven. Run with `--test-threads=1` (the shared global connection
+    //! makes these fixtures non-parallel).
+    use super::*;
+    use crate::database;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf =
+            std::env::temp_dir().join(format!("gn_resolve_authority_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_intent(id: &str, status: &str, updated_at: i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, result_summary, created_at, updated_at, commitment_kind, recurrence_rule) \
+             VALUES (?1, NULL, 'reminder', 'Test', '', 0, 'always', '', 'notify', '{}', ?2, '', 0, ?3, 'deferred', NULL)",
+            rusqlite::params![id, status, updated_at],
+        )
+        .unwrap();
+    }
+
+    fn status_of(id: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT status FROM scheduled_intents WHERE id = ?1", rusqlite::params![id], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn summary_of(id: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            "SELECT result_summary FROM scheduled_intents WHERE id = ?1",
+            rusqlite::params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn updated_at_of(id: &str) -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT updated_at FROM scheduled_intents WHERE id = ?1", rusqlite::params![id], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn mission_status_of(id: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            "SELECT mission_status FROM scheduled_intents WHERE id = ?1",
+            rusqlite::params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn backdate(id: &str, ms_ago: i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "UPDATE scheduled_intents SET updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![chrono::Utc::now().timestamp_millis() - ms_ago, id],
+        )
+        .unwrap();
+    }
+
+    fn claim(id: &str) -> i64 {
+        scheduled_intent_claim(id.to_string())
+            .unwrap()
+            .unwrap_or_else(|| panic!("claim on {} must win", id))
+    }
+
+    /// Simulate a claim made `ms_ago`: the row is `claimed` and its stamp — the
+    /// token that claimant holds in memory — is that older timestamp. Backdating
+    /// WITHOUT taking the token afterwards would leave the test holding a fresh
+    /// token for an old claim, which no state writer can produce.
+    fn stale_claim(id: &str, ms_ago: i64) -> i64 {
+        claim(id);
+        backdate(id, ms_ago);
+        updated_at_of(id)
+    }
+
+    fn create_mission(tag: &str) -> String {
+        scheduled_intent_create(serde_json::json!({
+            "title": format!("Mission {}", tag),
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+            "missionStatus": "active",
+            "missionTargetType": "rfi",
+            "missionTargetId": "rfi-1",
+        }))
+        .expect("create mission")
+        .id
+    }
+
+    // 1. An arbitrary target status is refused — `pending` above all, because
+    //    writing it would re-arm a commitment that may already have fired.
+    #[test]
+    fn resolve_refuses_pending_as_a_target() {
+        init_test_db("target_pending");
+        insert_intent("r1", "pending", 0);
+        let token = claim("r1");
+
+        let err = scheduled_intent_resolve("r1".into(), "pending".into(), Some("x".into()), token)
+            .unwrap_err();
+        assert!(err.contains("fired") && err.contains("expired"), "the refusal names the real outcomes: {}", err);
+        assert_eq!(status_of("r1"), "claimed", "nothing was changed");
+        assert_eq!(summary_of("r1"), "");
+    }
+
+    // 2. A fired row is settled; resolving it again must not rewrite it.
+    #[test]
+    fn resolve_cannot_change_a_fired_row() {
+        init_test_db("fired");
+        insert_intent("r2", "fired", 100);
+
+        let err = scheduled_intent_resolve("r2".into(), "expired".into(), Some("again".into()), 100)
+            .unwrap_err();
+        assert!(err.contains("not an active claim"), "{}", err);
+        assert_eq!(status_of("r2"), "fired");
+        assert_eq!(summary_of("r2"), "");
+    }
+
+    // 3. `delivery_unconfirmed` is terminal until the user retries it.
+    #[test]
+    fn resolve_cannot_change_delivery_unconfirmed() {
+        init_test_db("unconfirmed");
+        insert_intent("r3", "delivery_unconfirmed", 100);
+
+        let err = scheduled_intent_resolve("r3".into(), "fired".into(), Some("claimed sent".into()), 100)
+            .unwrap_err();
+        assert!(err.contains("not an active claim"), "{}", err);
+        assert_eq!(status_of("r3"), "delivery_unconfirmed", "B3's no-blind-resend terminal state survives");
+    }
+
+    // 4. A claim that was released and replaced no longer accepts the old
+    //    claimant's token — `status = 'claimed'` alone would have matched.
+    #[test]
+    fn a_stale_claimant_cannot_resolve_after_its_claim_was_replaced() {
+        init_test_db("stale_replaced");
+        insert_intent("r4", "pending", 0);
+        let old_token = stale_claim("r4", 10 * 60_000);
+
+        assert_eq!(scheduled_intent_release_stale_claims(5 * 60_000).unwrap(), 1);
+        let new_token = claim("r4");
+
+        assert_ne!(old_token, new_token, "a claim token is never reissued");
+        let err = scheduled_intent_resolve("r4".into(), "fired".into(), Some("stale".into()), old_token)
+            .unwrap_err();
+        assert!(err.contains("lost or replaced"), "{}", err);
+        assert_eq!(status_of("r4"), "claimed", "the stale claimant changed nothing");
+        assert_eq!(updated_at_of("r4"), new_token);
+    }
+
+    // 5. The stale claimant cannot overwrite the CURRENT owner's outcome.
+    #[test]
+    fn a_stale_claimant_cannot_resolve_another_runners_outcome() {
+        init_test_db("stale_overwrite");
+        insert_intent("r5", "pending", 0);
+        let old_token = stale_claim("r5", 10 * 60_000);
+        scheduled_intent_release_stale_claims(5 * 60_000).unwrap();
+        let new_token = claim("r5");
+
+        assert!(scheduled_intent_resolve("r5".into(), "fired".into(), Some("newer owner".into()), new_token).is_ok());
+        let err = scheduled_intent_resolve("r5".into(), "expired".into(), Some("stale owner".into()), old_token)
+            .unwrap_err();
+        assert!(err.contains("lost or replaced") || err.contains("not an active claim"), "{}", err);
+        assert_eq!(status_of("r5"), "fired");
+        assert_eq!(summary_of("r5"), "newer owner", "the newer runner's result stands");
+    }
+
+    // 6. The legitimate reminder path: claimed → delivering → fired, using the
+    //    DELIVERY token (the claim token is stale once the marker is written).
+    #[test]
+    fn a_legitimate_reminder_resolves_delivering_to_fired() {
+        init_test_db("legit_reminder");
+        insert_intent("r6", "pending", 0);
+        let claim_token = claim("r6");
+        let delivery =
+            scheduled_intent_begin_delivery("r6".to_string(), claim_token).unwrap().expect("delivery marker");
+
+        assert!(
+            scheduled_intent_resolve("r6".into(), "fired".into(), Some("pre-marker".into()), claim_token).is_err(),
+            "the pre-delivery claim token must not resolve the attempt"
+        );
+        scheduled_intent_resolve("r6".into(), "fired".into(), Some("Reminder sent".into()), delivery)
+            .expect("the attempt's own token resolves it");
+        assert_eq!(status_of("r6"), "fired");
+        assert_eq!(summary_of("r6"), "Reminder sent");
+    }
+
+    // 7. A Mission completes through ONE atomic transition: outcome AND
+    //    lifecycle in the same statement.
+    #[test]
+    fn a_legitimate_mission_completes_with_the_correct_final_state() {
+        init_test_db("mission_complete");
+        let id = create_mission("complete");
+        let token = claim(&id);
+
+        assert!(scheduled_intent_update_mission(
+            id.clone(),
+            "completed".into(),
+            "answered".into(),
+            "none".into(),
+            999,
+            Some("RFI answered. Mission completed.".into()),
+            token,
+        )
+        .unwrap());
+
+        assert_eq!(status_of(&id), "fired", "a completed Mission's lifecycle is terminal");
+        assert_eq!(mission_status_of(&id), "completed");
+        assert_eq!(summary_of(&id), "RFI answered. Mission completed.");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let fired_at: Option<i64> = conn
+            .query_row("SELECT fired_at FROM scheduled_intents WHERE id = ?1", rusqlite::params![&id], |r| r.get(0))
+            .unwrap();
+        assert!(fired_at.is_some(), "the terminal transition is stamped");
+    }
+
+    #[test]
+    fn a_blocked_mission_is_expired_not_fired() {
+        init_test_db("mission_blocked");
+        let id = create_mission("blocked");
+        let token = claim(&id);
+
+        assert!(scheduled_intent_update_mission(
+            id.clone(),
+            "blocked".into(),
+            "rejected".into(),
+            "none".into(),
+            999,
+            Some("The objective can no longer be met.".into()),
+            token,
+        )
+        .unwrap());
+
+        assert_eq!(status_of(&id), "expired");
+        assert_eq!(mission_status_of(&id), "blocked");
+    }
+
+    // 8. The Mission ordering defect: a runner that lost its claim must not
+    //    overwrite the newer result — and must not leave a half-applied state.
+    #[test]
+    fn a_mission_that_lost_its_claim_cannot_overwrite_newer_state() {
+        init_test_db("mission_lost_claim");
+        let id = create_mission("lost");
+        let old_token = stale_claim(&id, 10 * 60_000);
+        assert_eq!(scheduled_intent_release_stale_claims(5 * 60_000).unwrap(), 1);
+        let new_token = claim(&id);
+        assert_ne!(old_token, new_token, "a claim token is never reissued");
+
+        let applied = scheduled_intent_update_mission(
+            id.clone(),
+            "completed".into(),
+            "answered".into(),
+            "none".into(),
+            999,
+            Some("stale completion".into()),
+            old_token,
+        )
+        .unwrap();
+        assert!(!applied, "the stale Mission runner must be refused");
+        assert_eq!(mission_status_of(&id), "active", "the newer owner's state is untouched");
+        assert_eq!(status_of(&id), "claimed");
+
+        assert!(scheduled_intent_update_mission(
+            id.clone(),
+            "needs_attention".into(),
+            "under_review".into(),
+            "watch".into(),
+            999,
+            Some("newer evaluation".into()),
+            new_token,
+        )
+        .unwrap());
+        assert_eq!(status_of(&id), "pending", "a non-terminal Mission is re-armed");
+        assert_eq!(mission_status_of(&id), "needs_attention");
+    }
+
+    #[test]
+    fn resolve_refuses_a_mission_row_because_its_outcome_and_lifecycle_move_together() {
+        init_test_db("mission_resolve");
+        let id = create_mission("resolve");
+        let token = claim(&id);
+
+        let err = scheduled_intent_resolve(id.clone(), "fired".into(), Some("done".into()), token)
+            .unwrap_err();
+        assert!(err.contains("Mission"), "{}", err);
+        assert_eq!(status_of(&id), "claimed");
+        assert_eq!(mission_status_of(&id), "active");
+    }
+
+    #[test]
+    fn update_mission_refuses_an_unknown_outcome_and_never_touches_the_row() {
+        init_test_db("mission_unknown");
+        let id = create_mission("unknown");
+        let token = claim(&id);
+
+        assert!(
+            scheduled_intent_update_mission(
+                id.clone(),
+                "nearly_done".into(),
+                "x".into(),
+                "none".into(),
+                999,
+                None,
+                token
+            )
+            .is_err()
+        );
+        assert_eq!(status_of(&id), "claimed");
+        assert_eq!(mission_status_of(&id), "active");
+    }
+
+    // 10. A stale `delivering` row cannot be re-armed by any RUNNER command.
+    //     Only the explicit user retry may do that.
+    #[test]
+    fn a_stale_delivering_row_cannot_be_rearmed_by_a_runner_command() {
+        init_test_db("stale_rearm");
+        insert_intent("r10", "pending", 0);
+        let claim_token = claim("r10");
+        let delivery =
+            scheduled_intent_begin_delivery("r10".to_string(), claim_token).unwrap().expect("delivery marker");
+        backdate("r10", 10 * 60_000);
+        assert_eq!(scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap().len(), 1);
+
+        assert_eq!(status_of("r10"), "delivery_unconfirmed");
+        assert!(scheduled_intent_claim("r10".to_string()).unwrap().is_none(), "not claimable");
+        assert!(!scheduled_intent_reschedule("r10".to_string(), 1, None, delivery).unwrap(), "not reschedulable");
+        assert!(!scheduled_intent_release("r10".to_string(), delivery).unwrap(), "not releasable");
+        assert!(
+            scheduled_intent_update_mission(
+                "r10".to_string(),
+                "active".into(),
+                "x".into(),
+                "none".into(),
+                1,
+                None,
+                delivery
+            )
+            .is_err(),
+            "not mission-writable"
+        );
+        assert_eq!(status_of("r10"), "delivery_unconfirmed", "nothing re-armed it");
+    }
+
+    // 11. Repeated / concurrent resolution is fail-closed: the second call is
+    //     refused and the first result stands.
+    #[test]
+    fn repeated_resolution_is_fail_closed() {
+        init_test_db("repeated");
+        insert_intent("r11", "pending", 0);
+        let token = claim("r11");
+
+        scheduled_intent_resolve("r11".into(), "fired".into(), Some("once".into()), token).unwrap();
+        let err = scheduled_intent_resolve("r11".into(), "expired".into(), Some("twice".into()), token)
+            .unwrap_err();
+        assert!(err.contains("lost or replaced") || err.contains("not an active claim"), "{}", err);
+        assert_eq!(status_of("r11"), "fired");
+        assert_eq!(summary_of("r11"), "once");
+    }
+
+    // 12. Restart recovery keeps B3's guarantee: nothing turns a delivering row
+    //     back into a deliverable one, however many sweeps run.
+    #[test]
+    fn restart_recovery_never_rearms_an_attempted_delivery() {
+        init_test_db("restart");
+        insert_intent("r12", "pending", 0);
+        let claim_token = claim("r12");
+        scheduled_intent_begin_delivery("r12".to_string(), claim_token).unwrap().expect("marker");
+        backdate("r12", 10 * 60_000);
+
+        scheduled_intent_recover_stale_deliveries(5 * 60_000).unwrap();
+        // A later boot: both sweeps run again, repeatedly.
+        for _ in 0..3 {
+            scheduled_intent_release_stale_claims(0).unwrap();
+            scheduled_intent_recover_stale_deliveries(0).unwrap();
+        }
+        assert_eq!(status_of("r12"), "delivery_unconfirmed");
+        assert!(scheduled_intent_claim("r12".to_string()).unwrap().is_none());
+        assert!(scheduled_intent_due(Some(i64::MAX)).unwrap().iter().all(|r| r.id != "r12"));
+    }
+
+    // The explicit user retry is the ONE way out of `delivery_unconfirmed` —
+    // and it is a deliberate command, not an automatic one.
+    #[test]
+    fn only_an_explicit_user_retry_rearms_an_unconfirmed_delivery() {
+        init_test_db("user_retry");
+        insert_intent("r13", "delivery_unconfirmed", 100);
+        scheduled_intent_set_status("r13".to_string(), "pending".to_string()).unwrap();
+        assert_eq!(status_of("r13"), "pending");
+    }
+
+    // Pausing mid-delivery would create a Pause → Resume route back to
+    // `pending` for an attempt that may already have reached the user.
+    #[test]
+    fn pausing_a_delivering_row_is_refused() {
+        init_test_db("pause_delivering");
+        insert_intent("r14", "pending", 0);
+        let claim_token = claim("r14");
+        scheduled_intent_begin_delivery("r14".to_string(), claim_token).unwrap().expect("marker");
+
+        let err = scheduled_intent_set_status("r14".to_string(), "paused".to_string()).unwrap_err();
+        assert!(err.contains("in flight"), "{}", err);
+        assert_eq!(status_of("r14"), "delivering");
     }
 }
 
@@ -1070,8 +2003,7 @@ mod routine_tests {
             "missionTargetId": "rfi-1",
         }))
         .expect("create");
-        assert!(scheduled_intent_claim(created.id.clone()).expect("claim"));
-
+        let token = scheduled_intent_claim(created.id.clone()).expect("claim").expect("token");
         let applied = scheduled_intent_update_mission(
             created.id.clone(),
             "needs_attention".into(),
@@ -1079,6 +2011,7 @@ mod routine_tests {
             "watch".into(),
             999,
             Some("ok".into()),
+            token,
         )
         .expect("update");
         assert!(applied, "the claimed row must accept the outcome");
@@ -1134,10 +2067,10 @@ mod routine_tests {
     fn only_one_of_two_racing_reschedules_succeeds() {
         init_test_db("reschedule_race");
         let id = create_routine("race", 0);
-        assert!(scheduled_intent_claim(id.clone()).unwrap());
+        let token = scheduled_intent_claim(id.clone()).unwrap().expect("claim");
 
-        let first = scheduled_intent_reschedule(id.clone(), 1_000_000, Some("first".into())).unwrap();
-        let second = scheduled_intent_reschedule(id.clone(), 2_000_000, Some("second".into())).unwrap();
+        let first = scheduled_intent_reschedule(id.clone(), 1_000_000, Some("first".into()), token).unwrap();
+        let second = scheduled_intent_reschedule(id.clone(), 2_000_000, Some("second".into()), token).unwrap();
 
         assert!(first, "the first reschedule (against a genuinely claimed row) must win");
         assert!(!second, "a second reschedule against the now-pending row must lose, not also apply");
@@ -1155,8 +2088,8 @@ mod routine_tests {
     fn reschedule_fails_on_a_row_that_is_pending_but_never_claimed() {
         init_test_db("reschedule_unclaimed");
         let id = create_routine("unclaimed", 0);
-        // Deliberately no claim() call here.
-        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None).unwrap();
+        // Deliberately no claim() call here, so there is no valid token either.
+        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None, 0).unwrap();
         assert!(!ok, "a row that was never claimed must not be reschedulable");
         assert_eq!(status_of(&id), "pending", "untouched — still exactly as it was");
     }
@@ -1165,11 +2098,11 @@ mod routine_tests {
     fn reschedule_fails_on_a_row_that_was_already_cancelled() {
         init_test_db("reschedule_cancelled");
         let id = create_routine("cancelled", 0);
-        assert!(scheduled_intent_claim(id.clone()).unwrap());
+        let token = scheduled_intent_claim(id.clone()).unwrap().expect("claim");
         // Simulate a user cancelling the routine mid-cycle via the OTHER path.
         scheduled_intent_set_status(id.clone(), "cancelled".to_string()).unwrap();
 
-        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None).unwrap();
+        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None, token).unwrap();
         assert!(!ok, "a cancelled routine must never be resurrected back to pending by a stale reschedule");
         assert_eq!(status_of(&id), "cancelled");
     }
@@ -1178,9 +2111,9 @@ mod routine_tests {
     fn reschedule_on_a_genuinely_claimed_row_advances_fire_at_and_returns_to_pending() {
         init_test_db("reschedule_ok");
         let id = create_routine("ok", 0);
-        assert!(scheduled_intent_claim(id.clone()).unwrap());
+        let token = scheduled_intent_claim(id.clone()).unwrap().expect("claim");
 
-        let ok = scheduled_intent_reschedule(id.clone(), 999_999, Some("evaluated".into())).unwrap();
+        let ok = scheduled_intent_reschedule(id.clone(), 999_999, Some("evaluated".into()), token).unwrap();
         assert!(ok);
         assert_eq!(status_of(&id), "pending", "back to pending — never a terminal status");
         assert_eq!(fire_at_of(&id), 999_999);

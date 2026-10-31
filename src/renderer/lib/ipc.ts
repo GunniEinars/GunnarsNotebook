@@ -289,38 +289,72 @@ export const ipc = {
     // Stage 2D (N8) — atomic claim before acting. `due()` + act + `resolve()`
     // was a check-then-act race: two callers could both see `pending`, both
     // execute the action, and `resolve()`'s unconditional UPDATE had no way
-    // to tell. `claim()` returns true only for the caller whose
-    // `WHERE status='pending'` UPDATE actually matched a row — the other
-    // caller sees false and must not act. `release()` puts a claimed intent
-    // back to pending if acting on it failed, so a crash between claim and
-    // resolve does not strand it unreachable forever.
-    claim: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_claim', { id }),
-    release: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_release', { id }),
+    // to tell. `claim()` returns the claim TOKEN only for the caller whose
+    // `WHERE status='pending'` UPDATE actually matched a row — the other caller
+    // sees `null` and must not act.
+    //
+    // The token is the CALLER FENCE, not a convenience: `status='claimed'`
+    // alone only proves that *some* runner holds the row, so a claimant that was
+    // released by the stale sweep and replaced by another runner would still see
+    // `claimed`. Every transition below requires the token, so a replaced claim
+    // can never accept the old claimant's write.
+    claim: (id: string) => tauriAdapter.invoke<number | null>('scheduled_intent_claim', { id }),
+    // B3 — the durable pre-send marker. `claim()` alone cannot tell a crash
+    // BEFORE any send (safe to retry) from a crash AFTER the send began (may
+    // already have reached the user). This moves a claimed row to `delivering`
+    // and returns the ATTEMPT token (the row stamp changed), which resolve()
+    // and reschedule() must then present. `null` = the claim was lost.
+    beginDelivery: (id: string, claimToken: number) =>
+      tauriAdapter.invoke<number | null>('scheduled_intent_begin_delivery', { id, claimToken }),
+    release: (id: string, claimToken: number) =>
+      tauriAdapter.invoke<boolean>('scheduled_intent_release', { id, claimToken }),
     // Recovers a claim a crashed process never released — see the Rust
     // command's doc comment. `olderThanMs` should exceed any real
     // claim-to-resolve span by a wide margin.
     releaseStaleClaims: (olderThanMs: number) =>
       tauriAdapter.invoke<number>('scheduled_intent_release_stale_claims', { olderThanMs }),
-    resolve: <T = ScheduledIntent>(id: string, status: string, resultSummary?: string) =>
-      tauriAdapter.invoke<T>('scheduled_intent_resolve', { id, status, resultSummary }),
+    // B3 — a delivery attempt that was not confirmed is marked
+    // `delivery_unconfirmed` and is NOT re-sent automatically. Returns exactly
+    // the rows that transitioned, so the caller can record one Activity item
+    // per unconfirmed commitment.
+    recoverStaleDeliveries: <T = ScheduledIntent[]>(olderThanMs: number) =>
+      tauriAdapter.invoke<T>('scheduled_intent_recover_stale_deliveries', { olderThanMs }),
+    // Confirmed outcome for a NON-Mission commitment. Only `fired`/`expired` are
+    // accepted, the source must still be this caller's live claim, and a Mission
+    // row is refused — its outcome and lifecycle move together in
+    // `updateMission`. A refused resolution REJECTS rather than reporting a
+    // silent success.
+    resolve: <T = ScheduledIntent>(
+      id: string,
+      status: 'fired' | 'expired',
+      resultSummary: string | undefined,
+      claimToken: number,
+    ) => tauriAdapter.invoke<T>('scheduled_intent_resolve', { id, status, resultSummary, claimToken }),
     // Routines (Delivery 2) — the non-terminal counterpart to resolve(): puts
-    // a claimed row back to `pending` with `fireAt` advanced instead of a
-    // terminal status. Same claim-guarded contract as claim()/release() —
-    // returns false if the row was not this caller's claim to resolve.
-    reschedule: (id: string, nextFireAt: number, resultSummary?: string) =>
-      tauriAdapter.invoke<boolean>('scheduled_intent_reschedule', { id, nextFireAt, resultSummary }),
-    // Delivery 6 — stamp ONE Mission evaluation's outcome. Claim-guarded, so an
-    // event activation and the fallback sweep cannot both apply.
+    // the row back to `pending` with `fireAt` advanced instead of a terminal
+    // status. `claimed → pending` (nothing dispatched) and `delivering →
+    // pending` (the SAME attempt owner re-arming after a completed occurrence)
+    // are the only allowed transitions; both require the caller's token.
+    reschedule: (id: string, nextFireAt: number, resultSummary: string | undefined, claimToken: number) =>
+      tauriAdapter.invoke<boolean>('scheduled_intent_reschedule', {
+        id, nextFireAt, resultSummary, claimToken,
+      }),
+    // Delivery 6 — the ONE Mission transition: writes the OUTCOME and derives
+    // its LIFECYCLE (`completed → fired`, `blocked → expired`, otherwise
+    // `pending`) in the same guarded statement. Token-guarded, so an event
+    // activation and the fallback sweep cannot both apply, and a runner whose
+    // claim was replaced cannot overwrite a newer result.
     updateMission: (
       id: string,
-      missionStatus: string,
+      missionStatus: 'active' | 'needs_attention' | 'completed' | 'blocked',
       lastStatus: string,
       lastImpact: string,
       nextFireAt: number,
-      resultSummary?: string,
+      resultSummary: string | undefined,
+      claimToken: number,
     ) =>
       tauriAdapter.invoke<boolean>('scheduled_intent_update_mission', {
-        id, missionStatus, lastStatus, lastImpact, nextFireAt, resultSummary,
+        id, missionStatus, lastStatus, lastImpact, nextFireAt, resultSummary, claimToken,
       }),
     // User-initiated Pause/Resume/Cancel from the Commitments UI — never the
     // runner's own outcome recording, which stays resolve()/reschedule()'s job.

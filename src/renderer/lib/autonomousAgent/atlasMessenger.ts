@@ -17,13 +17,19 @@ import { tauriAdapter } from '../tauriAdapter';
 import { agentController } from '../agentController';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { getCurrentPresence } from './presenceTracking';
-import { validateAlertMessage, composeAlert, isDuplicateAlert, rememberAlert } from './alertQuality';
+import {
+  validateAlertMessage,
+  composeAlert,
+  classifyDuplicateAlert,
+  rememberAlert,
+  type DuplicateKind,
+} from './alertQuality';
 import { sendOsToast } from './osToast';
 
 export type AtlasDeliveryResult =
   | { status: 'sent'; channel: 'chat' | 'toast' | 'telegram'; text: string }
   | { status: 'blocked'; reason: string }
-  | { status: 'duplicate' }
+  | { status: 'duplicate'; kind: DuplicateKind }
   | { status: 'telegram_failed' };
 
 export interface DeliverAtlasMessageInput {
@@ -73,7 +79,11 @@ export async function deliverAtlasMessage(input: DeliverAtlasMessageInput): Prom
   const check = validateAlertMessage(input.text);
   if (!check.ok) return { status: 'blocked', reason: check.reason };
 
-  if (isDuplicateAlert(check.text)) return { status: 'duplicate' };
+  // Distinguish an exact repeat (this precise text WAS delivered inside the
+  // window) from a near repeat (only something similar was). A caller that
+  // reports "delivered" must not do so on the `near` assumption.
+  const duplicate = classifyDuplicateAlert(check.text);
+  if (duplicate) return { status: 'duplicate', kind: duplicate };
 
   const presence = getCurrentPresence();
   const chatText = formatForChat(check.text, input.project, input.reason);

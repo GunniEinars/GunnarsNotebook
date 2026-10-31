@@ -162,8 +162,8 @@ export function clausePrefix(text: string, start: number): string {
 }
 
 /** The text of the clause immediately after `end`, before the next reset. */
-export function clauseSuffix(text: string, end: number): string {
-  const raw = text.slice(end, end + 32);
+export function clauseSuffix(text: string, end: number, limit = 32): string {
+  const raw = text.slice(end, end + limit);
   CLAUSE_RESET.lastIndex = 0;
   const m = CLAUSE_RESET.exec(raw);
   return m ? raw.slice(0, m.index) : raw;

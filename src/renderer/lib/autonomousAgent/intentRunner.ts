@@ -193,9 +193,24 @@ function composeMessage(intent: ScheduledIntent, why: string, event?: DomainEven
   return [opening, detail || null, reason].filter(Boolean).join('\n');
 }
 
-/** `ipc.scheduledIntent.reschedule()` is claim-guarded, same as `claim()` itself — a `false` return means something else already moved this row on. Logged, never swallowed silently, matching "a refused write must not be announced as a success". */
-async function rescheduleOrWarn(id: string, nextFireAt: number, resultSummary: string): Promise<void> {
-  const ok = await ipc.scheduledIntent.reschedule(id, nextFireAt, resultSummary).catch(() => false);
+/**
+ * `ipc.scheduledIntent.reschedule()` is claim-TOKEN-guarded, like every other
+ * transition — a `false` return means the token no longer owns the row (it was
+ * released, replaced, or resolved by another runner). Logged, never swallowed
+ * silently, matching "a refused write must not be announced as a success".
+ *
+ * `claimToken` must be the LATEST token for this cycle: the claim token, or the
+ * attempt token returned by `markDeliveryStarted` once a delivery began.
+ */
+async function rescheduleOrWarn(
+  id: string,
+  nextFireAt: number,
+  resultSummary: string,
+  claimToken: number,
+): Promise<void> {
+  const ok = await ipc.scheduledIntent
+    .reschedule(id, nextFireAt, resultSummary, claimToken)
+    .catch(() => false);
   if (!ok) {
     appError('[IntentRunner]', 'Routine reschedule did not apply — claim was lost mid-cycle', { id });
   }
@@ -218,12 +233,106 @@ async function rescheduleOrWarn(id: string, nextFireAt: number, resultSummary: s
  * REJECTED as unsupported, never silently downgraded to a phantom "fired".
  */
 interface IntentActionOutcome {
-  /** false only when the action itself could not be carried out — never false merely because delivery was suppressed/deduped (that still counts as the commitment having run). */
+  /**
+   * false when the action could not be carried out. A delivery suppressed by
+   * DE-DUPLICATION still counts as the commitment having run (the gate exists
+   * to avoid repeating an equivalent notification), but a message the QUALITY
+   * gate refused was never delivered at all and must not be reported as fired.
+   */
   ok: boolean;
   /** Short text for the row's `result_summary` column. */
   resultSummary: string;
   /** Present only when something was actually communicated (or attempted) — the caller pushes this to `summary.messages`. Absent for a quiet, correctly-nothing-to-report cycle. */
   deliveredMessage?: string;
+  /**
+   * The token this outcome leaves the row under. It equals the claim token for
+   * an outcome that never began a delivery, and the ATTEMPT token returned by
+   * `beginDelivery` once one did — because writing the pre-send marker changes
+   * the row's stamp. The caller MUST use this (not the original claim token) for
+   * resolve/reschedule.
+   */
+  claimToken?: number;
+}
+
+/** How a suppressed repeat is described — exact means the same text WAS delivered recently; near means only a similar one was. */
+function describeDuplicateDelivery(kind: 'exact' | 'near'): string {
+  return kind === 'exact'
+    ? 'Not repeated — the identical notification was already delivered recently.'
+    : 'Not repeated — a near-identical notification was already delivered recently.';
+}
+
+/**
+ * A quality-gate refusal is not a delivery, so the commitment is resolved
+ * truthfully as not-raised AND leaves one actionable Inbox item. Retrying the
+ * same text could never pass the same gate, so leaving it `pending` would be an
+ * infinite no-delivery loop; the attention row is what makes the outcome
+ * visible to the user instead of silently dropping it.
+ */
+function recordBlockedDelivery(intent: ScheduledIntent, reason: string): void {
+  recordAtlasActivity({
+    eventType: 'commitment.delivery_blocked',
+    projectId: intent.projectId,
+    title: `"${intent.title?.trim() || 'A commitment'}" could not be delivered`,
+    summary: `Not delivered — ${reason}.`,
+    sourceType: 'commitment',
+    sourceId: intent.id,
+    occurrenceId: String(intent.fireAt),
+  });
+}
+
+/**
+ * Durably record that an external delivery attempt is BEGINNING.
+ *
+ * This is the pre-send marker, and it is deliberately written BEFORE the
+ * message is handed to a channel. `claim()` alone cannot tell a crash before any
+ * send (safe to retry) from a crash after the send began (the user may already
+ * have received it), and that distinction is the whole B3 policy.
+ *
+ * If the marker cannot be persisted, NOTHING is sent: sending without it would
+ * recreate the blind-retry window, and throwing lets the caller release the
+ * claim so a genuinely unattempted delivery can be retried later. A marker
+ * write that fails because the claim was lost also throws — this runner must not
+ * act on a row another runner owns.
+ *
+ * Returns the ATTEMPT token. Writing the marker advances the row's claim stamp,
+ * so the pre-delivery token is stale from this point on; every later transition
+ * (resolve, reschedule) must present the value returned here.
+ */
+async function markDeliveryStarted(intent: ScheduledIntent, claimToken: number): Promise<number> {
+  let deliveryToken: number | null = null;
+  try {
+    deliveryToken = await ipc.scheduledIntent.beginDelivery(intent.id, claimToken);
+  } catch (e) {
+    appError('[IntentRunner]', 'Could not record the delivery attempt — nothing was sent', {
+      id: intent.id,
+      error: String(e),
+    });
+  }
+  if (!deliveryToken) {
+    throw new Error('the delivery attempt could not be recorded, so nothing was sent');
+  }
+  return deliveryToken;
+}
+
+/**
+ * A delivery attempt that began and was never confirmed. The row is terminal
+ * (`delivery_unconfirmed`) and will NOT be re-sent automatically; this Activity
+ * item is the visible evidence, alongside the row's own `result_summary`.
+ * Never call this for a row whose delivery is known to have failed BEFORE it
+ * began — that case is a safe automatic retry.
+ */
+function recordDeliveryUnconfirmed(intent: ScheduledIntent): void {
+  recordAtlasActivity({
+    eventType: 'commitment.delivery_unconfirmed',
+    projectId: intent.projectId,
+    title: `"${intent.title?.trim() || 'A commitment'}" delivery could not be confirmed`,
+    summary:
+      intent.resultSummary?.trim() ||
+      'A delivery attempt began but was not confirmed, so it was not sent again automatically. Retry it if you want it delivered.',
+    sourceType: 'commitment',
+    sourceId: intent.id,
+    occurrenceId: `unconfirmed:${intent.fireAt}`,
+  });
 }
 
 interface SkillActionPayload {
@@ -274,13 +383,30 @@ export function renderSkillResult(
  * once. Callers own what happens to the ROW (resolve vs. reschedule); this
  * function only decides what happened this cycle.
  */
-async function performIntentAction(intent: ScheduledIntent, why: string, now: number, event?: DomainEvent): Promise<IntentActionOutcome> {
+async function performIntentAction(
+  intent: ScheduledIntent,
+  why: string,
+  now: number,
+  claimToken: number,
+  event?: DomainEvent,
+): Promise<IntentActionOutcome> {
   if (intent.action === 'notify') {
     const message = composeMessage(intent, why, event);
+    const deliveryToken = await markDeliveryStarted(intent, claimToken);
     const result = await deliverAtlasMessage({ text: message });
-    if (result.status === 'blocked' || result.status === 'duplicate') {
-      const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
-      return { ok: true, resultSummary: `Raised in-app only — ${reason}.`, deliveredMessage: message };
+    if (result.status === 'blocked') {
+      // NOTHING reached the user: `deliverAtlasMessage` refuses before choosing a
+      // channel. Reporting this as delivered (which the old branch did) is how a
+      // reminder vanished while the log said success.
+      const summary = `Not delivered — ${result.reason}.`;
+      recordBlockedDelivery(intent, result.reason);
+      return { ok: false, resultSummary: summary, claimToken: deliveryToken };
+    }
+    if (result.status === 'duplicate') {
+      // The message was not repeated; say whether the SAME text was delivered
+      // before or merely something similar, and never push it as this cycle's
+      // delivered message.
+      return { ok: true, resultSummary: describeDuplicateDelivery(result.kind), claimToken: deliveryToken };
     }
     if (result.status === 'telegram_failed') {
       // The OUTCOME is fine and stays visible (the Activity row and the intent
@@ -288,16 +414,29 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
       // a delivery. `deliveredMessage` is exactly what the caller counts as one,
       // so it is withheld deliberately: reporting a failed push as delivered is
       // how a material finding reaches nobody while the log still says success.
-      return { ok: true, resultSummary: `Produced, but the external push failed — ${message.split('\n')[0]}` };
+      return {
+        ok: true,
+        resultSummary: `Produced, but the external push failed — ${message.split('\n')[0]}`,
+        claimToken: deliveryToken,
+      };
     }
-    return { ok: true, resultSummary: message.split('\n')[0], deliveredMessage: message };
+    return {
+      ok: true,
+      resultSummary: message.split('\n')[0],
+      deliveredMessage: message,
+      claimToken: deliveryToken,
+    };
   }
 
   if (intent.action === 'run_skill') {
     const payload = parseSkillActionPayload(intent.actionPayload);
     if (!payload) {
       appError('[IntentRunner]', 'Routine action_payload is not a valid run_skill payload', { id: intent.id });
-      return { ok: false, resultSummary: 'Could not run — the stored Skill request was malformed.' };
+      return {
+        ok: false,
+        resultSummary: 'Could not run — the stored Skill request was malformed.',
+        claimToken,
+      };
     }
 
     const result = await runSkill(
@@ -331,7 +470,11 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
         sourceId: intent.id,
         occurrenceId: String(intent.fireAt),
       });
-      return { ok: false, resultSummary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.` };
+      return {
+        ok: false,
+        resultSummary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.`,
+        claimToken,
+      };
     }
 
     // A standing commitment goes quiet when its Skill finds nothing material —
@@ -339,7 +482,9 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
     // explicitly-requested review gets (see `skills/index.ts`).
     const rendered = renderSkillResult(result, { quietWhenEmpty: true });
     if (!rendered.hasFindings) {
-      return { ok: true, resultSummary: rendered.text }; // nothing worth telling the user — no deliveredMessage
+      // nothing worth telling the user — no deliveredMessage, and no delivery
+      // began, so the row is still under the claim token.
+      return { ok: true, resultSummary: rendered.text, claimToken };
     }
 
     // A meaningful finding from a standing commitment is a durable outcome, not
@@ -355,19 +500,44 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
       occurrenceId: String(intent.fireAt),
     });
 
+    const deliveryToken = await markDeliveryStarted(intent, claimToken);
     const delivery = await deliverAtlasMessage({ text: rendered.text });
-    if (delivery.status === 'blocked' || delivery.status === 'duplicate') {
-      const reason = delivery.status === 'blocked' ? delivery.reason : 'duplicate of a recent alert';
-      return { ok: true, resultSummary: `Raised in-app only — ${reason}.`, deliveredMessage: rendered.text };
+    if (delivery.status === 'blocked') {
+      // Same rule as the notify branch: a quality-gate refusal delivered
+      // nothing, so the outcome must not be counted as a fired occurrence.
+      const summary = `Not delivered — ${delivery.reason}.`;
+      recordBlockedDelivery(intent, delivery.reason);
+      return { ok: false, resultSummary: summary, claimToken: deliveryToken };
     }
-    return { ok: true, resultSummary: rendered.text.split('\n')[0], deliveredMessage: rendered.text };
+    if (delivery.status === 'duplicate') {
+      return { ok: true, resultSummary: describeDuplicateDelivery(delivery.kind), claimToken: deliveryToken };
+    }
+    if (delivery.status === 'telegram_failed') {
+      // The finding was produced, but the only channel that could reach the user
+      // failed. Withhold `deliveredMessage` for the same reason as `notify`.
+      return {
+        ok: true,
+        resultSummary: `Produced, but the external push failed — ${rendered.text.split('\n')[0]}`,
+        claimToken: deliveryToken,
+      };
+    }
+    return {
+      ok: true,
+      resultSummary: rendered.text.split('\n')[0],
+      deliveredMessage: rendered.text,
+      claimToken: deliveryToken,
+    };
   }
 
   // Anything else — including the never-actually-reachable legacy
   // `escalate_task`/`create_task` — is rejected as unsupported. No silent
   // notify-like downgrade.
   appError('[IntentRunner]', `Unsupported Routine/reminder action "${intent.action}"`, { id: intent.id });
-  return { ok: false, resultSummary: `Action "${intent.action}" is not supported — nothing was done.` };
+  return {
+    ok: false,
+    resultSummary: `Action "${intent.action}" is not supported — nothing was done.`,
+    claimToken,
+  };
 }
 
 /**
@@ -382,7 +552,8 @@ async function evaluateRoutineCycle(
   holds: boolean,
   why: string,
   now: number,
-  summary: IntentRunSummary
+  summary: IntentRunSummary,
+  claimToken: number,
 ): Promise<void> {
   // §11: a Routine's project scope is decided once, at creation, and is
   // never re-resolved by name. If it no longer resolves to a real project,
@@ -390,7 +561,12 @@ async function evaluateRoutineCycle(
   // a project that will never exist again, and never fall back to a
   // different project.
   if (intent.projectId && !(await projectStillExists(intent.projectId))) {
-    await ipc.scheduledIntent.resolve(intent.id, 'expired', 'Expired — its project no longer exists.');
+    await ipc.scheduledIntent.resolve(
+      intent.id,
+      'expired',
+      'Expired — its project no longer exists.',
+      claimToken,
+    );
     summary.expired += 1;
     appLog('[IntentRunner]', 'Routine expired — project deleted', { id: intent.id });
     return;
@@ -402,7 +578,7 @@ async function evaluateRoutineCycle(
     // one, so a data problem is retried and diagnosable instead of silently
     // producing an arbitrary future date.
     appError('[IntentRunner]', 'Routine has no valid recurrence rule — releasing without acting', { id: intent.id });
-    await ipc.scheduledIntent.release(intent.id).catch(() => {});
+    await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
     return;
   }
 
@@ -418,18 +594,21 @@ async function evaluateRoutineCycle(
     // §22: nothing worth telling the user this cycle — reschedule silently,
     // no message sent. "Alert me only if something matters" falls out of
     // this for free: the existing binary condition IS the "matters" signal.
-    await rescheduleOrWarn(intent.id, nextFireAt, `Not raised — ${why}.`);
+    await rescheduleOrWarn(intent.id, nextFireAt, `Not raised — ${why}.`, claimToken);
     appLog('[IntentRunner]', 'Routine evaluated — nothing to report', { id: intent.id, why });
     return;
   }
 
-  const outcome = await performIntentAction(intent, why, now);
+  const outcome = await performIntentAction(intent, why, now, claimToken);
   // A failed action (an unsupported action, or a Skill that could not run)
   // does not kill the Routine — the row is transient trouble, not a reason to
   // stop watching, so it still reschedules for the next normal occurrence
   // rather than being released for an immediate retry (that path stays
   // reserved for a broken recurrence RULE, a data problem this is not).
-  await rescheduleOrWarn(intent.id, nextFireAt, outcome.resultSummary);
+  //
+  // The reschedule uses the token the OUTCOME leaves behind: once a delivery
+  // began, that is the attempt token, not the original claim token.
+  await rescheduleOrWarn(intent.id, nextFireAt, outcome.resultSummary, outcome.claimToken ?? claimToken);
   if (outcome.ok) {
     summary.fired += 1;
     if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
@@ -478,17 +657,23 @@ export async function evaluateEventTriggeredCommitment(
   event?: DomainEvent,
 ): Promise<void> {
   // Claim first — the same atomic compare-and-swap `runDueIntents` uses, so two
-  // dispatches of one event cannot both act (brief §20). Additionally
-  // `scheduled_intent_reschedule` only accepts a row in `claimed`.
-  const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
-  if (!claimed) {
+  // dispatches of one event cannot both act (brief §20). Every write below
+  // presents this claim token, so a claim that was released and replaced can
+  // never be written by this runner.
+  const claimToken = await ipc.scheduledIntent.claim(intent.id).catch(() => null);
+  if (!claimToken) {
     appLog('[IntentRunner]', 'Event commitment already claimed — skipped', { id: intent.id });
     return;
   }
 
   try {
     if (intent.projectId && !(await projectStillExists(intent.projectId))) {
-      await ipc.scheduledIntent.resolve(intent.id, 'expired', 'Expired — its project no longer exists.');
+      await ipc.scheduledIntent.resolve(
+        intent.id,
+        'expired',
+        'Expired — its project no longer exists.',
+        claimToken,
+      );
       summary.expired += 1;
       appLog('[IntentRunner]', 'Event commitment expired — project deleted', { id: intent.id });
       return;
@@ -501,7 +686,12 @@ export async function evaluateEventTriggeredCommitment(
     if (entityType && watchedEntityId) {
       const exists = await entityStillExists(entityType, watchedEntityId);
       if (exists === false) {
-        await ipc.scheduledIntent.resolve(intent.id, 'expired', 'Expired — the watched item no longer exists.');
+        await ipc.scheduledIntent.resolve(
+          intent.id,
+          'expired',
+          'Expired — the watched item no longer exists.',
+          claimToken,
+        );
         summary.expired += 1;
         appLog('[IntentRunner]', 'Event commitment expired — watched entity deleted', { id: intent.id });
         return;
@@ -511,13 +701,18 @@ export async function evaluateEventTriggeredCommitment(
     const { holds, why } = await conditionStillHolds(intent, now);
     if (!holds) {
       // Stay ARMED — release back to pending; there is no next occurrence.
-      await ipc.scheduledIntent.release(intent.id).catch(() => {});
+      await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
       appLog('[IntentRunner]', 'Event commitment evaluated — nothing to report', { id: intent.id, why });
       return;
     }
 
-    const outcome = await performIntentAction(intent, why, now, event);
-    await rescheduleOrWarn(intent.id, intent.fireAt, outcome.resultSummary);
+    const outcome = await performIntentAction(intent, why, now, claimToken, event);
+    await rescheduleOrWarn(
+      intent.id,
+      intent.fireAt,
+      outcome.resultSummary,
+      outcome.claimToken ?? claimToken,
+    );
     if (outcome.ok) {
       summary.fired += 1;
       if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
@@ -547,7 +742,9 @@ export async function evaluateEventTriggeredCommitment(
   } catch (e) {
     summary.failed += 1;
     appError('[IntentRunner]', 'Event commitment evaluation failed', { id: intent.id, error: String(e) });
-    await ipc.scheduledIntent.release(intent.id).catch(() => {});
+    // Only a still-claimed row is releasable; after a delivery began this is a
+    // deliberate no-op and B3's stale-delivery recovery settles the row.
+    await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
   }
 }
 
@@ -607,8 +804,12 @@ async function reviewMissionImpact(
  * Mission never asks a model whether it is done: the register's own status is
  * the fact.
  *
- * `mission_status` is the outcome; `status` stays the existing lifecycle, so
- * Pause/Resume/Cancel and every existing filter are untouched.
+ * `mission_status` is the OUTCOME. The row `status` is its derived LIFECYCLE: a
+ * live Mission is re-armed to `pending`, a completed one becomes `fired` and a
+ * blocked one `expired`. Both axes are written by ONE guarded statement inside
+ * `scheduled_intent_update_mission` — never by two calls — so a runner that lost
+ * its claim cannot overwrite a newer result, and a terminal outcome can never be
+ * stored beside a non-terminal lifecycle.
  */
 /**
  * Fetch the canonical rows a Mission type watches — ONE lookup, driven by the
@@ -650,9 +851,11 @@ export async function evaluateMission(
   if (intent.status !== 'pending') return;
 
   // Same atomic claim as every other activation path, so an event and the
-  // fallback sweep landing together cannot both apply an evaluation.
-  const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
-  if (!claimed) {
+  // fallback sweep landing together cannot both apply an evaluation. The claim
+  // TOKEN is what every write below presents, so a claim this runner lost (and
+  // another runner replaced) can never be written by this one.
+  const claimToken = await ipc.scheduledIntent.claim(intent.id).catch(() => null);
+  if (!claimToken) {
     appLog('[Mission]', 'Mission already claimed — skipped', { id: intent.id });
     return;
   }
@@ -662,22 +865,48 @@ export async function evaluateMission(
     lastStatus: string,
     lastImpact: string,
     resultSummary: string,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const ok = await ipc.scheduledIntent
-      .updateMission(intent.id, status, lastStatus, lastImpact, now + MISSION_FALLBACK_MS, resultSummary)
+      .updateMission(
+        intent.id,
+        status,
+        lastStatus,
+        lastImpact,
+        now + MISSION_FALLBACK_MS,
+        resultSummary,
+        claimToken,
+      )
       .catch(() => false);
     if (!ok) appError('[Mission]', 'Mission outcome did not apply — claim was lost mid-cycle', { id: intent.id });
+    return ok;
   };
 
-  const end = async (status: MissionStatus, lastStatus: string, lastImpact: string, text: string, lifecycle: 'fired' | 'expired'): Promise<void> => {
-    await stamp(status, lastStatus, lastImpact, text);
-    await ipc.scheduledIntent.resolve(intent.id, lifecycle, text).catch(() => {});
+  /**
+   * Terminal end. ONE guarded statement writes the Mission OUTCOME and the row
+   * LIFECYCLE together (`completed → fired`, `blocked → expired`). The previous
+   * shape stamped the outcome, then called the generic `resolve()` as a second
+   * unguarded write — so a runner that had lost its claim could overwrite a
+   * newer result, and a failed second write left `pending` + terminal outcome.
+   * If the write is refused, this THROWS rather than letting the caller record
+   * a completion, a notification or an Activity row for something that did not
+   * persist.
+   */
+  const end = async (
+    status: MissionStatus,
+    lastStatus: string,
+    lastImpact: string,
+    text: string,
+  ): Promise<void> => {
+    const ok = await stamp(status, lastStatus, lastImpact, text);
+    if (!ok) {
+      throw new Error('the Mission outcome could not be recorded — its claim was lost');
+    }
   };
 
   try {
     const entry = missionEntry(intent.missionKind);
     if (!entry) {
-      await ipc.scheduledIntent.release(intent.id).catch(() => {});
+      await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
       appError('[Mission]', 'Unknown Mission kind — not evaluated', { id: intent.id, kind: intent.missionKind });
       return;
     }
@@ -692,7 +921,7 @@ export async function evaluateMission(
     // DEFERRED: released back to pending and re-evaluated next cycle, which
     // costs nothing and resumes automatically when the project is reactivated.
     if (intent.projectId && !(await projectStillExists(intent.projectId))) {
-      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, 'Ended — its project no longer exists.', 'expired');
+      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, 'Ended — its project no longer exists.');
       summary.expired += 1;
       return;
     }
@@ -701,7 +930,7 @@ export async function evaluateMission(
         .invoke<any>('project:get', { id: intent.projectId })
         .catch(() => null);
       if (lifecycleRow && !isManageableProject(lifecycleRow)) {
-        await ipc.scheduledIntent.release(intent.id).catch(() => {});
+        await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
         const state = lifecycleOf(lifecycleRow);
         appLog(
           '[Mission]',
@@ -722,7 +951,7 @@ export async function evaluateMission(
     const entityType = entry.targetType;
     if (!targetRow) {
       const text = `The ${entityType} this Mission was monitoring no longer exists.`;
-      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, text, 'expired');
+      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, text);
       summary.failed += 1;
       recordAtlasActivity({
         eventType: 'mission.blocked',
@@ -753,7 +982,7 @@ export async function evaluateMission(
 
     if (evaluation.outcome === 'completed') {
       const text = `${targetLabel} ${evaluation.reason ?? `reached ${observed}`}. Mission completed.`;
-      await end('completed', observed, intent.missionLastImpact, text, 'fired');
+      await end('completed', observed, intent.missionLastImpact, text);
       summary.fired += 1;
       recordAtlasActivity({
         eventType: 'mission.completed',
@@ -784,7 +1013,7 @@ export async function evaluateMission(
     }
     if (evaluation.outcome === 'blocked') {
       const text = `${targetLabel} ${evaluation.reason ?? `is ${observed}`}.`;
-      await end('blocked', observed, intent.missionLastImpact, text, 'expired');
+      await end('blocked', observed, intent.missionLastImpact, text);
       summary.failed += 1;
       recordAtlasActivity({
         eventType: 'mission.blocked',
@@ -850,7 +1079,14 @@ export async function evaluateMission(
     const clear = impact !== 'material' && !deadlineSoon && intent.missionStatus === 'needs_attention';
     const nextStatus: MissionStatus = warn ? 'needs_attention' : clear ? 'active' : ((intent.missionStatus as MissionStatus) || 'active');
 
+    // Everything above is computation only. The durable transition is written
+    // FIRST, and every externally visible effect below happens only once that
+    // transition is confirmed — the same contract terminal `end()` enforces. A
+    // refused write means this runner lost its claim, so a success-visible
+    // Activity row, notification, proposal or `fired` count must never exist for
+    // an outcome the row did not record.
     let resultSummary = `Monitoring ${targetLabel} (${observed}).`;
+    let attentionReason: string | null = null;
     if (warn) {
       // One sentence covering every reason for the escalation. The impact clause
       // is built ONLY from the validated finding's own task ids, resolved against
@@ -869,7 +1105,7 @@ export async function evaluateMission(
             .map((t) => ({ title: t.title, dueDate: t.dueDate })),
         });
       }
-      const reason = describeMissionAttention({
+      attentionReason = describeMissionAttention({
         targetType: entityType,
         targetLabel,
         target: targetRow,
@@ -878,7 +1114,17 @@ export async function evaluateMission(
         now,
         impactDetail,
       });
-      resultSummary = `Needs attention — ${reason}.`;
+      resultSummary = `Needs attention — ${attentionReason}.`;
+    } else if (clear) {
+      resultSummary = `Back to monitoring — ${targetLabel} is no longer flagged.`;
+    }
+
+    const persisted = await stamp(nextStatus, observed, impact, resultSummary);
+    if (!persisted) {
+      throw new Error('the Mission outcome could not be recorded — its claim was lost');
+    }
+
+    if (warn && attentionReason !== null) {
       // ONE Activity row per escalation occurrence. The occurrence id is the
       // TRANSITION plus what was observed, so a reevaluation that stays in
       // `needs_attention` records nothing further, while a genuinely new
@@ -887,7 +1133,7 @@ export async function evaluateMission(
         eventType: 'mission.needs_attention',
         projectId: intent.projectId,
         title: `${heading} — needs your attention`,
-        summary: reason,
+        summary: attentionReason,
         sourceType: 'mission',
         sourceId: intent.id,
         entityType,
@@ -895,7 +1141,7 @@ export async function evaluateMission(
         occurrenceId: `${intent.missionStatus || 'active'}->needs_attention:${impact || observed}`,
         correlationId: event?.eventId,
       });
-      await deliverAtlasMessage({ text: `⚠️ ${heading} — ${reason}.` });
+      await deliverAtlasMessage({ text: `⚠️ ${heading} — ${attentionReason}.` });
       summary.fired += 1;
 
       // Delivery 9 — the escalation may raise ONE bounded action proposal. The
@@ -908,14 +1154,13 @@ export async function evaluateMission(
           targetType: entityType,
           targetId: intent.missionTargetId,
           targetLabel,
-          reason,
+          reason: attentionReason,
           occurrence: `${intent.missionStatus || 'active'}->needs_attention:${impact || observed}`,
           deadlineAt: deadline,
           now,
         });
       }
     } else if (clear) {
-      resultSummary = `Back to monitoring — ${targetLabel} is no longer flagged.`;
       // The reason cleared, so any proposal raised for it is no longer warranted.
       // New facts require a NEW proposal, never a mutated approved one (§13).
       void expireProposalsForCommitment(intent.id);
@@ -929,7 +1174,6 @@ export async function evaluateMission(
       void expireProposalsForCommitment(intent.id);
     }
 
-    await stamp(nextStatus, observed, impact, resultSummary);
     appLog('[Mission]', 'Mission evaluated', {
       id: intent.id,
       event: event?.type,
@@ -940,7 +1184,9 @@ export async function evaluateMission(
   } catch (e) {
     summary.failed += 1;
     appError('[Mission]', 'Mission evaluation failed', { id: intent.id, error: String(e) });
-    await ipc.scheduledIntent.release(intent.id).catch(() => {});
+    // Only a still-claimed row is releasable; `delivering` is settled by B3's
+    // recovery, never released into a retry.
+    await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
   }
 }
 
@@ -985,6 +1231,25 @@ const STALE_CLAIM_MS = 5 * 60_000; // a real claim-to-resolve span is ms, not mi
 export async function runDueIntents(now: number = Date.now()): Promise<IntentRunSummary> {
   const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, deferred: 0, messages: [] };
 
+  // B3 — recover delivery attempts a crashed process never confirmed. This MUST
+  // run before `due()`: a stale `delivering` row is not due, and it must never
+  // become due again. It is marked `delivery_unconfirmed` (terminal, explicit
+  // retry only) and left visible in Activity. A stale `claimed` row is a
+  // different case — nothing was sent, so `release_stale_claims` below may
+  // safely put it back to `pending`.
+  try {
+    const unconfirmed = (await ipc.scheduledIntent.recoverStaleDeliveries(STALE_CLAIM_MS)) || [];
+    for (const intent of unconfirmed) {
+      recordDeliveryUnconfirmed(intent);
+      appError('[IntentRunner]', 'Delivery attempt not confirmed — not re-sent automatically', {
+        id: intent.id,
+        title: intent.title,
+      });
+    }
+  } catch (e) {
+    appError('[IntentRunner]', 'Could not recover unconfirmed deliveries', { error: String(e) });
+  }
+
   // Recover any claim a crashed process never released, BEFORE fetching due
   // intents — otherwise a stranded 'claimed' row stays invisible to
   // `due()`'s `WHERE status='pending'` for the life of the app.
@@ -1011,9 +1276,11 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
     // either `resolve()` ran, so fixing `resolve()` alone cannot close
     // this — the claim has to gate the action itself. `claim()`'s
     // `WHERE status='pending'` UPDATE is the atomic compare-and-swap; only
-    // the caller it returns `true` for may proceed.
-    const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
-    if (!claimed) {
+    // the caller it returns a TOKEN for may proceed, and every write below
+    // presents that token (or the attempt token a delivery produces), so a
+    // claim this runner lost can never be written by it.
+    const claimToken = await ipc.scheduledIntent.claim(intent.id).catch(() => null);
+    if (!claimToken) {
       appLog('[IntentRunner]', 'Intent already claimed elsewhere this cycle — skipped', { id: intent.id });
       continue;
     }
@@ -1026,12 +1293,17 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
       // reschedule-based cycle before any of the `deferred` (one-shot)
       // logic below, which is unchanged.
       if (intent.commitmentKind === 'routine') {
-        await evaluateRoutineCycle(intent, holds, why, now, summary);
+        await evaluateRoutineCycle(intent, holds, why, now, summary, claimToken);
         continue;
       }
 
       if (!holds) {
-        await ipc.scheduledIntent.resolve(intent.id, 'expired', `Not raised — ${why}.`);
+        await ipc.scheduledIntent.resolve(
+          intent.id,
+          'expired',
+          `Not raised — ${why}.`,
+          claimToken,
+        );
         summary.expired += 1;
         appLog('[IntentRunner]', 'Intent expired', { id: intent.id, why });
         continue;
@@ -1042,12 +1314,18 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
       // that reaches the user and must be a complete sentence. Presence-aware
       // delivery (chat / OS toast / Telegram) reuses the same choke point as
       // every other outbound Atlas message — atlasMessenger.ts.
-      const outcome = await performIntentAction(intent, why, now);
+      const outcome = await performIntentAction(intent, why, now, claimToken);
       // An action that could not be carried out (an unsupported action, or a
       // Skill that failed) resolves as `expired` — the one-shot commitment is
       // done, and this is visibly different from `fired`, never a phantom
-      // success (brief §21).
-      await ipc.scheduledIntent.resolve(intent.id, outcome.ok ? 'fired' : 'expired', outcome.resultSummary);
+      // success (brief §21). The token is the one the outcome left behind: a
+      // begun delivery moves the row's stamp, so the claim token is stale.
+      await ipc.scheduledIntent.resolve(
+        intent.id,
+        outcome.ok ? 'fired' : 'expired',
+        outcome.resultSummary,
+        outcome.claimToken ?? claimToken,
+      );
       if (outcome.ok) {
         summary.fired += 1;
         if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
@@ -1062,8 +1340,10 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
       // Release the claim so a crash/throw between claim() and resolve()
       // does not strand the intent in 'claimed' forever — it goes back to
       // 'pending' and gets a real retry next cycle, the same recovery
-      // guarantee Stage 2D's crash/stale-lock principle asks for.
-      await ipc.scheduledIntent.release(intent.id).catch(() => {});
+      // guarantee Stage 2D's crash/stale-lock principle asks for. A row whose
+      // delivery began is `delivering` and is NOT releasable: B3's recovery
+      // settles it as `delivery_unconfirmed`, never as a blind retry.
+      await ipc.scheduledIntent.release(intent.id, claimToken).catch(() => {});
     }
   }
 

@@ -43,6 +43,7 @@ import {
   classifyTurn,
   extractReferences,
   hasExplicitWriteRequest,
+  isReminderCommand,
   type RegisterId,
   type TurnVerb,
   type WriteKind,
@@ -257,9 +258,17 @@ function explicitCandidate(
     : ownText;
   if (!hasExplicitWriteRequest(signal)) return null;
   const intent = classifyTurn(ownText);
-  const actionFamily = familyOf(intent.writeKind);
-  const register = firstOf(intent.registers);
-  const reference = extractReferences(ownText)[0];
+  // A REMINDER command owns its clause. "Remind me to check RFI-031 on Friday"
+  // names the RFI as the SUBJECT of the future check, not as a record to create
+  // now — but the clause resolver's `firstOf(intent.registers)` picks `rfi` and
+  // would grant `create_rfi` while the reminder itself earned nothing. Settling
+  // the candidate as the reminder is the deterministic, clause-scoped answer.
+  // A genuinely separate instruction is a separate clause ("… and create a
+  // task for the inspection") and keeps its own candidate and grant.
+  const reminderCommand = isReminderCommand(ownText);
+  const actionFamily: WriteBasisActionFamily = reminderCommand ? 'create' : familyOf(intent.writeKind);
+  const register: RegisterId | undefined = reminderCommand ? 'reminder' : firstOf(intent.registers);
+  const reference = reminderCommand ? undefined : extractReferences(ownText)[0];
   const candidate: ExplicitWriteBasisCandidate = {
     kind: 'explicit_candidate',
     provenance: {

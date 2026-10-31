@@ -17,21 +17,37 @@ let rfis: any[] = [];
 let projects: any[] = [];
 let skillOk = true;
 const delivered: string[] = [];
-const missionUpdates: Array<{ id: string; status: string; lastStatus: string; lastImpact: string }> = [];
+const missionUpdates: Array<{
+  id: string;
+  status: string;
+  lastStatus: string;
+  lastImpact: string;
+  token?: number;
+}> = [];
 const resolved: Array<{ id: string; outcome: string }> = [];
-let claimResult = true;
+/** The claim token the runner must present. `null` = it lost the claim. */
+let claimTokenResult: number | null = 4242;
+let updateMissionResult = true;
 
 vi.mock('../lib/ipc', () => ({
   ipc: {
     scheduledIntent: {
       list: async () => intents,
-      claim: async () => claimResult,
+      claim: async () => claimTokenResult,
       release: async () => true,
       resolve: async (id: string, outcome: string) => { resolved.push({ id, outcome }); return true; },
       reschedule: async () => true,
-      updateMission: async (id: string, status: string, lastStatus: string, lastImpact: string) => {
-        missionUpdates.push({ id, status, lastStatus, lastImpact });
-        return true;
+      updateMission: async (
+        id: string,
+        status: string,
+        lastStatus: string,
+        lastImpact: string,
+        _nextFireAt: number,
+        _summary: string | undefined,
+        token: number,
+      ) => {
+        missionUpdates.push({ id, status, lastStatus, lastImpact, token });
+        return updateMissionResult;
       },
       releaseStaleClaims: async () => 0,
     },
@@ -135,7 +151,8 @@ beforeEach(() => {
   skillOk = true;
   skillImpact = 'material';
   skillCovered = true;
-  claimResult = true;
+  claimTokenResult = 4242;
+  updateMissionResult = true;
   resetHandledEventsForTests();
 });
 
@@ -146,7 +163,11 @@ describe('Missions — deterministic completion', () => {
     await evaluateMission(mission() as any, NOW, s);
     expect(missionUpdates).toHaveLength(1);
     expect(missionUpdates[0].status).toBe('completed');
-    expect(resolved).toEqual([{ id: 'si_mission_1', outcome: 'fired' }]);
+    // The token the runner claimed with is what it writes with.
+    expect(missionUpdates[0].token).toBe(4242);
+    // The lifecycle is written by the ONE Mission transition — never a second
+    // generic resolve.
+    expect(resolved).toHaveLength(0);
     expect(delivered.join(' ')).toMatch(/answered/i);
     expect(delivered.join(' ')).toMatch(/RFI-031/);
     expect(s.fired).toBe(1);
@@ -162,7 +183,7 @@ describe('Missions — deterministic completion', () => {
     rfis = [{ id: RFI_A, rfiNo: 'RFI-031', subject: 'x', status: 'rejected' }];
     await evaluateMission(mission() as any, NOW, summary());
     expect(missionUpdates[0].status).toBe('blocked');
-    expect(resolved[0].outcome).toBe('expired');
+    expect(resolved).toHaveLength(0);
     expect(delivered.join(' ')).toMatch(/can no longer be met/i);
   });
 
@@ -182,10 +203,23 @@ describe('Missions — deterministic completion', () => {
   });
 
   it('a lost claim means this activation does NOT act', async () => {
-    claimResult = false;
+    claimTokenResult = null;
     rfis = [{ id: RFI_A, rfiNo: 'RFI-031', subject: 'x', status: 'answered' }];
     await evaluateMission(mission() as any, NOW, summary());
     expect(missionUpdates).toHaveLength(0);
+  });
+
+  it('a refused Mission write claims no completion and notifies nobody', async () => {
+    // The write is refused because the claim was replaced mid-cycle. The
+    // evaluator must NOT report a completion, raise a completion Activity row or
+    // send a completion notice — the newer owner's state stands.
+    updateMissionResult = false;
+    rfis = [{ id: RFI_A, rfiNo: 'RFI-031', subject: 'x', status: 'answered' }];
+    const s = summary();
+    await evaluateMission(mission() as any, NOW, s);
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(delivered).toHaveLength(0);
   });
 });
 
@@ -202,7 +236,7 @@ describe('Missions — entity and project lifecycle', () => {
     projects = [{ id: PROJECT_B }];
     await evaluateMission(mission() as any, NOW, summary());
     expect(missionUpdates[0].status).toBe('blocked');
-    expect(resolved[0].outcome).toBe('expired');
+    expect(resolved).toHaveLength(0);
     expect(delivered).toHaveLength(0);
   });
 

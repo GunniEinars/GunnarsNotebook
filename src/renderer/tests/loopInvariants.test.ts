@@ -30,16 +30,18 @@ const read = (f: string) => fs.readFileSync(path.join(AGENT, f), 'utf8');
 describe('a promise the user asked for outranks the planning budget', () => {
   const src = read('AutonomousAgent.ts');
 
-  it('due reminders are evaluated BEFORE the rate-limit check', () => {
+  it('due reminders have a runtime that outranks the planning budget (M1)', () => {
     // "Chase this on Friday if it is still open" must not be skipped because
-    // the planning budget happened to be exhausted. It costs no model call,
-    // and dropping it silently would make the feature untrustworthy the first
-    // time it mattered.
-    const intents = src.indexOf('runDueIntents()');
+    // the planning budget happened to be exhausted, or because proactive
+    // monitoring is OFF. It now runs on the application heartbeat in its own
+    // runtime, before any planning decision exists at all.
+    const runtime = read('commitmentRuntime.ts');
+    expect(runtime).toContain("eventBus.on('timer:minute'");
+    expect(runtime).toMatch(/runDueIntents\s*\(/);
+    // …and the autonomous loop must not evaluate the same rows a second time.
+    expect(src).not.toMatch(/runDueIntents\s*\(/);
     const gate = src.indexOf('if (!canExecuteNow()');
-    expect(intents, 'runDueIntents not found in the tick').toBeGreaterThan(-1);
     expect(gate, 'the rate-limit gate not found in the tick').toBeGreaterThan(-1);
-    expect(intents).toBeLessThan(gate);
   });
 
   it('the inbox is polled before planning, not after', () => {

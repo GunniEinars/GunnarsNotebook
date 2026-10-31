@@ -109,6 +109,11 @@ export function humanizeStatus(status: string): { label: string; tone: Commitmen
       return { label: 'Watching', tone: 'active' };
     case 'paused':
       return { label: 'Paused', tone: 'paused' };
+    // B3 — a delivery attempt began but could not be confirmed. This is NOT
+    // "Paused" (the user did not pause it) and not "Fired" (delivery is not
+    // claimed). It needs a decision, so it reads as an attention state.
+    case 'delivery_unconfirmed':
+      return { label: 'Delivery unconfirmed', tone: 'paused' };
     case 'fired':
       return { label: 'Fired', tone: 'done' };
     case 'expired':
@@ -224,6 +229,7 @@ export function splitCommitments(items: DisplayCommitment[]): {
   watching: DisplayCommitment[];
   routines: DisplayCommitment[];
   deferred: DisplayCommitment[];
+  unconfirmed: DisplayCommitment[];
   resolved: DisplayCommitment[];
 } {
   // A Mission is "still owned" while its lifecycle is pending/paused AND its
@@ -234,6 +240,10 @@ export function splitCommitments(items: DisplayCommitment[]): {
     (i.intent.status === 'pending' || i.intent.status === 'paused') &&
     !(i.isMission && isTerminalMissionStatus(i.intent.missionStatus));
   const byFireAt = (a: DisplayCommitment, b: DisplayCommitment) => a.intent.fireAt - b.intent.fireAt;
+
+  // B3 — a delivery that could not be confirmed is neither active nor history:
+  // it must stay visible and be the one thing the user can retry or dismiss.
+  const unconfirmed = items.filter((i) => i.intent.status === 'delivery_unconfirmed').sort(byFireAt);
 
   const missions = items.filter((i) => i.isMission && activeStatus(i)).sort(byFireAt);
   // Delivery 5 — an event watch is its own group. It is a `routine` by kind (a
@@ -254,6 +264,8 @@ export function splitCommitments(items: DisplayCommitment[]): {
   const deferred = items
     .filter((i) => i.intent.commitmentKind !== 'routine' && !i.isMission && activeStatus(i))
     .sort(byFireAt);
-  const resolved = items.filter((i) => !activeStatus(i)).sort((a, b) => b.intent.fireAt - a.intent.fireAt);
-  return { missions, watching, routines, deferred, resolved };
+  const resolved = items
+    .filter((i) => !activeStatus(i) && i.intent.status !== 'delivery_unconfirmed')
+    .sort((a, b) => b.intent.fireAt - a.intent.fireAt);
+  return { missions, watching, routines, deferred, unconfirmed, resolved };
 }

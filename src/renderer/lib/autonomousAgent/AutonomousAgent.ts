@@ -55,7 +55,7 @@ import {
   type CancellationStatus,
 } from './cancellation';
 import { checkRepeat } from './repeatGuard';
-import { runDueIntents, runDueMissions } from './intentRunner';
+import { runDueMissions } from './intentRunner';
 import { isManageableProject, lifecycleOf } from '../projectLifecycle';
 import { startEventTriggers, stopEventTriggers } from './eventTriggers';
 import { setPlaybookRuntimeStatusProvider } from '../playbooks/automaticExecutionGate';
@@ -574,27 +574,12 @@ class AutonomousAgent {
       return;
     }
 
-    // Due reminders run BEFORE the rate-limit check and before planning.
-    // A commitment the user asked Atlas to keep ("chase this Friday if it is
-    // still open") must not be skipped because the planning budget happens to
-    // be exhausted — it costs no model call, and dropping it silently would
-    // make the feature untrustworthy the first time it mattered.
-    try {
-      const intents = await runDueIntents();
-      if (intents.fired > 0 || intents.expired > 0) {
-        appLog('[AutonomousAgent]', 'Scheduled follow-ups evaluated', {
-          fired: intents.fired,
-          expired: intents.expired,
-          failed: intents.failed,
-        });
-      }
-    } catch (e) {
-      appError('[AutonomousAgent]', 'Intent runner failed', { error: String(e) });
-    }
-    if (this.cycleBlocked(token)) {
-      this.scheduleNextTick();
-      return;
-    }
+    // ONE OWNER: time-based commitments (one-shot reminders and Routines) are
+    // evaluated by `commitmentRuntime.ts` on the application heartbeat, so they
+    // fire even when proactive monitoring is OFF. Do NOT call the intent runner
+    // here — two production callers would evaluate the same due row twice, and
+    // this loop may not run at all. Missions are different: they are a proactive
+    // responsibility and stay in this loop (below).
 
     // Delivery 6 — the Mission fallback sweep. A Mission is a persistent
     // responsibility, so it must not depend on receiving every ephemeral event:

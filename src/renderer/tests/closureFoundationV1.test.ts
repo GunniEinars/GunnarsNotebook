@@ -33,11 +33,13 @@ vi.mock('../lib/ipc', () => ({
     scheduledIntent: {
       list: async () => intents,
       claim: async () => true,
+      beginDelivery: async () => true,
       release: async () => true,
       resolve: async () => true,
       reschedule: async () => true,
       updateMission: async () => true,
       releaseStaleClaims: async () => 0,
+      recoverStaleDeliveries: async () => [],
     },
   },
 }));
@@ -192,12 +194,18 @@ describe('Foundation v1 closure — delivery honesty (A3)', () => {
     expect(String(rows[0].summary)).not.toMatch(/external push failed/i);
   });
 
-  it('a BLOCKED alert is reported as in-app only (unchanged behaviour)', async () => {
+  it('a BLOCKED alert is NOT reported as delivered or fired (M1 truthfulness)', async () => {
     messengerStatus = { status: 'blocked', reason: 'garbled' };
-    await handleDomainEvent(event({ eventId: 'e-blocked' }) as any, 1_000);
+    const summary = await handleDomainEvent(event({ eventId: 'e-blocked' }) as any, 1_000);
     await new Promise((r) => setTimeout(r, 15)); // let the fire-and-forget Activity write settle
-    const rows = ledger.filter((r) => r.eventType === 'watch.triggered');
-    expect(rows).toHaveLength(1);
-    expect(String(rows[0].summary)).toMatch(/raised in-app only/i);
+    // The quality gate refused the text before any channel was chosen, so this
+    // occurrence did not fire and the watch trace must not claim it did.
+    expect(summary.fired).toBe(0);
+    expect(summary.failed).toBe(1);
+    expect(ledger.filter((r) => r.eventType === 'watch.triggered')).toHaveLength(0);
+    // The user-visible trace is an attention item saying it was not delivered.
+    const blocked = ledger.filter((r) => r.eventType === 'commitment.delivery_blocked');
+    expect(blocked).toHaveLength(1);
+    expect(String(blocked[0].summary)).toMatch(/not delivered/i);
   });
 });

@@ -214,13 +214,31 @@ function prune(now: number): void {
   while (sentAlerts.length && now - sentAlerts[0].at > DEDUP_WINDOW_MS) sentAlerts.shift();
 }
 
-/** True if an identical or near-identical alert was sent within the dedup window. */
-export function isDuplicateAlert(text: string): boolean {
+export type DuplicateKind = 'exact' | 'near';
+
+/**
+ * Classify a suppression: `exact` means this precise notification was already
+ * recorded as successfully delivered inside the window; `near` means only a
+ * sufficiently similar one was. Callers need that difference to describe the
+ * outcome truthfully — an exact repeat WAS delivered, a near repeat was not.
+ * The gate itself is unchanged: both values still suppress.
+ */
+export function classifyDuplicateAlert(text: string): DuplicateKind | null {
   const now = Date.now();
   prune(now);
   const fp = fingerprint(text);
   const tokens = tokenize(fp);
-  return sentAlerts.some((a) => a.fp === fp || jaccard(a.tokens, tokens) >= NEAR_DUP_THRESHOLD);
+  let near: DuplicateKind | null = null;
+  for (const a of sentAlerts) {
+    if (a.fp === fp) return 'exact';
+    if (jaccard(a.tokens, tokens) >= NEAR_DUP_THRESHOLD) near = 'near';
+  }
+  return near;
+}
+
+/** True if an identical or near-identical alert was sent within the dedup window. */
+export function isDuplicateAlert(text: string): boolean {
+  return classifyDuplicateAlert(text) !== null;
 }
 
 /** Record a successfully sent alert so future repeats are suppressed. */

@@ -37,8 +37,10 @@ vi.mock('../lib/ipc', () => ({
       // where every test is about condition-evaluation logic with no
       // contention, claim always wins so existing behaviour is unchanged.
       claim: async () => true,
+      beginDelivery: async () => true,
       release: async () => true,
       releaseStaleClaims: async () => 0,
+      recoverStaleDeliveries: async () => [],
       resolve: async (id: string, status: string, summary?: string) => {
         resolved.push({ id, status, summary });
         return { id, status };
@@ -102,6 +104,7 @@ vi.mock('../lib/skills', async (importOriginal) => {
 });
 
 import { runDueIntents, renderPendingIntentsForPrompt } from '../lib/autonomousAgent/intentRunner';
+import { __resetAlertDedup } from '../lib/autonomousAgent/alertQuality';
 
 const intent = (over: Partial<any> = {}) => ({
   id: 'si_1',
@@ -144,6 +147,10 @@ beforeEach(() => {
   pushed.length = 0;
   mockSkillResult = null;
   mockSkillCalls.length = 0;
+  // Delivery de-duplication is text-based and persists for 6h across tests in
+  // this file; without a reset a later test's identical reminder is suppressed
+  // and its `messages` assertion has nothing to read.
+  __resetAlertDedup();
 });
 
 describe('conditions', () => {

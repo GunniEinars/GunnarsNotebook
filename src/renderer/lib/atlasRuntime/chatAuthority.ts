@@ -37,9 +37,10 @@
  */
 
 import type { RegisterId } from './intent';
-import { isNoWriteRequest } from './intent';
+import { isNoWriteRequest, isReminderCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { normalizeRef } from './entityPreflight';
+import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
 import { RFI_STATUSES } from '../rfiStatus';
@@ -99,6 +100,13 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   // (`toolGroupKey('create_meeting_minutes')`), which is also the family
   // `attach_meeting_minutes` derives once `attach_` is a stripped verb.
   meeting: { family: 'meeting_minute', operations: CRUD },
+  // Reminders (M1). "Minntu mig á …" / "Remind me …" classifies as the reminder
+  // register, but without this entry `resolveChatMutationAuthority` issued no
+  // grant, so the ONE ATLAS chat path refused `schedule_reminder` with
+  // NO_MATCHING_GRANT and a reminder could not be created by asking. The group
+  // key is `schedule_reminder` (no verb is stripped). There is no model-facing
+  // update/delete reminder verb, so this authorises exactly ONE creation.
+  reminder: { family: 'schedule_reminder', operations: CREATE_ONLY },
   // A work product is CREATED through `create_artifact` (group key `artifact`).
   // Editing/publishing are separate action families and are deliberately NOT
   // produced here: their target is a document id the app resolves elsewhere, and
@@ -233,6 +241,22 @@ export function resolveChatMutationAuthority(
   const entities = input.entityResolution ?? [];
   const projectBinding = input.establishedProjectContext?.projectId;
   const grants: ResolvedWriteGrant[] = [];
+  const userMessage = input.userMessage ?? '';
+  // A reminder command owns its clause, so the whole-message auxiliary
+  // detectors (minutes create/edit, readiness) must not read a reminder's
+  // SUBJECT as a present-tense instruction. "Remind me to write the meeting
+  // minutes" is one reminder; "Write the meeting minutes and remind me to check
+  // them" is a minutes write plus a reminder, and only the non-reminder clause
+  // may authorise the former.
+  const auxiliaryInput: ChatAuthorityResolutionInput = isReminderCommand(userMessage)
+    ? {
+        ...input,
+        userMessage: analyzeWriteBasisClauses(userMessage)
+          .filter((clause) => !isReminderCommand(clause.clause))
+          .map((clause) => clause.clause)
+          .join('. '),
+      }
+    : input;
 
   for (const candidate of candidates) {
     // An unsettled family is NOT authorization. `mutationOperationOf`'s update
@@ -328,7 +352,7 @@ export function resolveChatMutationAuthority(
   // outcome. Skipped when the clause resolver already issued a meeting grant, so
   // one request is never authorised twice.
   if (!grants.some((g) => g.family === 'meeting_minute')) {
-    grants.push(...meetingMinutesGrants(input.userMessage ?? ''));
+    grants.push(...meetingMinutesGrants(auxiliaryInput.userMessage ?? ''));
   }
 
   // 3.79.30 (Phase 1) — EDITING an existing minutes record, and RECORDING a
@@ -340,10 +364,10 @@ export function resolveChatMutationAuthority(
   // still passes lifecycle, the envelope, stale-revision revalidation and
   // read-back.
   if (!grants.some((g) => g.family === 'meeting_minute' && g.operation === 'update')) {
-    grants.push(...meetingMinutesEditGrants(input));
+    grants.push(...meetingMinutesEditGrants(auxiliaryInput));
   }
   if (!grants.some((g) => g.family === 'upsert_coordination_readiness')) {
-    grants.push(...coordinationReadinessGrants(input));
+    grants.push(...coordinationReadinessGrants(auxiliaryInput));
   }
 
   return grants;

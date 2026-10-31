@@ -59,6 +59,26 @@ export const ATLAS_ACTIVITY_REGISTRY: readonly ActivityRegistryEntry[] = [
   { eventType: 'mission.action_failed', category: 'mission', severity: 'warning', requiresAttention: true },
   { eventType: 'routine.result_material', category: 'routine', severity: 'info', requiresAttention: true },
   { eventType: 'routine.failed', category: 'routine', severity: 'warning', requiresAttention: true },
+  // A due commitment whose message was refused by the delivery quality gate.
+  // Nothing reached the user, so it is an attention item rather than an outcome:
+  // the row is resolved truthfully, and this is the visible trace that it was
+  // not delivered.
+  {
+    eventType: 'commitment.delivery_blocked',
+    category: 'system',
+    severity: 'warning',
+    requiresAttention: true,
+  },
+  // B3 — a delivery attempt began but was never confirmed (the app stopped
+  // between "send started" and "send confirmed"). It is NOT re-sent
+  // automatically; this is the durable, user-visible evidence and the row is
+  // left available for an explicit retry.
+  {
+    eventType: 'commitment.delivery_unconfirmed',
+    category: 'system',
+    severity: 'warning',
+    requiresAttention: true,
+  },
   // Closure pass (Foundation v1) — the ONE watch-visible outcome. A notify-only
   // watch that fires while the user is away and whose external push fails used to
   // leave NO durable trace at all, which contradicts the whole point of Activity.
@@ -126,6 +146,8 @@ export function activityEventLabel(eventType: string): string {
     'mission.action_failed': 'An approved action could not be applied',
     'routine.result_material': 'Routine found something',
     'routine.failed': 'Routine could not complete',
+    'commitment.delivery_blocked': 'A commitment could not be delivered',
+    'commitment.delivery_unconfirmed': 'A commitment delivery could not be confirmed',
     'watch.triggered': 'Watch triggered',
     // Communications — wording a PM reads, never architecture terms.
     'communication.associated': 'Linked to this project',

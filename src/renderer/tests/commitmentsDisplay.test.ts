@@ -82,8 +82,13 @@ describe('humanizeStatus', () => {
     ['fired', 'done'],
     ['expired', 'cancelled'],
     ['cancelled', 'cancelled'],
+    ['delivery_unconfirmed', 'paused'],
   ] as const)('%s status maps to tone %s', (status, tone) => {
     expect(humanizeStatus(status).tone).toBe(tone);
+  });
+
+  it('an unconfirmed delivery is named as such, never as Paused or Fired', () => {
+    expect(humanizeStatus('delivery_unconfirmed').label).toBe('Delivery unconfirmed');
   });
 
   it('an unrecognised status is shown verbatim rather than hidden — losing a row is worse', () => {
@@ -235,6 +240,20 @@ describe('splitCommitments', () => {
     const { routines, resolved } = splitCommitments(items);
     expect(routines).toHaveLength(0);
     expect(resolved.map((i) => i.intent.id)).toEqual(['cancelled-routine']);
+  });
+
+  it('an unconfirmed delivery is its own group — neither an active reminder nor history', () => {
+    const items = buildDisplayCommitments(
+      [
+        makeIntent({ id: 'unconfirmed', commitmentKind: 'deferred', status: 'delivery_unconfirmed' }),
+        makeIntent({ id: 'pending', commitmentKind: 'deferred', status: 'pending' }),
+      ],
+      projects
+    );
+    const { unconfirmed, deferred, resolved } = splitCommitments(items);
+    expect(unconfirmed.map((i) => i.intent.id)).toEqual(['unconfirmed']);
+    expect(deferred.map((i) => i.intent.id)).toEqual(['pending']);
+    expect(resolved).toHaveLength(0);
   });
 });
 

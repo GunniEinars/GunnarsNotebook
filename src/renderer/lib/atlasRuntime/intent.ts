@@ -425,15 +425,15 @@ const WRITE_PATTERNS: RegExp[] = [
   // Positive recognition now lives in `writeForms.ts` (bounded accepted surface
   // forms + command-position/request-frame context) and is consulted alongside
   // this list by `classifyTurn` and `hasExplicitWriteRequest`. The non-stem
-  // patterns below (compositional `búðu til`, `minntu`, `nýtt …`, `taktu … af`,
+  // patterns below (compositional `búðu til`, `nýtt …`, `taktu … af`,
   // the English vocabulary and `styttu`) are unchanged so no genuinely framed
   // write is lost.
   //
-  // "Minntu mig á …" asks Atlas to CREATE a reminder. Matched as whole words
-  // rather than a `minn` stem, because `minn`/`mín`/`mitt` is also the
-  // possessive — a stem here would make "verkefnið mitt" a write request.
-  /(?<!\p{L})minntu(?!\p{L})/iu,
-  /(?<!\p{L})minna\s+(?:mig|okkur)(?!\p{L})/iu,
+  // A reminder COMMAND is deliberately not a pattern here: "remind me" also
+  // frames an INFORMATION question ("Can you remind me what the status is?"),
+  // and pattern-only matching cannot tell the two apart. `isReminderCommand`
+  // owns that distinction for both languages and is consulted by
+  // `classifyTurn` / `hasExplicitWriteRequest` alongside these patterns.
   /(?<!\p{L})nýtt?(?!\p{L})\s+\p{L}+/iu,
   // "taktu <x> af <y>" — remove from a list/agenda/board. "taka" alone is far
   // too common a verb to stem ("taka mynd", "taka þátt"); this compositional
@@ -490,6 +490,9 @@ const CREATE_PATTERNS: RegExp[] = [
   // infinitive only, for the `viðhengið` reason above.
   /\battach\b/i,
   /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})/iu,
+  // Asking for a reminder brings a durable deferred commitment into existence.
+  // The command/information distinction is owned by `isReminderCommand` (see
+  // above) — a raw "remind me" pattern would also authorise a question.
   /\b(?:create|add|new|make|register)\b/i,
 ];
 
@@ -563,6 +566,66 @@ const ICELANDIC_WORDS =
 
 function anyMatch(patterns: RegExp[], text: string): boolean {
   return patterns.some((p) => p.test(text));
+}
+
+// ── Reminder command vs reminder INFORMATION question ───────────────────────
+//
+// "Remind me to check RFI-031 on Friday." asks Atlas to CREATE a deferred
+// commitment. "Can you remind me what the status is?" asks Atlas to TELL the
+// user something it already knows. Both contain the frame "remind me", so a
+// pattern-only write signal cannot distinguish them — and the earlier version,
+// which did not try, let an information question authorise a reminder creation
+// while a reminder that named an RFI authorised an RFI creation instead.
+//
+// The distinction is grammatical, and deterministic:
+//   • after the frame, a command complement (`to`, `about`, `that`; Icelandic
+//     `að`, `um`) settles a COMMAND;
+//   • an interrogative before any complement (`what`, `when`, `whether`, `if`,
+//     …; Icelandic `hvað`, `hvenær`, `hvort`, `ef`, …) settles a QUESTION.
+//
+// A negated frame ("Don't remind me about …") is not a request either; the
+// shared `writeLanguage` negation window decides that, exactly as it does for
+// every other write verb.
+const REMINDER_FRAME_PATTERNS: RegExp[] = [
+  /\bremind\s+(?:me|us)\b/giu,
+  /(?<!\p{L})(?:minntu|minna\s+(?:mig|okkur))(?=\s|$)/giu,
+];
+
+/** Interrogatives that turn "remind me …" into a request for information. */
+const REMINDER_QUESTION_WORD =
+  /(?<!\p{L})(?:what|when|where|why|how|who|whom|whose|which|whether|if)(?!\p{L})|(?<!\p{L})(?:hvað|hvenær|hvar|hvers\s+vegna|af\s+hverju|hvernig|hver|hverjir|hverjar|hvort|ef)(?!\p{L})/iu;
+
+/** A complement that makes the frame a request to remind about/to do something. */
+const REMINDER_COMMAND_COMPLEMENT =
+  /(?<!\p{L})(?:to|about|that)(?!\p{L})|(?<!\p{L})(?:að|um)(?!\p{L})/iu;
+
+/**
+ * Does this message ask Atlas to CREATE a reminder?
+ *
+ * The ONE answer for every consumer (`classifyTurn`, `hasExplicitWriteRequest`,
+ * `writeBasis`, the chat authority). A command frame with an interrogative
+ * complement, a negated frame, or no command frame at all is NOT a reminder
+ * request. Deliberately reads the user's OWN words so a command inside quoted
+ * content stays content.
+ */
+export function isReminderCommand(message: string): boolean {
+  const text = ownWords(String(message ?? '')).trim();
+  if (!text) return false;
+  for (const occurrence of findWriteOccurrences(text, REMINDER_FRAME_PATTERNS)) {
+    if (occurrence.negated) continue;
+    // The clause the frame governs — never the rest of the message. A later,
+    // unrelated question ("Remind me to call. What is the status?") must not
+    // turn the first clause into one. The window is wider than the negation
+    // reader's: a long time phrase ("next Friday afternoon after the meeting")
+    // may sit between the frame and its complement, and an interrogative inside
+    // that phrase is still an information question.
+    const rest = clauseSuffix(text, occurrence.end, 200);
+    const question = rest.search(REMINDER_QUESTION_WORD);
+    const complement = rest.search(REMINDER_COMMAND_COMPLEMENT);
+    if (question >= 0 && (complement < 0 || question < complement)) continue;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -929,6 +992,9 @@ export function hasExplicitWriteRequest(message: string): boolean {
   const text = ownWords(String(message ?? ''));
   // A prohibition only carries a verb because it negates it.
   if (isNoWriteRequest(text)) return false;
+  // The reminder COMMAND is the same one `classifyTurn` reads; an information
+  // question with the same frame must not become a write request.
+  if (isReminderCommand(text)) return true;
   // The positive Icelandic recognizer is the same one `classifyTurn` uses, so
   // the review-turn permission and the turn's verb cannot disagree about a
   // homograph ("Sýndu mér skrána." is no longer an explicit write request).
@@ -1120,7 +1186,12 @@ export function classifyTurn(message: string): TurnIntent {
   // patterns. This is the intentional homograph correction: "Sýndu mér skrána."
   // (a noun), "Hvað stendur í skránni?" and "Sýndu mér uppfært skjal." are no
   // longer writes, while "Skráðu nýtt RFI." and "Vistaðu skjalið." still are.
-  const isWrite = !noWrite && (hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
+  // A reminder COMMAND is the same deterministic frame the write basis and the
+  // chat authority read. It is not a regex in `WRITE_PATTERNS` because the same
+  // frame also introduces an information question, which must stay a read.
+  const reminderCommand = !noWrite && isReminderCommand(writeText);
+  const isWrite =
+    !noWrite && (reminderCommand || hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 
@@ -1134,7 +1205,7 @@ export function classifyTurn(message: string): TurnIntent {
   // must NOT be narrowed — that is the safety valve on this whole idea. The
   // kind is read through the SAME negation window as the verb, so a negated
   // half does not make an otherwise single-kind request look compound.
-  const wantsCreate = anyPositiveMatch(CREATE_PATTERNS, writeText);
+  const wantsCreate = reminderCommand || anyPositiveMatch(CREATE_PATTERNS, writeText);
   const wantsUpdate = anyPositiveMatch(UPDATE_PATTERNS, writeText);
   const wantsDelete = anyPositiveMatch(DELETE_PATTERNS, writeText);
   let writeKind: WriteKind = 'unknown';

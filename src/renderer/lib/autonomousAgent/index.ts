@@ -7,6 +7,7 @@
 
 export { autonomousAgent } from './AutonomousAgent';
 import { autonomousAgent } from './AutonomousAgent';
+import { startCommitmentRuntime } from './commitmentRuntime';
 import { decideAutonomyStart } from './startDecision';
 import { getAcceptanceModeState } from '../acceptanceMode';
 export { observeProject, observeAllProjects } from './observationLayer';
@@ -81,6 +82,22 @@ export function initializeAutonomousAgent(): void {
     // choice, and a corrupt one must fail closed rather than inherit a `true`
     // left in this machine's localStorage.
     const permissionsOk = await permissions.initializeAutonomyPermissionPersistence();
+    // M1 — time-based commitments are NOT proactive AI. A reminder the user
+    // explicitly asked for must fire while the app is running even when
+    // `autonomousAgentEnabled` is false (the default) or the proactive
+    // permission record is unreadable. This starts only the existing heartbeat
+    // subscription + `runDueIntents`; the loop, watchers, event triggers and
+    // Missions stay behind `decideAutonomyStart()` below.
+    //
+    // A test-provider instance is the one exception: its whole contract is that
+    // external side effects are suppressed, and firing a real reminder there
+    // could reach the user's phone. The harness that needs a reminder to fire
+    // uses an isolated data root with a localhost provider, not this mode.
+    if (tp.isTestProviderActive()) {
+      console.log('[CommitmentRuntime] Test-provider mode — external deliveries held back');
+    } else {
+      startCommitmentRuntime();
+    }
     if (!permissionsOk) {
       console.error(
         '[AutonomousAgent] Permission settings could not be reconciled — refusing to start (fail closed)',

@@ -530,6 +530,10 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   'create_deliverable', 'update_deliverable', 'delete_deliverable',
   // Contacts
   'create_contact', 'update_contact',
+  // Reminders (M1). Creates exactly ONE deferred intent (or one Routine) row;
+  // it fans out into nothing. Without this membership the reminder grant could
+  // never match, so a chat-created reminder was refused as unauthorised.
+  'schedule_reminder',
   // Calendar
   'create_event', 'update_event', 'delete_event',
   // Meeting minutes / attachment (fundargerð). `attach_meeting_minutes` files
