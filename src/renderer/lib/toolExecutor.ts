@@ -2992,7 +2992,7 @@ function parseOverviewMode(raw: unknown): ProjectOverviewMode | null {
   if (raw === undefined || raw === null) return 'status';
   const text = String(raw).trim().toLowerCase();
   if (!text) return 'status';
-  if (text === 'status' || text === 'briefing') return text;
+  if (text === 'status' || text === 'briefing' || text === 'review') return text;
   return null;
 }
 
@@ -8469,7 +8469,7 @@ export class ToolExecutor {
           if (overviewMode === null) {
             return {
               content:
-                'Error: "mode" must be "status" or "briefing". I did not read an overview, ' +
+                'Error: "mode" must be "status", "briefing" or "review". I did not read an overview, ' +
                 'because an unrecognised mode would return a different answer than the one asked for. ' +
                 'Nothing was changed.',
               metadata: { notApplied: true, outcomeCode: 'INVALID_ARGUMENT' },
@@ -8512,6 +8512,9 @@ export class ToolExecutor {
               baseline,
               now: Date.now(),
               mode: overviewMode,
+              // Evidence ranking only. The instruction is never treated as
+              // authority here; the read is project-scoped regardless.
+              requestText: String(context?.trustedUserMessage ?? context?.rawUserMessage ?? ''),
             });
             // A failed briefing source is UNKNOWN, not empty — and it must not
             // let a partially-informed briefing advance the completed-review
@@ -8549,6 +8552,41 @@ export class ToolExecutor {
               (failure) => ({ source: failure.source, error: failure.error })
             );
             const partial = failedSources.length > 0 || briefingCoverageUnknown;
+            // Increment 1C — the review metadata. `reviewAnalysis` is TRANSIENT:
+            // the controller consumes it for an authorised interpretation and
+            // strips it before persistence, so neither the evidence text nor the
+            // fact digest is ever written into a conversation row or a backup.
+            const review = overview.review;
+            const reviewMetadata = review
+              ? {
+                  review: true,
+                  reviewActionTotals: review.totals,
+                  reviewEvidence: {
+                    profile: review.evidence.profile,
+                    budgetChars: review.evidence.budgetChars,
+                    usedChars: review.evidence.usedChars,
+                    selectedTotal: review.evidence.selectedTotal,
+                    sourceIdCount: review.evidence.sourceIds.length,
+                    omittedTypes: review.evidence.omittedTypes,
+                    truncatedSections: review.evidence.truncatedSections,
+                    unavailable: review.evidence.unavailable,
+                  },
+                  ...(overview.reviewAnalysisInput
+                    ? {
+                        reviewAnalysis: {
+                          projectId: binding.id,
+                          projectName: binding.name,
+                          requestText: String(
+                            context?.trustedUserMessage ?? context?.rawUserMessage ?? ''
+                          ),
+                          factsDigest: overview.reviewAnalysisInput.factsDigest,
+                          evidenceText: overview.reviewAnalysisInput.evidenceText,
+                          sources: overview.reviewAnalysisInput.sources,
+                        },
+                      }
+                    : {}),
+                }
+              : {};
             return {
               content: renderProjectOverview(overview),
               metadata: {
@@ -8558,6 +8596,7 @@ export class ToolExecutor {
                 readOnly: true,
                 overviewMode,
                 ...(overviewMode === 'briefing' ? { briefing: true } : {}),
+                ...reviewMetadata,
                 ...(briefingCoverageUnknown ? { briefingCoverageUnknown: true } : {}),
                 partial,
                 // A partial read must NOT move the review baseline: rows in

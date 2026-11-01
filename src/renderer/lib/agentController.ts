@@ -44,6 +44,17 @@ import { attachmentPreflightHint } from './attachments/read';
 // builder no longer renders their pre-joined text blocks.
 import { commitDeliveredBriefing, isBriefingRequest } from './assistantSituation';
 import { commitCompletedProjectReview } from './projectIntelligence';
+// ONE ATLAS Increment 1C — the OPTIONAL, bounded interpretation of a review.
+// The deterministic review is produced by the ONE executor; this runs only on
+// an explicit AI request, through the existing cloud consent gate, and its
+// output never replaces an application fact.
+import {
+  analyzeProjectReview,
+  buildReviewAnalysisPrompt,
+  renderReviewInterpretation,
+  reviewAnalysisRuntime,
+  type ReviewAnalysisInput,
+} from './projectIntelligence';
 import { appLog, appWarn } from '../store/useLogStore';
 // STAGE 6 PHASE 7 — the ONE production context path. Producers produce
 // candidates; the bundle owns scope/profile/dedupe/priority/budget/render.
@@ -94,6 +105,9 @@ import {
   // in software, before inference. The route executes nothing; this controller
   // owns the ONE executor call.
   classifyProjectOverviewRequest,
+  // 1C — an EXPLICIT AI request is the only thing that enables the optional
+  // interpretation of a review; the deterministic review never needs a model.
+  wantsProjectReviewAnalysis,
   // `project_pulse` is a project-page Skill, not a chat tool. This names the
   // specific fabricated execution claim when the generic claim taxonomy would
   // otherwise pass it.
@@ -2390,11 +2404,18 @@ export class AgentController {
       });
       if (signal?.aborted) return cancelledResponse();
 
+      const overviewArgs =
+        overviewRoute.kind === 'review'
+          ? { mode: 'review' as const }
+          : overviewRoute.kind === 'briefing'
+            ? { mode: 'briefing' as const }
+            : {};
+
       const overviewResult = await toolExecutor.execute(
         {
           id: `overview-${Date.now()}`,
           name: 'get_project_overview',
-          args: overviewRoute.kind === 'briefing' ? { mode: 'briefing' } : {},
+          args: overviewArgs,
         } as any,
         {
           sessionId: convId,
@@ -2417,26 +2438,166 @@ export class AgentController {
       if (signal?.aborted) return cancelledResponse();
 
       const overviewMetadata = (overviewResult.metadata ?? {}) as Record<string, unknown>;
+      // The transient evidence packet for an authorised interpretation. It is
+      // consumed here and REMOVED before persistence: the evidence text and the
+      // fact digest must never become durable conversation metadata.
+      const reviewAnalysisPacket =
+        overviewRoute.kind === 'review' && overviewMetadata.reviewAnalysis
+          ? (overviewMetadata.reviewAnalysis as ReviewAnalysisInput)
+          : undefined;
+      delete overviewMetadata.reviewAnalysis;
+
+      // ── Increment 1C — the OPTIONAL interpretation ─────────────────────────
+      //
+      // Only an EXPLICIT AI request enables this. Explicit Local never sends a
+      // multi-source review to the local model; a missing grant or provider
+      // returns the deterministic review with an honest notice. Nothing here can
+      // replace a fact from the deterministic answer above.
+      let finalContent = overviewResult.content;
+      let interpretationMetadata: Record<string, unknown> = {
+        aiInterpretation: { status: 'not_requested' },
+      };
+      if (overviewRoute.kind === 'review' && wantsProjectReviewAnalysis(authorityMessage)) {
+        const { aiProvider: reviewProvider } = useAiSettingsStore.getState();
+        if (reviewProvider === 'ollama') {
+          interpretationMetadata = { aiInterpretation: { status: 'local_only' } };
+          finalContent +=
+            '\n\nAI interpretation was NOT run: Atlas is set to Local mode, and a multi-source review is not sent to the local model. The deterministic review above is complete.';
+        } else if (!reviewAnalysisPacket || reviewAnalysisPacket.sources.length === 0) {
+          interpretationMetadata = {
+            aiInterpretation: { status: 'unavailable', reason: 'no citable evidence source' },
+          };
+          finalContent +=
+            '\n\nAI interpretation was NOT run: the selected evidence contained no citable source. Nothing was sent and the deterministic review above stands.';
+        } else if (reviewAnalysisRuntime() !== 'cloud') {
+          interpretationMetadata = {
+            aiInterpretation: { status: 'unavailable', reason: 'no cloud provider configured' },
+          };
+          finalContent +=
+            '\n\nAI interpretation was NOT run: no cloud provider is configured. Nothing was sent and the deterministic review above stands.';
+        } else {
+          try {
+            const promptPair = buildReviewAnalysisPrompt(reviewAnalysisPacket);
+            const reviewCloud = getCloudServiceWithFallback();
+            const reviewRequest = buildCloudDispatchRequest({
+              provider: reviewProvider,
+              cloudProvider: reviewCloud.getProviderName(),
+              cloudModel: reviewCloud.getModel(),
+              recipients: cloudDispatchRecipients(),
+              conversationId: convId,
+              projectId: effectiveProjectId ?? null,
+              projectName: String(overviewMetadata.projectName ?? '') || undefined,
+              // The review turn IS a cloud route: the operator asked for an AI
+              // interpretation of a project-scoped evidence bundle.
+              trigger: 'cloud_route',
+              surface: cloudConsentSurface,
+              content: authorityMessage,
+              payload: [
+                { role: 'system', content: promptPair.system },
+                { role: 'user', content: promptPair.user },
+              ],
+            });
+            const gate = await authorizeCloudDispatchWithConsent(reviewRequest, signal, {
+              onPending: (pending) => {
+                appLog(
+                  '[CloudConsent]',
+                  'Review interpretation authorization requested — nothing has been sent',
+                  {
+                    trigger: reviewRequest.trigger,
+                    provider: reviewRequest.provider,
+                    cloudProvider: reviewRequest.cloudProvider,
+                    projectId: reviewRequest.projectId,
+                    pendingId: pending.id,
+                  }
+                );
+                eventBus.emit('ai:cloud_consent_required', {
+                  message:
+                    'Atlas needs your authorization before sending this review to the cloud model.',
+                  estimatedTime: 'until you answer',
+                  provider: reviewRequest.cloudProvider,
+                  requestId: pending.id,
+                  trigger: reviewRequest.trigger,
+                });
+              },
+            });
+            if (signal?.aborted) return cancelledResponse();
+            if (!gate.allowed) {
+              interpretationMetadata = {
+                aiInterpretation: { status: 'denied', outcome: gate.outcome },
+              };
+              finalContent +=
+                gate.outcome === 'cancelled'
+                  ? '\n\nAI interpretation was not run: the request was cancelled. The deterministic review above stands and nothing was sent.'
+                  : `\n\nAI interpretation was NOT run: ${
+                      gate.notice ?? 'cloud authorization was not granted'
+                    } The deterministic review above stands.`;
+            } else {
+              const outcome = await analyzeProjectReview(
+                reviewAnalysisPacket,
+                gate.authorization ?? null
+              );
+              if (signal?.aborted) return cancelledResponse();
+              if (outcome.ok) {
+                finalContent += renderReviewInterpretation(
+                  outcome.interpretation,
+                  `${reviewRequest.cloudProvider} · ${reviewRequest.cloudModel}`
+                );
+                interpretationMetadata = {
+                  aiInterpretation: {
+                    status: 'completed',
+                    provider: outcome.interpretation.provider,
+                    model: outcome.interpretation.model,
+                    statements: outcome.interpretation.statements.length,
+                    withheld: outcome.interpretation.withheld,
+                    rejectedCitations: outcome.interpretation.rejectedCitations,
+                  },
+                };
+              } else {
+                interpretationMetadata = {
+                  aiInterpretation: { status: outcome.status, reason: outcome.reason },
+                };
+                finalContent +=
+                  `\n\nAI interpretation was NOT produced (${outcome.reason}). ` +
+                  'The deterministic review above stands and nothing was changed.';
+              }
+            }
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            appWarn('[Atlas]', 'Review interpretation could not run', {
+              error: Array.from(reason).slice(0, 200).join(''),
+            });
+            interpretationMetadata = {
+              aiInterpretation: { status: 'failed', reason: 'the interpretation step failed' },
+            };
+            finalContent +=
+              '\n\nAI interpretation was NOT produced (the interpretation step failed). The deterministic review above stands and nothing was changed.';
+          }
+        }
+      }
+
       const response: AgentResponse = {
-        content: overviewResult.content,
+        content: finalContent,
         agentName: 'Atlas',
         toolCalls: [
           {
             id: `tc-overview-${Date.now()}`,
             name: 'get_project_overview',
-            args: overviewRoute.kind === 'briefing' ? { mode: 'briefing' } : {},
+            args: overviewArgs,
             resultMetadata: overviewResult.metadata,
             resultContent: overviewResult.content,
           },
         ],
         metadata: {
-          // The application chose and executed the tool; no model was called.
+          // The application chose and executed the tool; no fact was produced by
+          // a model. `aiInterpretation.status` says separately whether an
+          // interpretation ran.
           model: 'System',
           tier: 'ultraFast',
           deterministic: true,
           projectOverview: true,
           overviewKind: overviewRoute.kind,
           ...overviewMetadata,
+          ...interpretationMetadata,
         },
       };
 

@@ -1335,7 +1335,7 @@ describe('P-6 is wired only to the P-10 extraction service', () => {
     );
   });
 
-  it('is imported only by its own barrel and the P-10 extraction service', () => {
+  it('is imported only by its own barrel, the P-10 extraction service and the 1C review', () => {
     const root = join(process.cwd(), 'src', 'renderer');
     const importers = walkFiles(root)
       .filter((file) => !file.endsWith('b3Proposals.ts'))
@@ -1345,6 +1345,12 @@ describe('P-6 is wired only to the P-10 extraction service', () => {
       [
         join(root, 'lib', 'projectIntelligence', 'index.ts'),
         join(root, 'lib', 'meetingMinutesTaskExtraction.ts'),
+        // ONE ATLAS Increment 1C — the project REVIEW reuses the canonical
+        // meeting-item identity and normaliser (`normaliseItemText`,
+        // `resolveMeetingItemIdentities`) instead of re-deriving them. It is a
+        // read-only consumer: it imports no tool, executor, IPC or provider
+        // surface from P-6, and it creates no proposal.
+        join(root, 'lib', 'projectIntelligence', 'review.ts'),
       ]
         .map((file) => file.replace(/\\/g, '/'))
         .sort(),

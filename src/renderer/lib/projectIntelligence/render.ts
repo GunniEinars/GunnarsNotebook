@@ -12,6 +12,7 @@
 
 import { formatCurrency } from '../currencyFormat';
 import { formatDate, formatDateTime } from '../dateFormat';
+import { renderProjectReviewSections } from './renderReview';
 import type {
   BlockedTaskItem,
   BriefingCommitment,
@@ -668,6 +669,12 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   if (overview.briefing) {
     out.push(...briefingCommitmentSection(overview.briefing));
     out.push(...briefingCorrespondenceSection(overview.briefing));
+  }
+
+  // Increment 1C — the review's own deterministic sections. Present ONLY in
+  // review mode; the status and briefing outputs are byte-identical without it.
+  if (overview.review) {
+    out.push(...renderProjectReviewSections(overview.review));
   }
 
   out.push('');

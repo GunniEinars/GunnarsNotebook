@@ -63,6 +63,9 @@ export { preflightEntities, renderPreflight, preflightProject, renderProjectPref
 export {
   classifyProjectOverviewRequest,
   claimsProjectPulseExecution,
+  // ONE ATLAS Increment 1C — the explicit opt-in for a model interpretation of
+  // a review. The deterministic review never needs it.
+  wantsProjectReviewAnalysis,
 } from './projectOverviewRoute';
 export type {
   ProjectOverviewRequestKind,

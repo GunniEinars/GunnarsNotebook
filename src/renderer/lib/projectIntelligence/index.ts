@@ -8,6 +8,43 @@
 export * from './types';
 export { buildProjectOverview, overviewHasNoCompletionPercentage } from './overview';
 export { renderProjectOverview } from './render';
+export { renderProjectReviewSections } from './renderReview';
+export {
+  gatherProjectReview,
+  buildReviewFactsDigest,
+  reviewAnalysisRuntime,
+  REVIEW_EVIDENCE_BUDGET_CHARS,
+  REVIEW_EVIDENCE_BUDGET_LOCAL_CHARS,
+  REVIEW_FACTS_DIGEST_CHARS,
+  REVIEW_EVIDENCE_PROFILE,
+  type GatherProjectReviewInput,
+  type ProjectReviewBundle,
+} from './reviewGather';
+export {
+  reconcileMeetingActions,
+  reviewComparableTokens,
+  MAX_REVIEW_ACTION_ITEMS,
+  MAX_REVIEW_ACTION_TEXT,
+  MAX_REVIEW_ATTENTION,
+  type ReconcileMeetingActionsInput,
+  type ReconciliationResult,
+} from './review';
+export {
+  analyzeProjectReview,
+  buildReviewAnalysisPacket,
+  buildReviewAnalysisPrompt,
+  renderReviewInterpretation,
+  validateReviewInterpretation,
+  REVIEW_ANALYSIS_MAX_TOKENS,
+  REVIEW_STATEMENT_KINDS,
+  MAX_REVIEW_STATEMENTS,
+  type ReviewAnalysisInput,
+  type ReviewAnalysisOutcome,
+  type ReviewAnalysisSource,
+  type ReviewInterpretation,
+  type ReviewStatement,
+  type ReviewStatementKind,
+} from './reviewAnalysis';
 export {
   gatherProjectBriefing,
   BRIEFING_RECENCY_DAYS,

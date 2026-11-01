@@ -235,7 +235,7 @@ describe('get_project_overview — mode defaults and status compatibility', () =
     const result = await run({ mode: 'brief' }, context);
     expect(result.metadata?.notApplied).toBe(true);
     expect(result.metadata?.outcomeCode).toBe('INVALID_ARGUMENT');
-    expect(result.content).toContain('"mode" must be "status" or "briefing"');
+    expect(result.content).toContain('"mode" must be "status", "briefing" or "review"');
     expect(calls.some((call) => call.command === 'task:list')).toBe(false);
   });
 });

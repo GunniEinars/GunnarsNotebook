@@ -64,7 +64,8 @@ export type ProjectOverviewRequestKind =
   | 'rfis'
   | 'changed'
   | 'priority'
-  | 'briefing';
+  | 'briefing'
+  | 'review';
 
 export interface ProjectOverviewRouteInput {
   /**
@@ -220,6 +221,71 @@ const ARTIFACT_AUTHORING_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:skrifa\p{L}*|búðu|bua?ðu|gerðu|framleiddu|smiðaðu|útbúðu)\b[^.!?\n]{0,100}(?:skýrsl\p{L}*|skjal\p{L}*|greinargerð\p{L}*|ritgerð\p{L}*|vinnuskjal\p{L}*|afurð)(?!\p{L})/iu,
 ];
 
+/**
+ * ONE ATLAS Increment 1C — the deterministic REVIEW shapes.
+ *
+ * A review asks the application to examine the recorded meetings, tasks and
+ * commitments together and report what appears unresolved. That is a different
+ * capability from a briefing (a summary), so it gets its own kind and its own
+ * tool mode. Additive: every existing six shapes and the 1B briefing shapes are
+ * unchanged underneath.
+ *
+ * The patterns require a PROJECT noun or a PLURAL register aggregate. A review
+ * of one document ("review the lift-pit report") does not match here, and the
+ * review-specific document guard below refuses a document noun even when the
+ * word "project" also appears.
+ */
+const REVIEW_PATTERNS: RegExp[] = [
+  // English — "<review verb> … <project / plural registers>".
+  /\b(?:review|analyse|analyze|assess|audit)\b[^.!?\n]{0,120}\b(?:project|meetings?|meeting\s+minutes|tasks?|commitments?|correspondence|communications)\b/i,
+  /\bwhat(?:'s|\s+is|\s+are)\s+(?:still\s+)?(?:unresolved|outstanding|missing)\b[^.!?\n]{0,80}\b(?:project|meetings?|tasks?|commitments?|follow-?ups?)\b/i,
+  /\b(?:find|identify|list|show)\b[^.!?\n]{0,40}\b(?:unresolved|missing|outstanding)\s+(?:actions?|items?|follow-?ups?|commitments?|tasks?)\b/i,
+  /\bwhat\s+(?:important\s+)?follow-?ups?\s+(?:are\s+)?missing\b/i,
+  /\bwhich\s+(?:actions?|items?|follow-?ups?)\s+(?:are\s+)?(?:missing|unresolved|outstanding)\b/i,
+  // Icelandic — "Farðu yfir verkefni X og finndu óleyst mál",
+  // "Greindu fundargerðir og verkefnaskrá í verkefni X",
+  // "Hvað vantar að fylgja eftir í verkefni X?", "Hvað er óleyst í verkefni X?".
+  /(?<!\p{L})(?:farðu|farið|fara)\s+yfir\s+(?:verkefni|fundargerðir|verkefnaskrá|verkþætti|samskipti)(?!\p{L})/iu,
+  /(?<!\p{L})(?:greindu|greinið|greina)\s+(?:fundargerðir|verkefnaskrá|verkefnið|verkefni|verkþætti|samskipti|skuldbindingar)(?!\p{L})/iu,
+  /(?<!\p{L})hvað\s+vantar\s+að\s+fylgja\s+eftir(?!\p{L})/iu,
+  /(?<!\p{L})hvað\s+er\s+(?:enn\s+)?óleyst(?!\p{L})/iu,
+  /(?<!\p{L})(?:finndu|finnið|greindu)\s+(?:óleyst\s+mál|hvað\s+vantar)(?!\p{L})/iu,
+];
+
+/**
+ * A document noun makes the request a document question, not a project review.
+ * Applied to the review kind only: a briefing can legitimately be asked for
+ * "from the documents", and the existing guard already handles it there.
+ *
+ * The meeting-minutes REGISTER is deliberately absent: reviewing "fundargerðir"
+ * is reviewing the register the review exists for. Every actual document noun —
+ * drawings, tender documents, spreadsheets, files — is present, so "review the
+ * project according to the drawings" is not hijacked.
+ */
+const REVIEW_DOCUMENT_OBJECT =
+  /\b(?:report|documents?|spec|specification|drawings?|pdf|memo|deck|presentation|draft)\b|(?<!\p{L})(?:skýrsl\p{L}*|skjöl?\p{L}*|gögn\p{L}*|gagna\p{L}*|teikning\p{L}*|útboð\p{L}*|verðskrá\p{L}*|verkskrá\p{L}*|greinargerð\p{L}*|ritgerð\p{L}*|vinnuskjal\p{L}*|afurð)(?!\p{L})/iu;
+
+/**
+ * An EXPLICIT request for a model interpretation of the review. The deterministic
+ * review is the default and needs no model; only wording that asks for AI/model
+ * interpretation enables the optional step. This is a deterministic signal, not
+ * a judgement about how good the model is.
+ */
+const REVIEW_AI_PATTERNS: RegExp[] = [
+  /\b(?:with|using)\s+(?:an?\s+)?(?:ai|a\.i\.|the\s+model|the\s+cloud\s+model)\b/i,
+  /\bai\s+(?:analysis|interpretation)\b/i,
+  /\b(?:interpret|deep\s+analysis|model\s+analysis)\b/i,
+  /(?<!\p{L})með\s+(?:ai|gervigreind)(?!\p{L})/iu,
+  /(?<!\p{L})(?:ai|gervigreindar)\s+(?:greining|greiningu|túlkun)(?!\p{L})/iu,
+  /(?<!\p{L})(?:túlkaðu|túlkið|djúpgreining)(?!\p{L})/iu,
+];
+
+export function wantsProjectReviewAnalysis(message: string): boolean {
+  const text = String(message ?? '');
+  if (!text) return false;
+  return REVIEW_AI_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 /** A deictic project reference may use the project the surface has open. */
 const BRIEFING_DEICTIC =
   /(?<!\p{L})(?:þetta\s+verkefni|þessu\s+verkefni|verkefninu)(?!\p{L})|\b(?:this|the\s+current|the\s+open)\s+(?:project|job)\b/iu;
@@ -285,9 +351,10 @@ function any(patterns: RegExp[], text: string): boolean {
 }
 
 function kindOf(message: string): ProjectOverviewRequestKind | null {
-  // Order is deliberate: an explicit briefing request is the broadest question
-  // and subsumes the narrower status shapes, so it is tested first. The six
-  // existing shapes keep their order underneath it.
+  // Order is deliberate: an explicit review is the broadest question and
+  // subsumes summarising it, so it is tested first; then the 1B briefing (which
+  // subsumes the narrower status shapes); then the six existing shapes.
+  if (any(REVIEW_PATTERNS, message)) return 'review';
   if (any(BRIEFING_PATTERNS, message) || any(COMPOSITE_BRIEFING_PATTERNS, message)) {
     return 'briefing';
   }
@@ -317,6 +384,8 @@ function kindReason(kind: ProjectOverviewRequestKind): string {
       return 'the message asks what to prioritise next';
     case 'briefing':
       return 'the message asks for a complete project briefing';
+    case 'review':
+      return 'the message asks for an evidence-grounded project review';
   }
 }
 
@@ -401,7 +470,7 @@ export function classifyProjectOverviewRequest(
   if (input.intent.verb === 'write') {
     return { matched: false, reason: 'a write turn is not a project-status read' };
   }
-  if (input.hasInlineDocument || input.intent.needsDocuments) {
+  if (input.hasInlineDocument || (input.intent.needsDocuments && kind !== 'review')) {
     return { matched: false, reason: 'a document turn is not a project-status read' };
   }
   if (input.intent.references.length > 0) {
@@ -441,10 +510,48 @@ export function classifyProjectOverviewRequest(
     }
   }
 
+  if (kind === 'review') {
+    // A review reads the PROJECT, never a document. A document noun (or a
+    // document-authoring verb) means the request is about that material.
+    if (any(ARTIFACT_AUTHORING_PATTERNS, message) || REVIEW_DOCUMENT_OBJECT.test(message)) {
+      return {
+        matched: false,
+        reason: 'the request names a document/work product, so it is not a project review',
+      };
+    }
+    if (input.projectScope?.kind === 'ambiguous') {
+      return {
+        matched: false,
+        reason: 'the project reference is ambiguous, so a project review is not started',
+      };
+    }
+    if (input.projectScope?.kind === 'explicit_unresolved') {
+      return {
+        matched: false,
+        reason: 'the named project did not resolve, so a project review is not started',
+      };
+    }
+    const trusted = input.projectScope?.kind === 'trusted';
+    const deicticActive =
+      !!String(input.activeProjectId ?? '').trim() && BRIEFING_DEICTIC.test(message);
+    if (!trusted && !deicticActive) {
+      // No cross-project fallback and no guess: a review is project-wide, so it
+      // needs a project the app resolved, not one the model could pick.
+      return {
+        matched: false,
+        reason: 'a project review needs a securely resolved project',
+      };
+    }
+  }
+
   // An explicit `get_project_overview` request is the operator choosing this
-  // capability; the object-specific guard must not second-guess it.
+  // capability; the object-specific guard must not second-guess it. A review is
+  // project-wide BY ITS OWN PATTERNS (a project noun or a plural register
+  // aggregate) and has already refused a document noun above, so the singular
+  // object guard — whose purpose is to stop a status question about ONE row being
+  // widened — does not apply to it.
   if (!explicitOverview) {
-    if (any([EN_OBJECT_SPECIFIC, IS_OBJECT_SPECIFIC], message)) {
+    if (kind !== 'review' && any([EN_OBJECT_SPECIFIC, IS_OBJECT_SPECIFIC], message)) {
       return {
         matched: false,
         reason: 'the question is about a specific object, not the project as a whole',

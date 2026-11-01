@@ -36,8 +36,12 @@ export const OVERVIEW_SOURCES = [
 
 export type OverviewSource = (typeof OVERVIEW_SOURCES)[number];
 
-/** `status` is the compact roll-up; `briefing` adds recorded commitments and correspondence. */
-export type ProjectOverviewMode = 'status' | 'briefing';
+/**
+ * `status` is the compact roll-up; `briefing` adds recorded commitments and
+ * correspondence; `review` adds the deterministic briefing PLUS meeting-action
+ * reconciliation and bounded evidence selection.
+ */
+export type ProjectOverviewMode = 'status' | 'briefing' | 'review';
 
 /** Sources only the briefing extension reads; their failures are UNKNOWN, never empty. */
 export const BRIEFING_SOURCES = ['commitments', 'communications', 'mailbox_sync'] as const;
@@ -142,6 +146,142 @@ export interface ProjectBriefing {
   foreignCommunicationsDropped: number;
   recency: BriefingRecency;
   /** Briefing-only unknowns, appended to the existing UNKNOWN section. */
+  unknowns: string[];
+}
+
+// ── Increment 1C — the evidence-grounded project review ─────────────────────
+//
+// The review is READ-ONLY and layered: the application computes the facts and
+// the reconciliation; a model may later INTERPRET them. Nothing here is
+// model-supplied, so a model can never overwrite a fact by asserting one.
+
+/**
+ * What the records say about ONE recorded meeting action.
+ *
+ * `unrepresented_candidate` is deliberately NOT "missing task": it means no
+ * sufficiently supported task match was found. `uncertain` means the data
+ * cannot decide. Only `represented` is positive evidence of a task.
+ */
+export type ReviewActionClassification =
+  | 'represented'
+  | 'unrepresented_candidate'
+  | 'uncertain'
+  | 'not_an_action';
+
+/** How a task was matched to a recorded action. */
+export type ReviewActionMatchBasis =
+  | 'stored_reference'
+  | 'proposal_link'
+  | 'exact_text'
+  | 'strong_text';
+
+export interface ReviewActionMatch {
+  taskId: string;
+  taskTitle: string;
+  taskStatus: string;
+  basis: ReviewActionMatchBasis;
+  /**
+   * Corroborating facts — recorded, never a reason to match on their own.
+   * An owner/date that agrees with a task does NOT prove two differently
+   * described actions are the same obligation.
+   */
+  corroboration: Array<'owner' | 'due_date'>;
+}
+
+export interface ReviewActionItem {
+  meetingId: string;
+  meetingLabel: string;
+  /** `YYYY-MM-DD` of the meeting, or '' when the record has no usable day. */
+  meetingDay: string;
+  /** The saved item token (`id:…` / `no:…`), or '' when the item has none. */
+  itemToken: string;
+  /** Human audit locator from the saved item (tier, itemNo, topic). */
+  itemRef: string;
+  itemNo: string;
+  /** The recorded action text, verbatim (bounded). */
+  text: string;
+  /** The recorded action owner, verbatim, or ''. */
+  owner: string;
+  /** The recorded required date (`YYYY-MM-DD`), or ''. */
+  requiredDate: string;
+  classification: ReviewActionClassification;
+  representedBy: ReviewActionMatch | null;
+  /** Why the classification is uncertain, or why a candidate is only a candidate. */
+  uncertaintyReason: string;
+  /** An existing stored meeting proposal for this item (any status), or null. */
+  proposal: { id: string; status: string } | null;
+}
+
+/** A read-only evidence reference used inside the review. */
+export interface ReviewEvidenceRef {
+  source: 'meeting_minutes' | 'action_proposals' | 'tasks';
+  id: string;
+  label: string;
+}
+
+/** An application-computed item that deserves attention (a suggestion, not a fact). */
+export interface ReviewAttentionItem {
+  code:
+    | 'unrepresented_action_due'
+    | 'unrepresented_action'
+    | 'unreadable_meeting'
+    | 'reconciliation_unavailable';
+  label: string;
+  detail: string;
+  evidence: ReviewEvidenceRef[];
+}
+
+export interface ReviewSourceStatus {
+  state: 'read' | 'failed';
+  error?: string;
+}
+
+/** The bounded evidence selection the review (and an authorised model) may use. */
+export interface ReviewEvidenceSelection {
+  profile: 'project_brief';
+  budgetChars: number;
+  usedChars: number;
+  selectedTotal: number;
+  /**
+   * The canonical ids the rendered evidence actually contains. This is the
+   * ONLY citation vocabulary an interpretation may use, and every id is from
+   * a project-scoped read.
+   */
+  sourceIds: string[];
+  sections: Array<{ key: string; title: string; rows: number }>;
+  /** Types the budget pushed out (the bundle says so in its own text too). */
+  omittedTypes: string[];
+  truncatedSections: string[];
+  /** Sources the evidence collector could not read at all. */
+  unavailable: string[];
+}
+
+export interface ProjectReview {
+  mode: 'review';
+  sources: {
+    meeting_minutes: ReviewSourceStatus;
+    action_proposals: ReviewSourceStatus;
+  };
+  /** Meeting records in scope that were examined. */
+  meetingsConsidered: number;
+  /** Meeting records whose saved items blob could not be read. */
+  meetingsUnreadable: number;
+  /** Meeting records still in the legacy `decisions`/`actionItems` shape. */
+  legacyMeetings: number;
+  /** Saved items that are structurally unreadable (not an object, no text). */
+  malformedItems: number;
+  items: ReviewActionItem[];
+  /** Items beyond the listing bound; the totals below count every one. */
+  itemsOmitted: number;
+  totals: {
+    recorded: number;
+    represented: number;
+    unrepresented: number;
+    uncertain: number;
+    notAction: number;
+  };
+  attention: ReviewAttentionItem[];
+  evidence: ReviewEvidenceSelection;
   unknowns: string[];
 }
 
@@ -588,4 +728,21 @@ export interface ProjectOverview {
    * exactly the status-mode output it emitted before briefings existed.
    */
   briefing?: ProjectBriefing;
+  /**
+   * Present ONLY for a review-mode gather. The deterministic reconciliation of
+   * recorded meeting actions and the bounded evidence selection.
+   */
+  review?: ProjectReview;
+  /**
+   * Present ONLY for a review-mode gather. TRANSIENT, in-memory input for an
+   * authorised interpretation: the bounded evidence text, the deterministic
+   * fact digest and the citation vocabulary. It MUST NOT be written to a
+   * conversation row, a backup or any durable metadata — it is derived every
+   * time from the same read.
+   */
+  reviewAnalysisInput?: {
+    evidenceText: string;
+    factsDigest: string;
+    sources: Array<{ id: string; type: string; label: string }>;
+  };
 }

@@ -14,6 +14,7 @@
 import { tauriAdapter } from '../tauriAdapter';
 import { gatherProjectBriefing } from './briefing';
 import { buildProjectOverview } from './overview';
+import { gatherProjectReview, reviewAnalysisRuntime } from './reviewGather';
 import type {
   ProjectOverviewMode,
   OverviewChangeOrder,
@@ -55,8 +56,12 @@ export interface GatherProjectOverviewOptions {
    * `status` (the default) is the existing compact roll-up. `briefing` adds the
    * deterministic commitments and recorded-correspondence extras; it never
    * broadens the project scope or changes how the base roll-up is built.
+   * `review` adds the deterministic briefing PLUS recorded meeting-action
+   * reconciliation and bounded evidence selection.
    */
   mode?: ProjectOverviewMode;
+  /** The operator's own instruction. Used ONLY to rank review evidence. */
+  requestText?: string;
   now?: number;
 }
 
@@ -195,7 +200,7 @@ export async function gatherProjectOverview(
     sourceFailures,
   });
 
-  if (options.mode !== 'briefing') return overview;
+  if (options.mode !== 'briefing' && options.mode !== 'review') return overview;
 
   // The briefing extras are attached AFTER the canonical roll-up is built, so
   // `buildProjectOverview` and every status-mode answer remain untouched. A
@@ -217,5 +222,35 @@ export async function gatherProjectOverview(
     now,
   });
 
-  return { ...overview, briefing };
+  if (options.mode === 'briefing') return { ...overview, briefing };
+
+  // ── Increment 1C — the review extension ────────────────────────────────────
+  //
+  // The review reads the SAME rows the roll-up already read (no second project
+  // read), reconciles recorded meeting actions against THIS project's tasks and
+  // selects a bounded evidence bundle through the ONE evidence builder. A failed
+  // meeting-minutes read is passed through as a failed source, never as "no
+  // actions".
+  const reviewBundle = await gatherProjectReview({
+    projectId,
+    projectName: String(project.name ?? '').trim() || projectId,
+    tasks: taskResult.rows,
+    meetingMinutes: minutesResult.rows,
+    minutesFailed: Boolean(minutesResult.failure),
+    ...(minutesResult.failure ? { minutesError: minutesResult.failure.error } : {}),
+    requestText: String(options.requestText ?? ''),
+    now,
+    runtime: reviewAnalysisRuntime(),
+  });
+
+  return {
+    ...overview,
+    briefing,
+    review: reviewBundle.review,
+    reviewAnalysisInput: {
+      evidenceText: reviewBundle.evidenceText,
+      factsDigest: reviewBundle.factsDigest,
+      sources: reviewBundle.sources,
+    },
+  };
 }

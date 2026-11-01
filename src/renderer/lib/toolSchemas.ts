@@ -866,7 +866,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'get_project_overview',
       description:
-        'Read the canonical, deterministic project roll-up. Use this to answer "what is the status of this project", "what milestones/deliverables are outstanding", "what is overdue or blocked", "what is at risk", "which RFIs/decisions need attention", "what changed since the previous review", and "what should I look at next". Use `mode: "briefing"` when the operator asks for a complete/full project briefing — it adds recorded project commitments and recorded correspondence to the SAME deterministic roll-up. Every status is COMPUTED BY THE APPLICATION from persisted records — tasks, dependencies, deliverables, risks, RFIs, change orders, meeting minutes and coordination gates. Unknown stays unknown and no completion percentage is invented. READ-ONLY: it changes no row and makes no model call. Pass the project by id or exact name; omit it to use the project the user is on or has just named. `since` is only needed to measure changes from an explicit date instead of the recorded review baseline.',
+        'Read the canonical, deterministic project roll-up. Use this to answer "what is the status of this project", "what milestones/deliverables are outstanding", "what is overdue or blocked", "what is at risk", "which RFIs/decisions need attention", "what changed since the previous review", and "what should I look at next". Use `mode: "briefing"` when the operator asks for a complete/full project briefing — it adds recorded project commitments and recorded correspondence to the SAME deterministic roll-up. Use `mode: "review"` when the operator asks to REVIEW the project and find unresolved or missing follow-ups: it returns the briefing PLUS the application-computed reconciliation of recorded meeting actions against this project\'s tasks (each one represented, a candidate with no matching task, uncertain, or not an action) and a bounded evidence selection. A candidate is NOT proof that a task is missing. Every status is COMPUTED BY THE APPLICATION from persisted records — tasks, dependencies, deliverables, risks, RFIs, change orders, meeting minutes and coordination gates. Unknown stays unknown and no completion percentage is invented. READ-ONLY: it changes no row and makes no model call. Pass the project by id or exact name; omit it to use the project the user is on or has just named. `since` is only needed to measure changes from an explicit date instead of the recorded review baseline.',
       parameters: {
         type: 'object',
         properties: {
@@ -882,9 +882,9 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           mode: {
             type: 'string',
-            enum: ['status', 'briefing'],
+            enum: ['status', 'briefing', 'review'],
             description:
-              'Optional. `status` (default) is the compact roll-up. `briefing` adds recorded commitments and recorded correspondence, with mailbox coverage stated honestly.',
+              'Optional. `status` (default) is the compact roll-up. `briefing` adds recorded commitments and recorded correspondence, with mailbox coverage stated honestly. `review` adds the deterministic meeting-action reconciliation and a bounded evidence selection on top of the briefing.',
           },
         },
       },

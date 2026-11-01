@@ -1,0 +1,450 @@
+{
+  "startedAt": "2026-11-01T17:05:22.980Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_review_36876_1793552722980",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_review_36876_1793552722980\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_review_36876_1793552722980\\webview2",
+  "fakeModelBase": "http://127.0.0.1:19876",
+  "alphaName": "Review Alpha",
+  "bravoName": "Review Bravo",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_review_36876_1793552722980"
+    },
+    {
+      "name": "seeded two distinct synthetic projects",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Alpha and Bravo are different projects with a lookalike task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the review answer carries the deterministic review sections",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the review answer keeps the briefing facts above the review",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an action represented by a task is shown with its task and basis",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "a contained action is matched strongly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an explicit stored task id in the minutes is matched as a stored reference",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an action with no matching task is a CANDIDATE, not a missing task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the candidate names the real meeting id (source reference)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the decision with no owner is counted as not-an-action, not an action",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the unreadable meeting is an explicit UNKNOWN, never zero actions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the legacy meeting record is disclosed as report-only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the malformed saved item is disclosed, not silently dropped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NO Bravo data appears in the Alpha review",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no model or provider request was made for the deterministic review",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "the review changed no register row",
+      "ok": true,
+      "detail": "{\"tasks\":4,\"deliverables\":0,\"meetingMinutes\":4,\"commitments\":1,\"communications\":1,\"rfis\":0,\"risks\":0,\"changeOrders\":0} → {\"tasks\":4,\"deliverables\":0,\"meetingMinutes\":4,\"commitments\":1,\"communications\":1,\"rfis\":0,\"risks\":0,\"changeOrders\":0}"
+    },
+    {
+      "name": "durable conversation metadata records the review mode",
+      "ok": true,
+      "detail": "{\"aiInterpretation\":{\"status\":\"not_requested\"},\"dataConflictCount\":1,\"dataWarningCount\":1,\"deterministic\":true,\"generatedAt\":1793552743941,\"model\":\"System\",\"overviewKind\":\"review\",\"overviewMode\":\"review\",\"partial\":false,\"projectId\":\"6ef74323-6ef2-4fa0-8c39-5c5e6d848881\",\"projectName\":\"Review Alpha\",\"projectOverview\":true,\"readOnly\":true,\"review\":true,\"reviewActionTotals\":{\"notAction\":1,\"recorded\":5,\"represented\":3,\"uncertain\":0,\"unrepresented\":1},\"reviewEvidence\":{\"budgetChars\":1800,\"omittedTypes\":[],\"profile\":\"project_brief\",\"selectedTotal\":6,\"sourceIdCount\":6,\"truncatedSections\":[\"task\",\"meeting_minutes\"],\"unavailable\":[],\"usedChars\":1227},\"reviewMark\":{\"at\":1793552742126,\"id\":\"f3f5bbc6-ffc8-40b7-846d-5cee979241ac\"},\"tier\":\"ultraFast\"}"
+    },
+    {
+      "name": "durable metadata says no interpretation ran",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the transient evidence packet was NOT persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the review advanced the completed-review baseline",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an AI request in Local shows the deterministic review and says no model ran",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the Local AI request made no model request",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "the Local AI request records aiInterpretation = local_only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status mode is unchanged: facts, no review sections",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status mode made no model request",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "briefing mode is unchanged: commitments, no review sections",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "briefing mode made no model request",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Icelandic status routing is unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no register row was created by any of the review turns",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ZERO model requests across the whole native run",
+      "ok": true,
+      "detail": "0 new request(s)"
+    },
+    {
+      "name": "production data and profile are untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false}"
+    }
+  ],
+  "turns": [
+    {
+      "kind": "review",
+      "text": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Fylgja eftir steypu á mánudag — condition evaluated 03.11.2026 17:05 (not a due date) — If the task is still open — Follow-up (ID: si_1793552742142_919a5a3dd2ca4b2faf6ae9a36b1f028c)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 31.10.2026 17:05 — email from Anna Jónsdóttir <anna@example.invalid> — \"Alpha — brunahólfun\" — interpretation stored (01.11.2026 05:05) (ID: comm_1793552742159_795bb9be564a4522aa09b91d8979e4ca)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 01.11.2026 16:35; the read succeeded. The sync cursor reaches 01.11.2026 16:35 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nPROJECT REVIEW — RECORDED MEETING ACTIONS (application-computed; READ-ONLY: nothing was changed)\n- 4 meeting record(s) examined; 5 recorded action item(s): 3 already represented by a task, 1 potentially unrepresented (candidate only — not proof that a task is missing), 0 uncertain, 1 recorded as a decision/note rather than an assignment.\n- 1 meeting record(s) could not be read at all; their actions are UNKNOWN (see below).\n- 1 meeting record(s) still store actions in the legacy decisions/actionItems shape; those actions are report-only and were not reconciled by identity.\n- 1 saved item(s) are structurally unreadable and are not listed.\n\nRECORDED ACTIONS ALREADY REPRESENTED BY A TASK\n- Alpha follow-up meeting — item 1 — Senda teikningar (meeting ID: 8be1caf1-d719-47d6-8878-9eb3cca86302) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording is contained in the task title)\n- Alpha design meeting — item 1 — Senda teikningar til Arkís — owner Anna Jónsdóttir — required 2026-10-30 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording matches exactly; corroborated by the same owner)\n- Alpha design meeting — item 4 — Uppfæra áætlun (456deced-56de-4b6d-822e-ed3820e6b1d4) — owner Gunnar Einarsson (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Uppfæra áætlun\" [todo] (task ID: 456deced-56de-4b6d-822e-ed3820e6b1d4; the item names this task id; corroborated by the same owner)\n\nPOTENTIALLY UNREPRESENTED ACTIONS — CANDIDATES, NOT PROOF OF A MISSING TASK\n- Alpha design meeting — item 2 — Tryggja brunahólfun í kjallara — owner Björn Sveinsson — required 2026-10-31 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n\nUNCERTAIN RECORDED ACTIONS — the records cannot decide\n- None.\n\nITEMS REQUIRING ATTENTION — application-computed suggestions (not facts and not changes)\n- Recorded action past its required date with no matching task: Tryggja brunahólfun í kjallara — Owner Björn Sveinsson; required 2026-10-31; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- Unreadable meeting record: Alpha damaged minutes — The saved meeting blob is not readable, so its action items cannot be reconciled. This is a source limitation, not a meeting with no actions. (ID: f3f5bbc6-ffc8-40b7-846d-5cee979241ac)\n\nEVIDENCE READ FOR THIS REVIEW (bounded; traceable)\n- Profile project_brief; 6 evidence row(s) selected, 1227/1800 characters used.\n- Sections: Open tasks (2); Recent correspondence (1); Recent meeting minutes (3).\n- Capped by the budget in: task, meeting_minutes. More rows exist in those registers.\n- 6 distinct source id(s) were supplied; an interpretation may cite only these.\n\nREVIEW SOURCE LIMITATIONS\n- Meeting minutes \"Alpha damaged minutes\" could not be read (the saved items value is not an array); its recorded actions are UNKNOWN, not zero.\n- Meeting minutes \"Alpha legacy minutes\" still store actions in the legacy decisions/actionItems shape; those actions are report-only until the minutes are saved once and cannot be reconciled by identity.\n- A saved item in \"Alpha design meeting\" is structurally unreadable (no readable text); it cannot be reviewed as an action.\nNewest meeting day among the listed actions: 29.10.2026.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nNo recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok).",
+      "elapsedMs": 2121
+    },
+    {
+      "kind": "review-local-ai",
+      "text": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Fylgja eftir steypu á mánudag — condition evaluated 03.11.2026 17:05 (not a due date) — If the task is still open — Follow-up (ID: si_1793552742142_919a5a3dd2ca4b2faf6ae9a36b1f028c)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 31.10.2026 17:05 — email from Anna Jónsdóttir <anna@example.invalid> — \"Alpha — brunahólfun\" — interpretation stored (01.11.2026 05:05) (ID: comm_1793552742159_795bb9be564a4522aa09b91d8979e4ca)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 01.11.2026 16:35; the read succeeded. The sync cursor reaches 01.11.2026 16:35 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nPROJECT REVIEW — RECORDED MEETING ACTIONS (application-computed; READ-ONLY: nothing was changed)\n- 4 meeting record(s) examined; 5 recorded action item(s): 3 already represented by a task, 1 potentially unrepresented (candidate only — not proof that a task is missing), 0 uncertain, 1 recorded as a decision/note rather than an assignment.\n- 1 meeting record(s) could not be read at all; their actions are UNKNOWN (see below).\n- 1 meeting record(s) still store actions in the legacy decisions/actionItems shape; those actions are report-only and were not reconciled by identity.\n- 1 saved item(s) are structurally unreadable and are not listed.\n\nRECORDED ACTIONS ALREADY REPRESENTED BY A TASK\n- Alpha follow-up meeting — item 1 — Senda teikningar (meeting ID: 8be1caf1-d719-47d6-8878-9eb3cca86302) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording is contained in the task title)\n- Alpha design meeting — item 1 — Senda teikningar til Arkís — owner Anna Jónsdóttir — required 2026-10-30 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording matches exactly; corroborated by the same owner)\n- Alpha design meeting — item 4 — Uppfæra áætlun (456deced-56de-4b6d-822e-ed3820e6b1d4) — owner Gunnar Einarsson (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Uppfæra áætlun\" [todo] (task ID: 456deced-56de-4b6d-822e-ed3820e6b1d4; the item names this task id; corroborated by the same owner)\n\nPOTENTIALLY UNREPRESENTED ACTIONS — CANDIDATES, NOT PROOF OF A MISSING TASK\n- Alpha design meeting — item 2 — Tryggja brunahólfun í kjallara — owner Björn Sveinsson — required 2026-10-31 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n\nUNCERTAIN RECORDED ACTIONS — the records cannot decide\n- None.\n\nITEMS REQUIRING ATTENTION — application-computed suggestions (not facts and not changes)\n- Recorded action past its required date with no matching task: Tryggja brunahólfun í kjallara — Owner Björn Sveinsson; required 2026-10-31; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- Unreadable meeting record: Alpha damaged minutes — The saved meeting blob is not readable, so its action items cannot be reconciled. This is a source limitation, not a meeting with no actions. (ID: f3f5bbc6-ffc8-40b7-846d-5cee979241ac)\n\nEVIDENCE READ FOR THIS REVIEW (bounded; traceable)\n- Profile project_brief; 6 evidence row(s) selected, 1227/1800 characters used.\n- Sections: Open tasks (2); Recent correspondence (1); Recent meeting minutes (3).\n- Capped by the budget in: task, meeting_minutes. More rows exist in those registers.\n- 6 distinct source id(s) were supplied; an interpretation may cite only these.\n\nREVIEW SOURCE LIMITATIONS\n- Meeting minutes \"Alpha damaged minutes\" could not be read (the saved items value is not an array); its recorded actions are UNKNOWN, not zero.\n- Meeting minutes \"Alpha legacy minutes\" still store actions in the legacy decisions/actionItems shape; those actions are report-only until the minutes are saved once and cannot be reconciled by identity.\n- A saved item in \"Alpha design meeting\" is structurally unreadable (no readable text); it cannot be reviewed as an action.\nNewest meeting day among the listed actions: 29.10.2026.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 01.11.2026 17:05. Deletions cannot be detected from a current-row read.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nChanges since the recorded review at 01.11.2026 17:05: 0 application-computed record change(s). Deletions cannot be detected from a current-row read.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok).\n\nAI interpretation was NOT run: Atlas is set to Local mode, and a multi-source review is not sent to the local model. The deterministic review above is complete."
+    },
+    {
+      "kind": "status",
+      "text": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 01.11.2026 17:05. Deletions cannot be detected from a current-row read.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links."
+    },
+    {
+      "kind": "briefing",
+      "text": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Fylgja eftir steypu á mánudag — condition evaluated 03.11.2026 17:05 (not a due date) — If the task is still open — Follow-up (ID: si_1793552742142_919a5a3dd2ca4b2faf6ae9a36b1f028c)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 31.10.2026 17:05 — email from Anna Jónsdóttir <anna@example.invalid> — \"Alpha — brunahólfun\" — interpretation stored (01.11.2026 05:05) (ID: comm_1793552742159_795bb9be564a4522aa09b91d8979e4ca)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 01.11.2026 16:35; the read succeeded. The sync cursor reaches 01.11.2026 16:35 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 01.11.2026 17:05. Deletions cannot be detected from a current-row read.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nChanges since the recorded review at 01.11.2026 17:05: 0 application-computed record change(s). Deletions cannot be detected from a current-row read.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok)."
+    },
+    {
+      "kind": "status-is",
+      "text": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 01.11.2026 17:05. Deletions cannot be detected from a current-row read.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links."
+    }
+  ],
+  "seeded": {
+    "alpha": {
+      "project": {
+        "budget": null,
+        "color": "#3b82f6",
+        "createdAt": 1793552741901,
+        "description": "",
+        "endDate": null,
+        "icon": null,
+        "id": "6ef74323-6ef2-4fa0-8c39-5c5e6d848881",
+        "lifecycle": "active",
+        "lifecycleChangedAt": null,
+        "lifecycleChangedBy": "",
+        "lifecycleNote": "",
+        "metadata": null,
+        "name": "Review Alpha",
+        "projectNr": "",
+        "startDate": null,
+        "status": "active",
+        "type": "general",
+        "updatedAt": 1793552741901
+      },
+      "taskIds": {
+        "represented": "6d1c9851-7e73-4baa-a0ef-80431c835461",
+        "overdue": "ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5",
+        "done": "fc7b7563-39be-4874-a4ac-1aff0973eee9",
+        "referenced": "456deced-56de-4b6d-822e-ed3820e6b1d4"
+      },
+      "meetingId": "60ac8f70-8599-479b-ab34-a1ff7cf0c94b",
+      "commitmentId": "si_1793552742142_919a5a3dd2ca4b2faf6ae9a36b1f028c",
+      "communicationId": "comm_1793552742159_795bb9be564a4522aa09b91d8979e4ca"
+    },
+    "bravo": {
+      "project": {
+        "budget": null,
+        "color": "#3b82f6",
+        "createdAt": 1793552742207,
+        "description": "",
+        "endDate": null,
+        "icon": null,
+        "id": "393eff0a-de4c-467d-b0d3-b0ab10c19e4b",
+        "lifecycle": "active",
+        "lifecycleChangedAt": null,
+        "lifecycleChangedBy": "",
+        "lifecycleNote": "",
+        "metadata": null,
+        "name": "Review Bravo",
+        "projectNr": "",
+        "startDate": null,
+        "status": "active",
+        "type": "general",
+        "updatedAt": 1793552742207
+      },
+      "meetingId": "a0c7ac20-8d2f-47df-a6b8-c8ca4e7d4a8f"
+    }
+  },
+  "providerRequests": [
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793552740622
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793552741052
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793552741479
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793552741937
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "db": {
+    "counts": {
+      "projects": 2,
+      "tasks": 6,
+      "meetingMinutes": 5,
+      "commitments": 1,
+      "communications": 1,
+      "conversations": 1
+    },
+    "conversations": [
+      {
+        "id": "default-main-chat",
+        "messages": [
+          {
+            "content": "Review Project Review Alpha and identify unresolved actions.",
+            "kind": "user",
+            "messageId": "msg_8fc29ca6-e1ef-400b-a726-56675a236822",
+            "projectId": "6ef74323-6ef2-4fa0-8c39-5c5e6d848881",
+            "role": "user"
+          },
+          {
+            "agentName": "Atlas",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete. FACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date. PHASES (counts only;…",
+            "kind": "assistant",
+            "messageId": "msg_767b5d31-cfea-4876-8141-deb65d2e99e6",
+            "metadata": {
+              "aiInterpretation": {
+                "status": "not_requested"
+              },
+              "dataConflictCount": 1,
+              "dataWarningCount": 1,
+              "deterministic": true,
+              "generatedAt": 1793552743941,
+              "model": "System",
+              "overviewKind": "review",
+              "overviewMode": "review",
+              "partial": false,
+              "projectId": "6ef74323-6ef2-4fa0-8c39-5c5e6d848881",
+              "projectName": "Review Alpha",
+              "projectOverview": true,
+              "readOnly": true,
+              "review": true,
+              "reviewActionTotals": {
+                "notAction": 1,
+                "recorded": 5,
+                "represented": 3,
+                "uncertain": 0,
+                "unrepresented": 1
+              },
+              "reviewEvidence": {
+                "budgetChars": 1800,
+                "omittedTypes": [],
+                "profile": "project_brief",
+                "selectedTotal": 6,
+                "sourceIdCount": 6,
+                "truncatedSections": [
+                  "task",
+                  "meeting_minutes"
+                ],
+                "unavailable": [],
+                "usedChars": 1227
+              },
+              "reviewMark": {
+                "at": 1793552742126,
+                "id": "f3f5bbc6-ffc8-40b7-846d-5cee979241ac"
+              },
+              "tier": "ultraFast"
+            },
+            "projectId": "6ef74323-6ef2-4fa0-8c39-5c5e6d848881",
+            "role": "assistant",
+            "toolCalls": [
+              {
+                "args": {
+                  "mode": "review"
+                },
+                "name": "get_project_overview",
+                "resultContent": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Review Alpha\" (ID: 6ef74323-6ef2-4fa0-8c39-5c5e6d848881)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 4 tasks — 3 open, 1 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 4 records, latest 29.10.2026; 2 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — Steypuvinna kjallara — due 29.10.2026 — assignee: Björn Sveinsson — OVERDUE (ID: ab3e6e1a-c5ee-4267-898f-e7c714a1c8b5)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Alpha design meeting — item 1 — due 30.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- [recorded] — Alpha design meeting — item 2 — due 31.10.2026 — action owner: Björn Sveinsson — OVERDUE — meeting action (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Fylgja eftir steypu á mánudag — condition evaluated 03.11.2026 17:05 (not a due date) — If the task is still open — Follow-up (ID: si_1793552742142_919a5a3dd2ca4b2faf6ae9a36b1f028c)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 31.10.2026 17:05 — email from Anna Jónsdóttir <anna@example.invalid> — \"Alpha — brunahólfun\" — interpretation stored (01.11.2026 05:05) (ID: comm_1793552742159_795bb9be564a4522aa09b91d8979e4ca)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 01.11.2026 16:35; the read succeeded. The sync cursor reaches 01.11.2026 16:35 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nPROJECT REVIEW — RECORDED MEETING ACTIONS (application-computed; READ-ONLY: nothing was changed)\n- 4 meeting record(s) examined; 5 recorded action item(s): 3 already represented by a task, 1 potentially unrepresented (candidate only — not proof that a task is missing), 0 uncertain, 1 recorded as a decision/note rather than an assignment.\n- 1 meeting record(s) could not be read at all; their actions are UNKNOWN (see below).\n- 1 meeting record(s) still store actions in the legacy decisions/actionItems shape; those actions are report-only and were not reconciled by identity.\n- 1 saved item(s) are structurally unreadable and are not listed.\n\nRECORDED ACTIONS ALREADY REPRESENTED BY A TASK\n- Alpha follow-up meeting — item 1 — Senda teikningar (meeting ID: 8be1caf1-d719-47d6-8878-9eb3cca86302) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording is contained in the task title)\n- Alpha design meeting — item 1 — Senda teikningar til Arkís — owner Anna Jónsdóttir — required 2026-10-30 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: 6d1c9851-7e73-4baa-a0ef-80431c835461; the wording matches exactly; corroborated by the same owner)\n- Alpha design meeting — item 4 — Uppfæra áætlun (456deced-56de-4b6d-822e-ed3820e6b1d4) — owner Gunnar Einarsson (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) → task \"Uppfæra áætlun\" [todo] (task ID: 456deced-56de-4b6d-822e-ed3820e6b1d4; the item names this task id; corroborated by the same owner)\n\nPOTENTIALLY UNREPRESENTED ACTIONS — CANDIDATES, NOT PROOF OF A MISSING TASK\n- Alpha design meeting — item 2 — Tryggja brunahólfun í kjallara — owner Björn Sveinsson — required 2026-10-31 (meeting ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n\nUNCERTAIN RECORDED ACTIONS — the records cannot decide\n- None.\n\nITEMS REQUIRING ATTENTION — application-computed suggestions (not facts and not changes)\n- Recorded action past its required date with no matching task: Tryggja brunahólfun í kjallara — Owner Björn Sveinsson; required 2026-10-31; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n- Unreadable meeting record: Alpha damaged minutes — The saved meeting blob is not readable, so its action items cannot be reconciled. This is a source limitation, not a meeting with no actions. (ID: f3f5bbc6-ffc8-40b7-846d-5cee979241ac)\n\nEVIDENCE READ FOR THIS REVIEW (bounded; traceable)\n- Profile project_brief; 6 evidence row(s) selected, 1227/1800 characters used.\n- Sections: Open tasks (2); Recent correspondence (1); Recent meeting minutes (3).\n- Capped by the budget in: task, meeting_minutes. More rows exist in those registers.\n- 6 distinct source id(s) were supplied; an interpretation may cite only these.\n\nREVIEW SOURCE LIMITATIONS\n- Meeting minutes \"Alpha damaged minutes\" could not be read (the saved items value is not an array); its recorded actions are UNKNOWN, not zero.\n- Meeting minutes \"Alpha legacy minutes\" still store actions in the legacy decisions/actionItems shape; those actions are report-only until the minutes are saved once and cannot be reconciled by identity.\n- A saved item in \"Alpha design meeting\" is structurally unreadable (no readable text); it cannot be reviewed as an action.\nNewest meeting day among the listed actions: 29.10.2026.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nNo recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Alpha design meeting — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (30.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n2. Alpha design meeting — item 2 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 60ac8f70-8599-479b-ab34-a1ff7cf0c94b)\n3. Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. — records disagree — resolve the source record — (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n4. Senda teikningar til Arkís — task due within seven days (05.11.2026) — (ID: 6d1c9851-7e73-4baa-a0ef-80431c835461)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Loka reikningi vegna jarðvinnu\" is done but has no completion date. (ID: fc7b7563-39be-4874-a4ac-1aff0973eee9)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok)."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "bookmark": "{\"projects\":{\"6ef74323-6ef2-4fa0-8c39-5c5e6d848881\":{\"at\":1793552742126,\"id\":\"f3f5bbc6-ffc8-40b7-846d-5cee979241ac\"}}}"
+  },
+  "limitations": [
+    "Synthetic local data only; no production project, database or mailbox was read.",
+    "The review is deterministic and read-only; it does not sync Outlook or call a model.",
+    "The optional cloud interpretation is proven by unit tests with a scripted provider, not natively.",
+    "The fake model server records any request; zero requests is the acceptance condition."
+  ],
+  "finishedAt": "2026-11-01T17:05:59.230Z",
+  "passed": 32,
+  "failed": 0,
+  "fatal": null
+}
