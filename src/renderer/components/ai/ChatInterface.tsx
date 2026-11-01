@@ -61,6 +61,7 @@ import { useNotebookChatStore } from '../../store/useNotebookChatStore';
 import type { TurnProjectScope } from '../../lib/atlasRuntime/turnProjectScope';
 import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
+import { MeetingReviewHandoff } from './MeetingReviewHandoff';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
 import { JarvisWorkflowPanel } from './JarvisWorkflowPanel';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
@@ -2421,6 +2422,14 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
                       and the communications panel use. Renders nothing when
                       there is no source to show. */}
                   {message.role === 'assistant' && <AtlasSourceLinks content={presented.body} />}
+
+                  {/* ONE ATLAS 1D — the application resolved a meeting for a
+                      task-proposal review. The card re-reads the meeting and its
+                      project before it enables anything, and its review dialog
+                      runs NO extraction until the user asks for it. */}
+                  {message.role === 'assistant' && message.metadata?.meetingReviewHandoff && (
+                    <MeetingReviewHandoff handoff={message.metadata.meetingReviewHandoff} />
+                  )}
 
                   {/* App-generated verified confirmations. `data-verified`
                       exists ONLY here, and only from response metadata — model

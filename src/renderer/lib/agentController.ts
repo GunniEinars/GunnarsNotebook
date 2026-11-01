@@ -108,6 +108,10 @@ import {
   // 1C — an EXPLICIT AI request is the only thing that enables the optional
   // interpretation of a review; the deterministic review never needs a model.
   wantsProjectReviewAnalysis,
+  // 1D — the deterministic meeting→task-proposal review route. It selects the
+  // project and meeting in software and hands their identity to the EXISTING
+  // P-11 surface; it extracts nothing, writes nothing and calls no provider.
+  classifyMeetingTaskReviewRequest,
   // `project_pulse` is a project-page Skill, not a chat tool. This names the
   // specific fabricated execution claim when the generic claim taxonomy would
   // otherwise pass it.
@@ -217,6 +221,15 @@ import {
   restrictEnvelopeToNotebookOperation,
 } from './notebookTurnOperation';
 import { blockMutationForProjectId } from './projectAuthority';
+import { ipc } from './ipc';
+import type { MeetingMinutes } from './bindings';
+// 1D — the meeting→task-proposal handoff: resolve the ONE project + meeting in
+// software and persist a typed pointer to the EXISTING P-11 review surface. No
+// extraction, no proposal, no task and no provider call happens here.
+import {
+  renderMeetingHandoffResponse,
+  resolveMeetingReviewSelection,
+} from './meetingTaskHandoff';
 import {
   foreignProjectIdentities,
   historyEntriesForEgress,
@@ -2360,6 +2373,135 @@ export class AgentController {
     // persisted as an ordinary user message.
     if (!this.visiblePersistenceTarget(context)) {
       await this.saveContext(context);
+    }
+
+    // ── ONE ATLAS 1D — the deterministic meeting→task-proposal handoff ───────
+    //
+    // "Farðu yfir síðustu fundargerðina í verkefni X og sýndu mér
+    // verkþáttatillögurnar" is not ambiguous to the application: it names a
+    // meeting register and asks for task proposals. The app therefore resolves
+    // the ONE project (the existing trusted preflight) and the ONE meeting (the
+    // existing `resolveMinutesTarget`) and hands that identity to the EXISTING
+    // P-11 review surface.
+    //
+    // This branch runs BEFORE the 1C project-review route because a
+    // meeting-task request also reads as a review. It decides nothing a model
+    // should decide, and it does nothing a model could fabricate:
+    //   • no extraction (P-10), no proposal (P-8a), no task (P-9);
+    //   • no provider call, so opening a handoff spends nothing;
+    //   • no id accepted from the model — only the operator's words are matched
+    //     against THIS project's own rows, and a foreign id resolves to nothing.
+    //
+    // The persisted metadata is a DISPLAY POINTER. The review surface re-reads
+    // the meeting and its project before it opens, and P-9/P-12 revalidate again
+    // at approval time.
+    const meetingRoute =
+      hasTrustedUserMessage && !turnOperation
+        ? classifyMeetingTaskReviewRequest({
+            message: authorityMessage,
+            intent: turnIntent,
+            projectScope: namedProject,
+            activeProjectId: effectiveProjectId,
+            hasInlineDocument: hasInlineDocContext,
+          })
+        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    if (meetingRoute.matched) {
+      const cancelledResponse = (): AgentResponse => ({
+        content: '',
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: { model: 'System', tier: 'ultraFast', cancelled: true, notApplied: true },
+      });
+
+      const handoffProjectId =
+        namedProject.kind === 'trusted'
+          ? namedProject.projectId
+          : meetingRoute.projectBasis === 'active'
+            ? effectiveProjectId ?? ''
+            : '';
+      const handoffProjectName =
+        namedProject.kind === 'trusted'
+          ? namedProject.projectName
+          : meetingRoute.projectBasis === 'active'
+            ? effectiveProjectName ?? ''
+            : '';
+
+      appLog('[Atlas]', 'Deterministic meeting task-review handoff', {
+        reason: meetingRoute.reason,
+        projectBasis: meetingRoute.projectBasis,
+        target: 'read-only handoff',
+      });
+      if (signal?.aborted) return cancelledResponse();
+
+      let content: string;
+      let metadata: Record<string, unknown>;
+
+      if (!handoffProjectId) {
+        content =
+          'I could not establish which project this meeting review belongs to, so no meeting was selected. ' +
+          'Name the project explicitly. Nothing was changed.';
+        metadata = { meetingReviewUnavailable: { reason: 'no-project' } };
+      } else {
+        let meetings: MeetingMinutes[] = [];
+        let readFailed = false;
+        try {
+          meetings = (await ipc.meetingMinutes.list(handoffProjectId)) ?? [];
+        } catch (error) {
+          readFailed = true;
+          appWarn('[Atlas]', 'Meeting-minutes read failed for the handoff', {
+            error: Array.from(error instanceof Error ? error.message : String(error))
+              .slice(0, 200)
+              .join(''),
+          });
+        }
+        if (signal?.aborted) return cancelledResponse();
+
+        if (readFailed) {
+          content =
+            'I could not read the meeting-minutes register, so no meeting was selected and no review was opened. ' +
+            'Nothing was changed.';
+          metadata = { meetingReviewUnavailable: { reason: 'read-failed' } };
+        } else {
+          const selection = resolveMeetingReviewSelection({
+            message: authorityMessage,
+            projectId: handoffProjectId,
+            projectName: handoffProjectName,
+            meetings,
+          });
+          if (selection.kind === 'resolved') {
+            content = renderMeetingHandoffResponse(selection.handoff, selection.basis);
+            metadata = {
+              meetingReviewHandoff: selection.handoff,
+              meetingReviewBasis: selection.basis,
+            };
+          } else {
+            content = selection.message;
+            metadata = { meetingReviewUnavailable: { reason: selection.kind } };
+          }
+        }
+      }
+
+      const response: AgentResponse = {
+        content,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: {
+          // The application resolved the identity; no model produced a fact and
+          // no tool ran. `notApplied` is the truth: this turn changed nothing.
+          model: 'System',
+          tier: 'ultraFast',
+          deterministic: true,
+          readOnly: true,
+          notApplied: true,
+          meetingReview: true,
+          ...metadata,
+        },
+      };
+
+      if (signal?.aborted) return cancelledResponse();
+      await this.updateContext(context, cleanMessage, response);
+      yield response;
+      return response;
     }
 
     // ── B2 reliability closeout — the deterministic project-overview route ───

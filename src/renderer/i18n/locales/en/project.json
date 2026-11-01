@@ -1073,5 +1073,17 @@
   "noProjectsInLifecycle": "No projects in this view.",
   "noProjectsMatchSearch": "No project matches \"{{query}}\".",
   "searchProjectsPlaceholder": "Search projects…",
-  "searchProjectsAriaLabel": "Search projects by name, number or description"
+  "searchProjectsAriaLabel": "Search projects by name, number or description",
+  "mhTitle": "Meeting selected for review",
+  "mhProjectLabel": "Project:",
+  "mhMeetingLabel": "Meeting:",
+  "mhNoWorkYet": "No extraction has run, no proposals have been created and no tasks have been created.",
+  "mhChecking": "Checking that this meeting still exists…",
+  "mhOpenReview": "Open task proposals",
+  "mhUnavailableTitle": "This handoff is no longer available",
+  "mhUnavailableHint": "Ask Atlas again to review this project's meeting minutes.",
+  "mhStaleMeetingDeleted": "The meeting this handoff named has been deleted.",
+  "mhStaleProjectChanged": "The meeting now belongs to a different project.",
+  "mhStaleProjectDeleted": "The project this handoff belongs to no longer exists.",
+  "mhStaleUnreadable": "The meeting or its project could not be read."
 }

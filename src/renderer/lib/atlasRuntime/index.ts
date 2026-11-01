@@ -73,6 +73,13 @@ export type {
   ProjectOverviewRouteInput,
 } from './projectOverviewRoute';
 
+// ONE ATLAS Increment 1D — the deterministic meeting→task-proposal review route.
+// It decides whether the operator asked for a meeting's proposed tasks; the
+// controller resolves the project + meeting and hands them to the EXISTING P-11
+// surface. The route executes nothing and authorises nothing.
+export { classifyMeetingTaskReviewRequest } from './meetingTaskRoute';
+export type { MeetingTaskRoute, MeetingTaskRouteInput } from './meetingTaskRoute';
+
 export {
   deriveTurnMutationPolicy,
   isProjectScopedTool,

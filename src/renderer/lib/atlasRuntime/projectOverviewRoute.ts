@@ -389,8 +389,14 @@ function kindReason(kind: ProjectOverviewRequestKind): string {
   }
 }
 
-/** Every tool-shaped id the operator explicitly named. */
-function explicitToolNames(text: string): string[] {
+/**
+ * Every tool-shaped id the operator explicitly named.
+ *
+ * Exported so the meeting-task route (Increment 1D) uses the SAME detector
+ * instead of a second hand-written tool-name regex — an explicit request for a
+ * tool must never be overridden by two classifiers that could disagree.
+ */
+export function explicitToolNames(text: string): string[] {
   const names = new Set<string>();
   for (const match of text.matchAll(TOOL_NAME_TOKEN)) names.add(match[0].toLowerCase());
   for (const match of text.matchAll(BACKTICK_TOKEN)) names.add(match[1].toLowerCase());

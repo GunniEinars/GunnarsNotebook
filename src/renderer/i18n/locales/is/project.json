@@ -1073,5 +1073,17 @@
   "noProjectsInLifecycle": "Engin verkefni í þessari sýn.",
   "noProjectsMatchSearch": "Ekkert verkefni passar við „{{query}}“.",
   "searchProjectsPlaceholder": "Leita í verkefnum…",
-  "searchProjectsAriaLabel": "Leita í verkefnum eftir heiti, númeri eða lýsingu"
+  "searchProjectsAriaLabel": "Leita í verkefnum eftir heiti, númeri eða lýsingu",
+  "mhTitle": "Fundur valinn til yfirferðar",
+  "mhProjectLabel": "Verkefni:",
+  "mhMeetingLabel": "Fundur:",
+  "mhNoWorkYet": "Engin útdráttur hefur verið keyrður, engar tillögur hafa verið búnar til og engir verkþættir hafa verið búnir til.",
+  "mhChecking": "Athuga hvort fundurinn sé enn til…",
+  "mhOpenReview": "Opna verkþáttatillögur",
+  "mhUnavailableTitle": "Þessi tilvísun er ekki lengur í boði",
+  "mhUnavailableHint": "Biddu Atlas aftur um að fara yfir fundargerðir þessa verkefnis.",
+  "mhStaleMeetingDeleted": "Fundurinn sem tilvísunin nefndi hefur verið eytt.",
+  "mhStaleProjectChanged": "Fundurinn tilheyrir nú öðru verkefni.",
+  "mhStaleProjectDeleted": "Verkefnið sem tilvísunin tilheyrir er ekki lengur til.",
+  "mhStaleUnreadable": "Ekki tókst að lesa fundinn eða verkefnið hans."
 }

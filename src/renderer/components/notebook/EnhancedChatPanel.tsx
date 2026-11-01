@@ -50,6 +50,7 @@ import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { useToast } from '../ui/toast';
 import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
+import { MeetingReviewHandoff } from '../ai/MeetingReviewHandoff';
 import { InlineApproval } from '../ai/InlineApproval';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
@@ -1677,6 +1678,13 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         same click as the global chat: straight into the one
                         evidence dialog. Renders nothing without a source. */}
                     {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
+
+                    {/* ONE ATLAS 1D — the same handoff card and the same P-11
+                        review surface as Global Atlas. It revalidates the
+                        meeting before enabling itself and starts no extraction. */}
+                    {message.role === 'assistant' && message.metadata?.meetingReviewHandoff && (
+                      <MeetingReviewHandoff handoff={message.metadata.meetingReviewHandoff} />
+                    )}
 
                     {/* App-generated verified confirmations — the ONLY element
                         carrying `data-verified`, and it renders only from

@@ -547,6 +547,79 @@ describe('P-11 review panel', () => {
   });
 });
 
+describe('P-11 opening guard (ONE ATLAS 1D handoff)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.replaceChildren();
+    vi.clearAllMocks();
+  });
+
+  it('does not run extraction on open when autoRunIfEmpty is false', async () => {
+    const reviewDeps = deps({ listProposals: vi.fn(async () => page([])) });
+
+    await act(async () => {
+      root.render(
+        createElement(MeetingTaskProposalReviewPanel, {
+          meeting: MEETING,
+          autoRunIfEmpty: false,
+          deps: reviewDeps,
+        })
+      );
+    });
+    await flush();
+
+    expect(reviewDeps.extract).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="meeting-task-empty"]')).toBeTruthy();
+    // The user's own control is still there: extraction stays available, it is
+    // simply not automatic.
+    expect(container.querySelector('[data-testid="meeting-task-find"]')).toBeTruthy();
+  });
+
+  it('runs the ONE P-10 extraction on the user\'s click with the saved identity', async () => {
+    const reviewDeps = deps({
+      listProposals: vi.fn(async () => page([])),
+      extract: vi.fn(async () => extraction()),
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(MeetingTaskProposalReviewPanel, {
+          meeting: MEETING,
+          autoRunIfEmpty: false,
+          deps: reviewDeps,
+        })
+      );
+    });
+    await flush();
+    expect(reviewDeps.extract).not.toHaveBeenCalled();
+
+    const find = container.querySelector('[data-testid="meeting-task-find"]') as HTMLButtonElement;
+    expect(find).toBeTruthy();
+    await act(async () => find.click());
+    await flush();
+
+    expect(reviewDeps.extract).toHaveBeenCalledTimes(1);
+    expect(reviewDeps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meetingId: 'm1',
+        projectId: 'p1',
+        surface: 'interactive',
+        conversationId: meetingExtractionConversationId('m1'),
+      })
+    );
+  });
+});
+
 describe('P-11 boundaries', () => {
   it('the meeting surfaces never write a task directly or bypass approval', () => {
     const root = join(process.cwd(), 'src', 'renderer');

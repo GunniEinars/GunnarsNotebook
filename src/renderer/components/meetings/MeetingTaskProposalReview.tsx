@@ -904,12 +904,20 @@ export function MeetingTaskProposalReview({
   onOpenChange,
   meeting,
   projectName = '',
+  autoRunIfEmpty = true,
   deps,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   meeting: MeetingTaskReviewTarget | null;
   projectName?: string;
+  /**
+   * Existing behaviour, unchanged by default: opening a review runs ONE
+   * extraction when the durable list is genuinely empty. The ONE ATLAS 1D
+   * handoff passes `false` so opening its card cannot start a provider call —
+   * extraction stays the user's explicit action inside the panel.
+   */
+  autoRunIfEmpty?: boolean;
   deps?: MeetingTaskReviewDeps;
 }) {
   const { t } = useTranslation(['project', 'common']);
@@ -934,6 +942,7 @@ export function MeetingTaskProposalReview({
           <MeetingTaskProposalReviewPanel
             meeting={meeting}
             projectName={projectName}
+            autoRunIfEmpty={autoRunIfEmpty}
             deps={deps}
           />
         ) : null}
