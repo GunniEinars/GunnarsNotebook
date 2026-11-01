@@ -866,7 +866,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'get_project_overview',
       description:
-        'Read the canonical, deterministic project roll-up. Use this to answer "what is the status of this project", "what milestones/deliverables are outstanding", "what is overdue or blocked", "what is at risk", "which RFIs/decisions need attention", "what changed since the previous review", and "what should I look at next". Every status is COMPUTED BY THE APPLICATION from persisted records — tasks, dependencies, deliverables, risks, RFIs, change orders, meeting minutes and coordination gates. Unknown stays unknown and no completion percentage is invented. READ-ONLY: it changes no row. Pass the project by id or exact name; omit it to use the project the user is on or has just named. `since` is only needed to measure changes from an explicit date instead of the recorded review baseline.',
+        'Read the canonical, deterministic project roll-up. Use this to answer "what is the status of this project", "what milestones/deliverables are outstanding", "what is overdue or blocked", "what is at risk", "which RFIs/decisions need attention", "what changed since the previous review", and "what should I look at next". Use `mode: "briefing"` when the operator asks for a complete/full project briefing — it adds recorded project commitments and recorded correspondence to the SAME deterministic roll-up. Every status is COMPUTED BY THE APPLICATION from persisted records — tasks, dependencies, deliverables, risks, RFIs, change orders, meeting minutes and coordination gates. Unknown stays unknown and no completion percentage is invented. READ-ONLY: it changes no row and makes no model call. Pass the project by id or exact name; omit it to use the project the user is on or has just named. `since` is only needed to measure changes from an explicit date instead of the recorded review baseline.',
       parameters: {
         type: 'object',
         properties: {
@@ -879,6 +879,12 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             description:
               'Optional ISO date/datetime (or epoch milliseconds) to report changes since. Omit to use the recorded project review baseline.',
+          },
+          mode: {
+            type: 'string',
+            enum: ['status', 'briefing'],
+            description:
+              'Optional. `status` (default) is the compact roll-up. `briefing` adds recorded commitments and recorded correspondence, with mailbox coverage stated honestly.',
           },
         },
       },

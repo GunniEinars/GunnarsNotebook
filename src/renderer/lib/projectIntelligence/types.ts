@@ -36,6 +36,115 @@ export const OVERVIEW_SOURCES = [
 
 export type OverviewSource = (typeof OVERVIEW_SOURCES)[number];
 
+/** `status` is the compact roll-up; `briefing` adds recorded commitments and correspondence. */
+export type ProjectOverviewMode = 'status' | 'briefing';
+
+/** Sources only the briefing extension reads; their failures are UNKNOWN, never empty. */
+export const BRIEFING_SOURCES = ['commitments', 'communications', 'mailbox_sync'] as const;
+
+export type BriefingSource = (typeof BRIEFING_SOURCES)[number];
+
+export interface BriefingSourceStatus {
+  state: 'read' | 'failed';
+  error?: string;
+}
+
+export interface BriefingEvidenceRef {
+  source: 'commitments' | 'communications';
+  id: string;
+  label: string;
+}
+
+export interface BriefingCommitment {
+  id: string;
+  title: string;
+  /** The persisted lifecycle status (`pending`, `paused`, `fired`, …). */
+  status: string;
+  statusLabel: string;
+  kind: string;
+  kindLabel: string;
+  conditionType: string;
+  conditionLabel: string;
+  triggerKind: string;
+  /**
+   * `fireAt` from the row. For a conditional commitment this is when the
+   * condition is EVALUATED, not a deadline; `scheduledIsEvaluation` says so.
+   */
+  scheduledAt: number | null;
+  scheduledIsEvaluation: boolean;
+  recurrenceLabel: string | null;
+  missionStatus: string | null;
+  missionStatusLabel: string | null;
+  evidence: BriefingEvidenceRef;
+}
+
+export interface BriefingCommunication {
+  id: string;
+  timestamp: number;
+  kind: string;
+  senderName: string;
+  senderEmail: string;
+  subject: string;
+  /** `pending` | `analyzed` | `failed` | `skipped`. */
+  analysisState: string;
+  analysisStored: boolean;
+  analysisAt: number | null;
+  associationState: string;
+  evidence: BriefingEvidenceRef;
+}
+
+export type BriefingMailboxStateName = 'never_read' | 'read_ok' | 'read_failed' | 'unknown';
+
+export interface BriefingMailboxState {
+  state: BriefingMailboxStateName;
+  /** When the provider was last ASKED (epoch ms), or null. */
+  lastAttemptAt: number | null;
+  /** The sync cursor/coverage boundary (epoch ms), or null. Never a freshness clock. */
+  lastSuccessfulSyncAt: number | null;
+  reason: string;
+  catchUpIncompleteAt: number | null;
+  catchUpIncompleteReason: string;
+}
+
+export interface BriefingRecency {
+  windowDays: number;
+  windowStart: number;
+  /** Rows whose `createdAt` falls inside the window. */
+  createdInWindow: number;
+  /** Rows whose `updatedAt` falls inside the window (may overlap `createdInWindow`). */
+  updatedInWindow: number;
+  totalRows: number;
+  /** Rows with no usable created/modified timestamp. */
+  withoutTimestamps: number;
+  baselineMode: 'none' | 'explicit' | 'recorded';
+  baselineAt: number | null;
+  /** Application-computed changes since a review baseline, or null when none. */
+  changesSinceBaseline: number | null;
+  deletionsDetectable: false;
+}
+
+export interface ProjectBriefing {
+  mode: 'briefing';
+  sources: {
+    commitments: BriefingSourceStatus;
+    communications: BriefingSourceStatus;
+    mailbox: BriefingMailboxState;
+    /**
+     * Mailbox/sync state could not be read at all. Distinct from `mailbox.state
+     * === 'unknown'`, which means the state WAS read but does not establish a
+     * successful read.
+     */
+    mailboxState: BriefingSourceStatus;
+  };
+  commitments: BriefingCommitment[];
+  communications: BriefingCommunication[];
+  foreignCommitmentsDropped: number;
+  foreignCommunicationsDropped: number;
+  recency: BriefingRecency;
+  /** Briefing-only unknowns, appended to the existing UNKNOWN section. */
+  unknowns: string[];
+}
+
 export interface EvidenceRef {
   source: Exclude<OverviewSource, 'entity_links'>;
   id: string;
@@ -474,4 +583,9 @@ export interface ProjectOverview {
   coverage: SourceCoverage;
   /** Furthest `(updatedAt|createdAt, id)` among all rows read. */
   reviewMark: ReviewMark | null;
+  /**
+   * Present ONLY for a briefing-mode gather. When absent, the renderer emits
+   * exactly the status-mode output it emitted before briefings existed.
+   */
+  briefing?: ProjectBriefing;
 }

@@ -55,8 +55,96 @@ const state = vi.hoisted(() => {
     cloudConfigured: true,
     cloudFail: false,
     localStreamMode: 'normal' as 'normal' | 'ttf' | 'error' | 'empty',
+    failCommunications: false,
   };
 });
+
+/** One project commitment and one recorded communication for briefing mode. */
+function syntheticBriefingRows(projectId: string) {
+  const DAY = state.DAY;
+  const now = Date.now();
+  return {
+    commitments: [
+      {
+        id: 'intent-briefing-1',
+        projectId,
+        kind: 'followup',
+        title: 'Chase the lift-pit answer',
+        detail: '',
+        fireAt: now + 2 * DAY,
+        conditionType: 'task_open',
+        conditionTargetId: 'task-steypa',
+        action: 'notify',
+        actionPayload: '',
+        status: 'pending',
+        firedAt: null,
+        resultSummary: '',
+        createdAt: now - 2 * DAY,
+        updatedAt: now - 2 * DAY,
+        commitmentKind: 'deferred',
+        recurrenceRule: null,
+        triggerKind: 'schedule',
+        eventType: '',
+        eventFilter: '',
+        missionKind: '',
+        missionStatus: '',
+        missionObjective: '',
+        missionTargetType: '',
+        missionTargetId: '',
+        missionDeadlineAt: null,
+        missionLastStatus: '',
+        missionLastImpact: '',
+        missionMonitorImpact: false,
+      },
+    ],
+    communications: [
+      {
+        id: 'comm-briefing-1',
+        provider: 'outlook',
+        account: '',
+        externalId: 'ext-briefing-1',
+        threadId: 'thread-briefing-1',
+        kind: 'email',
+        subject: 'Lift pit clarification',
+        bodyText: 'BODY MUST NOT BE RENDERED',
+        timestamp: now - DAY,
+        endTimestamp: null,
+        senderName: 'Anna Jónsdóttir',
+        senderEmail: 'anna@example.invalid',
+        participants: '[]',
+        projectId,
+        associationState: 'trusted',
+        associationEvidence: 'name',
+        associationSource: 'name',
+        associationCandidates: '[]',
+        analysisState: 'analyzed',
+        analysisVersion: '1',
+        analysisJson: '{"summary":"x"}',
+        analysisError: '',
+        analysisAttempts: 1,
+        analysisAt: now - 12 * 60 * 60 * 1000,
+        dismissed: false,
+        rawMetadata: '{}',
+        createdAt: now - DAY,
+        updatedAt: now - DAY,
+      },
+    ],
+    sync: {
+      lastInboxSyncAt: now - 30 * 60 * 1000,
+      lastCalendarSyncAt: 0,
+      lastInboxScanned: 20,
+      lastCalendarScanned: 0,
+      inboxCatchUp: null,
+      lastCatchUpIncomplete: null,
+      lastInboxAttemptAt: now - 30 * 60 * 1000,
+      lastInboxOk: true,
+      lastInboxReason: '',
+      lastCalendarAttemptAt: 0,
+      lastCalendarOk: false,
+      lastCalendarReason: '',
+    },
+  };
+}
 
 /** Synthetic rows: a named task with an owner, a risk with an owner, an overdue meeting action. */
 function syntheticRows(projectId: string) {
@@ -165,6 +253,12 @@ const invoke = vi.hoisted(() =>
       case 'coordinationInterface:list':
       case 'entity_link_list':
         return [];
+      case 'scheduled_intent_list':
+        return syntheticBriefingRows(state.projectId).commitments;
+      case 'communication_list': {
+        if (state.failCommunications) throw new Error('communications unavailable in this test');
+        return syntheticBriefingRows(state.projectId).communications;
+      }
       case 'appState:get': {
         const key = String(args?.key ?? '');
         return state.appState[key] ?? null;
@@ -325,6 +419,7 @@ beforeEach(() => {
   state.commands = [];
   state.failTasks = false;
   state.failRisks = false;
+  state.failCommunications = false;
   state.cloudConfigured = true;
   state.cloudFail = false;
   state.localStreamMode = 'normal';
@@ -395,6 +490,110 @@ describe('deterministic project-overview turn', () => {
     expect(state.localStreams).toBe(0);
   });
 
+});
+
+describe('deterministic project BRIEFING turn', () => {
+  function seedSuccessfulMailbox(): void {
+    const briefing = syntheticBriefingRows(state.projectId);
+    state.appState.communication_sync_state = JSON.stringify(briefing.sync);
+  }
+
+  it('executes a briefing with no model call, correct metadata, and persists first', async () => {
+    seedSuccessfulMailbox();
+    const chunks = await run(
+      'Give me a complete briefing on Alpha B2 Native. What has happened recently, what is still open, what requires attention, and what should I do next?'
+    );
+    const final = chunks.find((c) => typeof c === 'object' && c && c.content);
+    expect(final).toBeTruthy();
+
+    expect(final.content).toContain('COMMITMENTS — RECORDED RESPONSIBILITIES');
+    expect(final.content).toContain('RECENT CORRESPONDENCE — RECORDED FACTS');
+    expect(final.content).toContain('Chase the lift-pit answer');
+    expect(final.content).toContain('Lift pit clarification');
+    expect(final.content).toContain('the read succeeded');
+    expect(final.content).toContain('Tasks: 1 task — 1 open, 0 done');
+    expect(final.content).toContain('1 overdue');
+    expect(final.content).toContain('Meeting minutes: 1 record');
+    expect(final.content).toContain('PRIORITIES — deterministic calculation');
+    expect(final.content).not.toContain('BODY MUST NOT BE RENDERED');
+
+    expect(final.toolCalls?.[0]?.name).toBe('get_project_overview');
+    expect(final.toolCalls?.[0]?.args).toEqual({ mode: 'briefing' });
+    expect(final.metadata?.deterministic).toBe(true);
+    expect(final.metadata?.projectOverview).toBe(true);
+    expect(final.metadata?.overviewMode).toBe('briefing');
+    expect(final.metadata?.briefing).toBe(true);
+    expect(final.metadata?.projectId).toBe(state.projectId);
+
+    // The deterministic route bypassed inference on a cloud-configured provider.
+    expect(state.cloudStreams).toBe(0);
+    expect(state.localStreams).toBe(0);
+    expect(state.localChatRequests).toBe(0);
+
+    // No project write command was reached.
+    expect(state.commands).not.toContain('task:create');
+    expect(state.commands).not.toContain('scheduled_intent_create');
+    expect(state.commands).not.toContain('communication_upsert');
+
+    // Persist BEFORE advancing the completed review baseline.
+    const saveIndex = state.commands.indexOf('ai:saveConversation');
+    const markIndex = state.commands.indexOf('appState:set');
+    expect(saveIndex).toBeGreaterThanOrEqual(0);
+    expect(markIndex).toBeGreaterThanOrEqual(0);
+    expect(saveIndex).toBeLessThan(markIndex);
+    expect(state.saveConversations.length).toBeGreaterThan(0);
+
+    const markWrite = state.appStateWrites.find(
+      (w) => w.key === 'project_overview_review_state'
+    );
+    expect(markWrite).toBeTruthy();
+    const parsed = JSON.parse(markWrite!.value);
+    expect(parsed.projects[state.projectId]).toBeTruthy();
+  });
+
+  it('answers an Icelandic briefing request the same deterministic way', async () => {
+    seedSuccessfulMailbox();
+    const chunks = await run('Gefðu mér heildstæða samantekt á verkefni Alpha B2 Native');
+    const final = chunks.find((c) => typeof c === 'object' && c && c.content);
+
+    expect(final.content).toContain('COMMITMENTS — RECORDED RESPONSIBILITIES');
+    expect(final.content).toContain('RECENT CORRESPONDENCE — RECORDED FACTS');
+    expect(final.metadata?.overviewMode).toBe('briefing');
+    expect(state.cloudStreams).toBe(0);
+    expect(state.localStreams).toBe(0);
+  });
+
+  it('a partial briefing does not advance the review mark and says what failed', async () => {
+    seedSuccessfulMailbox();
+    state.failCommunications = true;
+    const chunks = await run('Give me a complete briefing on Alpha B2 Native');
+    const final = chunks.find((c) => typeof c === 'object' && c && c.content);
+
+    expect(final.metadata?.partial).toBe(true);
+    expect(final.metadata?.reviewMark).toBeUndefined();
+    expect(final.content).toContain('could not be read');
+    expect(final.content).toContain('NOT an empty register');
+    // The answer WAS persisted; only the baseline is withheld.
+    expect(state.saveConversations.length).toBeGreaterThan(0);
+    expect(
+      state.appStateWrites.some((w) => w.key === 'project_overview_review_state')
+    ).toBe(false);
+    expect(state.cloudStreams).toBe(0);
+    expect(state.localStreams).toBe(0);
+  });
+
+  it('the existing status request still returns the compact overview', async () => {
+    seedSuccessfulMailbox();
+    const chunks = await run('Hvað er staðan á verkefninu Alpha B2 Native?');
+    const final = chunks.find((c) => typeof c === 'object' && c && c.content);
+
+    expect(final.content).toContain('FACTS — from project records');
+    expect(final.content).not.toContain('COMMITMENTS — RECORDED RESPONSIBILITIES');
+    expect(final.content).not.toContain('RECENT CORRESPONDENCE — RECORDED FACTS');
+    expect(final.metadata?.overviewMode).toBe('status');
+    expect(state.commands).not.toContain('scheduled_intent_list');
+    expect(state.commands).not.toContain('communication_list');
+  });
 });
 
 /**

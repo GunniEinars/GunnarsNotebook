@@ -63,7 +63,8 @@ export type ProjectOverviewRequestKind =
   | 'blocking'
   | 'rfis'
   | 'changed'
-  | 'priority';
+  | 'priority'
+  | 'briefing';
 
 export interface ProjectOverviewRouteInput {
   /**
@@ -176,6 +177,54 @@ const PRIORITY_PATTERNS: RegExp[] = [
 ];
 
 /**
+ * ONE ATLAS Increment 1B — the deterministic BRIEFING shapes.
+ *
+ * These are additive: they only route when the operator explicitly asks for a
+ * complete briefing/full overview, or uses the composite Icelandic wording. A
+ * plain status question keeps its existing six kinds. The purpose is to reach
+ * the SAME `get_project_overview` tool with `mode: 'briefing'`, never to invent
+ * a second project-intelligence path.
+ */
+const BRIEFING_PATTERNS: RegExp[] = [
+  /\b(?:give\s+me\s+)?(?:a\s+)?(?:complete|full|comprehensive|detailed)\s+(?:project\s+)?briefing\s+(?:on|for|about)\b/i,
+  /\bbrief\s+me\s+(?:on|about|for)\b/i,
+  /\b(?:give\s+me\s+)?(?:a\s+)?(?:complete|full|comprehensive|detailed)\s+(?:project\s+)?overview\s+of\b/i,
+  /\b(?:complete|full|comprehensive)\s+briefing\s+(?:on|for|about)\b/i,
+  // Icelandic — "Gefðu mér heildaryfirlit yfir verkefni X",
+  // "Gefðu mér heildstæða samantekt á verkefni X".
+  /(?<!\p{L})gefðu\s+mér\s+(?:heildar)?yfirlit(?:\s+yfir)?(?!\p{L})/iu,
+  /(?<!\p{L})gefðu\s+mér\s+heildstæð\p{L}*\s+samantekt(?:\s+(?:á|af|fyrir))?(?!\p{L})/iu,
+  /(?<!\p{L})heildaryfirlit\s+yfir(?!\p{L})/iu,
+  /(?<!\p{L})heildstæð\p{L}*\s+samantekt\s+(?:á|af|fyrir)(?!\p{L})/iu,
+];
+
+/**
+ * Composite wording — "Hvað er ólokið og hverju þarf ég að sinna næst í verkefni
+ * X?" asks for both the open work and the next action in ONE turn. Both halves
+ * must be present; either alone keeps its existing kind (or is left to the
+ * model).
+ */
+const COMPOSITE_BRIEFING_PATTERNS: RegExp[] = [
+  /(?=[\s\S]*(?:hvað\s+er\s+ólokið|hvað\s+er\s+opið))(?=[\s\S]*(?:þarf\s+ég\s+að\s+sinna|hverju\s+þarf\s+ég|hvað\s+á\s+ég\s+að\s+gera\s+næst))/iu,
+  /\bwhat(?:'s|\s+is)\s+(?:still\s+)?open\b[\s\S]*\bwhat\s+should\s+(?:i|we)\s+do\s+next\b/i,
+];
+
+/**
+ * An ARTIFACT/document-authoring request is never a briefing read. The write
+ * gate already refuses most of these, but a request can phrase a document as a
+ * "complete briefing" and still be a work product; naming a document noun is
+ * the deterministic signal that it must not be hijacked here.
+ */
+const ARTIFACT_AUTHORING_PATTERNS: RegExp[] = [
+  /\b(?:write|create|draft|make|generate|produce|compose)\b[^.!?\n]{0,100}\b(?:report|document|memo|deck|presentation|briefing\s+document|written\s+(?:briefing|report)|work\s+product|artifact)\b/i,
+  /(?<!\p{L})(?:skrifa\p{L}*|búðu|bua?ðu|gerðu|framleiddu|smiðaðu|útbúðu)\b[^.!?\n]{0,100}(?:skýrsl\p{L}*|skjal\p{L}*|greinargerð\p{L}*|ritgerð\p{L}*|vinnuskjal\p{L}*|afurð)(?!\p{L})/iu,
+];
+
+/** A deictic project reference may use the project the surface has open. */
+const BRIEFING_DEICTIC =
+  /(?<!\p{L})(?:þetta\s+verkefni|þessu\s+verkefni|verkefninu)(?!\p{L})|\b(?:this|the\s+current|the\s+open)\s+(?:project|job)\b/iu;
+
+/**
  * An EXPLICIT request to run the project-page Pulse Skill. It routes to the
  * deterministic overview, never to a fabricated skill execution (see the module
  * doc's precedence rule).
@@ -236,9 +285,12 @@ function any(patterns: RegExp[], text: string): boolean {
 }
 
 function kindOf(message: string): ProjectOverviewRequestKind | null {
-  // Order is deliberate: the most specific register/change/priority shapes are
-  // tested before the broad status shape, so the reason names the real signal
-  // rather than "status" for every one of them.
+  // Order is deliberate: an explicit briefing request is the broadest question
+  // and subsumes the narrower status shapes, so it is tested first. The six
+  // existing shapes keep their order underneath it.
+  if (any(BRIEFING_PATTERNS, message) || any(COMPOSITE_BRIEFING_PATTERNS, message)) {
+    return 'briefing';
+  }
   if (any(CHANGED_PATTERNS, message)) return 'changed';
   if (any(RFI_PATTERNS, message)) return 'rfis';
   if (any(BLOCKING_PATTERNS, message)) return 'blocking';
@@ -263,6 +315,8 @@ function kindReason(kind: ProjectOverviewRequestKind): string {
       return 'the message asks what changed since the previous review';
     case 'priority':
       return 'the message asks what to prioritise next';
+    case 'briefing':
+      return 'the message asks for a complete project briefing';
   }
 }
 
@@ -355,6 +409,36 @@ export function classifyProjectOverviewRequest(
       matched: false,
       reason: `the message names a specific row (${input.intent.references.join(', ')})`,
     };
+  }
+
+  if (kind === 'briefing') {
+    if (any(ARTIFACT_AUTHORING_PATTERNS, message)) {
+      return {
+        matched: false,
+        reason: 'the request asks for a document/work product, not a project briefing',
+      };
+    }
+    if (input.projectScope?.kind === 'ambiguous') {
+      return {
+        matched: false,
+        reason: 'the project reference is ambiguous, so a briefing is not started',
+      };
+    }
+    if (input.projectScope?.kind === 'explicit_unresolved') {
+      return {
+        matched: false,
+        reason: 'the named project did not resolve, so a briefing is not started',
+      };
+    }
+    const trusted = input.projectScope?.kind === 'trusted';
+    const deicticActive =
+      !!String(input.activeProjectId ?? '').trim() && BRIEFING_DEICTIC.test(message);
+    if (!trusted && !deicticActive) {
+      return {
+        matched: false,
+        reason: 'a briefing needs a securely resolved project',
+      };
+    }
   }
 
   // An explicit `get_project_overview` request is the operator choosing this

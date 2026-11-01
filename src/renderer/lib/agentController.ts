@@ -2391,7 +2391,11 @@ export class AgentController {
       if (signal?.aborted) return cancelledResponse();
 
       const overviewResult = await toolExecutor.execute(
-        { id: `overview-${Date.now()}`, name: 'get_project_overview', args: {} } as any,
+        {
+          id: `overview-${Date.now()}`,
+          name: 'get_project_overview',
+          args: overviewRoute.kind === 'briefing' ? { mode: 'briefing' } : {},
+        } as any,
         {
           sessionId: convId,
           turnId,
@@ -2420,7 +2424,7 @@ export class AgentController {
           {
             id: `tc-overview-${Date.now()}`,
             name: 'get_project_overview',
-            args: {},
+            args: overviewRoute.kind === 'briefing' ? { mode: 'briefing' } : {},
             resultMetadata: overviewResult.metadata,
             resultContent: overviewResult.content,
           },

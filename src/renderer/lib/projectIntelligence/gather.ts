@@ -12,8 +12,10 @@
  */
 
 import { tauriAdapter } from '../tauriAdapter';
+import { gatherProjectBriefing } from './briefing';
 import { buildProjectOverview } from './overview';
 import type {
+  ProjectOverviewMode,
   OverviewChangeOrder,
   OverviewCoordinationInterface,
   OverviewCoordinationMilestone,
@@ -49,6 +51,12 @@ export interface GatherProjectOverviewOptions {
   /** A canonical project id, already resolved by the caller. */
   projectId: string;
   baseline: ReviewBaseline;
+  /**
+   * `status` (the default) is the existing compact roll-up. `briefing` adds the
+   * deterministic commitments and recorded-correspondence extras; it never
+   * broadens the project scope or changes how the base roll-up is built.
+   */
+  mode?: ProjectOverviewMode;
   now?: number;
 }
 
@@ -170,7 +178,8 @@ export async function gatherProjectOverview(
     linkResult.failure,
   ].filter((failure): failure is SourceReadFailure => Boolean(failure));
 
-  return buildProjectOverview({
+  const now = options.now ?? Date.now();
+  const overview = buildProjectOverview({
     project,
     tasks: taskResult.rows,
     deliverables: deliverableResult.rows,
@@ -181,8 +190,32 @@ export async function gatherProjectOverview(
     coordinationMilestones: milestoneResult.rows,
     coordinationInterfaces: interfaceResult.rows,
     entityLinks: linkResult.rows,
-    now: options.now ?? Date.now(),
+    now,
     baseline: options.baseline,
     sourceFailures,
   });
+
+  if (options.mode !== 'briefing') return overview;
+
+  // The briefing extras are attached AFTER the canonical roll-up is built, so
+  // `buildProjectOverview` and every status-mode answer remain untouched. A
+  // failed commitment/communication read is carried as an explicit failed
+  // source inside the extras — never as an empty register.
+  const briefing = await gatherProjectBriefing({
+    projectId,
+    project,
+    tasks: taskResult.rows,
+    deliverables: deliverableResult.rows,
+    risks: riskResult.rows,
+    rfis: rfiResult.rows,
+    changeOrders: coResult.rows,
+    meetingMinutes: minutesResult.rows,
+    coordinationMilestones: milestoneResult.rows,
+    coordinationInterfaces: interfaceResult.rows,
+    baseline: options.baseline,
+    changesSince: overview.changesSince,
+    now,
+  });
+
+  return { ...overview, briefing };
 }

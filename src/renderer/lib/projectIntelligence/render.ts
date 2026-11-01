@@ -14,6 +14,9 @@ import { formatCurrency } from '../currencyFormat';
 import { formatDate, formatDateTime } from '../dateFormat';
 import type {
   BlockedTaskItem,
+  BriefingCommitment,
+  BriefingCommunication,
+  BriefingMailboxState,
   ChangeSummary,
   DecisionItem,
   EvidenceRef,
@@ -21,6 +24,7 @@ import type {
   NextLookItem,
   OverviewItem,
   PhaseRollup,
+  ProjectBriefing,
   ProjectOverview,
   RiskItem,
 } from './types';
@@ -209,6 +213,217 @@ function nextLine(item: NextLookItem, index: number): string {
   return `${index + 1}. ${item.label} — ${item.detail}${
     item.dueAt !== null ? ` (${date(item.dueAt)})` : ''
   }${ids}`;
+}
+
+// ── Briefing extras (present ONLY in briefing mode) ─────────────────────────
+
+function commitmentLine(commitment: BriefingCommitment): string {
+  const schedule =
+    commitment.scheduledAt === null
+      ? 'no scheduled time'
+      : commitment.scheduledIsEvaluation
+        ? `condition evaluated ${formatDateTime(commitment.scheduledAt)} (not a due date)`
+        : `scheduled ${formatDateTime(commitment.scheduledAt)}`;
+  const bits = [
+    `[${commitment.statusLabel}${commitment.status ? ` — persisted status: ${commitment.status}` : ''}]`,
+    commitment.title,
+    schedule,
+    commitment.conditionLabel,
+    commitment.kindLabel,
+  ];
+  if (commitment.missionStatusLabel) bits.push(`Mission outcome: ${commitment.missionStatusLabel}`);
+  if (commitment.recurrenceLabel) bits.push(commitment.recurrenceLabel);
+  return `- ${bits.join(' — ')} (ID: ${commitment.id})`;
+}
+
+function senderLine(communication: BriefingCommunication): string {
+  const name = communication.senderName;
+  const email = communication.senderEmail;
+  if (name && email && name.toLowerCase() !== email.toLowerCase()) return `${name} <${email}>`;
+  return name || email || 'sender UNKNOWN';
+}
+
+function analysisLine(communication: BriefingCommunication): string {
+  if (communication.analysisStored) {
+    return `interpretation stored${
+      communication.analysisAt !== null ? ` (${formatDateTime(communication.analysisAt)})` : ''
+    }`;
+  }
+  switch (communication.analysisState) {
+    case 'pending':
+      return 'interpretation pending';
+    case 'failed':
+      return 'interpretation failed';
+    case 'skipped':
+      return 'interpretation skipped';
+    case 'analyzed':
+      return 'interpretation marked analyzed, but no stored text';
+    default:
+      return communication.analysisState
+        ? `interpretation ${communication.analysisState}`
+        : 'interpretation not recorded';
+  }
+}
+
+function communicationLine(communication: BriefingCommunication): string {
+  return (
+    `- ${communication.timestamp > 0 ? formatDateTime(communication.timestamp) : 'time UNKNOWN'} — ` +
+    `${communication.kind || 'communication'} from ${senderLine(communication)} — ` +
+    `"${communication.subject}" — ${analysisLine(communication)} (ID: ${communication.id})`
+  );
+}
+
+function mailboxLines(mailbox: BriefingMailboxState): string[] {
+  const attempt =
+    mailbox.lastAttemptAt !== null ? formatDateTime(mailbox.lastAttemptAt) : 'no recorded attempt';
+  switch (mailbox.state) {
+    case 'never_read':
+      return [
+        'Mailbox: no read is recorded, so project correspondence coverage is UNKNOWN — not zero.',
+      ];
+    case 'read_ok':
+      return [
+        `Mailbox: last read attempt ${attempt}; the read succeeded.` +
+          (mailbox.lastSuccessfulSyncAt !== null
+            ? ` The sync cursor reaches ${formatDateTime(mailbox.lastSuccessfulSyncAt)} (a coverage boundary, not a freshness clock).`
+            : ''),
+        'A global mailbox sync does not prove complete coverage for this project.',
+      ];
+    case 'read_failed':
+      return [
+        `Mailbox: the last read attempt ${attempt} FAILED${mailbox.reason ? ` (${mailbox.reason})` : ''}; freshness and coverage are UNKNOWN.`,
+        'A failed read is not an empty mailbox.',
+      ];
+    case 'unknown':
+      return [
+        `Mailbox: the recorded state does not establish a successful read${
+          mailbox.lastSuccessfulSyncAt !== null
+            ? ` (a cursor reaches ${formatDateTime(mailbox.lastSuccessfulSyncAt)})`
+            : ''
+        }; freshness is UNKNOWN.`,
+      ];
+  }
+}
+
+function briefingCommitmentSection(briefing: ProjectBriefing): string[] {
+  const out: string[] = ['', 'COMMITMENTS — RECORDED RESPONSIBILITIES'];
+  if (briefing.sources.commitments.state === 'failed') {
+    out.push(
+      `- UNKNOWN — the project commitments could not be read (${briefing.sources.commitments.error ?? 'no reason recorded'}). This is NOT an empty register.`
+    );
+    return out;
+  }
+  if (briefing.foreignCommitmentsDropped > 0) {
+    out.push(
+      `Ignored ${briefing.foreignCommitmentsDropped} non-terminal commitment(s) belonging to another project.`
+    );
+  }
+  if (briefing.commitments.length === 0) {
+    out.push('- None recorded as a non-terminal project commitment.');
+  } else {
+    out.push(...briefing.commitments.slice(0, 12).map(commitmentLine));
+    if (briefing.commitments.length > 12) {
+      out.push(`… and ${briefing.commitments.length - 12} more commitment(s).`);
+    }
+  }
+  out.push(
+    'Only this project\'s non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.'
+  );
+  return out;
+}
+
+function briefingCorrespondenceSection(briefing: ProjectBriefing): string[] {
+  const out: string[] = ['', 'RECENT CORRESPONDENCE — RECORDED FACTS'];
+  if (briefing.sources.communications.state === 'failed') {
+    out.push(
+      `- UNKNOWN — the recorded communications could not be read (${briefing.sources.communications.error ?? 'no reason recorded'}). This is NOT an empty register.`
+    );
+  } else {
+    if (briefing.foreignCommunicationsDropped > 0) {
+      out.push(
+        `Ignored ${briefing.foreignCommunicationsDropped} communication(s) not trusted for this project.`
+      );
+    }
+    if (briefing.communications.length === 0) {
+      if (briefing.sources.mailbox.state === 'read_ok') {
+        out.push(
+          '- No project-associated communication is recorded. This is not a claim that nothing new exists.'
+        );
+      } else {
+        out.push('- UNKNOWN — no project-associated communication can be confirmed.');
+      }
+    } else {
+      out.push(...briefing.communications.map(communicationLine));
+    }
+    out.push(
+      'This briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.'
+    );
+  }
+  out.push(...mailboxLines(briefing.sources.mailbox));
+  if (briefing.sources.mailbox.catchUpIncompleteAt !== null) {
+    out.push(
+      `An earlier mailbox catch-up was incomplete at ${formatDateTime(briefing.sources.mailbox.catchUpIncompleteAt)}` +
+        (briefing.sources.mailbox.catchUpIncompleteReason
+          ? ` (${briefing.sources.mailbox.catchUpIncompleteReason})`
+          : '') +
+        '; coverage past that point is UNKNOWN.'
+    );
+  }
+  return out;
+}
+
+function briefingRecencySection(briefing: ProjectBriefing): string[] {
+  const recency = briefing.recency;
+  const out: string[] = [
+    '',
+    `RECENCY — RECORD ACTIVITY (${recency.windowDays}-day window)`,
+  ];
+  if (recency.baselineMode === 'none') {
+    out.push(
+      'No recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.'
+    );
+  } else {
+    const basis =
+      recency.baselineAt !== null ? formatDateTime(recency.baselineAt) : 'an unknown time';
+    out.push(
+      `Changes since ${
+        recency.baselineMode === 'recorded' ? 'the recorded review at' : 'the explicit boundary'
+      } ${basis}: ${recency.changesSinceBaseline ?? 0} application-computed record change(s). Deletions cannot be detected from a current-row read.`
+    );
+  }
+  out.push(
+    `Records created in the last ${recency.windowDays} days: ${recency.createdInWindow} of ${recency.totalRows}.`
+  );
+  out.push(
+    `Records modified in the last ${recency.windowDays} days: ${recency.updatedInWindow} of ${recency.totalRows}. A modification timestamp records that a row was written; it does not prove a substantive change.`
+  );
+  if (recency.withoutTimestamps > 0) {
+    out.push(
+      `${recency.withoutTimestamps} record(s) carry no usable created/modified timestamp; their recency is UNKNOWN.`
+    );
+  }
+  if (recency.createdInWindow === 0 && recency.updatedInWindow === 0) {
+    out.push(
+      'No record carries a created or modified timestamp inside the window. That is not proof that nothing changed.'
+    );
+  }
+  return out;
+}
+
+function briefingSourceLine(briefing: ProjectBriefing): string {
+  const commitments =
+    briefing.sources.commitments.state === 'failed'
+      ? `FAILED (${briefing.sources.commitments.error ?? 'no reason recorded'})`
+      : 'read';
+  const communications =
+    briefing.sources.communications.state === 'failed'
+      ? `FAILED (${briefing.sources.communications.error ?? 'no reason recorded'})`
+      : 'read';
+  const mailbox =
+    briefing.sources.mailboxState.state === 'failed'
+      ? `FAILED (${briefing.sources.mailboxState.error ?? 'no reason recorded'})`
+      : `read (${briefing.sources.mailbox.state})`;
+  return `Briefing sources: commitments ${commitments}; recorded communications ${communications}; mailbox sync ${mailbox}.`;
 }
 
 export function renderProjectOverview(overview: ProjectOverview): string {
@@ -450,6 +665,11 @@ export function renderProjectOverview(overview: ProjectOverview): string {
     );
   }
 
+  if (overview.briefing) {
+    out.push(...briefingCommitmentSection(overview.briefing));
+    out.push(...briefingCorrespondenceSection(overview.briefing));
+  }
+
   out.push('');
   out.push('CHANGES SINCE THE PREVIOUS REVIEW');
   out.push(changeSummary(overview.changesSince));
@@ -460,6 +680,10 @@ export function renderProjectOverview(overview: ProjectOverview): string {
     if (overview.changesSince.total > MAX_CHANGES) {
       out.push(`… and ${overview.changesSince.total - MAX_CHANGES} more changed record(s).`);
     }
+  }
+
+  if (overview.briefing) {
+    out.push(...briefingRecencySection(overview.briefing));
   }
 
   out.push('');
@@ -504,15 +728,21 @@ export function renderProjectOverview(overview: ProjectOverview): string {
 
   out.push('');
   out.push('UNKNOWN — missing or unverified information');
-  if (overview.unknowns.length === 0) {
+  if (overview.unknowns.length === 0 && !overview.briefing?.unknowns.length) {
     out.push('- None recorded.');
   } else {
     for (const unknown of overview.unknowns) out.push(`- ${unknown}`);
+    if (overview.briefing) {
+      for (const unknown of overview.briefing.unknowns) {
+        if (!overview.unknowns.includes(unknown)) out.push(`- ${unknown}`);
+      }
+    }
   }
 
   out.push('');
   out.push('SOURCES');
   out.push(`Read: ${overview.coverage.read.join(', ') || 'none'}.`);
+  if (overview.briefing) out.push(briefingSourceLine(overview.briefing));
   if (overview.coverage.failed.length > 0) {
     out.push(
       `FAILED: ${overview.coverage.failed

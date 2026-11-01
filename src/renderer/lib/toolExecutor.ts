@@ -111,6 +111,7 @@ import {
   ProjectOverviewReadError,
   renderProjectOverview,
   loadProjectReviewMark,
+  type ProjectOverviewMode,
   type ReviewBaseline,
 } from './projectIntelligence';
 import { parseStoredAnalysis } from './communications/types';
@@ -2979,6 +2980,22 @@ async function resolveOverviewProjectBinding(
  * is refused instead of being read as 1970. Date-only values go through the ONE
  * strict ISO-day parser, so `2026-02-31` is not silently March.
  */
+/**
+ * Parse the optional `mode` for `get_project_overview`.
+ *
+ * Absent/blank is the existing `status` mode, byte-for-byte the old behaviour.
+ * An UNRECOGNISED value is REFUSED rather than silently treated as status: a
+ * caller asking for a briefing and receiving the compact roll-up would believe
+ * the extra sections were empty.
+ */
+function parseOverviewMode(raw: unknown): ProjectOverviewMode | null {
+  if (raw === undefined || raw === null) return 'status';
+  const text = String(raw).trim().toLowerCase();
+  if (!text) return 'status';
+  if (text === 'status' || text === 'briefing') return text;
+  return null;
+}
+
 function parseOverviewSince(raw: unknown): number | null {
   if (typeof raw === 'number') {
     return Number.isFinite(raw) && raw >= 100_000_000_000 ? Math.floor(raw) : null;
@@ -8448,6 +8465,16 @@ export class ToolExecutor {
           // touches a row. The project is bound before the first read; the
           // gather uses existing commands only.
           const overviewArgs = (toolCall.args ?? {}) as Record<string, unknown>;
+          const overviewMode = parseOverviewMode(overviewArgs.mode);
+          if (overviewMode === null) {
+            return {
+              content:
+                'Error: "mode" must be "status" or "briefing". I did not read an overview, ' +
+                'because an unrecognised mode would return a different answer than the one asked for. ' +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'INVALID_ARGUMENT' },
+            };
+          }
           const binding = await resolveOverviewProjectBinding(overviewArgs, context);
           if (!binding.ok) {
             return {
@@ -8484,7 +8511,44 @@ export class ToolExecutor {
               projectId: binding.id,
               baseline,
               now: Date.now(),
+              mode: overviewMode,
             });
+            // A failed briefing source is UNKNOWN, not empty — and it must not
+            // let a partially-informed briefing advance the completed-review
+            // baseline. The base coverage and the briefing sources are counted
+            // together here.
+            const briefingFailures: Array<{ source: string; error: string }> = [];
+            if (overview.briefing) {
+              if (overview.briefing.sources.commitments.state === 'failed') {
+                briefingFailures.push({
+                  source: 'commitments',
+                  error: overview.briefing.sources.commitments.error ?? 'no reason recorded',
+                });
+              }
+              if (overview.briefing.sources.communications.state === 'failed') {
+                briefingFailures.push({
+                  source: 'communications',
+                  error: overview.briefing.sources.communications.error ?? 'no reason recorded',
+                });
+              }
+              if (overview.briefing.sources.mailboxState.state === 'failed') {
+                briefingFailures.push({
+                  source: 'mailbox_sync',
+                  error: overview.briefing.sources.mailboxState.error ?? 'no reason recorded',
+                });
+              }
+            }
+            // A briefing whose mailbox coverage is not a successful read is not
+            // a complete briefing: the correspondence section cannot claim
+            // coverage. It must not advance the completed-review baseline.
+            const briefingCoverageUnknown =
+              overview.briefing !== undefined &&
+              overview.briefing.sources.mailboxState.state === 'read' &&
+              overview.briefing.sources.mailbox.state !== 'read_ok';
+            const failedSources = [...overview.coverage.failed, ...briefingFailures].map(
+              (failure) => ({ source: failure.source, error: failure.error })
+            );
+            const partial = failedSources.length > 0 || briefingCoverageUnknown;
             return {
               content: renderProjectOverview(overview),
               metadata: {
@@ -8492,21 +8556,15 @@ export class ToolExecutor {
                 projectName: overview.project.name,
                 generatedAt: overview.generatedAt,
                 readOnly: true,
-                partial: overview.coverage.failed.length > 0,
+                overviewMode,
+                ...(overviewMode === 'briefing' ? { briefing: true } : {}),
+                ...(briefingCoverageUnknown ? { briefingCoverageUnknown: true } : {}),
+                partial,
                 // A partial read must NOT move the review baseline: rows in
                 // the failed source were never seen, and advancing past them
                 // would hide their changes from the next successful review.
-                ...(overview.reviewMark && overview.coverage.failed.length === 0
-                  ? { reviewMark: overview.reviewMark }
-                  : {}),
-                ...(overview.coverage.failed.length
-                  ? {
-                      sourceFailures: overview.coverage.failed.map((failure) => ({
-                        source: failure.source,
-                        error: failure.error,
-                      })),
-                    }
-                  : {}),
+                ...(overview.reviewMark && !partial ? { reviewMark: overview.reviewMark } : {}),
+                ...(failedSources.length ? { sourceFailures: failedSources } : {}),
                 ...(overview.dataWarnings.length
                   ? {
                       dataWarningCount: overview.dataWarnings.length,

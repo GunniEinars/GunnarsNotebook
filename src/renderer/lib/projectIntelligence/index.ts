@@ -9,6 +9,12 @@ export * from './types';
 export { buildProjectOverview, overviewHasNoCompletionPercentage } from './overview';
 export { renderProjectOverview } from './render';
 export {
+  gatherProjectBriefing,
+  BRIEFING_RECENCY_DAYS,
+  BRIEFING_COMMUNICATION_LIMIT,
+  type GatherProjectBriefingOptions,
+} from './briefing';
+export {
   gatherProjectOverview,
   ProjectOverviewReadError,
   type GatherProjectOverviewOptions,
