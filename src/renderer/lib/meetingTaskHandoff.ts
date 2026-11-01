@@ -35,6 +35,8 @@ import {
 } from './meetingMinutesEdit';
 import { localDayFromKey, minutesDay } from './meetingMinutesService';
 import { formatDate } from './dateFormat';
+import { dt } from './deterministicText';
+import type { OutputLanguage } from './outputLanguage';
 
 // ── The handoff contract ─────────────────────────────────────────────────────
 
@@ -384,28 +386,29 @@ function describeBasis(basis: MeetingReviewSelectionBasis, _message: string): st
 /** The operator-facing handoff answer. It never claims that anything ran. */
 export function renderMeetingHandoffResponse(
   handoff: MeetingReviewHandoffV1,
-  basis: MeetingReviewSelectionBasis = 'latest'
+  basis: MeetingReviewSelectionBasis = 'latest',
+  language: OutputLanguage = 'en'
 ): string {
   const day = handoffDayLabel(handoff);
-  const how =
+  const howKey =
     basis === 'id'
-      ? 'the meeting id you named'
+      ? 'handoffBasisId'
       : basis === 'date'
-        ? 'the meeting date you named'
+        ? 'handoffBasisDate'
         : basis === 'title'
-          ? 'the meeting title you named'
-          : 'the latest meeting date in this project';
+          ? 'handoffBasisTitle'
+          : 'handoffBasisLatest';
   return [
-    'MEETING SELECTED FOR REVIEW',
+    dt(language, 'handoffHeader'),
     '',
-    `Project: ${handoff.projectName || handoff.projectId}`,
-    `Meeting: ${handoff.meetingTitle}${day ? ` — ${day}` : ' (no meeting date recorded)'}`,
-    `Selected by: ${how}.`,
+    dt(language, 'handoffProject', { project: handoff.projectName || handoff.projectId }),
+    dt(language, 'handoffMeeting', {
+      meeting: handoff.meetingTitle,
+      day: day ? dt(language, 'handoffMeetingDay', { day }) : dt(language, 'handoffMeetingNoDay'),
+    }),
+    dt(language, 'handoffSelectedBy', { how: dt(language, howKey) }),
     '',
-    'This meeting is selected for a task-proposal review. No extraction has run,',
-    'no proposals have been created and no tasks have been created. Open the review',
-    'below to look for proposed tasks when you choose to; each proposal becomes a',
-    'task only after you approve it individually.',
+    dt(language, 'handoffBody'),
   ].join('\n');
 }
 

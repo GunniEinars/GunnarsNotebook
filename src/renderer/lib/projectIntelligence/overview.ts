@@ -59,6 +59,8 @@ import { isPastDeadline } from '../dateOnly';
 import { getProjectProfile } from '../projectProfile';
 import { parseIsoDay } from '../calendarSense';
 import { topologicalOrder, type SchedulableTask } from '../scheduling';
+import { dt } from '../deterministicText';
+import type { OutputLanguage } from '../outputLanguage';
 import type {
   BlockedTaskItem,
   ChangeItem,
@@ -119,6 +121,40 @@ const ROW_LABEL: Record<OverviewSource, string> = {
   coordination_interfaces: 'coordination interface',
   entity_links: 'entity link',
 };
+
+/** Icelandic register names used in a failure/foreign-row sentence. */
+const SOURCE_LABEL_IS: Record<OverviewSource, string> = {
+  project: 'Verkefni',
+  tasks: 'Verkþættir',
+  deliverables: 'Afurðir',
+  risks: 'Áhætta',
+  rfis: 'Upplýsingabeiðnir',
+  change_orders: 'Breytingaskrá',
+  meeting_minutes: 'Fundargerðir',
+  coordination_milestones: 'Samræmingarhlið',
+  coordination_interfaces: 'Samræmingartenglar',
+  entity_links: 'Tenglar',
+};
+
+function sourceLabelFor(language: OutputLanguage, source: OverviewSource): string {
+  return language === 'en' ? SOURCE_LABEL[source] : SOURCE_LABEL_IS[source];
+}
+
+function rowLabelFor(language: OutputLanguage, source: OverviewSource): string {
+  return language === 'en' ? ROW_LABEL[source] : SOURCE_LABEL_IS[source];
+}
+
+/** The display word for an application risk band (the value itself is canonical). */
+function riskLevelWord(language: OutputLanguage, level: string): string {
+  if (language === 'en') return level;
+  const key: Record<string, string> = {
+    critical: 'riskLevelCritical',
+    high: 'riskLevelHigh',
+    medium: 'riskLevelMedium',
+    low: 'riskLevelLow',
+  };
+  return key[level] ? dt(language, key[level]) : level;
+}
 
 // ── Safe row readers ─────────────────────────────────────────────────────────
 
@@ -294,7 +330,10 @@ function stringArray(value: unknown): string[] {
 
 // ── Builder ──────────────────────────────────────────────────────────────────
 
-export function buildProjectOverview(input: ProjectOverviewInput): ProjectOverview {
+export function buildProjectOverview(
+  input: ProjectOverviewInput,
+  language: OutputLanguage = 'en'
+): ProjectOverview {
   const {
     project,
     now,
@@ -302,6 +341,8 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     sourceFailures = [],
     entityLinks = [],
   } = input;
+  /** Application-authored text in the reply language (see outputLanguage.ts). */
+  const L = (key: string, vars?: Record<string, unknown>): string => dt(language, key, vars);
   const projectId = text(project.id);
   if (!projectId) throw new Error('A project id is required to build a project overview.');
 
@@ -348,7 +389,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'foreign_rows_dropped',
         'warning',
-        `${foreign} ${ROW_LABEL[source]} row(s) belonging to another project were ignored.`,
+        L('warnForeignRows', { n: foreign, source: rowLabelFor(language, source) }),
         []
       );
     }
@@ -369,16 +410,16 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
   if (projectMark) reviewMarks.push(projectMark);
 
   if (!projectStatus) {
-    unknowns.push('The project status is not recorded.');
+    unknowns.push(L('unknownProjectStatusMissing'));
   } else if (!projectStatusKnown) {
     addWarning(
       'project_status_unrecognised',
       'conflict',
-      `The project status "${projectStatus}" is not one of the known project statuses.`,
+      L('warnProjectStatusUnrecognised', { status: projectStatus }),
       []
     );
   }
-  if (!endDate) unknowns.push('Project end date is not recorded.');
+  if (!endDate) unknowns.push(L('unknownProjectEndMissing'));
 
   // ── Scoped rows ────────────────────────────────────────────────────────────
   const tasks = scopeRows('tasks', input.tasks);
@@ -448,7 +489,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     addWarning(
       'foreign_rows_dropped',
       'warning',
-      `${foreignLinks} ${ROW_LABEL.entity_links} row(s) belonging to another project were ignored.`,
+      L('warnForeignRows', { n: foreignLinks, source: rowLabelFor(language, 'entity_links') }),
       []
     );
   }
@@ -498,7 +539,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'task_status_unrecognised',
         'conflict',
-        `Task "${label}" has the unrecognised status "${status}".`,
+        L('warnTaskStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -524,7 +565,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'task_completed_without_completed_at',
         'conflict',
-        `Task "${label}" is done but has no completion date.`,
+        L('warnTaskDoneNoCompletion', { label }),
         [item.evidence]
       );
     }
@@ -532,7 +573,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'task_completion_date_without_done',
         'conflict',
-        `Task "${label}" has a completion date but is not done (${status || 'no status'}).`,
+        L('warnTaskCompletionNotDone', { label, status: status || L('noStatus') }),
         [item.evidence]
       );
     }
@@ -541,7 +582,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'task_due_before_start',
         'conflict',
-        `Task "${label}" starts after its due date.`,
+        L('warnTaskDueBeforeStart', { label }),
         [item.evidence]
       );
     }
@@ -560,7 +601,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           addWarning(
             'task_dependency_self',
             'conflict',
-            `Task "${label}" lists itself as a dependency.`,
+            L('warnTaskDependencySelf', { label }),
             [taskEvidence.get(id)!]
           );
         }
@@ -574,7 +615,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         addWarning(
           'task_dependency_missing',
           'conflict',
-          `Task "${label}" depends on task ${depId}, which is not in this project.`,
+          L('warnTaskDependencyMissing', { label, depId }),
           [taskEvidence.get(id)!]
         );
         continue;
@@ -612,7 +653,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     addWarning(
       'task_dependency_cycle',
       'conflict',
-      `The task dependency graph contains a cycle among ${order.cycle.length} task(s); the schedule cannot be computed.`,
+      L('warnTaskDependencyCycle', { n: order.cycle.length }),
       order.cycle
         .map((id) => taskEvidence.get(id))
         .filter((e): e is EvidenceRef => Boolean(e))
@@ -760,7 +801,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'deliverable_status_unrecognised',
         'conflict',
-        `Deliverable "${label}" has the unrecognised status "${status}".`,
+        L('warnDeliverableStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -780,7 +821,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'deliverable_terminal_without_completion_date',
         'conflict',
-        `Deliverable "${label}" is ${status} but has no actual completion date.`,
+        L('warnDeliverableTerminalNoCompletion', { label, status }),
         [item.evidence]
       );
     }
@@ -788,7 +829,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'deliverable_completion_date_on_open',
         'conflict',
-        `Deliverable "${label}" is still open (${status || 'no status'}) but has an actual completion date.`,
+        L('warnDeliverableCompletionOnOpen', { label, status: status || L('noStatus') }),
         [item.evidence]
       );
     }
@@ -797,7 +838,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'deliverable_start_after_due',
         'conflict',
-        `Deliverable "${label}" is planned to start after its due date.`,
+        L('warnDeliverableStartAfterDue', { label }),
         [item.evidence]
       );
     }
@@ -817,7 +858,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     addWarning(
       'deliverable_duplicate_code',
       'conflict',
-      `Deliverable code "${code}" is used by ${rows.length} records.`,
+      L('warnDeliverableDuplicateCode', { code, n: rows.length }),
       rows
         .map((r) => deliverableEvidence.get(text(r.id)))
         .filter((e): e is EvidenceRef => Boolean(e))
@@ -862,7 +903,11 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'phase_name_variants',
         'warning',
-        `The phase "${name}" appears with ${displayNames.length} spellings: ${displayNames.join(', ')}.`,
+        L('warnPhaseNameVariants', {
+        name,
+        n: displayNames.length,
+        spellings: displayNames.join(', '),
+      }),
         []
       );
     }
@@ -962,9 +1007,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
   });
 
   if (deliverableCounts.missingPhase > 0) {
-    unknowns.push(
-      `${deliverableCounts.missingPhase} deliverable(s) have no phase recorded, so they are not in any phase roll-up.`
-    );
+    unknowns.push(L('unknownDeliverablesMissingPhase', { n: deliverableCounts.missingPhase }));
   }
   if (profile?.currentPhase) {
     const declared = profile.currentPhase.trim().toLowerCase();
@@ -972,7 +1015,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'profile_phase_not_in_records',
         'conflict',
-        `The operating profile declares the current phase "${profile.currentPhase}", but no task or deliverable record carries that phase.`,
+        L('warnProfilePhaseNotInRecords', { phase: profile.currentPhase }),
         []
       );
     }
@@ -1031,7 +1074,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'risk_status_unrecognised',
         'conflict',
-        `Risk "${label}" has the unrecognised status "${status}". It is counted as OPEN.`,
+        L('warnRiskStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -1084,9 +1127,9 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       decisions.push({
         ...item,
         kind: 'rfi_awaiting',
-        detail: item.overdue
-          ? 'awaiting a response — response date passed'
-          : 'awaiting a response',
+      detail: item.overdue
+        ? L('detailRfiAwaitingOverdue')
+        : L('detailRfiAwaiting'),
       });
     } else if (isOpenRfi(rfi)) {
       const knownStatus = !status || RFI_STATUS_SET.has(status);
@@ -1094,9 +1137,9 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       decisions.push({
         ...item,
         kind: 'rfi_close_out',
-        detail: knownStatus
-          ? 'answered but still open on the log — needs close-out'
-          : `status "${status}" is unrecognised — the register cannot say whether an answer is awaited`,
+      detail: knownStatus
+        ? L('detailRfiCloseOut')
+        : L('detailRfiUnrecognised', { status }),
       });
     } else {
       rfiCounts.terminal++;
@@ -1106,7 +1149,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'rfi_status_unrecognised',
         'conflict',
-        `RFI "${label}" has the unrecognised status "${status}". It is counted as OPEN, but the register cannot say whether it awaits a response.`,
+        L('warnRfiStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -1115,7 +1158,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'rfi_answered_without_answer',
         'conflict',
-        `RFI "${label}" is answered but has no answer text.`,
+        L('warnRfiAnsweredWithoutAnswer', { label }),
         [item.evidence]
       );
     }
@@ -1123,7 +1166,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'rfi_answer_without_date',
         'warning',
-        `RFI "${label}" has an answer but no answered-at date.`,
+        L('warnRfiAnswerWithoutDate', { label }),
         [item.evidence]
       );
     }
@@ -1142,7 +1185,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     addWarning(
       'rfi_duplicate_number',
       'conflict',
-      `RFI number "${no}" is used by ${rows.length} records.`,
+      L('warnRfiDuplicateNumber', { no, n: rows.length }),
       rows.map((r) => evidenceOf('rfis', text(r.id), rfiLabel(r)))
     );
   }
@@ -1181,9 +1224,9 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       decisions.push({
         ...item,
         kind: 'change_order',
-        detail: item.overdue
-          ? 'decision required — required date passed'
-          : 'decision required',
+      detail: item.overdue
+        ? L('detailCoDecisionOverdue')
+        : L('detailCoDecision'),
       });
     }
     if (status && !CO_STATUS_SET.has(status)) {
@@ -1191,7 +1234,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'change_order_status_unrecognised',
         'conflict',
-        `Change order "${label}" has the unrecognised status "${status}". It is counted as PENDING.`,
+        L('warnCoStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -1210,7 +1253,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     addWarning(
       'change_order_duplicate_number',
       'conflict',
-      `Change order number "${no}" is used by ${rows.length} records.`,
+      L('warnCoDuplicateNumber', { no, n: rows.length }),
       rows.map((r) => evidenceOf('change_orders', text(r.id), coLabel(r)))
     );
   }
@@ -1260,7 +1303,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'coordination_milestone_status_unrecognised',
         'conflict',
-        `Coordination gate "${label}" has the unrecognised status "${status}".`,
+        L('warnMilestoneStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -1301,10 +1344,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         decisions.push({
           ...item,
           kind: 'coordination_interface',
-          detail:
-            status === 'blocked'
-              ? 'cross-discipline handoff is blocked'
-              : 'cross-discipline handoff is past its needed-by date',
+      detail:
+        status === 'blocked'
+          ? L('detailCoordinationBlocked')
+          : L('detailCoordinationOverdue'),
         });
       }
     }
@@ -1312,7 +1355,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'coordination_interface_status_unrecognised',
         'conflict',
-        `Coordination interface "${label}" has the unrecognised status "${status}".`,
+        L('warnInterfaceStatusUnrecognised', { label, status }),
         [item.evidence]
       );
     }
@@ -1339,7 +1382,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'meeting_minutes_missing_date',
         'warning',
-        `Meeting minutes "${meetingLabel(minutes)}" have no usable meeting date.`,
+        L('warnMeetingNoDate', { label: meetingLabel(minutes) }),
         [evidenceOf('meeting_minutes', id, meetingLabel(minutes))]
       );
     }
@@ -1369,8 +1412,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           ownerField: 'action owner',
           owner: text(item.actionBy) || null,
           kind: 'meeting_action',
-          detail:
-            'a required date recorded in the minutes has passed; the minutes do not track whether the action was completed',
+      detail: L('detailMeetingActionPast'),
         });
       }
     }
@@ -1399,7 +1441,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       addWarning(
         'project_terminal_with_open_work',
         'conflict',
-        `The project status is "${projectStatus}", but ${openWork} record(s) are still open (tasks, deliverables or RFIs).`,
+        L('warnProjectTerminalWithOpenWork', { status: projectStatus, n: openWork }),
         []
       );
     }
@@ -1436,7 +1478,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         addWarning(
           'updated_before_created',
           'info',
-          `${group.source.replace(/_/g, ' ')} "${group.labelOf(row)}" was last updated before it was created.`,
+          L('warnUpdatedBeforeCreated', {
+        source: sourceLabelFor(language, group.source),
+        label: group.labelOf(row),
+      }),
           [evidenceOf(group.source, text(row.id), group.labelOf(row))]
         );
       }
@@ -1516,61 +1561,46 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
 
   // ── Unknowns ───────────────────────────────────────────────────────────────
   if (taskCounts.missingDueDate > 0) {
-    unknowns.push(`${taskCounts.missingDueDate} open task(s) have no due date.`);
+    unknowns.push(L('unknownTasksMissingDue', { n: taskCounts.missingDueDate }));
   }
   if (taskCounts.missingAssignee > 0) {
-    unknowns.push(`${taskCounts.missingAssignee} open task(s) have no assignee.`);
+    unknowns.push(L('unknownTasksMissingAssignee', { n: taskCounts.missingAssignee }));
   }
   if (deliverableCounts.missingDueDate > 0) {
-    unknowns.push(
-      `${deliverableCounts.missingDueDate} open deliverable(s) have no planned due date.`
-    );
+    unknowns.push(L('unknownDeliverablesMissingDue', { n: deliverableCounts.missingDueDate }));
   }
   if (riskCounts.missingOwner > 0) {
-    unknowns.push(`${riskCounts.missingOwner} open risk(s) have no owner.`);
+    unknowns.push(L('unknownRisksMissingOwner', { n: riskCounts.missingOwner }));
   }
   if (rfiCounts.missingResponseDue > 0) {
-    unknowns.push(
-      `${rfiCounts.missingResponseDue} RFI(s) awaiting a response have no response date.`
-    );
+    unknowns.push(L('unknownRfisMissingResponseDue', { n: rfiCounts.missingResponseDue }));
   }
   if (coCounts.missingDecisionDate > 0) {
-    unknowns.push(
-      `${coCounts.missingDecisionDate} pending change order(s) have no required decision date.`
-    );
+    unknowns.push(L('unknownChangeOrdersMissingDecisionDate', { n: coCounts.missingDecisionDate }));
   }
   if (coordination.milestonesMissingTarget > 0) {
-    unknowns.push(
-      `${coordination.milestonesMissingTarget} outstanding coordination gate(s) have no target date.`
-    );
+    unknowns.push(L('unknownMilestonesMissingTarget', { n: coordination.milestonesMissingTarget }));
   }
   if (coordination.interfacesMissingNeededBy > 0) {
-    unknowns.push(
-      `${coordination.interfacesMissingNeededBy} open coordination interface(s) have no needed-by date.`
-    );
+    unknowns.push(L('unknownInterfacesMissingNeededBy', { n: coordination.interfacesMissingNeededBy }));
   }
   if (meetingCounts.unparsedRequiredDate > 0) {
-    unknowns.push(
-      `${meetingCounts.unparsedRequiredDate} meeting-minutes item(s) have a required date that could not be parsed as a calendar day.`
-    );
+    unknowns.push(L('unknownMeetingUnparsedDate', { n: meetingCounts.unparsedRequiredDate }));
   }
   if (meetingActionsMissingOwner > 0) {
-    unknowns.push(
-      `${meetingActionsMissingOwner} meeting-minutes item(s) with a required date have no named action owner.`
-    );
+    unknowns.push(L('unknownMeetingMissingOwner', { n: meetingActionsMissingOwner }));
   }
   for (const failure of sourceFailures) {
     unknowns.push(
-      `The ${SOURCE_LABEL[failure.source]} register could not be read (${failure.error}); its state is UNKNOWN, not empty.`
+      L('unknownSourceCouldNotBeRead', {
+        source: sourceLabelFor(language, failure.source),
+        error: failure.error,
+      })
     );
   }
-  unknowns.push(
-    'No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.'
-  );
+  unknowns.push(L('unknownNoCompletion'));
   if (baselineMark) {
-    unknowns.push(
-      'Deletions since the baseline cannot be detected from a current-row read.'
-    );
+    unknowns.push(L('unknownDeletions'));
   }
 
   // ── Computed priorities ────────────────────────────────────────────────────
@@ -1586,7 +1616,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       pushNext(risk.level === 'critical' ? 0 : 1, {
         code: 'overdue_risk',
         label: risk.label,
-        detail: `${risk.level} open risk (score ${risk.score}) past its due date`,
+        detail: L('nextDetailOverdueRisk', {
+          level: riskLevelWord(language, risk.level),
+          score: risk.score,
+        }),
         dueAt: risk.dueAt,
         evidence: [risk.evidence],
       });
@@ -1594,7 +1627,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       pushNext(4, {
         code: 'open_high_risk',
         label: risk.label,
-        detail: `${risk.level} open risk (score ${risk.score})`,
+        detail: L('nextDetailOpenHighRisk', {
+          level: riskLevelWord(language, risk.level),
+          score: risk.score,
+        }),
         dueAt: risk.dueAt,
         evidence: [risk.evidence],
       });
@@ -1604,7 +1640,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     pushNext(2, {
       code: 'overdue_rfi',
       label: rfi.label,
-      detail: 'awaiting a response past its response date',
+      detail: L('nextDetailOverdueRfi'),
       dueAt: rfi.dueAt,
       evidence: [rfi.evidence],
     });
@@ -1614,7 +1650,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       pushNext(3, {
         code: 'overdue_blocked_task',
         label: task.label,
-        detail: 'blocked and overdue',
+        detail: L('nextDetailBlockedOverdue'),
         dueAt: task.dueAt,
         evidence: [task.evidence, ...task.blockedBy.map((b) => evidenceOf(kindSource(b.kind), b.id, b.label))],
       });
@@ -1623,8 +1659,8 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         code: 'blocked_task',
         label: task.label,
         detail: task.unknownReason
-          ? 'blocked with no recorded blocker'
-          : `blocked by ${task.blockedBy.length} recorded item(s)`,
+          ? L('nextDetailBlockedNoBlocker')
+          : L('nextDetailBlockedBy', { n: task.blockedBy.length }),
         dueAt: task.dueAt,
         evidence: [task.evidence, ...task.blockedBy.map((b) => evidenceOf(kindSource(b.kind), b.id, b.label))],
       });
@@ -1634,7 +1670,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     pushNext(6, {
       code: 'overdue_deliverable',
       label: deliverable.label,
-      detail: 'open deliverable past its planned due date',
+      detail: L('nextDetailOverdueDeliverable'),
       dueAt: deliverable.dueAt,
       evidence: [deliverable.evidence],
     });
@@ -1643,7 +1679,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     pushNext(7, {
       code: 'overdue_change_order',
       label: co.label,
-      detail: 'commercial decision past its required date',
+      detail: L('nextDetailOverdueCo'),
       dueAt: co.dueAt,
       evidence: [co.evidence],
     });
@@ -1652,7 +1688,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     pushNext(8, {
       code: 'overdue_coordination',
       label: item.label,
-      detail: 'coordination gate or handoff past its date',
+      detail: L('nextDetailOverdueCoordination'),
       dueAt: item.dueAt,
       evidence: [item.evidence],
     });
@@ -1672,7 +1708,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     pushNext(10, {
       code: `data_conflict:${warning.code}`,
       label: warning.message,
-      detail: 'records disagree — resolve the source record',
+      detail: L('nextDetailConflict'),
       dueAt: null,
       evidence: [...warning.evidence]
         .sort((a, b) => {
@@ -1688,7 +1724,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       pushNext(11, {
         code: 'due_soon_task',
         label: task.label,
-        detail: 'task due within seven days',
+        detail: L('nextDetailDueSoonTask'),
         dueAt: task.dueAt,
         evidence: [task.evidence],
       });
@@ -1700,7 +1736,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       pushNext(11, {
         code: 'due_soon_deliverable',
         label: deliverable.label,
-        detail: 'deliverable due within seven days',
+        detail: L('nextDetailDueSoonDeliverable'),
         dueAt: deliverable.dueAt,
         evidence: [deliverable.evidence],
       });

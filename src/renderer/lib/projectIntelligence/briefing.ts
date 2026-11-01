@@ -32,11 +32,9 @@ import {
   humanizeKind,
   humanizeStatus,
 } from '../autonomousAgent/commitmentsDisplay';
-import {
-  humanizeMissionStatus,
-  isMission,
-  isTerminalMissionStatus,
-} from '../autonomousAgent/missions';
+import { humanizeMissionStatus, isMission, isTerminalMissionStatus } from '../autonomousAgent/missions';
+import { dt } from '../deterministicText';
+import type { OutputLanguage } from '../outputLanguage';
 import type {
   BriefingCommitment,
   BriefingCommunication,
@@ -77,6 +75,8 @@ export interface GatherProjectBriefingOptions {
   baseline: ReviewBaseline;
   changesSince: ChangeSummary;
   now: number;
+  /** Reply language for APPLICATION-AUTHORED limitation text. */
+  language?: OutputLanguage;
 }
 
 function shortError(error: unknown): string {
@@ -418,6 +418,8 @@ function buildRecency(options: GatherProjectBriefingOptions): ProjectBriefing['r
 export async function gatherProjectBriefing(
   options: GatherProjectBriefingOptions
 ): Promise<ProjectBriefing> {
+  const language = options.language ?? 'en';
+  const L = (key: string, vars?: Record<string, unknown>): string => dt(language, key, vars);
   const projectId = String(options.projectId ?? '').trim();
   const projectName = String(options.project.name ?? '').trim() || projectId;
   const [commitments, communications, mailbox] = await Promise.all([
@@ -428,29 +430,21 @@ export async function gatherProjectBriefing(
 
   const unknowns: string[] = [];
   if (commitments.failure) {
-    unknowns.push(
-      `The project commitments could not be read (${commitments.failure.error}); their state is UNKNOWN, not an empty register.`
-    );
+    unknowns.push(L('unknownCommitmentsUnreadable', { error: commitments.failure.error }));
   }
   if (communications.failure) {
-    unknowns.push(
-      `The recorded communications could not be read (${communications.failure.error}); their state is UNKNOWN, not an empty register.`
-    );
+    unknowns.push(L('unknownCommunicationsUnreadable', { error: communications.failure.error }));
   }
   if (mailbox.source.state === 'failed') {
-    unknowns.push(
-      `The mailbox sync state could not be read (${mailbox.source.error}); mailbox freshness is UNKNOWN.`
-    );
+    unknowns.push(L('unknownMailboxStateUnreadable', { error: mailbox.source.error }));
   } else if (mailbox.mailbox.state === 'unknown') {
-    unknowns.push(
-      'The recorded mailbox sync state does not establish a successful read; mailbox freshness is UNKNOWN.'
-    );
+    unknowns.push(L('unknownMailboxStateUnusable'));
   }
 
   const recency = buildRecency(options);
   if (recency.withoutTimestamps > 0) {
     unknowns.push(
-      `${recency.withoutTimestamps} record(s) carry no usable created/modified timestamp; their recency is UNKNOWN.`
+      L('unknownRecencyTimestamps', { n: recency.withoutTimestamps })
     );
   }
 

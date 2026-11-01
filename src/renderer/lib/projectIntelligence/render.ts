@@ -8,11 +8,19 @@
  * Lists are bounded. A tool result that dumps every row is unreadable on a 4B
  * CPU model and hides the one item that matters; every truncation says how many
  * remain.
+ *
+ * LOCALIZATION — every string here is APPLICATION-AUTHORED, so it follows the
+ * reply language (see outputLanguage.ts). English is the source language and is
+ * byte-identical to the pre-localization output. Data is never translated:
+ * project/task/risk titles, register numbers, meeting text, owner names and
+ * quoted subjects are interpolated verbatim.
  */
 
 import { formatCurrency } from '../currencyFormat';
 import { formatDate, formatDateTime } from '../dateFormat';
 import { renderProjectReviewSections } from './renderReview';
+import { counted, dt, translate } from '../deterministicText';
+import type { OutputLanguage } from '../outputLanguage';
 import type {
   BlockedTaskItem,
   BriefingCommitment,
@@ -40,20 +48,18 @@ const MAX_CHANGES = 12;
 const MAX_NEXT = 12;
 const MAX_WARNINGS = 12;
 
-function date(timestamp: number | null): string {
-  return timestamp === null ? 'no date' : formatDate(timestamp);
-}
+type L = OutputLanguage;
 
-function count(n: number, singular: string, plural = `${singular}s`): string {
-  return `${n} ${n === 1 ? singular : plural}`;
+function date(language: L, timestamp: number | null): string {
+  return timestamp === null ? dt(language, 'noDate') : formatDate(timestamp);
 }
 
 function withPeriod(sentence: string): string {
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
-function idSuffix(evidence: EvidenceRef): string {
-  return `(ID: ${evidence.id})`;
+function idSuffix(language: L, evidence: EvidenceRef): string {
+  return dt(language, 'idSuffix', { id: evidence.id });
 }
 
 function sourceFailed(overview: ProjectOverview, source: string): boolean {
@@ -61,6 +67,7 @@ function sourceFailed(overview: ProjectOverview, source: string): boolean {
 }
 
 function listOrNone(
+  language: L,
   lines: string[],
   total: number,
   cap: number,
@@ -68,17 +75,25 @@ function listOrNone(
 ): string[] {
   if (total === 0) return [none];
   const out = lines.slice(0, cap);
-  if (total > cap) out.push(`… and ${total - cap} more.`);
+  if (total > cap) out.push(dt(language, 'moreItems', { n: total - cap }));
   return out;
 }
 
-function phaseLine(phase: PhaseRollup): string {
+function phaseLine(language: L, phase: PhaseRollup): string {
   const taskBits: string[] = [];
   if (phase.taskCount > 0) {
     taskBits.push(
-      `${count(phase.taskCount, 'task')} (${phase.completedTaskCount} done, ${phase.openTaskCount} open${
-        phase.overdueTaskCount ? `, ${phase.overdueTaskCount} overdue` : ''
-      }${phase.missingTaskDueCount ? `, ${phase.missingTaskDueCount} without a due date` : ''})`
+      dt(language, 'phaseTasks', {
+        assets: counted(language, phase.taskCount, 'unitTaskOne', 'unitTaskOther'),
+        done: phase.completedTaskCount,
+        open: phase.openTaskCount,
+        overdue: phase.overdueTaskCount
+          ? dt(language, 'phaseTaskOverdue', { n: phase.overdueTaskCount })
+          : '',
+        missing: phase.missingTaskDueCount
+          ? dt(language, 'phaseTaskMissingDue', { n: phase.missingTaskDueCount })
+          : '',
+      })
     );
   }
   const deliverableBits: string[] = [];
@@ -86,64 +101,115 @@ function phaseLine(phase: PhaseRollup): string {
     const approved = Math.max(0, Math.min(phase.approvedDeliverableCount, phase.deliveredCount));
     const deliveredOnly = phase.deliveredCount - approved;
     deliverableBits.push(
-      `${count(phase.deliverableCount, 'deliverable')} (${deliveredOnly} delivered, ${approved} approved, ${
-        phase.openDeliverableCount
-      } open${phase.overdueDeliverableCount ? `, ${phase.overdueDeliverableCount} overdue` : ''}${
-        phase.missingDeliverableDueCount
-          ? `, ${phase.missingDeliverableDueCount} without a planned due date`
-          : ''
-      })`
+      dt(language, 'phaseDeliverables', {
+        assets: counted(language, phase.deliverableCount, 'unitDeliverableOne', 'unitDeliverableOther'),
+        delivered: deliveredOnly,
+        approved,
+        open: phase.openDeliverableCount,
+        overdue: phase.overdueDeliverableCount
+          ? dt(language, 'phaseDelivOverdue', { n: phase.overdueDeliverableCount })
+          : '',
+        missing: phase.missingDeliverableDueCount
+          ? dt(language, 'phaseDelivMissingDue', { n: phase.missingDeliverableDueCount })
+          : '',
+      })
     );
   }
   const parts = [...taskBits, ...deliverableBits];
-  if (parts.length === 0) parts.push('no records');
-  return `- ${phase.name} [${phase.state}] — ${parts.join('; ')}${
-    phase.nextDueAt !== null ? `; earliest open due ${formatDate(phase.nextDueAt)}` : '; no due date'
-  }`;
+  if (parts.length === 0) parts.push(dt(language, 'phaseNoRecords'));
+  return dt(language, 'phaseLine', {
+    name: phase.name,
+    state: phase.state,
+    parts: parts.join('; '),
+    due:
+      phase.nextDueAt !== null
+        ? dt(language, 'phaseEarliestDue', { date: formatDate(phase.nextDueAt) })
+        : dt(language, 'phaseNoDue'),
+  });
 }
 
-function itemLine(item: OverviewItem, extra?: string): string {
-  const bits = [
-    `[${item.status ?? 'no status'}]`,
-    item.label,
-    item.dueAt !== null ? `due ${formatDate(item.dueAt)}` : 'no due date',
-  ];
+function itemLine(language: L, item: OverviewItem, extra?: string): string {
+  const bits: string[] = [];
+  bits.push(`[${item.status ?? dt(language, 'noStatus')}]`);
+  bits.push(item.label);
+  bits.push(
+    item.dueAt !== null
+      ? dt(language, 'itemDue', { date: formatDate(item.dueAt) })
+      : dt(language, 'itemNoDue')
+  );
   // A KNOWN owner is a fact from the row; a missing one is UNKNOWN. Only a
   // register that actually carries the field is rendered — never an inferred
   // responsibility, and never a deliverable's owner id presented as a name.
   if (item.ownerField) {
-    bits.push(`${item.ownerField}: ${String(item.owner ?? '').trim() || 'UNKNOWN'}`);
+    bits.push(
+      dt(language, 'itemOwner', {
+        field: ownerFieldLabel(language, item.ownerField),
+        owner: String(item.owner ?? '').trim() || dt(language, 'unknownUpper'),
+      })
+    );
   }
-  if (item.overdue) bits.push('OVERDUE');
+  if (item.overdue) bits.push(dt(language, 'itemOverdue'));
   if (extra) bits.push(extra);
-  return `- ${bits.join(' — ')} ${idSuffix(item.evidence)}`;
+  return dt(language, 'itemLine', { bits: bits.join(' — '), id: item.evidence.id });
 }
 
-function milestoneLine(milestone: MilestoneItem): string {
-  return itemLine(milestone, milestone.unknownStatus ? 'unrecognised status' : undefined);
+function ownerFieldLabel(language: L, field: NonNullable<OverviewItem['ownerField']>): string {
+  if (language === 'en') return field;
+  const key: Record<NonNullable<OverviewItem['ownerField']>, string> = {
+    assignee: 'ownerFieldAssignee',
+    owner: 'ownerFieldOwner',
+    'assigned to': 'ownerFieldAssignedTo',
+    'action owner': 'ownerFieldActionOwner',
+  };
+  return dt(language, key[field]);
 }
 
-function riskLine(risk: RiskItem): string {
+function riskLevelLabel(language: L, level: string): string {
+  if (language === 'en') return level;
+  const key: Record<string, string> = {
+    critical: 'riskLevelCritical',
+    high: 'riskLevelHigh',
+    medium: 'riskLevelMedium',
+    low: 'riskLevelLow',
+  };
+  return key[level] ? dt(language, key[level]) : level;
+}
+
+function milestoneLine(language: L, milestone: MilestoneItem): string {
   return itemLine(
-    risk,
-    `${risk.level} risk, score ${risk.score}${risk.unknownStatus ? ', unrecognised status' : ''}`
+    language,
+    milestone,
+    milestone.unknownStatus ? dt(language, 'extraUnrecognisedStatus') : undefined
   );
 }
 
-function blockedLine(task: BlockedTaskItem): string {
+function riskLine(language: L, risk: RiskItem): string {
+  return itemLine(
+    language,
+    risk,
+    dt(language, 'riskDetail', {
+      level: riskLevelLabel(language, risk.level),
+      score: risk.score,
+      unknown: risk.unknownStatus ? dt(language, 'riskUnknownStatus') : '',
+    })
+  );
+}
+
+function blockedLine(language: L, task: BlockedTaskItem): string {
   const reasons = task.blockedBy.map((reason) => {
-    const overdue = reason.overdue ? ', overdue' : '';
+    const overdue = reason.overdue ? dt(language, 'blockedOverdueSuffix') : '';
+    const vars = { label: reason.label, overdue, id: reason.id };
     switch (reason.kind) {
       case 'task':
-        return `unfinished task "${reason.label}"${overdue} (ID: ${reason.id})`;
+        return dt(language, 'blockedReasonTask', vars);
       case 'rfi':
-        return `open RFI "${reason.label}"${overdue} (ID: ${reason.id})`;
+        return dt(language, 'blockedReasonRfi', vars);
       case 'risk':
-        return `open risk "${reason.label}"${overdue} (ID: ${reason.id})`;
+        return dt(language, 'blockedReasonRisk', vars);
       case 'change_order':
-        return `pending change order "${reason.label}"${overdue} (ID: ${reason.id})`;
+        return dt(language, 'blockedReasonChangeOrder', vars);
       case 'coordination_interface':
-        return `coordination handoff "${reason.label}"${overdue} (ID: ${reason.id})`;
+        return dt(language, 'blockedReasonCoordination', vars);
     }
   });
   if (task.missingDependencyIds.length > 0) {
@@ -151,448 +217,703 @@ function blockedLine(task: BlockedTaskItem): string {
     // resolve inside THIS project, and printing them would disclose an
     // unrelated identifier. The count is enough to act on.
     reasons.push(
-      `${count(task.missingDependencyIds.length, 'dependency reference')} ${
-        task.missingDependencyIds.length === 1 ? 'does' : 'do'
-      } not resolve to a task in this project — UNKNOWN`
+      dt(language, task.missingDependencyIds.length === 1 ? 'blockedMissingDepOne' : 'blockedMissingDepOther', {
+        n: task.missingDependencyIds.length,
+      })
     );
   }
-  if (reasons.length === 0) reasons.push('no blocker is recorded — UNKNOWN');
-  return itemLine(task, `blocked by ${reasons.join('; ')}`);
+  if (reasons.length === 0) reasons.push(dt(language, 'blockedNoneRecorded'));
+  return itemLine(language, task, dt(language, 'blockedBy', { reasons: reasons.join('; ') }));
 }
 
-function decisionLine(decision: DecisionItem): string {
-  return itemLine(decision, decision.kind.replace(/_/g, ' '));
+function decisionKindLabel(language: L, kind: DecisionItem['kind']): string {
+  if (language === 'en') return kind.replace(/_/g, ' ');
+  const key: Record<DecisionItem['kind'], string> = {
+    rfi_awaiting: 'decisionRfiAwaiting',
+    rfi_close_out: 'decisionRfiCloseOut',
+    change_order: 'decisionChangeOrder',
+    coordination_interface: 'decisionCoordinationInterface',
+    meeting_action: 'decisionMeetingAction',
+  };
+  return dt(language, key[kind]);
 }
 
-function changeLine(change: {
-  source: string;
-  label: string;
-  at: number;
-  changeType: string;
-  id: string;
-}): string {
-  return `- [${change.source.replace(/_/g, ' ')}] ${change.label} — ${change.changeType} ${formatDateTime(
-    change.at
-  )} (ID: ${change.id})`;
+function decisionLine(language: L, decision: DecisionItem): string {
+  return itemLine(language, decision, decisionKindLabel(language, decision.kind));
 }
 
-function changeSummary(change: ChangeSummary): string {
+function sourceWord(language: L, source: string): string {
+  if (language === 'en') return source.replace(/_/g, ' ');
+  const key: Record<string, string> = {
+    project: 'sourceProject',
+    tasks: 'sourceTasks',
+    deliverables: 'sourceDeliverables',
+    risks: 'sourceRisks',
+    rfis: 'sourceRfis',
+    change_orders: 'sourceChangeOrders',
+    meeting_minutes: 'sourceMeetingMinutes',
+    coordination_milestones: 'sourceCoordinationMilestones',
+    coordination_interfaces: 'sourceCoordinationInterfaces',
+    entity_links: 'sourceEntityLinks',
+    commitments: 'sourceCommitments',
+    communications: 'sourceCommunications',
+  };
+  return key[source] ? dt(language, key[source]) : source.replace(/_/g, ' ');
+}
+
+function changeTypeLabel(language: L, changeType: string): string {
+  if (language === 'en') return changeType;
+  const key: Record<string, string> = {
+    created: 'changeTypeCreated',
+    updated: 'changeTypeUpdated',
+  };
+  return key[changeType] ? dt(language, key[changeType]) : changeType;
+}
+
+function changeLine(
+  language: L,
+  change: {
+    source: string;
+    label: string;
+    at: number;
+    changeType: string;
+    id: string;
+  }
+): string {
+  return dt(language, 'changeLine', {
+    source: sourceWord(language, change.source),
+    label: change.label,
+    type: changeTypeLabel(language, change.changeType),
+    at: formatDateTime(change.at),
+    id: change.id,
+  });
+}
+
+function changeSummary(language: L, change: ChangeSummary): string {
   if (change.mode === 'none') {
-    return (
-      'No review baseline is recorded, so "what changed since the previous review" has no answer yet. ' +
-      'This is UNKNOWN, not "nothing changed". A delivered overview records the baseline.'
-    );
+    return dt(language, 'changeNoBaseline');
   }
   const basis =
     change.mode === 'recorded'
-      ? `the recorded review at ${change.baselineAt !== null ? formatDateTime(change.baselineAt) : 'an unknown time'}`
-      : `the explicit since time ${change.baselineAt !== null ? formatDateTime(change.baselineAt) : 'unknown'}`;
+      ? dt(language, 'changeBasisRecorded', {
+          at:
+            change.baselineAt !== null
+              ? formatDateTime(change.baselineAt)
+              : dt(language, 'unknownTime'),
+        })
+      : dt(language, 'changeBasisExplicit', {
+          at:
+            change.baselineAt !== null
+              ? formatDateTime(change.baselineAt)
+              : dt(language, 'unknown'),
+        });
   if (change.total === 0) {
-    return `No record read has changed since ${basis}. Deletions cannot be detected from a current-row read.`;
+    return dt(language, 'changeNone', { basis });
   }
   const bySource = Object.entries(change.bySource)
     .filter(([, n]) => (n ?? 0) > 0)
-    .map(([source, n]) => `${toCount(n ?? 0, source.replace(/_/g, ' '))}`)
+    .map(([source, n]) => toCount(language, n ?? 0, source))
     .join(', ');
   const listed =
     change.items.length < change.total
-      ? ` The list below shows the ${change.items.length} most recent of ${change.total}.`
+      ? dt(language, 'changeListed', { shown: change.items.length, total: change.total })
       : '';
-  return (
-    `${change.total} record(s) changed since ${basis}${bySource ? ` (${bySource})` : ''}.${listed} ` +
-    'Deletions cannot be detected from a current-row read.'
-  );
+  return dt(language, 'changeSome', {
+    n: change.total,
+    basis,
+    bySource: bySource ? dt(language, 'changeBySource', { list: bySource }) : '',
+    listed,
+  });
 }
 
-function toCount(n: number, label: string): string {
-  const singular = label.endsWith('s') ? label.slice(0, -1) : label;
-  return count(n, singular, label);
+function toCount(language: L, n: number, source: string): string {
+  if (language === 'en') {
+    // Pre-localization wording, preserved byte-for-byte.
+    const label = source.replace(/_/g, ' ');
+    const singular = label.endsWith('s') ? label.slice(0, -1) : label;
+    return `${n} ${n === 1 ? singular : label}`;
+  }
+  const key: Record<string, [string, string]> = {
+    tasks: ['unitTaskOne', 'unitTaskOther'],
+    deliverables: ['unitDeliverableOne', 'unitDeliverableOther'],
+    risks: ['unitRiskOne', 'unitRiskOther'],
+    rfis: ['unitRfiOne', 'unitRfiOther'],
+    change_orders: ['unitChangeOrderOne', 'unitChangeOrderOther'],
+    meeting_minutes: ['unitMinutesOne', 'unitMinutesOther'],
+    coordination_milestones: ['unitGateOne', 'unitGateOther'],
+    coordination_interfaces: ['unitInterfaceOne', 'unitInterfaceOther'],
+    entity_links: ['unitLinkOne', 'unitLinkOther'],
+    project: ['unitProjectOne', 'unitProjectOther'],
+    commitments: ['unitCommitmentOne', 'unitCommitmentOther'],
+    communications: ['unitCommunicationOne', 'unitCommunicationOther'],
+  };
+  const pair = key[source] ?? ['unitRecordOne', 'unitRecordOther'];
+  return counted(language, n, pair[0], pair[1]);
 }
 
-function nextLine(item: NextLookItem, index: number): string {
-  const ids = item.evidence.length > 0 ? ` — ${item.evidence.map(idSuffix).join(' ')}` : '';
-  return `${index + 1}. ${item.label} — ${item.detail}${
-    item.dueAt !== null ? ` (${date(item.dueAt)})` : ''
-  }${ids}`;
+function nextLine(language: L, item: NextLookItem, index: number): string {
+  const ids = item.evidence.length > 0 ? ` — ${item.evidence.map((e) => idSuffix(language, e)).join(' ')}` : '';
+  return dt(language, 'nextLine', {
+    n: index + 1,
+    label: item.label,
+    detail: item.detail,
+    due: item.dueAt !== null ? dt(language, 'nextDue', { date: date(language, item.dueAt) }) : '',
+    ids,
+  });
 }
 
 // ── Briefing extras (present ONLY in briefing mode) ─────────────────────────
 
-function commitmentLine(commitment: BriefingCommitment): string {
-  const schedule =
-    commitment.scheduledAt === null
-      ? 'no scheduled time'
-      : commitment.scheduledIsEvaluation
-        ? `condition evaluated ${formatDateTime(commitment.scheduledAt)} (not a due date)`
-        : `scheduled ${formatDateTime(commitment.scheduledAt)}`;
-  const bits = [
-    `[${commitment.statusLabel}${commitment.status ? ` — persisted status: ${commitment.status}` : ''}]`,
-    commitment.title,
-    schedule,
-    commitment.conditionLabel,
-    commitment.kindLabel,
-  ];
-  if (commitment.missionStatusLabel) bits.push(`Mission outcome: ${commitment.missionStatusLabel}`);
-  if (commitment.recurrenceLabel) bits.push(commitment.recurrenceLabel);
-  return `- ${bits.join(' — ')} (ID: ${commitment.id})`;
+function commitmentStatusLabel(language: L, commitment: BriefingCommitment): string {
+  if (language === 'en') return commitment.statusLabel;
+  const status = commitment.status.toLowerCase();
+  const key: Record<string, string> = {
+    pending: 'commitmentStatusPending',
+    watching: 'commitmentStatusWatching',
+    fired: 'commitmentStatusFired',
+    done: 'commitmentStatusDone',
+    completed: 'commitmentStatusCompleted',
+    cancelled: 'commitmentStatusCancelled',
+    expired: 'commitmentStatusExpired',
+    failed: 'commitmentStatusFailed',
+    paused: 'commitmentStatusPaused',
+  };
+  return key[status] ? dt(language, key[status]) : commitment.statusLabel;
 }
 
-function senderLine(communication: BriefingCommunication): string {
+function commitmentKindLabel(language: L, commitment: BriefingCommitment): string {
+  if (language === 'en') return commitment.kindLabel;
+  const kind = commitment.kind.toLowerCase();
+  const key: Record<string, string> = {
+    reminder: 'commitmentKindReminder',
+    followup: 'commitmentKindFollowup',
+    follow_up: 'commitmentKindFollowup',
+    task_followup: 'commitmentKindTaskFollowup',
+    condition: 'commitmentKindCondition',
+    mission: 'commitmentKindMission',
+  };
+  return key[kind] ? dt(language, key[kind]) : commitment.kindLabel;
+}
+
+function commitmentConditionLabel(language: L, commitment: BriefingCommitment): string {
+  if (language === 'en') return commitment.conditionLabel;
+  const key: Record<string, string> = {
+    always: 'conditionAlways',
+    task_open: 'conditionTaskOpen',
+    rfi_unanswered: 'conditionRfiUnanswered',
+    deliverable_not_issued: 'conditionDeliverableNotIssued',
+  };
+  return key[commitment.conditionType] ? dt(language, key[commitment.conditionType]) : commitment.conditionLabel;
+}
+
+function commitmentLine(language: L, commitment: BriefingCommitment): string {
+  const schedule =
+    commitment.scheduledAt === null
+      ? dt(language, 'commitmentNoScheduled')
+      : commitment.scheduledIsEvaluation
+        ? dt(language, 'commitmentEvaluation', { at: formatDateTime(commitment.scheduledAt) })
+        : dt(language, 'commitmentScheduled', { at: formatDateTime(commitment.scheduledAt) });
+  const bits = [
+    `[${commitmentStatusLabel(language, commitment)}${
+      commitment.status ? dt(language, 'commitmentPersistedStatus', { status: commitment.status }) : ''
+    }]`,
+    commitment.title,
+    schedule,
+    commitmentConditionLabel(language, commitment),
+    commitmentKindLabel(language, commitment),
+  ];
+  if (commitment.missionStatusLabel) {
+    bits.push(
+      dt(language, 'commitmentMissionOutcome', {
+        label: commitment.missionStatusLabel,
+      })
+    );
+  }
+  if (commitment.recurrenceLabel) bits.push(commitment.recurrenceLabel);
+  return dt(language, 'itemLine', { bits: bits.join(' — '), id: commitment.id });
+}
+
+function senderLine(language: L, communication: BriefingCommunication): string {
   const name = communication.senderName;
   const email = communication.senderEmail;
   if (name && email && name.toLowerCase() !== email.toLowerCase()) return `${name} <${email}>`;
-  return name || email || 'sender UNKNOWN';
+  return name || email || dt(language, 'senderUnknown');
 }
 
-function analysisLine(communication: BriefingCommunication): string {
+function analysisLine(language: L, communication: BriefingCommunication): string {
   if (communication.analysisStored) {
-    return `interpretation stored${
-      communication.analysisAt !== null ? ` (${formatDateTime(communication.analysisAt)})` : ''
-    }`;
+    return (
+      dt(language, 'analysisStored') +
+      (communication.analysisAt !== null
+        ? dt(language, 'analysisAt', { at: formatDateTime(communication.analysisAt) })
+        : '')
+    );
   }
   switch (communication.analysisState) {
     case 'pending':
-      return 'interpretation pending';
+      return dt(language, 'analysisPending');
     case 'failed':
-      return 'interpretation failed';
+      return dt(language, 'analysisFailed');
     case 'skipped':
-      return 'interpretation skipped';
+      return dt(language, 'analysisSkipped');
     case 'analyzed':
-      return 'interpretation marked analyzed, but no stored text';
+      return dt(language, 'analysisNoText');
     default:
       return communication.analysisState
-        ? `interpretation ${communication.analysisState}`
-        : 'interpretation not recorded';
+        ? dt(language, 'analysisOther', { state: communication.analysisState })
+        : dt(language, 'analysisNotRecorded');
   }
 }
 
-function communicationLine(communication: BriefingCommunication): string {
+function communicationLine(language: L, communication: BriefingCommunication): string {
   return (
-    `- ${communication.timestamp > 0 ? formatDateTime(communication.timestamp) : 'time UNKNOWN'} — ` +
-    `${communication.kind || 'communication'} from ${senderLine(communication)} — ` +
-    `"${communication.subject}" — ${analysisLine(communication)} (ID: ${communication.id})`
+    dt(language, 'communicationLine', {
+      at:
+        communication.timestamp > 0
+          ? formatDateTime(communication.timestamp)
+          : dt(language, 'timeUnknown'),
+      kind: communicationKindLabel(language, communication.kind),
+      sender: senderLine(language, communication),
+      subject: communication.subject,
+      analysis: analysisLine(language, communication),
+      id: communication.id,
+    })
   );
 }
 
-function mailboxLines(mailbox: BriefingMailboxState): string[] {
+function communicationKindLabel(language: L, kind: string): string {
+  if (language === 'en') return kind || 'communication';
+  const key: Record<string, string> = {
+    email: 'communicationKindEmail',
+    meeting: 'communicationKindMeeting',
+  };
+  return kind && key[kind] ? dt(language, key[kind]) : kind || dt(language, 'communicationKindDefault');
+}
+
+function mailboxLines(language: L, mailbox: BriefingMailboxState): string[] {
   const attempt =
-    mailbox.lastAttemptAt !== null ? formatDateTime(mailbox.lastAttemptAt) : 'no recorded attempt';
+    mailbox.lastAttemptAt !== null
+      ? formatDateTime(mailbox.lastAttemptAt)
+      : dt(language, 'noRecordedAttempt');
   switch (mailbox.state) {
     case 'never_read':
-      return [
-        'Mailbox: no read is recorded, so project correspondence coverage is UNKNOWN — not zero.',
-      ];
+      return [dt(language, 'mailboxNeverRead')];
     case 'read_ok':
       return [
-        `Mailbox: last read attempt ${attempt}; the read succeeded.` +
+        dt(language, 'mailboxReadOk', { attempt }) +
           (mailbox.lastSuccessfulSyncAt !== null
-            ? ` The sync cursor reaches ${formatDateTime(mailbox.lastSuccessfulSyncAt)} (a coverage boundary, not a freshness clock).`
+            ? dt(language, 'mailboxCursor', {
+                at: formatDateTime(mailbox.lastSuccessfulSyncAt),
+              })
             : ''),
-        'A global mailbox sync does not prove complete coverage for this project.',
+        dt(language, 'mailboxGlobalNote'),
       ];
     case 'read_failed':
       return [
-        `Mailbox: the last read attempt ${attempt} FAILED${mailbox.reason ? ` (${mailbox.reason})` : ''}; freshness and coverage are UNKNOWN.`,
-        'A failed read is not an empty mailbox.',
+        dt(language, 'mailboxReadFailed', {
+          attempt,
+          reason: mailbox.reason ? dt(language, 'mailboxReason', { reason: mailbox.reason }) : '',
+        }),
+        dt(language, 'mailboxFailedNot'),
       ];
     case 'unknown':
       return [
-        `Mailbox: the recorded state does not establish a successful read${
-          mailbox.lastSuccessfulSyncAt !== null
-            ? ` (a cursor reaches ${formatDateTime(mailbox.lastSuccessfulSyncAt)})`
-            : ''
-        }; freshness is UNKNOWN.`,
+        dt(language, 'mailboxUnknown', {
+          cursor:
+            mailbox.lastSuccessfulSyncAt !== null
+              ? dt(language, 'mailboxUnknownCursor', {
+                  at: formatDateTime(mailbox.lastSuccessfulSyncAt),
+                })
+              : '',
+        }),
       ];
   }
 }
 
-function briefingCommitmentSection(briefing: ProjectBriefing): string[] {
-  const out: string[] = ['', 'COMMITMENTS — RECORDED RESPONSIBILITIES'];
+function briefingCommitmentSection(language: L, briefing: ProjectBriefing): string[] {
+  const out: string[] = ['', dt(language, 'hdrCommitments')];
   if (briefing.sources.commitments.state === 'failed') {
     out.push(
-      `- UNKNOWN — the project commitments could not be read (${briefing.sources.commitments.error ?? 'no reason recorded'}). This is NOT an empty register.`
+      dt(language, 'commitsFailed', {
+        error: briefing.sources.commitments.error ?? dt(language, 'noReasonRecorded'),
+      })
     );
     return out;
   }
   if (briefing.foreignCommitmentsDropped > 0) {
-    out.push(
-      `Ignored ${briefing.foreignCommitmentsDropped} non-terminal commitment(s) belonging to another project.`
-    );
+    out.push(dt(language, 'commitsForeign', { n: briefing.foreignCommitmentsDropped }));
   }
   if (briefing.commitments.length === 0) {
-    out.push('- None recorded as a non-terminal project commitment.');
+    out.push(dt(language, 'commitsNone'));
   } else {
-    out.push(...briefing.commitments.slice(0, 12).map(commitmentLine));
+    out.push(...briefing.commitments.slice(0, 12).map((c) => commitmentLine(language, c)));
     if (briefing.commitments.length > 12) {
-      out.push(`… and ${briefing.commitments.length - 12} more commitment(s).`);
+      out.push(dt(language, 'commitsMore', { n: briefing.commitments.length - 12 }));
     }
   }
-  out.push(
-    'Only this project\'s non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.'
-  );
+  out.push(dt(language, 'commitsNote'));
   return out;
 }
 
-function briefingCorrespondenceSection(briefing: ProjectBriefing): string[] {
-  const out: string[] = ['', 'RECENT CORRESPONDENCE — RECORDED FACTS'];
+function briefingCorrespondenceSection(language: L, briefing: ProjectBriefing): string[] {
+  const out: string[] = ['', dt(language, 'hdrCorrespondence')];
   if (briefing.sources.communications.state === 'failed') {
     out.push(
-      `- UNKNOWN — the recorded communications could not be read (${briefing.sources.communications.error ?? 'no reason recorded'}). This is NOT an empty register.`
+      dt(language, 'corrFailed', {
+        error: briefing.sources.communications.error ?? dt(language, 'noReasonRecorded'),
+      })
     );
   } else {
     if (briefing.foreignCommunicationsDropped > 0) {
-      out.push(
-        `Ignored ${briefing.foreignCommunicationsDropped} communication(s) not trusted for this project.`
-      );
+      out.push(dt(language, 'corrForeign', { n: briefing.foreignCommunicationsDropped }));
     }
     if (briefing.communications.length === 0) {
       if (briefing.sources.mailbox.state === 'read_ok') {
-        out.push(
-          '- No project-associated communication is recorded. This is not a claim that nothing new exists.'
-        );
+        out.push(dt(language, 'corrNoneOk'));
       } else {
-        out.push('- UNKNOWN — no project-associated communication can be confirmed.');
+        out.push(dt(language, 'corrNoneUnknown'));
       }
     } else {
-      out.push(...briefing.communications.map(communicationLine));
+      out.push(...briefing.communications.map((c) => communicationLine(language, c)));
     }
-    out.push(
-      'This briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.'
-    );
+    out.push(dt(language, 'corrNote'));
   }
-  out.push(...mailboxLines(briefing.sources.mailbox));
+  out.push(...mailboxLines(language, briefing.sources.mailbox));
   if (briefing.sources.mailbox.catchUpIncompleteAt !== null) {
     out.push(
-      `An earlier mailbox catch-up was incomplete at ${formatDateTime(briefing.sources.mailbox.catchUpIncompleteAt)}` +
-        (briefing.sources.mailbox.catchUpIncompleteReason
-          ? ` (${briefing.sources.mailbox.catchUpIncompleteReason})`
-          : '') +
-        '; coverage past that point is UNKNOWN.'
+      dt(language, 'catchUpIncomplete', {
+        at: formatDateTime(briefing.sources.mailbox.catchUpIncompleteAt),
+        reason: briefing.sources.mailbox.catchUpIncompleteReason
+          ? dt(language, 'catchUpReason', {
+              reason: briefing.sources.mailbox.catchUpIncompleteReason,
+            })
+          : '',
+      })
     );
   }
   return out;
 }
 
-function briefingRecencySection(briefing: ProjectBriefing): string[] {
+function briefingRecencySection(language: L, briefing: ProjectBriefing): string[] {
   const recency = briefing.recency;
-  const out: string[] = [
-    '',
-    `RECENCY — RECORD ACTIVITY (${recency.windowDays}-day window)`,
-  ];
+  const out: string[] = ['', dt(language, 'hdrRecency', { days: recency.windowDays })];
   if (recency.baselineMode === 'none') {
-    out.push(
-      'No recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.'
-    );
+    out.push(dt(language, 'recencyFirst'));
   } else {
     const basis =
-      recency.baselineAt !== null ? formatDateTime(recency.baselineAt) : 'an unknown time';
+      recency.baselineAt !== null
+        ? formatDateTime(recency.baselineAt)
+        : dt(language, 'unknownTime');
     out.push(
-      `Changes since ${
-        recency.baselineMode === 'recorded' ? 'the recorded review at' : 'the explicit boundary'
-      } ${basis}: ${recency.changesSinceBaseline ?? 0} application-computed record change(s). Deletions cannot be detected from a current-row read.`
+      dt(language, 'recencyChanges', {
+        basis:
+          recency.baselineMode === 'recorded'
+            ? dt(language, 'recencyBasisRecorded')
+            : dt(language, 'recencyBasisExplicit'),
+        at: basis,
+        n: recency.changesSinceBaseline ?? 0,
+      })
     );
   }
   out.push(
-    `Records created in the last ${recency.windowDays} days: ${recency.createdInWindow} of ${recency.totalRows}.`
+    dt(language, 'recencyCreated', {
+      days: recency.windowDays,
+      n: recency.createdInWindow,
+      total: recency.totalRows,
+    })
   );
   out.push(
-    `Records modified in the last ${recency.windowDays} days: ${recency.updatedInWindow} of ${recency.totalRows}. A modification timestamp records that a row was written; it does not prove a substantive change.`
+    dt(language, 'recencyUpdated', {
+      days: recency.windowDays,
+      n: recency.updatedInWindow,
+      total: recency.totalRows,
+    })
   );
   if (recency.withoutTimestamps > 0) {
-    out.push(
-      `${recency.withoutTimestamps} record(s) carry no usable created/modified timestamp; their recency is UNKNOWN.`
-    );
+    out.push(dt(language, 'recencyNoTimestamps', { n: recency.withoutTimestamps }));
   }
   if (recency.createdInWindow === 0 && recency.updatedInWindow === 0) {
-    out.push(
-      'No record carries a created or modified timestamp inside the window. That is not proof that nothing changed.'
-    );
+    out.push(dt(language, 'recencyNoChange'));
   }
   return out;
 }
 
-function briefingSourceLine(briefing: ProjectBriefing): string {
-  const commitments =
-    briefing.sources.commitments.state === 'failed'
-      ? `FAILED (${briefing.sources.commitments.error ?? 'no reason recorded'})`
-      : 'read';
-  const communications =
-    briefing.sources.communications.state === 'failed'
-      ? `FAILED (${briefing.sources.communications.error ?? 'no reason recorded'})`
-      : 'read';
+function briefingSourceLine(language: L, briefing: ProjectBriefing): string {
+  const status = (
+    source: { state: string; error?: string },
+    readLabel: string
+  ): string =>
+    source.state === 'failed'
+      ? dt(language, 'sourceFailedWith', {
+          error: source.error ?? dt(language, 'noReasonRecorded'),
+        })
+      : readLabel;
+  const commitments = status(briefing.sources.commitments, dt(language, 'sourceRead'));
+  const communications = status(briefing.sources.communications, dt(language, 'sourceRead'));
   const mailbox =
     briefing.sources.mailboxState.state === 'failed'
-      ? `FAILED (${briefing.sources.mailboxState.error ?? 'no reason recorded'})`
-      : `read (${briefing.sources.mailbox.state})`;
-  return `Briefing sources: commitments ${commitments}; recorded communications ${communications}; mailbox sync ${mailbox}.`;
+      ? dt(language, 'sourceFailedWith', {
+          error: briefing.sources.mailboxState.error ?? dt(language, 'noReasonRecorded'),
+        })
+      : dt(language, 'sourceMailboxRead', { state: briefing.sources.mailbox.state });
+  return dt(language, 'briefingSources', { commitments, communications, mailbox });
 }
 
-export function renderProjectOverview(overview: ProjectOverview): string {
+function projectStatusLabel(language: L, status: string): string {
+  if (language === 'en' || !status) return status;
+  const key: Record<string, string> = {
+    planning: 'project:projectStatusPlanning',
+    active: 'project:projectStatusActive',
+    on_hold: 'project:projectStatusOnHold',
+    completed: 'project:projectStatusCompleted',
+    archived: 'project:projectStatusArchived',
+    cancelled: 'project:projectStatusCancelled',
+  };
+  return key[status] ? translate(language, key[status]) : status;
+}
+
+function lifecycleLabel(language: L, lifecycle: string): string {
+  if (language === 'en' || !lifecycle) return lifecycle;
+  const key: Record<string, string> = {
+    active: 'lifecycleActive',
+    frozen: 'lifecycleFrozen',
+    closed: 'lifecycleClosed',
+    unknown: 'lifecycleUnknown',
+  };
+  return key[lifecycle] ? dt(language, key[lifecycle]) : lifecycle;
+}
+
+export function renderProjectOverview(
+  overview: ProjectOverview,
+  language: L = 'en'
+): string {
   const p = overview.project;
   const c = overview.counts;
   const out: string[] = [];
 
+  out.push(dt(language, 'factsHeader'));
   out.push(
-    'FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).'
+    dt(language, 'projectLine', {
+      name: p.name,
+      number: p.projectNr ? ` (${p.projectNr})` : '',
+      id: p.id,
+    })
   );
   out.push(
-    `Project: "${p.name}"${p.projectNr ? ` (${p.projectNr})` : ''} (ID: ${p.id})`
-  );
-  out.push(
-    `Status: ${p.status || 'NOT RECORDED'}${p.statusKnown ? '' : ' (unrecognised or missing)'} | ` +
-      `Lifecycle: ${p.lifecycle}${p.lifecycleKnown ? '' : ' (unrecognised)'} | ` +
-      `Start: ${p.startDate !== null ? formatDate(p.startDate) : 'not recorded'} | ` +
-      `End: ${p.endDate !== null ? formatDate(p.endDate) : 'NOT RECORDED'} | ` +
-      `Budget: ${p.budget !== null ? formatCurrency(p.budget) : 'NOT RECORDED'}`
+    dt(language, 'statusLine', {
+      status: projectStatusLabel(language, p.status) || dt(language, 'notRecordedUpper'),
+      statusNote: p.statusKnown ? '' : dt(language, 'statusUnrecognisedOrMissing'),
+      lifecycle: lifecycleLabel(language, p.lifecycle),
+      lifecycleNote: p.lifecycleKnown ? '' : dt(language, 'statusUnrecognised'),
+      start: p.startDate !== null ? formatDate(p.startDate) : dt(language, 'notRecorded'),
+      end: p.endDate !== null ? formatDate(p.endDate) : dt(language, 'notRecordedUpper'),
+      budget: p.budget !== null ? formatCurrency(p.budget) : dt(language, 'notRecordedUpper'),
+    })
   );
   if (p.operatingProfile) {
     const bits = [
-      p.operatingProfile.contractType ? `contract ${p.operatingProfile.contractType}` : '',
-      p.operatingProfile.clientDisposition ? `client ${p.operatingProfile.clientDisposition}` : '',
-      p.operatingProfile.currentPhase ? `declared phase ${p.operatingProfile.currentPhase}` : '',
+      p.operatingProfile.contractType
+        ? dt(language, 'profileContract', { value: p.operatingProfile.contractType })
+        : '',
+      p.operatingProfile.clientDisposition
+        ? dt(language, 'profileClient', { value: p.operatingProfile.clientDisposition })
+        : '',
+      p.operatingProfile.currentPhase
+        ? dt(language, 'profilePhase', { value: p.operatingProfile.currentPhase })
+        : '',
     ].filter(Boolean);
-    if (bits.length > 0) out.push(`Operating profile (user-authored): ${bits.join('; ')}`);
+    if (bits.length > 0) out.push(dt(language, 'profileLine', { bits: bits.join('; ') }));
   }
-  out.push(
-    'No project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.'
-  );
+  out.push(dt(language, 'noCompletion'));
 
   out.push('');
-  out.push('FACTS — COUNTS FROM PROJECT RECORDS');
+  out.push(dt(language, 'countsHeader'));
   if (sourceFailed(overview, 'tasks')) {
-    out.push('- Tasks: UNKNOWN — the tasks register could not be read.');
+    out.push(dt(language, 'sourceUnknownTasks'));
   } else {
     out.push(
-      `- Tasks: ${count(c.tasks.total, 'task')} — ${c.tasks.open} open, ${c.tasks.completed} done, ` +
-        `${c.tasks.archived} archived; ${c.tasks.overdue} overdue, ${c.tasks.blocked} blocked; ` +
-        `${c.tasks.missingDueDate} open without a due date, ${c.tasks.missingAssignee} open without an assignee.`
+      dt(language, 'countsTasks', {
+        total: counted(language, c.tasks.total, 'unitTaskOne', 'unitTaskOther'),
+        open: c.tasks.open,
+        completed: c.tasks.completed,
+        archived: c.tasks.archived,
+        overdue: c.tasks.overdue,
+        blocked: c.tasks.blocked,
+        missingDue: c.tasks.missingDueDate,
+        missingAssignee: c.tasks.missingAssignee,
+      })
     );
   }
   if (sourceFailed(overview, 'deliverables')) {
-    out.push('- Deliverables: UNKNOWN — the deliverables register could not be read.');
+    out.push(dt(language, 'sourceUnknownDeliverables'));
   } else {
     out.push(
-      `- Deliverables: ${count(c.deliverables.total, 'deliverable')} — ${c.deliverables.open} open, ` +
-        `${c.deliverables.delivered} delivered, ${c.deliverables.approved} approved, ` +
-        `${c.deliverables.cancelled} cancelled; ${c.deliverables.overdue} overdue, ` +
-        `${c.deliverables.missingDueDate} open without a planned due date.`
+      dt(language, 'countsDeliverables', {
+        total: counted(language, c.deliverables.total, 'unitDeliverableOne', 'unitDeliverableOther'),
+        open: c.deliverables.open,
+        delivered: c.deliverables.delivered,
+        approved: c.deliverables.approved,
+        cancelled: c.deliverables.cancelled,
+        overdue: c.deliverables.overdue,
+        missingDue: c.deliverables.missingDueDate,
+      })
     );
   }
   if (sourceFailed(overview, 'risks')) {
-    out.push('- Risks: UNKNOWN — the risk register could not be read.');
+    out.push(dt(language, 'sourceUnknownRisks'));
   } else {
     out.push(
-      `- Risks: ${count(c.risks.total, 'risk')} — ${c.risks.open} open ` +
-        `(${c.risks.criticalOpen} critical, ${c.risks.highOpen} high, ${c.risks.mediumOpen} medium, ${c.risks.lowOpen} low), ` +
-        `${c.risks.closed} closed; ${c.risks.overdueDueDate} past their due date.`
+      dt(language, 'countsRisks', {
+        total: counted(language, c.risks.total, 'unitRiskOne', 'unitRiskOther'),
+        open: c.risks.open,
+        critical: c.risks.criticalOpen,
+        high: c.risks.highOpen,
+        medium: c.risks.mediumOpen,
+        low: c.risks.lowOpen,
+        closed: c.risks.closed,
+        overdue: c.risks.overdueDueDate,
+      })
     );
   }
   if (sourceFailed(overview, 'rfis')) {
-    out.push('- RFIs: UNKNOWN — the RFI register could not be read.');
+    out.push(dt(language, 'sourceUnknownRfis'));
   } else {
     out.push(
-      `- RFIs: ${count(c.rfis.total, 'RFI')} — ${c.rfis.awaiting} awaiting a response ` +
-        `(${c.rfis.overdue} overdue), ${c.rfis.answeredNotClosed} answered but not closed, ` +
-        `${c.rfis.terminal} closed/rejected/cancelled.`
+      dt(language, 'countsRfis', {
+        total: counted(language, c.rfis.total, 'unitRfiOne', 'unitRfiOther'),
+        awaiting: c.rfis.awaiting,
+        overdue: c.rfis.overdue,
+        answeredNotClosed: c.rfis.answeredNotClosed,
+        terminal: c.rfis.terminal,
+      })
     );
   }
   if (sourceFailed(overview, 'change_orders')) {
-    out.push('- Change orders: UNKNOWN — the change-order register could not be read.');
+    out.push(dt(language, 'sourceUnknownChangeOrders'));
   } else {
     out.push(
-      `- Change orders: ${count(c.changeOrders.total, 'change order')} — ${c.changeOrders.pending} pending a decision ` +
-        `(${c.changeOrders.overdueDecision} past their required date); pending cost impact ${withPeriod(
-          formatCurrency(c.changeOrders.pendingCostExposure)
-        )}`
+      dt(language, 'countsChangeOrders', {
+        total: counted(language, c.changeOrders.total, 'unitChangeOrderOne', 'unitChangeOrderOther'),
+        pending: c.changeOrders.pending,
+        overdueDecision: c.changeOrders.overdueDecision,
+        exposure: withPeriod(formatCurrency(c.changeOrders.pendingCostExposure)),
+      })
     );
   }
-  if (sourceFailed(overview, 'coordination_milestones') || sourceFailed(overview, 'coordination_interfaces')) {
-    out.push('- Coordination: UNKNOWN — a coordination register could not be read.');
+  if (
+    sourceFailed(overview, 'coordination_milestones') ||
+    sourceFailed(overview, 'coordination_interfaces')
+  ) {
+    out.push(dt(language, 'sourceUnknownCoordination'));
   } else {
     out.push(
-      `- Coordination: ${c.coordination.milestonesOutstanding}/${c.coordination.milestonesTotal} gate(s) outstanding ` +
-        `(${c.coordination.milestonesOverdue} overdue); ${c.coordination.interfacesBlocked} blocked handoff(s), ` +
-        `${c.coordination.interfacesOverdue} overdue.`
+      dt(language, 'countsCoordination', {
+        outstanding: c.coordination.milestonesOutstanding,
+        total: c.coordination.milestonesTotal,
+        overdue: c.coordination.milestonesOverdue,
+        blocked: c.coordination.interfacesBlocked,
+        interfacesOverdue: c.coordination.interfacesOverdue,
+      })
     );
   }
   if (sourceFailed(overview, 'meeting_minutes')) {
-    out.push('- Meeting minutes: UNKNOWN — the meeting-minutes register could not be read.');
+    out.push(dt(language, 'sourceUnknownMeetingMinutes'));
   } else {
     out.push(
-      `- Meeting minutes: ${count(c.meetingMinutes.total, 'record')}` +
-        `${c.meetingMinutes.latestAt !== null ? `, latest ${formatDate(c.meetingMinutes.latestAt)}` : ', no usable meeting date'}; ` +
-        `${c.meetingMinutes.itemsPastRequiredDate} recorded action item(s) past their required date.`
+      dt(language, 'countsMeetings', {
+        total: counted(language, c.meetingMinutes.total, 'unitRecordOne', 'unitRecordOther'),
+        latest:
+          c.meetingMinutes.latestAt !== null
+            ? dt(language, 'countsMeetingsLatest', { date: formatDate(c.meetingMinutes.latestAt) })
+            : dt(language, 'countsMeetingsNoDate'),
+        pastDate: c.meetingMinutes.itemsPastRequiredDate,
+      })
     );
   }
 
   out.push('');
-  out.push('PHASES (counts only; a task tagged to two phases counts in both)');
+  out.push(dt(language, 'phasesHeader'));
   if (sourceFailed(overview, 'tasks') && sourceFailed(overview, 'deliverables')) {
-    out.push('- UNKNOWN — neither source for phase information could be read.');
+    out.push(dt(language, 'phasesUnknown'));
   } else if (overview.phases.length === 0) {
-    out.push(
-      '- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.'
-    );
+    out.push(dt(language, 'phasesNone'));
   } else {
-    for (const phase of overview.phases) out.push(phaseLine(phase));
+    for (const phase of overview.phases) out.push(phaseLine(language, phase));
   }
 
   out.push('');
-  out.push('OUTSTANDING MILESTONES (design-coordination gates)');
+  out.push(dt(language, 'milestonesHeader'));
   if (sourceFailed(overview, 'coordination_milestones')) {
-    out.push('- UNKNOWN — the coordination-gate register could not be read.');
+    out.push(dt(language, 'sourceUnknownCoordinationGates'));
   } else {
     const outstanding = overview.milestones.filter(
       (m) => !['passed', 'closed'].includes((m.status ?? '').toLowerCase())
     );
     const closed = overview.milestones.length - outstanding.length;
-    const lines = outstanding.map(milestoneLine);
-    out.push(...listOrNone(lines, outstanding.length, MAX_MILESTONES, '- None recorded as outstanding.'));
-    if (closed > 0) out.push(`(${closed} gate(s) already passed/closed are not listed.)`);
+    const lines = outstanding.map((m) => milestoneLine(language, m));
+    out.push(
+      ...listOrNone(
+        language,
+        lines,
+        outstanding.length,
+        MAX_MILESTONES,
+        dt(language, 'milestonesNone')
+      )
+    );
+    if (closed > 0) out.push(dt(language, 'milestonesClosedNotListed', { n: closed }));
   }
 
   out.push('');
-  out.push('OUTSTANDING DELIVERABLES (Afurðir)');
+  out.push(dt(language, 'deliverablesHeader'));
   if (sourceFailed(overview, 'deliverables')) {
-    out.push('- UNKNOWN — the deliverables register could not be read.');
+    out.push(dt(language, 'sourceUnknownDeliverables'));
   } else {
     const lines = overview.outstandingDeliverables.map((d) =>
       itemLine(
+        language,
         d,
         [
           overview.phases.find((phase) => phase.evidence.some((e) => e.id === d.id))?.name
-            ? `phase ${
-                overview.phases.find((phase) => phase.evidence.some((e) => e.id === d.id))?.name
-              }`
-            : 'phase not recorded',
+            ? dt(language, 'deliverablePhase', {
+                name: overview.phases.find((phase) => phase.evidence.some((e) => e.id === d.id))
+                  ?.name,
+              })
+            : dt(language, 'deliverablePhaseNotRecorded'),
         ].join(', ')
       )
     );
     out.push(
       ...listOrNone(
+        language,
         lines,
         overview.outstandingDeliverables.length,
         MAX_DELIVERABLES,
-        '- None recorded as open.'
+        dt(language, 'deliverablesNone')
       )
     );
   }
 
   out.push('');
-  out.push('OVERDUE');
+  out.push(dt(language, 'overdueHeader'));
   let anyOverdue = false;
   const pushOverdue = (label: string, items: OverviewItem[], render: (i: OverviewItem) => string) => {
     if (items.length === 0) return;
     anyOverdue = true;
-    out.push(`${label} (${items.length}):`);
-    out.push(...listOrNone(items.map(render), items.length, MAX_OVERDUE, ''));
+    out.push(dt(language, 'overdueGroup', { label, n: items.length }));
+    out.push(...listOrNone(language, items.map(render), items.length, MAX_OVERDUE, ''));
   };
-  pushOverdue('Tasks', overview.overdue.tasks, (i) => itemLine(i));
-  pushOverdue('Deliverables', overview.overdue.deliverables, (i) => itemLine(i));
-  pushOverdue('Risks', overview.overdue.risks, (i) => riskLine(i as RiskItem));
-  pushOverdue('RFIs', overview.overdue.rfis, (i) => itemLine(i));
-  pushOverdue('Change orders', overview.overdue.changeOrders, (i) => itemLine(i));
-  pushOverdue('Coordination', overview.overdue.coordination, (i) => itemLine(i));
+  const overdueTasks = dt(language, 'overdueTasks');
+  const overdueDeliverables = dt(language, 'overdueDeliverables');
+  const overdueRisks = dt(language, 'overdueRisks');
+  const overdueRfis = dt(language, 'overdueRfis');
+  const overdueChangeOrders = dt(language, 'overdueChangeOrders');
+  const overdueCoordination = dt(language, 'overdueCoordination');
+  pushOverdue(overdueTasks, overview.overdue.tasks, (i) => itemLine(language, i));
+  pushOverdue(overdueDeliverables, overview.overdue.deliverables, (i) => itemLine(language, i));
+  pushOverdue(overdueRisks, overview.overdue.risks, (i) => riskLine(language, i as RiskItem));
+  pushOverdue(overdueRfis, overview.overdue.rfis, (i) => itemLine(language, i));
+  pushOverdue(overdueChangeOrders, overview.overdue.changeOrders, (i) => itemLine(language, i));
+  pushOverdue(overdueCoordination, overview.overdue.coordination, (i) => itemLine(language, i));
   if (!anyOverdue) {
     if (
       sourceFailed(overview, 'tasks') ||
@@ -602,48 +923,52 @@ export function renderProjectOverview(overview: ProjectOverview): string {
       sourceFailed(overview, 'change_orders') ||
       sourceFailed(overview, 'coordination_milestones')
     ) {
-      out.push('- None in the sources that could be read; a failed source is UNKNOWN, not empty.');
+      out.push(dt(language, 'overdueNoneFailed'));
     } else {
-      out.push('- None in the records read.');
+      out.push(dt(language, 'overdueNone'));
     }
   }
 
   out.push('');
-  out.push('BLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)');
+  out.push(dt(language, 'blockedHeader'));
   if (sourceFailed(overview, 'tasks')) {
-    out.push('- UNKNOWN — the tasks register could not be read.');
+    out.push(dt(language, 'sourceUnknownTasks'));
   } else {
     out.push(
       ...listOrNone(
-        overview.blockedTasks.map(blockedLine),
+        language,
+        overview.blockedTasks.map((t) => blockedLine(language, t)),
         overview.blockedTasks.length,
         MAX_BLOCKED,
-        '- None recorded as blocked.'
+        dt(language, 'blockedNone')
       )
     );
   }
 
   out.push('');
-  out.push('AT RISK (open risk register; application score bands)');
+  out.push(dt(language, 'atRiskHeader'));
   if (sourceFailed(overview, 'risks')) {
-    out.push('- UNKNOWN — the risk register could not be read.');
+    out.push(dt(language, 'sourceUnknownRisks'));
   } else if (overview.atRisk.length === 0) {
     out.push(
-      `- No open risk is recorded. ${count(c.risks.total, 'risk')} recorded in total; this is the register, not a claim that the project has no risk.`
+      dt(language, 'atRiskNone', {
+        total: counted(language, c.risks.total, 'unitRiskOne', 'unitRiskOther'),
+      })
     );
   } else {
     out.push(
       ...listOrNone(
-        overview.atRisk.map(riskLine),
+        language,
+        overview.atRisk.map((r) => riskLine(language, r)),
         overview.atRisk.length,
         MAX_RISKS,
-        '- None recorded as open.'
+        dt(language, 'atRiskNoneOpen')
       )
     );
   }
 
   out.push('');
-  out.push('DECISIONS & RFIs REQUIRING ATTENTION');
+  out.push(dt(language, 'decisionsHeader'));
   if (overview.decisions.length === 0) {
     if (
       sourceFailed(overview, 'rfis') ||
@@ -651,92 +976,95 @@ export function renderProjectOverview(overview: ProjectOverview): string {
       sourceFailed(overview, 'coordination_interfaces') ||
       sourceFailed(overview, 'meeting_minutes')
     ) {
-      out.push('- None in the sources that could be read; a failed source is UNKNOWN, not empty.');
+      out.push(dt(language, 'overdueNoneFailed'));
     } else {
-      out.push('- None recorded as outstanding.');
+      out.push(dt(language, 'decisionsNone'));
     }
   } else {
     out.push(
       ...listOrNone(
-        overview.decisions.map(decisionLine),
+        language,
+        overview.decisions.map((d) => decisionLine(language, d)),
         overview.decisions.length,
         MAX_DECISIONS,
-        '- None recorded as outstanding.'
+        dt(language, 'decisionsNone')
       )
     );
   }
 
   if (overview.briefing) {
-    out.push(...briefingCommitmentSection(overview.briefing));
-    out.push(...briefingCorrespondenceSection(overview.briefing));
+    out.push(...briefingCommitmentSection(language, overview.briefing));
+    out.push(...briefingCorrespondenceSection(language, overview.briefing));
   }
 
   // Increment 1C — the review's own deterministic sections. Present ONLY in
   // review mode; the status and briefing outputs are byte-identical without it.
   if (overview.review) {
-    out.push(...renderProjectReviewSections(overview.review));
+    out.push(...renderProjectReviewSections(overview.review, language));
   }
 
   out.push('');
-  out.push('CHANGES SINCE THE PREVIOUS REVIEW');
-  out.push(changeSummary(overview.changesSince));
+  out.push(dt(language, 'changesHeader'));
+  out.push(changeSummary(language, overview.changesSince));
   if (overview.changesSince.items.length > 0) {
     out.push(
-      ...overview.changesSince.items.slice(0, MAX_CHANGES).map((change) => changeLine(change))
+      ...overview.changesSince.items
+        .slice(0, MAX_CHANGES)
+        .map((change) => changeLine(language, change))
     );
     if (overview.changesSince.total > MAX_CHANGES) {
-      out.push(`… and ${overview.changesSince.total - MAX_CHANGES} more changed record(s).`);
+      out.push(
+        dt(language, 'changesMore', { n: overview.changesSince.total - MAX_CHANGES })
+      );
     }
   }
 
   if (overview.briefing) {
-    out.push(...briefingRecencySection(overview.briefing));
+    out.push(...briefingRecencySection(language, overview.briefing));
   }
 
   out.push('');
-  out.push('PRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)');
+  out.push(dt(language, 'prioritiesHeader'));
   if (overview.nextLook.length === 0) {
-    out.push('- No item reached the priority rule.');
+    out.push(dt(language, 'prioritiesNone'));
   } else {
-    out.push(...overview.nextLook.slice(0, MAX_NEXT).map(nextLine));
+    out.push(...overview.nextLook.slice(0, MAX_NEXT).map((item, i) => nextLine(language, item, i)));
     if (overview.nextLook.length > MAX_NEXT) {
-      out.push(`… and ${overview.nextLook.length - MAX_NEXT} more computed priorit(ies).`);
+      out.push(dt(language, 'prioritiesMore', { n: overview.nextLook.length - MAX_NEXT }));
     }
   }
 
   out.push('');
-  out.push('RECOMMENDATIONS — AI suggestions (not computed from project records)');
-  out.push(
-    '- None on this answer. The deterministic overview is shown without unchecked model commentary; ' +
-      'the PRIORITIES above are the application\'s computed suggestions.'
-  );
+  out.push(dt(language, 'recommendationsHeader'));
+  out.push(dt(language, 'recommendationsNone'));
 
   out.push('');
-  out.push('DATA CONFLICTS AND WARNINGS');
+  out.push(dt(language, 'warningsHeader'));
   const conflictWarnings = overview.dataWarnings.filter(
     (w) => w.severity === 'conflict' || w.severity === 'warning'
   );
   if (conflictWarnings.length === 0) {
-    out.push('- None detected in the records read.');
+    out.push(dt(language, 'warningsNone'));
   } else {
     for (const warning of conflictWarnings.slice(0, MAX_WARNINGS)) {
-      const ids = warning.evidence.length ? ` ${warning.evidence.map(idSuffix).join(' ')}` : '';
-      out.push(`- [${warning.code}] ${warning.message}${ids}`);
+      const ids =
+        warning.evidence.length > 0
+          ? ` ${warning.evidence.map((e) => idSuffix(language, e)).join(' ')}`
+          : '';
+      out.push(dt(language, 'warningLine', { code: warning.code, message: warning.message, ids }));
     }
     if (conflictWarnings.length > MAX_WARNINGS) {
-      out.push(`… and ${conflictWarnings.length - MAX_WARNINGS} more warning(s).`);
+      out.push(dt(language, 'warningsMore', { n: conflictWarnings.length - MAX_WARNINGS }));
     }
   }
   if (overview.dataWarningsTruncated) {
-    out.push(
-      `The warning list was truncated at ${overview.dataWarnings.length} entries; more conflicts may exist.`
-    );
+    out.push(dt(language, 'warningsTruncated', { n: overview.dataWarnings.length }));
   }
 
   out.push('');
-  out.push('UNKNOWN — missing or unverified information');
+  out.push(dt(language, 'unknownHeader'));
   if (overview.unknowns.length === 0 && !overview.briefing?.unknowns.length) {
-    out.push('- None recorded.');
+    out.push(dt(language, 'unknownNone'));
   } else {
     for (const unknown of overview.unknowns) out.push(`- ${unknown}`);
     if (overview.briefing) {
@@ -747,20 +1075,40 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   }
 
   out.push('');
-  out.push('SOURCES');
-  out.push(`Read: ${overview.coverage.read.join(', ') || 'none'}.`);
-  if (overview.briefing) out.push(briefingSourceLine(overview.briefing));
+  out.push(dt(language, 'sourcesHeader'));
+  out.push(
+    dt(language, 'sourcesRead', {
+      sources:
+        language === 'en'
+          ? overview.coverage.read.join(', ') || dt(language, 'sourcesNone')
+          : overview.coverage.read.map((s) => sourceWord(language, s)).join(', ') ||
+            dt(language, 'sourcesNone'),
+    })
+  );
+  if (overview.briefing) out.push(briefingSourceLine(language, overview.briefing));
   if (overview.coverage.failed.length > 0) {
     out.push(
-      `FAILED: ${overview.coverage.failed
-        .map((f) => `${f.source} (${f.error})`)
-        .join(', ')}. A failed source is UNKNOWN, not empty.`
+      dt(language, 'sourcesFailed', {
+        failed: overview.coverage.failed
+          .map((f) =>
+            language === 'en'
+              ? `${f.source} (${f.error})`
+              : `${sourceWord(language, f.source)} (${f.error})`
+          )
+          .join(', '),
+      })
     );
   }
   const foreign = Object.entries(overview.coverage.foreignRowsDropped).filter(([, n]) => (n ?? 0) > 0);
   if (foreign.length > 0) {
     out.push(
-      `Ignored cross-project rows: ${foreign.map(([source, n]) => `${source}=${n}`).join(', ')}.`
+      dt(language, 'sourcesForeign', {
+        rows: foreign
+          .map(([source, n]) =>
+            language === 'en' ? `${source}=${n}` : `${sourceWord(language, source)}=${n}`
+          )
+          .join(', '),
+      })
     );
   }
 

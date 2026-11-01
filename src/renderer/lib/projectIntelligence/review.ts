@@ -32,6 +32,8 @@
 
 import type { AtlasActionProposal } from '../bindings';
 import { parseIsoDay } from '../calendarSense';
+import { dt } from '../deterministicText';
+import type { OutputLanguage } from '../outputLanguage';
 import {
   normaliseItemText,
   resolveMeetingItemIdentities,
@@ -68,6 +70,8 @@ export interface ReconcileMeetingActionsInput {
   minutesFailed: boolean;
   minutesError?: string;
   now: number;
+  /** Reply language for APPLICATION-AUTHORED labels and uncertainty wording. */
+  language?: OutputLanguage;
 }
 
 export interface ReconciliationResult {
@@ -450,6 +454,8 @@ function meetingEvidence(meetingId: string, label: string): ReviewEvidenceRef {
 export function reconcileMeetingActions(
   input: ReconcileMeetingActionsInput
 ): ReconciliationResult {
+  const language = input.language ?? 'en';
+  const L = (key: string, vars?: Record<string, unknown>): string => dt(language, key, vars);
   const projectId = String(input.projectId ?? '').trim();
   const tasks = taskRefs(input.tasks, projectId);
   const taskById = new Map(tasks.map((task) => [task.id.toLowerCase(), task] as const));
@@ -486,21 +492,22 @@ export function reconcileMeetingActions(
 
   if (input.minutesFailed) {
     unknowns.push(
-      `The meeting minutes could not be read (${input.minutesError ?? 'no reason recorded'}); ` +
-        'the recorded actions are UNKNOWN, not zero.'
+      L('reviewUnknownMinutesRead', {
+        error: input.minutesError ?? L('noReasonRecorded'),
+      })
     );
     attention.push({
       code: 'reconciliation_unavailable',
-      label: 'Meeting-action reconciliation is UNKNOWN',
-      detail:
-        'The meeting-minutes register could not be read, so recorded actions could not be compared with tasks.',
+      label: L('reviewAttentionUnavailableLabel'),
+      detail: L('reviewAttentionUnavailableDetail'),
       evidence: [],
     });
   }
   if (input.proposalsFailed) {
     unknowns.push(
-      `The stored meeting-proposal links could not be read (${input.proposalsError ?? 'no reason recorded'}); ` +
-        'action matching used text and explicit references only.'
+      L('reviewUnknownProposalsRead', {
+        error: input.proposalsError ?? L('noReasonRecorded'),
+      })
     );
   }
 
@@ -513,15 +520,15 @@ export function reconcileMeetingActions(
     if (raw.unreadable) {
       meetingsUnreadable += 1;
       unknowns.push(
-        `Meeting minutes "${label}" could not be read (${raw.unreadableReason}); ` +
-          'its recorded actions are UNKNOWN, not zero.'
+        L('reviewUnknownMeetingUnreadable', {
+          label,
+          reason: raw.unreadableReason,
+        })
       );
       attention.push({
         code: 'unreadable_meeting',
-        label: `Unreadable meeting record: ${label}`,
-        detail:
-          'The saved meeting blob is not readable, so its action items cannot be reconciled. ' +
-          'This is a source limitation, not a meeting with no actions.',
+        label: L('reviewAttentionUnreadableLabel', { label }),
+        detail: L('reviewAttentionUnreadableDetail'),
         evidence: [meetingEvidence(meetingId, label)],
       });
       continue;
@@ -529,8 +536,7 @@ export function reconcileMeetingActions(
     if (raw.malformed > 0) {
       malformedItems += raw.malformed;
       unknowns.push(
-        `${raw.malformed} saved item(s) in "${label}" are structurally unreadable; ` +
-          'they are not listed as actions.'
+        L('reviewUnknownMeetingMalformed', { n: raw.malformed, label })
       );
     }
     if (raw.legacy) {
@@ -539,8 +545,7 @@ export function reconcileMeetingActions(
       // out of `actionItems[]` cannot be linked back to the record.
       legacyMeetings += 1;
       unknowns.push(
-        `Meeting minutes "${label}" still store actions in the legacy decisions/actionItems shape; ` +
-          'those actions are report-only until the minutes are saved once and cannot be reconciled by identity.'
+        L('reviewUnknownMeetingLegacy', { label })
       );
       continue;
     }
@@ -560,7 +565,7 @@ export function reconcileMeetingActions(
         // quote, so it is a malformed source row, never a silent non-action.
         malformedItems += 1;
         unknowns.push(
-          `A saved item in "${label}" is structurally unreadable (no readable text); it cannot be reviewed as an action.`
+          L('reviewUnknownItemUnreadable', { label })
         );
         return;
       }
@@ -590,8 +595,7 @@ export function reconcileMeetingActions(
       //    reported as an unrepresented action.
       if (!owner && looksLikeDecision(text)) {
         recorded.classification = 'not_an_action';
-        recorded.uncertaintyReason =
-          'the item is recorded as a decision/note and names no owner, so it is not treated as an assignment';
+        recorded.uncertaintyReason = L('reasonDecisionNotAction');
         items.push(recorded);
         totals.recorded += 1;
         totals.notAction += 1;
@@ -619,8 +623,7 @@ export function reconcileMeetingActions(
       if (referenceId) {
         // The id is explicit but not a task of THIS project. Never resolve it
         // anywhere else: that would be a cross-project read.
-        recorded.uncertaintyReason =
-          'the item names a stored id that is not a task in this project, so it was not matched across projects';
+        recorded.uncertaintyReason = L('reasonForeignKeyOtherProject');
       }
 
       if (proposal && String(proposal.status) === 'applied') {
@@ -633,8 +636,7 @@ export function reconcileMeetingActions(
           totals.represented += 1;
           return;
         }
-        recorded.uncertaintyReason =
-          'an applied meeting proposal exists, but the task it recorded is not in this project\'s task list';
+        recorded.uncertaintyReason = L('reasonAppliedProposalTaskMissing');
       }
 
       const textMatch = findTextMatch(text, tasks);
@@ -655,17 +657,25 @@ export function reconcileMeetingActions(
       const similar = findSimilarTask(text, tasks);
       if (similar) {
         const corroboration: string[] = [];
-        if (sameOwner(owner, similar.task.assignee)) corroboration.push('the same owner');
+        if (sameOwner(owner, similar.task.assignee)) {
+          corroboration.push(L('reasonCorroborationOwner'));
+        }
         if (requiredDate && similar.task.dueDay && requiredDate === similar.task.dueDay) {
-          corroboration.push('the same required date');
+          corroboration.push(L('reasonCorroborationDue'));
         }
         recorded.classification = 'uncertain';
         const previous = recorded.uncertaintyReason;
-        recorded.uncertaintyReason =
-          `a task ("${clampText(similar.task.title, 120)}") shares ${similar.shared} content word(s)` +
-          (corroboration.length ? ` and has ${corroboration.join(' and ')}` : '') +
-          ', but the descriptions differ; this is not proof they are the same obligation.' +
-          (previous ? ` ${previous.charAt(0).toUpperCase()}${previous.slice(1)}` : '');
+        recorded.uncertaintyReason = L('reasonSimilarTaskWording', {
+          title: clampText(similar.task.title, 120),
+          n: similar.shared,
+          corroboration:
+            corroboration.length > 0
+              ? L('reasonCorroborationClause', {
+                  values: corroboration.join(L('reasonCorroborationJoiner')),
+                })
+              : '',
+          previous: previous ? ` ${previous.charAt(0).toUpperCase()}${previous.slice(1)}` : '',
+        });
         items.push(recorded);
         totals.recorded += 1;
         totals.uncertain += 1;
@@ -678,8 +688,9 @@ export function reconcileMeetingActions(
         // rule that a tokenless item is needs_review, not an action).
         recorded.classification = 'uncertain';
         recorded.uncertaintyReason =
-          identity.reason ||
-          'the saved item has no stable identity, so it cannot be reconciled reliably';
+          language === 'is'
+            ? L('reasonNoStableIdentity')
+            : identity.reason || L('reasonNoStableIdentity');
         items.push(recorded);
         totals.recorded += 1;
         totals.uncertain += 1;
@@ -688,8 +699,7 @@ export function reconcileMeetingActions(
 
       if (!owner && !looksLikeAction(text, owner)) {
         recorded.classification = 'uncertain';
-        recorded.uncertaintyReason =
-          'the record names no owner and carries no action language, so it cannot be established as an assignment';
+        recorded.uncertaintyReason = L('reasonNoOwnerNoActionLanguage');
         items.push(recorded);
         totals.recorded += 1;
         totals.uncertain += 1;
@@ -697,8 +707,7 @@ export function reconcileMeetingActions(
       }
 
       recorded.classification = 'unrepresented_candidate';
-      recorded.uncertaintyReason =
-        'no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing';
+      recorded.uncertaintyReason = L('reasonNoMatchingTaskCandidate');
       items.push(recorded);
       totals.recorded += 1;
       totals.unrepresented += 1;
@@ -713,14 +722,17 @@ export function reconcileMeetingActions(
     const overdue = due !== null && endOfDay(due) < input.now;
     attention.push({
       code: overdue ? 'unrepresented_action_due' : 'unrepresented_action',
-      label: `${overdue ? 'Recorded action past its required date' : 'Recorded action'} with no matching task: ${clampText(
-        item.text,
-        120
-      )}`,
+      label: L(overdue ? 'attentionLabelOverdue' : 'attentionLabel', {
+        text: clampText(item.text, 120),
+      }),
       detail:
-        `${item.owner ? `Owner ${item.owner}; ` : ''}` +
-        (item.requiredDate ? `required ${item.requiredDate}; ` : 'no required date recorded; ') +
-        'no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere.',
+        L('attentionDetailPrefix', {
+          owner: item.owner ? L('attentionDetailOwner', { owner: item.owner }) : '',
+          required: item.requiredDate
+            ? L('attentionDetailRequired', { date: item.requiredDate })
+            : L('attentionDetailNoDate'),
+        }) +
+        L('attentionDetailNoTask'),
       evidence: [
         { source: 'meeting_minutes', id: item.meetingId, label: item.meetingLabel },
         ...(item.proposal

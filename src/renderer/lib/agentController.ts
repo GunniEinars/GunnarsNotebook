@@ -228,6 +228,7 @@ import {
   renderMeetingHandoffResponse,
   resolveMeetingReviewSelection,
 } from './meetingTaskHandoff';
+import { resolveOutputLanguage } from './outputLanguage';
 import {
   foreignProjectIdentities,
   historyEntriesForEgress,
@@ -2487,7 +2488,11 @@ export class AgentController {
             meetings,
           });
           if (selection.kind === 'resolved') {
-            content = renderMeetingHandoffResponse(selection.handoff, selection.basis);
+            content = renderMeetingHandoffResponse(
+              selection.handoff,
+              selection.basis,
+              resolveOutputLanguage(authorityMessage)
+            );
             metadata = {
               meetingReviewHandoff: selection.handoff,
               meetingReviewBasis: selection.basis,

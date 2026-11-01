@@ -158,7 +158,8 @@ describe('get_project_overview — real executor, real project binding', () => {
     expect(result.content).toContain('Alpha Project');
     expect(result.content).toContain(ALPHA_ID);
     expect(result.content).toContain('(ID: task-a4)');
-    expect(result.content).toContain('BLOCKED');
+    // The request is Icelandic, so the application-authored answer is Icelandic.
+    expect(result.content).toContain('STOPP');
     expect(result.content).not.toContain('BETA-ONLY');
     expect(result.content).not.toContain(BETA_ID);
 
@@ -277,8 +278,8 @@ describe('get_project_overview — real executor, real project binding', () => {
     const context = await contextFor('Hvað er staðan?', ALPHA_ID);
     const result = await run('get_project_overview', {}, context);
 
-    expect(result.content).toContain('CHANGES SINCE THE PREVIOUS REVIEW');
-    expect(result.content).toContain('the recorded review at');
+    expect(result.content).toContain('BREYTINGAR SÍÐAN FYRRI YFIRFERÐ');
+    expect(result.content).toContain('skráða yfirferðin');
     expect(result.metadata?.reviewMark).toMatchObject({ at: expect.any(Number), id: expect.any(String) });
   });
 
@@ -291,9 +292,9 @@ describe('get_project_overview — real executor, real project binding', () => {
     // A partial read must not advance the delivery bookmark: the failed
     // register's rows were never seen.
     expect(result.metadata?.reviewMark).toBeUndefined();
-    expect(result.content).toContain('Risks: UNKNOWN');
+    expect(result.content).toContain('Áhættur: ÓÞEKKT');
     expect(result.content).toContain('database is locked');
-    expect(result.content).not.toContain('No open risk is recorded');
+    expect(result.content).not.toContain('Engin opin áhætta er skráð');
     expect(unexpectedCommands()).toEqual([]);
   });
 

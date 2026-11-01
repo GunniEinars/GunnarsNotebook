@@ -17,6 +17,7 @@
 
 import { cloudAvailable } from '../aiRouting';
 import { buildEvidenceBundle } from '../evidence';
+import { dt } from '../deterministicText';
 import { ipc } from '../ipc';
 import { reconcileMeetingActions, type ReconciliationResult } from './review';
 import type {
@@ -26,6 +27,7 @@ import type {
   ReviewEvidenceSelection,
 } from './types';
 import type { AtlasActionProposal } from '../bindings';
+import type { OutputLanguage } from '../outputLanguage';
 
 /**
  * Evidence budget for a review.
@@ -59,6 +61,8 @@ export interface GatherProjectReviewInput {
   now: number;
   /** The runtime this evidence may be sent to; `local` never leaves the app. */
   runtime: 'cloud' | 'local';
+  /** Reply language for application-authored labels and uncertainty wording. */
+  language?: OutputLanguage;
 }
 
 function shortError(error: unknown): string {
@@ -204,6 +208,7 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
     minutesFailed: input.minutesFailed,
     ...(input.minutesError ? { minutesError: input.minutesError } : {}),
     now: input.now,
+    language: input.language ?? 'en',
   });
 
   const budget =
@@ -248,7 +253,7 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
     const errorText = shortError(error);
     evidence = { ...evidence, unavailable: [...evidence.unavailable, `evidence_bundle (${errorText})`] };
     unknowns.push(
-      `The bounded evidence bundle could not be built (${errorText}); the review below uses the project roll-up and the register reads only.`
+      dt(input.language ?? 'en', 'reviewUnknownEvidenceBundle', { error: errorText })
     );
   }
 

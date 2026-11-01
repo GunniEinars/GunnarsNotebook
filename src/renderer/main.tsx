@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/globals.css';
 import './i18n';
+import { applyPersistedUiLanguage } from './store/useLocaleStore';
 import { ToastProvider } from './components/ui/toast';
 import { renderFatalErrorScreen } from './lib/fatalError';
 
@@ -80,6 +81,18 @@ const renderApp = () => {
 // Main initialization function
 const initializeApp = async () => {
   console.log('[Main] Initializing application...');
+
+  // 0. The persisted interface language must be active BEFORE the first render.
+  //    The locale store used to be imported only by the lazy Settings route, so
+  //    a stored language reached i18next only once Settings was opened. This is
+  //    the existing store and the existing i18next instance — no second source
+  //    of truth — applied at the bootstrap boundary.
+  try {
+    applyPersistedUiLanguage();
+  } catch (error) {
+    // An unreadable preference must never stop the application from starting.
+    console.warn('[Main] Could not apply the stored interface language:', error);
+  }
 
   try {
     // 1. Ensure the Tauri adapter is ready (waits for global Tauri API)

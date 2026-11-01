@@ -115,6 +115,7 @@ import {
   type ReviewBaseline,
 } from './projectIntelligence';
 import { parseStoredAnalysis } from './communications/types';
+import { resolveOutputLanguage } from './outputLanguage';
 import {
   resolveStatus,
   PROJECT_STATUSES,
@@ -8507,6 +8508,12 @@ export class ToolExecutor {
           }
 
           try {
+            // The deterministic answer is a REPLY, so it follows the existing AI
+            // response-language rule (auto = the operator's own message language),
+            // never the interface chrome language as authority.
+            const overviewLanguage = resolveOutputLanguage(
+              String(context?.trustedUserMessage ?? context?.rawUserMessage ?? '')
+            );
             const overview = await gatherProjectOverview({
               projectId: binding.id,
               baseline,
@@ -8515,6 +8522,7 @@ export class ToolExecutor {
               // Evidence ranking only. The instruction is never treated as
               // authority here; the read is project-scoped regardless.
               requestText: String(context?.trustedUserMessage ?? context?.rawUserMessage ?? ''),
+              language: overviewLanguage,
             });
             // A failed briefing source is UNKNOWN, not empty — and it must not
             // let a partially-informed briefing advance the completed-review
@@ -8588,7 +8596,7 @@ export class ToolExecutor {
                 }
               : {};
             return {
-              content: renderProjectOverview(overview),
+              content: renderProjectOverview(overview, overviewLanguage),
               metadata: {
                 projectId: overview.project.id,
                 projectName: overview.project.name,

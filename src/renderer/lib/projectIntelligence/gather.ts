@@ -15,6 +15,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { gatherProjectBriefing } from './briefing';
 import { buildProjectOverview } from './overview';
 import { gatherProjectReview, reviewAnalysisRuntime } from './reviewGather';
+import type { OutputLanguage } from '../outputLanguage';
 import type {
   ProjectOverviewMode,
   OverviewChangeOrder,
@@ -63,6 +64,11 @@ export interface GatherProjectOverviewOptions {
   /** The operator's own instruction. Used ONLY to rank review evidence. */
   requestText?: string;
   now?: number;
+  /**
+   * Reply language for APPLICATION-AUTHORED deterministic text (limitations,
+   * warnings, computed-priority wording). Defaults to English.
+   */
+  language?: OutputLanguage;
 }
 
 function shortError(error: unknown): string {
@@ -184,21 +190,24 @@ export async function gatherProjectOverview(
   ].filter((failure): failure is SourceReadFailure => Boolean(failure));
 
   const now = options.now ?? Date.now();
-  const overview = buildProjectOverview({
-    project,
-    tasks: taskResult.rows,
-    deliverables: deliverableResult.rows,
-    risks: riskResult.rows,
-    rfis: rfiResult.rows,
-    changeOrders: coResult.rows,
-    meetingMinutes: minutesResult.rows,
-    coordinationMilestones: milestoneResult.rows,
-    coordinationInterfaces: interfaceResult.rows,
-    entityLinks: linkResult.rows,
-    now,
-    baseline: options.baseline,
-    sourceFailures,
-  });
+  const overview = buildProjectOverview(
+    {
+      project,
+      tasks: taskResult.rows,
+      deliverables: deliverableResult.rows,
+      risks: riskResult.rows,
+      rfis: rfiResult.rows,
+      changeOrders: coResult.rows,
+      meetingMinutes: minutesResult.rows,
+      coordinationMilestones: milestoneResult.rows,
+      coordinationInterfaces: interfaceResult.rows,
+      entityLinks: linkResult.rows,
+      now,
+      baseline: options.baseline,
+      sourceFailures,
+    },
+    options.language ?? 'en'
+  );
 
   if (options.mode !== 'briefing' && options.mode !== 'review') return overview;
 
@@ -220,6 +229,7 @@ export async function gatherProjectOverview(
     baseline: options.baseline,
     changesSince: overview.changesSince,
     now,
+    language: options.language ?? 'en',
   });
 
   if (options.mode === 'briefing') return { ...overview, briefing };
@@ -241,6 +251,7 @@ export async function gatherProjectOverview(
     requestText: String(options.requestText ?? ''),
     now,
     runtime: reviewAnalysisRuntime(),
+    language: options.language ?? 'en',
   });
 
   return {

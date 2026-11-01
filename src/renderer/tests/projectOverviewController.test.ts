@@ -443,11 +443,13 @@ describe('deterministic project-overview turn', () => {
     const chunks = await run('Hvað er staðan á verkefninu Alpha B2 Native?');
     const final = chunks.find((c) => typeof c === 'object' && c && c.content);
     expect(final).toBeTruthy();
-    expect(final.content).toContain('FACTS — from project records');
-    expect(final.content).toContain('FACTS — COUNTS FROM PROJECT RECORDS');
-    expect(final.content).toContain('PRIORITIES — deterministic calculation');
-    expect(final.content).toContain('UNKNOWN — missing or unverified information');
-    expect(final.content).toContain('RECOMMENDATIONS — AI suggestions');
+    // An Icelandic request gets the deterministic answer in Icelandic (P1-B);
+    // the facts, ids and counts are unchanged.
+    expect(final.content).toContain('STAÐREYNDIR — úr verkefnaskrám');
+    expect(final.content).toContain('STAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM');
+    expect(final.content).toContain('FORGANGSRÖÐUN — ákvörðuð útreikningi');
+    expect(final.content).toContain('ÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar');
+    expect(final.content).toContain('TILLÖGUR — tillögur gervigreindar');
     expect(final.toolCalls?.[0]?.name).toBe('get_project_overview');
     expect(final.metadata?.deterministic).toBe(true);
     expect(final.metadata?.projectOverview).toBe(true);
@@ -556,8 +558,8 @@ describe('deterministic project BRIEFING turn', () => {
     const chunks = await run('Gefðu mér heildstæða samantekt á verkefni Alpha B2 Native');
     const final = chunks.find((c) => typeof c === 'object' && c && c.content);
 
-    expect(final.content).toContain('COMMITMENTS — RECORDED RESPONSIBILITIES');
-    expect(final.content).toContain('RECENT CORRESPONDENCE — RECORDED FACTS');
+    expect(final.content).toContain('SKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR');
+    expect(final.content).toContain('NÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR');
     expect(final.metadata?.overviewMode).toBe('briefing');
     expect(state.cloudStreams).toBe(0);
     expect(state.localStreams).toBe(0);
@@ -587,9 +589,9 @@ describe('deterministic project BRIEFING turn', () => {
     const chunks = await run('Hvað er staðan á verkefninu Alpha B2 Native?');
     const final = chunks.find((c) => typeof c === 'object' && c && c.content);
 
-    expect(final.content).toContain('FACTS — from project records');
-    expect(final.content).not.toContain('COMMITMENTS — RECORDED RESPONSIBILITIES');
-    expect(final.content).not.toContain('RECENT CORRESPONDENCE — RECORDED FACTS');
+    expect(final.content).toContain('STAÐREYNDIR — úr verkefnaskrám');
+    expect(final.content).not.toContain('SKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR');
+    expect(final.content).not.toContain('NÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR');
     expect(final.metadata?.overviewMode).toBe('status');
     expect(state.commands).not.toContain('scheduled_intent_list');
     expect(state.commands).not.toContain('communication_list');
