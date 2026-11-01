@@ -1,0 +1,1524 @@
+{
+  "startedAt": "2026-11-01T19:27:04.248Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_history_integrity_1096_1793561224247",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_history_integrity_1096_1793561224247\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_history_integrity_1096_1793561224247\\webview2",
+  "fakeModelBase": "http://127.0.0.1:15696",
+  "checks": [
+    {
+      "name": "1. the portfolio conversation holds the three turns it was given",
+      "ok": true,
+      "detail": "messages=6"
+    },
+    {
+      "name": "1b. every durable message has a stable id",
+      "ok": true,
+      "detail": "[\"msg_9da0841b-35af-49a4-8310-ee49110b6e57\",\"msg_47352c33-04ea-4850-9ecc-c03746c905d4\",\"msg_de18f8bc-c7da-4545-96ac-1c09a04455ae\",\"msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556\",\"msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a\",\"msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059\"]"
+    },
+    {
+      "name": "1c. a portfolio turn that NAMES a project is still owned by the portfolio",
+      "ok": true,
+      "detail": "[null,null,null,null,null,null]"
+    },
+    {
+      "name": "2. the Alpha conversation contains ONLY its own turn (no portfolio copies)",
+      "ok": true,
+      "detail": "messages=2"
+    },
+    {
+      "name": "2b. no portfolio message id was copied into the Alpha conversation",
+      "ok": true,
+      "detail": "alpha=[\"msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf\",\"msg_c7646e1f-faec-4633-98fb-042def10c394\"] portfolio=[\"msg_9da0841b-35af-49a4-8310-ee49110b6e57\",\"msg_47352c33-04ea-4850-9ecc-c03746c905d4\",\"msg_de18f8bc-c7da-4545-96ac-1c09a04455ae\",\"msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556\",\"msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a\",\"msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059\"]"
+    },
+    {
+      "name": "2c. the portfolio transcript is unchanged by the Alpha turn",
+      "ok": true,
+      "detail": "now=[\"msg_9da0841b-35af-49a4-8310-ee49110b6e57\",\"msg_47352c33-04ea-4850-9ecc-c03746c905d4\",\"msg_de18f8bc-c7da-4545-96ac-1c09a04455ae\",\"msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556\",\"msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a\",\"msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059\"]"
+    },
+    {
+      "name": "3. the portfolio kept the original six messages and appended the new turn",
+      "ok": true,
+      "detail": "messages=8"
+    },
+    {
+      "name": "3b. every earlier portfolio message kept its exact identity and order",
+      "ok": true,
+      "detail": "[\"msg_9da0841b-35af-49a4-8310-ee49110b6e57\",\"msg_47352c33-04ea-4850-9ecc-c03746c905d4\",\"msg_de18f8bc-c7da-4545-96ac-1c09a04455ae\",\"msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556\",\"msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a\",\"msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059\",\"msg_2e85ef08-a984-4b8a-9258-6346cecc6455\",\"msg_ff0d9174-4fb9-4355-912a-369bdf8152de\"]"
+    },
+    {
+      "name": "4. a longer conversation is not truncated on save",
+      "ok": true,
+      "detail": "messages=10"
+    },
+    {
+      "name": "4b. no earlier message was dropped",
+      "ok": true,
+      "detail": "[\"msg_9da0841b-35af-49a4-8310-ee49110b6e57\",\"msg_47352c33-04ea-4850-9ecc-c03746c905d4\",\"msg_de18f8bc-c7da-4545-96ac-1c09a04455ae\",\"msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556\",\"msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a\",\"msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059\",\"msg_2e85ef08-a984-4b8a-9258-6346cecc6455\",\"msg_ff0d9174-4fb9-4355-912a-369bdf8152de\",\"msg_f10892dd-2b19-4cd0-b0e7-51e958087d83\",\"msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055\"]"
+    },
+    {
+      "name": "5. the Bravo conversation holds only its own turn",
+      "ok": true,
+      "detail": "messages=2"
+    },
+    {
+      "name": "5b. Bravo inherited neither the portfolio nor Alpha history",
+      "ok": true,
+      "detail": "[\"msg_4b7da892-f0df-4fd4-ab1f-064d5c9593d3\",\"msg_f032032e-43db-4e07-ac99-4f9afb6da046\"]"
+    },
+    {
+      "name": "6. returning to Alpha shows the Alpha conversation, not the portfolio",
+      "ok": true,
+      "detail": "messages=2"
+    },
+    {
+      "name": "7. no message id appears in more than one conversation",
+      "ok": true,
+      "detail": "14 ids / 14 unique"
+    },
+    {
+      "name": "8. every conversation resumes with exactly the same message ids",
+      "ok": true,
+      "detail": "[{\"id\":\"default-main-chat\",\"n\":10},{\"id\":\"default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212\",\"n\":2},{\"id\":\"default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44\",\"n\":2}]"
+    },
+    {
+      "name": "8b. the portfolio transcript survived the restart complete",
+      "ok": true,
+      "detail": "messages=10"
+    },
+    {
+      "name": "9. an explicit Clear durably empties that conversation only",
+      "ok": true,
+      "detail": "[{\"id\":\"default-main-chat\",\"n\":10},{\"id\":\"default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212\",\"n\":2},{\"id\":\"default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44\",\"n\":0}]"
+    },
+    {
+      "name": "9b. the cleared conversation stays cleared after a restart",
+      "ok": true,
+      "detail": "messages=0"
+    },
+    {
+      "name": "10. the cleared conversation holds only the new turn",
+      "ok": true,
+      "detail": "messages=2"
+    },
+    {
+      "name": "10b. no pre-clear message was resurrected",
+      "ok": true,
+      "detail": "[\"msg_4824191b-1bf3-471f-b704-c9459548b4c0\",\"msg_c8463caf-98c8-48f1-ad5b-433d7a28bdf9\"]"
+    },
+    {
+      "name": "10c. the other conversations were untouched by the clear and the new turn",
+      "ok": true,
+      "detail": "[{\"id\":\"default-main-chat\",\"n\":10},{\"id\":\"default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212\",\"n\":2},{\"id\":\"default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44\",\"n\":2}]"
+    }
+  ],
+  "snapshots": {
+    "1. after three portfolio turns": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "2. after one Alpha-page turn": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "3. after returning to the portfolio": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "4. after a fifth portfolio turn": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "5. after one Bravo-page turn": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_4b7da892-f0df-4fd4-ab1f-064d5c9593d3",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "Give me a complete briefing on Project Bravo."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_f032032e-43db-4e07-ac99-4f9afb6da046",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "6. back on the Alpha page": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_4b7da892-f0df-4fd4-ab1f-064d5c9593d3",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "Give me a complete briefing on Project Bravo."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_f032032e-43db-4e07-ac99-4f9afb6da046",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "8. before restart": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_4b7da892-f0df-4fd4-ab1f-064d5c9593d3",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "Give me a complete briefing on Project Bravo."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_f032032e-43db-4e07-ac99-4f9afb6da046",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "8. after restart": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_4b7da892-f0df-4fd4-ab1f-064d5c9593d3",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "Give me a complete briefing on Project Bravo."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_f032032e-43db-4e07-ac99-4f9afb6da046",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ],
+    "9. after clearing the Bravo conversation": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": []
+      }
+    ],
+    "9b. after restart following the clear": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": []
+      }
+    ],
+    "10. after a turn in the cleared conversation": [
+      {
+        "id": "default-main-chat",
+        "rowProjectId": null,
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_9da0841b-35af-49a4-8310-ee49110b6e57",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_47352c33-04ea-4850-9ecc-c03746c905d4",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 2,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_de18f8bc-c7da-4545-96ac-1c09a04455ae",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 3,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_9a3ce1eb-2302-4a43-a79c-865e0ec37556",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 4,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_c270fa0c-ea11-4bf5-b8cd-d40feac28c1a",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Review Project Alpha and identify potentially unresolved meeting actions."
+          },
+          {
+            "index": 5,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d5b5af0c-cb1f-4378-a76b-8cfba6247059",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 6,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_2e85ef08-a984-4b8a-9258-6346cecc6455",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "What is the status of Project Alpha?"
+          },
+          {
+            "index": 7,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_ff0d9174-4fb9-4355-912a-369bdf8152de",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          },
+          {
+            "index": 8,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_f10892dd-2b19-4cd0-b0e7-51e958087d83",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 9,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_d93dbec4-ea2d-4ba4-bcd0-383cf530c055",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": null,
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "rowProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_08c1e197-ff86-4d61-b6c5-4c6db20bbcaf",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "Give me a complete briefing on Project Alpha."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c7646e1f-faec-4633-98fb-042def10c394",
+            "effectiveProjectId": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "owner": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      },
+      {
+        "id": "default-main-chat::fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "rowProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+        "messages": [
+          {
+            "index": 0,
+            "role": "user",
+            "kind": "user",
+            "messageId": "msg_4824191b-1bf3-471f-b704-c9459548b4c0",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "Give me a complete briefing on Project Bravo."
+          },
+          {
+            "index": 1,
+            "role": "assistant",
+            "kind": "assistant",
+            "messageId": "msg_c8463caf-98c8-48f1-ad5b-433d7a28bdf9",
+            "effectiveProjectId": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "owner": "fa416b25-6aaf-40f8-8eea-def57c200c44",
+            "content": "FACTS — from project records (computed by the application; READ-ONLY: nothing wa"
+          }
+        ]
+      }
+    ]
+  },
+  "turns": [
+    {
+      "text": "Give me a complete briefing on Project Alpha.",
+      "elapsedMs": 2328,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "What is the status of Project Alpha?",
+      "elapsedMs": 2036,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "Review Project Alpha and identify potentially unresolved meeting actions.",
+      "elapsedMs": 1995,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "Give me a complete briefing on Project Alpha.",
+      "elapsedMs": 1957,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "What is the status of Project Alpha?",
+      "elapsedMs": 1976,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "Give me a complete briefing on Project Alpha.",
+      "elapsedMs": 1932,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID"
+    },
+    {
+      "text": "Give me a complete briefing on Project Bravo.",
+      "elapsedMs": 1942,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Bravo\" (ID"
+    },
+    {
+      "text": "Give me a complete briefing on Project Bravo.",
+      "elapsedMs": 2193,
+      "head": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Bravo\" (ID"
+    }
+  ],
+  "projects": {
+    "alpha": "e1321f00-9ffd-47d1-b695-95831ca7c212",
+    "bravo": "fa416b25-6aaf-40f8-8eea-def57c200c44"
+  },
+  "failed": 0,
+  "passed": 21,
+  "finishedAt": "2026-11-01T19:28:13.553Z"
+}

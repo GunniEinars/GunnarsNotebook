@@ -329,7 +329,7 @@ describe('F4 — document-analysis persistence under the stable Notebook identit
 
   it('a Clear during the analysis refuses the stale visible save', async () => {
     const query = 'Summarize this document.';
-    const saveVisibleSpy = vi.spyOn(agentController as any, 'saveVisibleTurn');
+    const saveVisibleSpy = vi.spyOn(agentController as any, 'appendTurnEntries');
     let release!: () => void;
     state.ollamaGate = new Promise<void>((resolve) => {
       release = resolve;

@@ -114,8 +114,27 @@ export interface AgentContext {
      * Absent on pre-B2 history. A project-scoped cloud payload replays only
      * entries tagged with the SAME project; an untagged legacy entry is not
      * assumed to belong to the project currently on screen.
+     *
+     * This is the EFFECTIVE project of the turn, NOT durable ownership: a
+     * portfolio turn that names Project Alpha is tagged `<Alpha>` while being
+     * owned by the portfolio conversation.
      */
     projectId?: string;
+    /**
+     * DURABLE CONVERSATION OWNERSHIP — the storage project of the conversation
+     * row this message lives in (`null` = the portfolio conversation). Set once,
+     * at the durable write boundary, by `agentController.saveContext`.
+     *
+     * It is deliberately a SECOND fact, separate from `projectId`. Treating the
+     * effective tag as ownership is how a project conversation inherited the
+     * portfolio transcript: the portfolio's own turns were tagged `Project:
+     * Alpha`, so a project-scoped read that filtered on the tag admitted them
+     * and then saved them into the project row.
+     *
+     * Absent on rows written before this field existed; those keep the
+     * historical tagged-fallback rule so an older database still reads.
+     */
+    conversationProjectId?: string | null;
     content: string;
     /**
      * What this entry IS. Absent on pre-3.69 history, where the role decides.

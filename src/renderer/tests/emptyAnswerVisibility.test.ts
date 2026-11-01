@@ -200,7 +200,11 @@ describe('agentController — an empty answer speaks, on every tier', () => {
   });
 
   it('an empty assistant turn is never written to the conversation history', () => {
-    expect(src).toMatch(/if \(historyContent\.trim\(\)\) \{\s*\n\s*context\.history\.push\(\{/);
+    // The assistant entry is CREATED only inside the `historyContent.trim()`
+    // guard, and only that guard adds it to the turn's durable entries.
+    expect(src).toMatch(
+      /if \(historyContent\.trim\(\)\) \{\s*\n\s*assistantMessageId = newConversationMessageId\(\);\s*\n\s*const assistantEntry/
+    );
     // `getContext` already filtered these on read, so the old push was noise
     // rather than corruption — but it burned a history slot and recorded
     // nothing about a turn that had said nothing.

@@ -90,7 +90,6 @@ import {
   inheritEnvelope,
   buildVerifiedConfirmation,
   historyForModel,
-  isReplayedInModelHistory,
   routeCapability,
   envelopeHintFor,
   renderCapabilityForPrompt,
@@ -162,7 +161,6 @@ import { readAtlasContextState, useAtlasContextStore } from '../store/useAtlasCo
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudServiceWithFallback,
-  serviceRecipient,
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
@@ -245,6 +243,7 @@ import {
 // Notebook store keys its display buckets with the same function.
 import {
   conversationStorageId,
+  messageBelongsToConversation,
   MAIN_CHAT_CONVERSATION_ID,
 } from './conversationIdentity';
 export { MAIN_CHAT_CONVERSATION_ID };
@@ -291,7 +290,6 @@ import {
   authorizeCloudDispatchWithConsent,
   buildCloudDispatchRequest,
   clearCloudConsentForConversation,
-  mayCompressHistoryInCloud,
   type CloudConsentAudit,
   type CloudConsentSurface,
   type CloudConsentTrigger,
@@ -846,9 +844,6 @@ export class AgentController {
   private contentWarningLogged: boolean = false;
   private initPromise: Promise<void> | null = null;
   // Provider tracking (reserved for future use)
-
-  // Guards against concurrent history compression on the same conversation
-  private readonly _compressionInProgress = new Set<string>();
 
   // Pending proposal state — stores last proposed action per conversation for confirmation.
   // A destructive proposal carries a resolved canonical target snapshot, so
@@ -1848,6 +1843,13 @@ export class AgentController {
     // Every message this turn writes is tagged with the EFFECTIVE project
     // (what the answer is about), even when it lives in the portfolio row.
     const turnMessageProjectId = effectiveProjectId ?? requestedConversationProjectId;
+    // ...but the ROW it is written to is identified by the conversation's own
+    // storage project. The two are deliberately different facts (P0 daily-use):
+    // a portfolio turn that names Project Alpha writes into the portfolio row.
+    const turnStorageProjectId =
+      conversationProjectOverride === undefined
+        ? turnMessageProjectId
+        : conversationProjectOverride ?? undefined;
 
     /** Foreign identity markers for the project a specific grant authorised. */
     const foreignProjectsForGrant = (grantProjectId?: string | null) =>
@@ -2260,12 +2262,19 @@ export class AgentController {
       const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
-      crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId });
+      const crudUserEntry: AgentContext['history'][number] = { role: 'user', kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId };
+      crudContext.history.push(crudUserEntry);
       // A1 — the persisted identity exists NOW. Publish it before the save so
       // the live surface is never behind the durable row.
       onTurnUserMessageId?.(crudMessageId);
       if (!this.visiblePersistenceTarget(crudContext)) {
-        await this.saveContext(crudContext);
+        // Append THIS turn's request to the conversation that owns it. Writing
+        // `crudContext.history` back would re-save the whole (filtered) view.
+        await this.appendTurnEntries(
+          { conversationId, projectId: turnStorageProjectId },
+          [crudUserEntry],
+          crudContext.clearEpoch
+        );
       }
       const crudResponse = await this.executeAction(
         directCRUD.action,
@@ -2360,7 +2369,8 @@ export class AgentController {
     //    never by its position in a mutable array.
     const currentUserMessageId = newConversationMessageId();
     context.activeUserMessageId = currentUserMessageId;
-    context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId });
+    const currentUserEntry: AgentContext['history'][number] = { role: 'user', kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId };
+    context.history.push(currentUserEntry);
     // A1 — publish the operator turn's durable identity at the earliest safe
     // point: right after it exists and BEFORE the save below. The live bubble
     // displayed by the surface (which may not see the final response at all) is
@@ -2372,7 +2382,15 @@ export class AgentController {
     // written there, by `updateContext`; the internal analysis prompt is never
     // persisted as an ordinary user message.
     if (!this.visiblePersistenceTarget(context)) {
-      await this.saveContext(context);
+      // Append the operator's message to the owning row. A crash or a stop
+      // before the answer still leaves the request on the record, and the
+      // answer is appended by `updateContext` — neither write replaces the
+      // transcript, so a long conversation cannot be truncated by its next turn.
+      await this.appendTurnEntries(
+        { conversationId, projectId: turnStorageProjectId },
+        [currentUserEntry],
+        context.clearEpoch
+      );
     }
 
     // ── ONE ATLAS 1D — the deterministic meeting→task-proposal handoff ───────
@@ -7423,11 +7441,18 @@ User's original request: "${message}"`;
     // switching from Project A to Project B carried A's messages into B's
     // request (and into the cloud payload). An untagged legacy message is not
     // assumed to belong to the current project: the absent tag cannot prove it.
+    //
+    // P0 (daily-use) — the filter is DURABLE OWNERSHIP first, the effective tag
+    // only second. The portfolio's own turns are tagged with the project they
+    // named ("give me a briefing on Alpha" → `projectId: Alpha`), so filtering
+    // on that tag alone admitted the whole portfolio transcript into the Alpha
+    // conversation's first save and COPIED it there. `messageBelongsToConversation`
+    // asks the row that owns the message, which is the only durable answer, and
+    // falls back to the historical tag rule for rows written before ownership
+    // was recorded.
     if (storageProjectId) {
-      context.history = context.history.filter(
-        (msg: any) =>
-          msg?.projectId === storageProjectId ||
-          (!msg?.projectId && savedProjectId === storageProjectId)
+      context.history = context.history.filter((msg: any) =>
+        messageBelongsToConversation(msg, storageProjectId, savedProjectId)
       );
     }
 
@@ -7449,40 +7474,6 @@ User's original request: "${message}"`;
       .filter((msg) => msg.content && msg.content.trim().length > 0);
 
     return context;
-  }
-
-  /**
-   * F4 — write the USER-VISIBLE turn into the stable conversation, exactly
-   * once. The model conversation stays ephemeral and is never persisted.
-   *
-   * The write reuses the existing durable read/save APIs and the ONE clear
-   * generation. `clearEpoch` is the value captured at TURN START: a Clear that
-   * landed while the model was answering advances the durable epoch and makes
-   * this save a refusal, never a resurrection.
-   */
-  private async saveVisibleTurn(
-    context: AgentContext,
-    entries: AgentContext['history']
-  ): Promise<void> {
-    const target = this.visiblePersistenceTarget(context);
-    if (!target || entries.length === 0) return;
-    const visible = await this.getContext(
-      target.conversationId,
-      context.projectId,
-      target.projectId
-    );
-    visible.clearEpoch = context.visibleConversationClearEpoch ?? 0;
-    const userEntry = entries.find((entry) => entry.role === 'user');
-    // Idempotent: a completed write (or a late duplicate) cannot add the same
-    // turn twice. The user message id is assigned once, when the turn starts.
-    if (
-      userEntry?.messageId &&
-      visible.history.some((message) => message.messageId === userEntry.messageId)
-    ) {
-      return;
-    }
-    visible.history.push(...entries);
-    await this.saveContext(visible);
   }
 
   /**
@@ -7543,6 +7534,9 @@ User's original request: "${message}"`;
       lastUserMsg && strippedUserMsg.startsWith(lastUserMsg.content) ? lastUserMsg : undefined;
     const existingOperatorEntry = operatorUserEntry ?? operatorFromPrompt;
     let userMessageIdForResponse = existingOperatorEntry?.messageId;
+    // The user entry THIS turn is responsible for persisting. `undefined` means
+    // the caller already pushed it (the ordinary path) and it is found above.
+    let pushedUserEntry: AgentContext['history'][number] | undefined;
     if (
       !existingOperatorEntry &&
       !context.visibleConversationId &&
@@ -7557,7 +7551,8 @@ User's original request: "${message}"`;
       const userMessageId = newConversationMessageId();
       userMessageIdForResponse = userMessageId;
       context.activeUserMessageId = userMessageId;
-      context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId });
+      pushedUserEntry = { role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId };
+      context.history.push(pushedUserEntry);
     }
 
     // F4 — capture ONLY this turn's visible entries. The user entry is the
@@ -7644,9 +7639,12 @@ User's original request: "${message}"`;
     // local answer could never equal its 1200-char durable copy.
     let assistantMessageId: string | undefined;
     let correctionMessageId: string | undefined;
+    // The entries THIS turn created. They — and only they — are appended to the
+    // durable conversation; the rest of `context.history` is the model view.
+    const turnAssistantEntries: AgentContext['history'] = [];
     if (historyContent.trim()) {
       assistantMessageId = newConversationMessageId();
-      context.history.push({
+      const assistantEntry: AgentContext['history'][number] = {
         role: 'assistant',
         kind: 'assistant',
         content: historyContent,
@@ -7673,7 +7671,9 @@ User's original request: "${message}"`;
             }));
           return withResults.length ? { toolCalls: withResults } : {};
         })(),
-      });
+      };
+      context.history.push(assistantEntry);
+      turnAssistantEntries.push(assistantEntry);
     } else {
       appWarn('[Atlas]', 'Empty answer not written to history', {
         agent: response.agentName,
@@ -7682,7 +7682,7 @@ User's original request: "${message}"`;
 
     if (correctionNotice.trim()) {
       correctionMessageId = newConversationMessageId();
-      context.history.push({
+      const correctionEntry: AgentContext['history'][number] = {
         role: 'assistant',
         kind: 'claim_correction',
         content: correctionNotice,
@@ -7690,7 +7690,9 @@ User's original request: "${message}"`;
         messageId: correctionMessageId,
         agentName: 'System',
         metadata: { claimCorrection: true, at: Date.now() },
-      });
+      };
+      context.history.push(correctionEntry);
+      turnAssistantEntries.push(correctionEntry);
     }
 
     // The durable ids travel with the response. They carry no authority and no
@@ -7711,196 +7713,61 @@ User's original request: "${message}"`;
       // A turn with NO answer is not a completed analysis: nothing is written,
       // so a failed/empty turn cannot be reloaded as a success.
       if (visibleEntries.some((entry) => entry.role === 'assistant')) {
-        const entriesToPersist = [
-          ...(visibleUserEntry ? [visibleUserEntry] : []),
-          ...visibleEntries,
-        ];
-        await this.saveVisibleTurn(context, entriesToPersist);
+        const target = this.visiblePersistenceTarget(context);
+        if (target) {
+          await this.appendTurnEntries(
+            { conversationId: target.conversationId, projectId: target.projectId ?? undefined },
+            [...(visibleUserEntry ? [visibleUserEntry] : []), ...visibleEntries],
+            context.visibleConversationClearEpoch
+          );
+        }
       }
       return;
     }
 
-    // Conversation length management — use policy-driven maxHistoryTurns.
-    // Each turn = 1 user message + 1 assistant message = 2 history entries.
-    const { aiProvider, compressionThreshold, keepRecentMessages } = useAiSettingsStore.getState();
-    const histCloudSvc = getCloudServiceWithFallback();
-    const histUseCloud =
-      providerUsesCloud(aiProvider) && histCloudSvc.isConfigured();
-    const histPolicy = getModePolicy(aiProvider, histUseCloud);
-    // maxHistoryTurns drives everything: local=6 turns, hybrid=6, cloud=10
-    const maxTurns = histPolicy.maxHistoryTurns; // from models.ts
-    const MAX_HISTORY_MESSAGES = compressionThreshold ?? maxTurns * 2; // turns × 2 entries each
-    // Keep recent: for local use sliding window of all turns; cloud compresses to last 8 entries
-    const KEEP_RECENT_MESSAGES = keepRecentMessages ?? (histPolicy.mode === 'local' ? maxTurns * 2 : 8);
-    if (context.history.length > MAX_HISTORY_MESSAGES) {
-      await this.compressOldHistory(context, KEEP_RECENT_MESSAGES);
-    }
-
-    await this.saveContext(context);
+    // P0 (daily-use) — append THIS TURN and nothing else.
+    //
+    // The post-response "history compression" used to run here and then save the
+    // shortened array as the whole conversation, so a conversation past its
+    // threshold lost its oldest messages from the DURABLE row (8 → 4 on the
+    // reported journey). The model-facing window is already enforced when the
+    // prompt is built (`historyForModel(...).slice(-(maxHistoryTurns + 1), -1)`
+    // in `processMessageStream`), so truncating the durable transcript bought
+    // the model nothing and deleted the user's record.
+    const storageProjectId =
+      context.conversationProjectId === undefined
+        ? context.projectId
+        : context.conversationProjectId ?? undefined;
+    await this.appendTurnEntries(
+      { conversationId: context.conversationId, projectId: storageProjectId },
+      [
+        ...(existingOperatorEntry ? [existingOperatorEntry] : []),
+        ...(pushedUserEntry ? [pushedUserEntry] : []),
+        ...turnAssistantEntries,
+      ],
+      context.clearEpoch
+    );
   }
 
-  /**
-   * Compress older history into a rolling summary.
-   * Keeps the last N messages intact so recent context is verbatim.
-   * The summary is prepended as a system note in subsequent message builds.
-   *
-   * Uses the FOREGROUND model (the local main model) — it runs post-response while the user reads
-   * the reply, so speed matters. 4b produces adequate fact-dense summaries for this use.
-   * The heavy model is reserved for synthesis tasks that the user explicitly initiates.
-   *
-   * LOCAL MODE: Uses sliding window only - no generative summary (4B q4 cannot do reliable synthesis)
-   */
-  private async compressOldHistory(context: AgentContext, keepRecent = 4): Promise<void> {
-    // Guard against concurrent compression on the same conversation (e.g., rapid double-send)
-    const convId = context.conversationId;
-    if (this._compressionInProgress.has(convId)) {
-      console.log('[AgentController] Compression already in progress, skipping concurrent call');
-      return;
-    }
-    this._compressionInProgress.add(convId);
-    try {
-      await this._doCompressOldHistory(context, keepRecent);
-    } finally {
-      this._compressionInProgress.delete(convId);
-    }
-  }
-
-  private async _doCompressOldHistory(context: AgentContext, keepRecent = 4): Promise<void> {
-    const KEEP_RECENT = Math.max(2, keepRecent);
-    // The window is measured in entries a model may SEE. A claim correction is a
-    // stored, user-visible entry that occupies a history slot; counting it here
-    // pushed a real user turn out of the verbatim window for every correction.
-    let visible = 0;
-    let cut = context.history.length;
-    for (let i = context.history.length - 1; i >= 0; i--) {
-      if (isReplayedInModelHistory(context.history[i])) visible++;
-      cut = i;
-      if (visible >= KEEP_RECENT) break;
-    }
-    // The summary is MODEL input on every later turn. 3.69.0 built it from ALL
-    // entries, so a correction excluded from the replayed history came back as
-    // "Assistant: ⚠️ Correction: No tool ran…" inside the rolling summary — the
-    // exact pressure `historySemantics` exists to keep away from the model.
-    const toSummarize = historyForModel(context.history.slice(0, cut));
-    if (toSummarize.length < 2) return; // Nothing worth summarizing
-
-    // Check policy - local mode uses sliding window only, no generative summary
-    const { aiProvider: _comprProvider } = useAiSettingsStore.getState();
-    const comprCloudSvc = getCloudServiceWithFallback();
-    const comprUseCloud =
-      (_comprProvider === 'openrouter' || _comprProvider === 'hybrid') &&
-      comprCloudSvc.isConfigured();
-    const comprPolicy = getModePolicy(_comprProvider, comprUseCloud);
-
-    if (comprPolicy.mode === 'local') {
-      // LOCAL MODE CONTRACT: Sliding window only, no generative summary
-      // 4B q4 model cannot reliably synthesize conversation history
-      console.log(
-        `[AgentController] LOCAL MODE: Using sliding window (${KEEP_RECENT} msgs), no generative summary`
-      );
-      context.history = context.history.slice(cut);
-      context.historySummary = undefined; // Clear any existing summary
-      return;
-    }
-
-    const historyText = toSummarize
-      .map((h) => `${h.role === 'assistant' ? 'Assistant' : 'User'}: ${h.content}`)
-      .join('\n');
-
-    const existingSummary = context.historySummary
-      ? `Previous summary: ${context.historySummary}\n\n`
-      : '';
-
-    // Use foreground model (the local main model) for history compression — it runs post-response
-    // while the user reads the reply. Foreground is fast enough for summaries and is
-    // always resident. Using heavy model here would evict it unnecessarily.
-    const { foregroundModel: _comprFm } = useAiSettingsStore.getState();
-    const compressionModel = _comprFm || MODELS.foreground;
-
-    // Policy already checked above for local mode - this is cloud-only path
-    const summaryWordLimit = Math.floor(comprPolicy.summaryBudgetChars / 4); // ~4 chars per word
-
-    // History compression sends the THREAD to a provider after the answer.
-    // A one-request grant authorized that turn's payload, not an unbounded
-    // summary of the whole conversation, so only an explicit CONVERSATION grant
-    // may use cloud here. Without one it compresses locally — never silently.
-    const compressionRequest = comprUseCloud
-      ? buildCloudDispatchRequest({
-          provider: _comprProvider,
-          cloudProvider: comprCloudSvc.getProviderName(),
-          cloudModel: comprCloudSvc.getModel(),
-          // Compression is bound to the service that will actually answer it.
-          // A fallback is deliberately NOT included: compressing the thread is
-          // not worth an extra recipient the user was not shown.
-          recipients: [serviceRecipient(comprCloudSvc)],
-          conversationId: context.conversationId ?? 'main',
-          projectId: context.projectId ?? null,
-          trigger: 'history_compression',
-          surface: 'headless',
-          content: historyText,
-          payload: [{ role: 'user', content: historyText }],
-        })
-      : null;
-    const compressionConsent = compressionRequest
-      ? authorizeCloudDispatch(compressionRequest)
-      : null;
-    const canCompressInCloud = comprUseCloud && mayCompressHistoryInCloud(compressionConsent);
-    if (comprUseCloud && !canCompressInCloud) {
-      appLog(
-        '[CloudConsent]',
-        'History compression kept local — no conversation-scoped cloud authorization',
-        { projectId: context.projectId ?? null }
-      );
-    }
-
-    try {
-      let summaryText = '';
-
-      // Use cloud service if configured for cloud mode, otherwise use Ollama
-      if (
-        canCompressInCloud &&
-        compressionRequest &&
-        comprCloudSvc.isConfigured()
-      ) {
-        const prompt = `${existingSummary}Conversation to summarize:\n${historyText}`;
-        const systemPrompt = `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`;
-        const compressionService = getCloudServiceWithFallback({
-          allowedRecipients: compressionRequest?.recipients,
-        });
-        const cloudResult = await compressionService.chat(prompt, systemPrompt, {
-          allowedRecipients: compressionRequest?.recipients,
-        });
-        summaryText = cloudResult.response.trim();
-      } else {
-        // Fall back to Ollama for local/hybrid when cloud unavailable
-        const result = await ollamaService.executeChatRequest(
-          `${existingSummary}Conversation to summarize:\n${historyText}`,
-          `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`,
-          undefined,
-          compressionModel
-        );
-        summaryText = result.content.trim();
-      }
-
-      const summary = summaryText;
-      if (summary) {
-        // Enforce policy-driven character limit on summary
-        const truncatedSummary =
-          summary.length > comprPolicy.summaryBudgetChars
-            ? summary.substring(0, comprPolicy.summaryBudgetChars) + '...'
-            : summary;
-        context.historySummary = truncatedSummary;
-        context.history = context.history.slice(cut);
-        console.log(
-          `[AgentController] History compressed (7b): ${toSummarize.length} msgs → ${truncatedSummary.length} chars`
-        );
-      }
-    } catch (err) {
-      // Summarization failed — fall back to hard truncation rather than losing all context
-      console.warn('[AgentController] History summarization failed, truncating:', err);
-      context.history = context.history.slice(cut);
-    }
-  }
+  // REMOVED — post-response history compression (P0 daily-use).
+  //
+  // This step ran when a conversation crossed `compressionThreshold` (8)
+  // messages and kept only the newest `keepRecentMessages` (4) of them, then the
+  // caller saved that shortened array as the WHOLE conversation. The reported
+  // journey — portfolio 6 → 8 after the handoff turn → 4 after the next turn —
+  // is exactly that arithmetic, and the four dropped turns were destroyed in
+  // SQLite, not merely hidden.
+  //
+  // It could not have helped the model: the prompt is already bounded when it is
+  // built (`historyForModel(...).slice(-(maxHistoryTurns + 1), -1)` in
+  // `processMessageStream`), and the rolling summary it produced never survived a
+  // turn — `conversation_save` (src-tauri/src/commands/knowledge.rs) has no
+  // `history_summary` column and `conversation_load` never returns one, so the
+  // summary was re-derived from scratch (one provider call per turn) and then
+  // discarded. Its only durable effect was deleting the user's transcript.
+  //
+  // The durable transcript is now bounded by `trimConversationMessages`
+  // (200 messages / 200k chars) alone, and a turn appends only its own entries.
 
   /** Strip <think>...</think> blocks from model output before storing in history. */
   private stripThinkBlocks(text: string): string {
@@ -7931,6 +7798,16 @@ User's original request: "${message}"`;
         ? context.projectId
         : context.conversationProjectId ?? undefined;
     const storageId = conversationStorageId(context.conversationId, storageProjectId);
+    // DURABLE OWNERSHIP — the row that holds a message owns it. `projectId` is
+    // the EFFECTIVE project of the turn and is never ownership; recording the
+    // distinction once, here, is what lets a project conversation read its own
+    // history without admitting a portfolio turn that merely named that project.
+    // An already-stamped message is never re-stamped: ownership does not move.
+    for (const message of boundedHistory) {
+      if (message && message.conversationProjectId === undefined) {
+        message.conversationProjectId = storageProjectId ?? null;
+      }
+    }
     // M1 - a clear that happened after this context was loaded wins. Writing
     // the pre-clear transcript back is exactly how a stopped turn resurrects a
     // conversation the user cleared.
@@ -7996,6 +7873,106 @@ User's original request: "${message}"`;
   }
 
   /**
+   * ONE durable write path for a turn.
+   *
+   * The durable row IS the conversation. `context.history` is the MODEL view: it
+   * is narrowed to the project on screen, it carries named-project tags, and it
+   * may be shortened for the model window. Writing that view back as the whole
+   * conversation is how three separate P0s happened:
+   *
+   *   • a project conversation's first save COPIED every portfolio message that
+   *     named that project into the project row;
+   *   • a save made from a filtered view DELETED the messages the filter hid;
+   *   • a late save from an earlier state REPLACED a newer transcript.
+   *
+   * So a turn writes only the entries it created: read the owning row, add (or
+   * replace) exactly those entries by `messageId`, and save. That is a
+   * read-modify-write of ONE conversation's own row — not a blind append (an
+   * entry already present is not duplicated) and not a union across
+   * conversations (the row and the entries share one storage identity).
+   */
+  private async appendTurnEntries(
+    target: { conversationId: string; projectId: string | undefined },
+    entries: AgentContext['history'],
+    clearEpoch: number | undefined
+  ): Promise<void> {
+    if (!entries || entries.length === 0) return;
+    const storageId = conversationStorageId(target.conversationId, target.projectId);
+    stampMessageIds(entries);
+    await this.enqueueConversationWrite(storageId, async () => {
+      const existing = await this.readStoredMessages(storageId);
+      // A failed read is NOT an empty conversation: writing only the new entries
+      // would delete the transcript. Fail closed and say so.
+      if (existing === null) return;
+      const merged: AgentContext['history'] = [...existing];
+      for (const entry of entries) {
+        const id = entry?.messageId;
+        const at = id ? merged.findIndex((message) => message?.messageId === id) : -1;
+        if (at >= 0) merged[at] = entry;
+        else merged.push(entry);
+      }
+      await this.saveContext({
+        conversationId: target.conversationId,
+        projectId: target.projectId,
+        conversationProjectId: target.projectId ?? null,
+        clearEpoch,
+        history: merged,
+      });
+    });
+  }
+
+  /** Serialise writes per storage identity so two turns cannot lose each other. */
+  private readonly conversationWriteQueue = new Map<string, Promise<void>>();
+
+  private enqueueConversationWrite(
+    storageId: string,
+    work: () => Promise<void>
+  ): Promise<void> {
+    const previous = this.conversationWriteQueue.get(storageId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    const tail = next.catch(() => undefined);
+    this.conversationWriteQueue.set(storageId, tail);
+    void tail.then(() => {
+      if (this.conversationWriteQueue.get(storageId) === tail) {
+        this.conversationWriteQueue.delete(storageId);
+      }
+    });
+    return next;
+  }
+
+  /**
+   * Read ONE conversation row's own messages, with the same local mirror
+   * fallback the durable read uses. `null` means the read could not be
+   * completed — the caller must not write (that would truncate).
+   */
+  private async readStoredMessages(
+    storageId: string
+  ): Promise<AgentContext['history'] | null> {
+    try {
+      const saved = await tauriAdapter.invoke<any>('ai:getConversation', storageId);
+      if (!saved) return [];
+      return Array.isArray(saved.messages) ? (saved.messages as AgentContext['history']) : [];
+    } catch (e) {
+      try {
+        const raw = localStorage.getItem(`conversation_${storageId}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed?.history)) {
+            return parsed.history as AgentContext['history'];
+          }
+        }
+      } catch {
+        /* fall through to the refusal below */
+      }
+      appError(
+        '[AgentController] Could not read the conversation before appending a turn',
+        `${storageId}: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return null;
+    }
+  }
+
+  /**
    * Append an assistant message Atlas is sending UNPROMPTED — a proactive
    * chat-delivered finding or routine narration, not a reply to a request.
    * Everything else that touches `context.history` goes through
@@ -8009,14 +7986,19 @@ User's original request: "${message}"`;
   ): Promise<void> {
     const conversationId = opts?.conversationId ?? MAIN_CHAT_CONVERSATION_ID;
     const context = await this.getContext(conversationId, opts?.projectId);
-    context.history.push({
+    const notice: AgentContext['history'][number] = {
       role: 'assistant',
       kind: 'assistant',
       content: text,
       agentName: opts?.agentName ?? 'Atlas',
       metadata: opts?.metadata,
-    });
-    await this.saveContext(context);
+    };
+    // Append the notice; never re-save the whole (project-filtered) view.
+    await this.appendTurnEntries(
+      { conversationId, projectId: opts?.projectId },
+      [notice],
+      context.clearEpoch
+    );
   }
 
   // ============================================================================
