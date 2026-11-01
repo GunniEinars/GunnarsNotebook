@@ -2070,10 +2070,48 @@ fn parse_attendees(v: &serde_json::Value) -> Vec<String> {
     }
 }
 
-#[command]
-pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
+/// A provider identity is either a non-empty, trimmed string or absent.
+///
+/// Empty/whitespace is an ABSENT identity, never a value: the partial unique
+/// index excludes `''`, and a whitespace "identity" would only defeat dedup while
+/// looking like a real one.
+fn trimmed_provider_id(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The ONE event insert path.
+///
+/// Takes a `&Connection` rather than the global `database::execute`, for two
+/// reasons: the command already holds the global connection (calling `execute`
+/// would deadlock on the non-reentrant mutex), and the concurrency tests must
+/// drive this exact INSERT through independent connections to prove the unique
+/// index, not a copy of the SQL.
+///
+/// `outlook_entry_id` is RAW provider provenance (the EntryID; for a recurring
+/// occurrence it is the shared series id). `outlook_occurrence_key` is the
+/// VERIFIED occurrence identity. They are separate columns on purpose: the raw
+/// series id identifies a series, not an occurrence, so it must never be the
+/// uniqueness key.
+pub(crate) fn insert_event_row(
+    conn: &rusqlite::Connection,
+    data: &serde_json::Value,
+) -> Result<CalendarEvent, String> {
     let now = chrono::Utc::now().timestamp_millis();
     let id = Uuid::new_v4().to_string();
+
+    let outlook_entry_id = trimmed_provider_id(data.get("outlookEntryId"));
+    let outlook_occurrence_key = trimmed_provider_id(data.get("outlookOccurrenceKey"));
+    // An occurrence key without its raw provenance is a half-identity. It cannot
+    // be audited back to the provider item, so refuse it rather than store it.
+    if outlook_occurrence_key.is_some() && outlook_entry_id.is_none() {
+        return Err(
+            "an Outlook occurrence identity requires the raw provider EntryID as provenance"
+                .to_string(),
+        );
+    }
 
     let event = CalendarEvent {
         id: id.clone(),
@@ -2230,20 +2268,54 @@ pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
             .map(|s| s.to_string()),
         created_at: now,
         updated_at: now,
-        // Set only by the Outlook Calendar watcher, never by a normal chat-time
-        // create — the tool description says so, this just doesn't invent one.
-        outlook_entry_id: data
-            .get("outlookEntryId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
+        // Set only by the Outlook Calendar sync, never by a normal chat-time
+        // create — the tool path strips both identity arguments.
+        outlook_entry_id,
+        outlook_occurrence_key,
     };
 
-    database::execute(
-        "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at, outlook_entry_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &serde_json::to_string(&event.attendees).unwrap(), &event.location, &event.color, &event.created_at, &event.updated_at, &event.outlook_entry_id]
+    conn.execute(
+        "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at, outlook_entry_id, outlook_occurrence_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &serde_json::to_string(&event.attendees).unwrap(), &event.location, &event.color, &event.created_at, &event.updated_at, &event.outlook_entry_id, &event.outlook_occurrence_key]
     ).map_err(|e| e.to_string())?;
 
     Ok(event)
+}
+
+#[command]
+pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    insert_event_row(conn, &data)
+}
+
+/// Map one `SELECT * FROM events` row.
+///
+/// ONE mapper because both reads used the same 19 positional fields; a second
+/// copy is how a newly appended column silently reads the wrong index. The v30
+/// and v44 columns are appended by ALTER TABLE, so 17/18 are the identity pair.
+fn read_calendar_event(row: &rusqlite::Row) -> rusqlite::Result<CalendarEvent> {
+    Ok(CalendarEvent {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        task_id: row.get(2)?,
+        title: row.get(3)?,
+        description: row.get(4)?,
+        event_type: row.get(5)?,
+        start_date: row.get(6)?,
+        end_date: row.get(7)?,
+        start_time: row.get(8)?,
+        end_time: row.get(9)?,
+        all_day: row.get::<_, i32>(10)? != 0,
+        recurrence: serde_json::from_str(&row.get::<_, String>(11)?).ok(),
+        attendees: serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default(),
+        location: row.get(13)?,
+        color: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+        outlook_entry_id: row.get(17)?,
+        outlook_occurrence_key: row.get(18)?,
+    })
 }
 
 #[command]
@@ -2262,33 +2334,10 @@ pub fn event_list(
 
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
 
-    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<CalendarEvent> {
-        Ok(CalendarEvent {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            task_id: row.get(2)?,
-            title: row.get(3)?,
-            description: row.get(4)?,
-            event_type: row.get(5)?,
-            start_date: row.get(6)?,
-            end_date: row.get(7)?,
-            start_time: row.get(8)?,
-            end_time: row.get(9)?,
-            all_day: row.get::<_, i32>(10)? != 0,
-            recurrence: serde_json::from_str(&row.get::<_, String>(11)?).ok(),
-            attendees: serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default(),
-            location: row.get(13)?,
-            color: row.get(14)?,
-            created_at: row.get(15)?,
-            updated_at: row.get(16)?,
-            outlook_entry_id: row.get(17)?,
-        })
-    };
-
     let rows = if let Some(pid) = project_id {
-        stmt.query_map([pid], map_row)
+        stmt.query_map([pid], read_calendar_event)
     } else {
-        stmt.query_map([], map_row)
+        stmt.query_map([], read_calendar_event)
     }
     .map_err(|e| e.to_string())?;
 
@@ -2323,28 +2372,7 @@ pub fn event_get(id: String) -> Result<Option<CalendarEvent>, String> {
         .prepare("SELECT * FROM events WHERE id = ?1")
         .map_err(|e| e.to_string())?;
 
-    let result = stmt.query_row([&id], |row| {
-        Ok(CalendarEvent {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            task_id: row.get(2)?,
-            title: row.get(3)?,
-            description: row.get(4)?,
-            event_type: row.get(5)?,
-            start_date: row.get(6)?,
-            end_date: row.get(7)?,
-            start_time: row.get(8)?,
-            end_time: row.get(9)?,
-            all_day: row.get::<_, i32>(10)? != 0,
-            recurrence: serde_json::from_str(&row.get::<_, String>(11)?).ok(),
-            attendees: serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default(),
-            location: row.get(13)?,
-            color: row.get(14)?,
-            created_at: row.get(15)?,
-            updated_at: row.get(16)?,
-            outlook_entry_id: row.get(17)?,
-        })
-    });
+    let result = stmt.query_row([&id], read_calendar_event);
 
     match result {
         Ok(event) => Ok(Some(event)),
@@ -2435,8 +2463,10 @@ pub fn event_update(id: String, data: serde_json::Value) -> Result<CalendarEvent
         created_at: current.created_at,
         updated_at: now,
         // Never changed by update_event — set once at creation by whatever
-        // synced the event in, if anything did.
+        // synced the event in, if anything did. Identity is provenance and
+        // occurrence, not an editable field.
         outlook_entry_id: current.outlook_entry_id,
+        outlook_occurrence_key: current.outlook_occurrence_key,
     };
 
     database::execute(
@@ -2986,31 +3016,71 @@ pub fn doc_notes_delete(id: String) -> Result<bool, String> {
 }
 
 #[cfg(test)]
-mod outlook_occurrence_legacy_tests {
-    //! M2-B1: occurrence identity is NOT a schema migration gate.
+mod outlook_occurrence_tests {
+    //! M2-B2: database-enforced occurrence uniqueness.
     //!
-    //! These tests boot an isolated on-disk SQLite and prove the foundation is
-    //! additive:
+    //! These tests use REAL isolated on-disk SQLite (no mocks, no in-memory
+    //! shortcut for the concurrency case) and prove:
     //!   • legacy `events.outlook_entry_id` values are never rewritten, merged or
-    //!     deleted when new composite occurrence keys are written;
-    //!   • there is still NO UNIQUE(project_id, outlook_entry_id) index and no
-    //!     schema version change;
-    //!   • a project deletion leaves its events with a NULL project_id but keeps
-    //!     their provider identity untouched;
-    //!   • multiple projects, duplicate legacy links, empty/NULL provider ids and
-    //!     manual events all survive.
+    //!     deleted when verified occurrence keys are written;
+    //!   • the partial UNIQUE index allows one verified occurrence per project,
+    //!     distinct siblings, and the same occurrence in another project;
+    //!   • NULL/empty/manual identities are outside the index;
+    //!   • two independent connections racing one occurrence produce exactly one
+    //!     winner and the loser never overwrites it;
+    //!   • a restore/undo insert that conflicts is refused, not applied.
     use super::*;
-    use rusqlite::Connection;
+    use rusqlite::{params, Connection};
     use serde_json::json;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
     use uuid::Uuid;
 
-    const PROJECT_A: &str = "legacy-project-a";
-    const PROJECT_B: &str = "legacy-project-b";
+    const PROJECT_A: &str = "occ-project-a";
+    const PROJECT_B: &str = "occ-project-b";
 
-    fn snapshot(conn: &Connection) -> Vec<(String, Option<String>, Option<String>, String, i64)> {
+    fn temp_path() -> String {
+        std::env::temp_dir()
+            .join(format!(
+                "gn_m2b2_occurrence_{}_{}.db",
+                std::process::id(),
+                Uuid::new_v4()
+            ))
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn cleanup(path: &str) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path, suffix));
+        }
+    }
+
+    fn migrated(path: &str) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+        database::run_migrations(&conn).expect("migrate");
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) \
+             VALUES (?1,'Project A','active',0,0), (?2,'Project B','active',0,0)",
+            params![PROJECT_A, PROJECT_B],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn snapshot(
+        conn: &Connection,
+    ) -> Vec<(String, Option<String>, Option<String>, Option<String>, String, i64)> {
         let mut stmt = conn
             .prepare(
-                "SELECT id, project_id, outlook_entry_id, title, start_date \
+                "SELECT id, project_id, outlook_entry_id, outlook_occurrence_key, title, start_date \
                  FROM events ORDER BY id",
             )
             .unwrap();
@@ -3019,8 +3089,9 @@ mod outlook_occurrence_legacy_tests {
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })
         .unwrap()
@@ -3028,116 +3099,95 @@ mod outlook_occurrence_legacy_tests {
         .unwrap()
     }
 
-    fn unique_index_on_project_and_provider(conn: &Connection) -> bool {
+    fn index_shape(conn: &Connection) -> Option<(bool, bool, Vec<String>)> {
         let mut stmt = conn.prepare("PRAGMA index_list(events)").unwrap();
         let indexes = stmt
             .query_map([], |row| {
-                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)? != 0, row.get::<_, i64>(4)? != 0))
             })
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
+        let (unique, partial) = indexes
+            .into_iter()
+            .find(|(name, _, _)| name == "idx_events_project_occurrence")
+            .map(|(_, unique, partial)| (unique, partial))?;
+        let mut info = conn
+            .prepare("PRAGMA index_info(idx_events_project_occurrence)")
+            .unwrap();
+        let columns = info
+            .query_map([], |row| row.get::<_, String>(2))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        Some((unique, partial, columns))
+    }
 
-        for (name, unique) in indexes {
-            if unique == 0 {
-                continue;
-            }
-            let mut info = conn.prepare(&format!("PRAGMA index_info({})", name)).unwrap();
-            let columns = info
-                .query_map([], |row| row.get::<_, String>(2))
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            if columns.iter().any(|c| c == "project_id")
-                && columns.iter().any(|c| c == "outlook_entry_id")
-            {
-                return true;
-            }
-        }
-        false
+    fn insert_verified(
+        conn: &Connection,
+        project: &str,
+        entry_id: &str,
+        occurrence_key: &str,
+        title: &str,
+    ) -> Result<CalendarEvent, String> {
+        insert_event_row(
+            conn,
+            &json!({
+                "projectId": project,
+                "title": title,
+                "startDate": 12000,
+                "endDate": 12001,
+                "outlookEntryId": entry_id,
+                "outlookOccurrenceKey": occurrence_key,
+            }),
+        )
     }
 
     #[test]
-    fn legacy_rows_survive_occurrence_keys_with_no_unique_migration() {
-        let path_buf = std::env::temp_dir().join(format!(
-            "gn_calendar_occurrence_legacy_{}_{}.db",
-            std::process::id(),
-            Uuid::new_v4()
-        ));
-        let path = path_buf.to_str().unwrap();
-        let _ = std::fs::remove_file(path);
-        database::init_database(path).expect("init db");
+    fn legacy_rows_survive_and_verified_occurrences_are_unique() {
+        let path = temp_path();
+        let conn = migrated(&path);
 
-        let schema_version_before: i64 = {
-            let guard = database::get_connection();
-            let conn = guard.as_ref().unwrap();
+        // Legacy rows: a single linked event, two occurrences of one series
+        // sharing an EntryID, duplicate links, NULL/empty provider ids, a
+        // manual event, a row in another project, and a row with no project.
+        let rows: &[(&str, Option<&str>, Option<&str>, &str, i64)] = &[
+            ("legacy-single", Some(PROJECT_A), Some("E-SINGLE"), "Single", 1000),
+            ("legacy-series-1", Some(PROJECT_A), Some("E-SERIES"), "Series one", 2000),
+            ("legacy-series-2", Some(PROJECT_A), Some("E-SERIES"), "Series two", 3000),
+            ("legacy-dup-1", Some(PROJECT_A), Some("E-DUP"), "Duplicate one", 4000),
+            ("legacy-dup-2", Some(PROJECT_A), Some("E-DUP"), "Duplicate two", 5000),
+            ("legacy-null-provider", Some(PROJECT_A), None, "Null provider", 6000),
+            ("legacy-empty-provider", Some(PROJECT_A), Some(""), "Empty provider", 7000),
+            ("legacy-manual", Some(PROJECT_A), None, "Manual", 8000),
+            ("legacy-project-b", Some(PROJECT_B), Some("E-SERIES"), "Project B series", 9000),
+            ("legacy-orphan", None, Some("E-SERIES"), "No project", 10000),
+        ];
+        for (id, project, provider, title, start) in rows {
             conn.execute(
-                "INSERT INTO projects (id, name, status, created_at, updated_at) \
-                 VALUES (?1,'Project A','active',0,0), (?2,'Project B','active',0,0)",
-                params![PROJECT_A, PROJECT_B],
+                "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?4, 0, 0, 0, 0, ?5)",
+                params![id, project, title, start, provider],
             )
             .unwrap();
+        }
 
-            // Legacy rows: a single linked event, two occurrences of one series
-            // sharing an EntryID, duplicate links, NULL/empty provider ids, a
-            // manual event, a row in another project, and a row with no project.
-            let rows: &[(&str, Option<&str>, Option<&str>, &str, i64)] = &[
-                ("legacy-single", Some(PROJECT_A), Some("E-SINGLE"), "Single", 1000),
-                ("legacy-series-1", Some(PROJECT_A), Some("E-SERIES"), "Series one", 2000),
-                ("legacy-series-2", Some(PROJECT_A), Some("E-SERIES"), "Series two", 3000),
-                ("legacy-dup-1", Some(PROJECT_A), Some("E-DUP"), "Duplicate one", 4000),
-                ("legacy-dup-2", Some(PROJECT_A), Some("E-DUP"), "Duplicate two", 5000),
-                ("legacy-null-provider", Some(PROJECT_A), None, "Null provider", 6000),
-                ("legacy-empty-provider", Some(PROJECT_A), Some(""), "Empty provider", 7000),
-                ("legacy-manual", Some(PROJECT_A), None, "Manual", 8000),
-                ("legacy-project-b", Some(PROJECT_B), Some("E-SERIES"), "Project B series", 9000),
-                ("legacy-orphan", None, Some("E-SERIES"), "No project", 10000),
-            ];
-            for (id, project, provider, title, start) in rows {
-                conn.execute(
-                    "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id) \
-                     VALUES (?1, ?2, ?3, ?4, ?4, 0, 0, 0, 0, ?5)",
-                    params![id, project, title, start, provider],
-                )
-                .unwrap();
-            }
-
-            conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
-        };
-
-        let before = {
-            let guard = database::get_connection();
-            let conn = guard.as_ref().unwrap();
-            snapshot(conn)
-        };
+        let before = snapshot(&conn);
         assert_eq!(before.len(), 10);
 
         // Three occurrences of one recurring series receive DISTINCT composite
-        // keys; a fourth (single) keeps its raw EntryID. All are writes into the
-        // existing column — the legacy rows are not touched.
-        for (id, key) in [
-            ("new-occ-1", "occ:v1:GLOBAL-SERIES:1000"),
-            ("new-occ-2", "occ:v1:GLOBAL-SERIES:2000"),
-            ("new-occ-3", "occ:v1:GLOBAL-SERIES:3000"),
-            ("new-single", "E-NEW-SINGLE"),
+        // keys; a fourth (single) carries its raw EntryID as BOTH provenance and
+        // occurrence identity. The legacy rows are never touched.
+        for (entry, key, title) in [
+            ("E-SERIES", "occ:v1:GLOBAL-SERIES:1000", "new-occ-1"),
+            ("E-SERIES", "occ:v1:GLOBAL-SERIES:2000", "new-occ-2"),
+            ("E-SERIES", "occ:v1:GLOBAL-SERIES:3000", "new-occ-3"),
+            ("E-NEW-SINGLE", "E-NEW-SINGLE", "new-single"),
         ] {
-            event_create(json!({
-                "id": id,
-                "projectId": PROJECT_A,
-                "title": id,
-                "startDate": 12000,
-                "endDate": 12001,
-                "outlookEntryId": key,
-            }))
-            .expect("new occurrence event");
+            insert_verified(&conn, PROJECT_A, entry, key, title).expect("verified occurrence");
         }
 
-        let guard = database::get_connection();
-        let conn = guard.as_ref().unwrap();
-        let after = snapshot(conn);
-
-        // Every legacy row is byte-for-byte identical (identity, project,
-        // provider id, title and start).
+        let after = snapshot(&conn);
         for row in &before {
             assert!(
                 after.contains(row),
@@ -3147,15 +3197,14 @@ mod outlook_occurrence_legacy_tests {
         }
         assert_eq!(after.len(), before.len() + 4);
 
-        // No UNIQUE(project_id, outlook_entry_id) and no schema bump.
-        assert!(
-            !unique_index_on_project_and_provider(conn),
-            "M2-B1 must not introduce a uniqueness migration"
-        );
-        let schema_version_after: i64 = conn
+        let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(schema_version_after, schema_version_before);
+        assert_eq!(version, 44);
+        let (unique, partial, columns) = index_shape(&conn).expect("occurrence index");
+        assert!(unique, "the occurrence index must be UNIQUE");
+        assert!(partial, "the occurrence index must be partial");
+        assert_eq!(columns, vec!["project_id", "outlook_occurrence_key"]);
 
         // Duplicate legacy links remain two rows: never merged or retagged.
         let duplicates: i64 = conn
@@ -3167,21 +3216,299 @@ mod outlook_occurrence_legacy_tests {
             .unwrap();
         assert_eq!(duplicates, 2);
 
-        drop(guard);
+        // The database is the authority: the same verified occurrence in the
+        // same project is refused...
+        let duplicate = insert_verified(
+            &conn,
+            PROJECT_A,
+            "E-SERIES",
+            "occ:v1:GLOBAL-SERIES:1000",
+            "duplicate attempt",
+        );
+        assert!(duplicate.is_err(), "a duplicate occurrence must be refused");
+        assert!(
+            duplicate.unwrap_err().to_lowercase().contains("unique constraint"),
+            "the refusal must come from the unique index"
+        );
+        let winner: (String, String) = conn
+            .query_row(
+                "SELECT title, outlook_entry_id FROM events \
+                 WHERE project_id = ?1 AND outlook_occurrence_key = ?2",
+                params![PROJECT_A, "occ:v1:GLOBAL-SERIES:1000"],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(winner, ("new-occ-1".to_string(), "E-SERIES".to_string()));
+        let count_for_key: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events \
+                 WHERE project_id = ?1 AND outlook_occurrence_key = ?2",
+                params![PROJECT_A, "occ:v1:GLOBAL-SERIES:1000"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count_for_key, 1, "the losing write must not add a row");
+
+        // ...while the SAME occurrence in another project is legitimate.
+        insert_verified(
+            &conn,
+            PROJECT_B,
+            "E-SERIES",
+            "occ:v1:GLOBAL-SERIES:1000",
+            "project B occurrence",
+        )
+        .expect("per-project uniqueness");
 
         // Deleting a project leaves its event with a NULL project_id, not a
-        // deleted row and not a rewritten provider identity.
-        project_delete(PROJECT_B.to_string()).expect("delete project B");
-        let guard = database::get_connection();
-        let conn = guard.as_ref().unwrap();
-        let (project_id, provider_id): (Option<String>, Option<String>) = conn
+        // deleted row and not a rewritten identity.
+        conn.execute("DELETE FROM projects WHERE id = ?1", params![PROJECT_B])
+            .unwrap();
+        let (project_id, provider_id, occurrence_key): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = conn
             .query_row(
-                "SELECT project_id, outlook_entry_id FROM events WHERE id = 'legacy-project-b'",
+                "SELECT project_id, outlook_entry_id, outlook_occurrence_key \
+                 FROM events WHERE id = 'legacy-project-b'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
         assert!(project_id.is_none(), "project deletion must leave project_id NULL");
         assert_eq!(provider_id.as_deref(), Some("E-SERIES"));
+        assert!(occurrence_key.is_none());
+
+        drop(conn);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn two_independent_connections_racing_one_occurrence_have_exactly_one_winner() {
+        let path = temp_path();
+        {
+            let setup = migrated(&path);
+            setup.execute("DELETE FROM projects WHERE id = ?1", params![PROJECT_B]).unwrap();
+        }
+
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for title in ["racer one", "racer two"] {
+            let barrier = Arc::clone(&barrier);
+            let path = path.clone();
+            handles.push(thread::spawn(move || {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
+                barrier.wait();
+                let result = insert_verified(
+                    &conn,
+                    PROJECT_A,
+                    "E-RACE",
+                    "occ:v1:RACE:5000",
+                    title,
+                );
+                (title, result)
+            }));
+        }
+
+        let results: Vec<(&str, Result<CalendarEvent, String>)> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let winners: Vec<&str> = results
+            .iter()
+            .filter(|(_, result)| result.is_ok())
+            .map(|(title, _)| *title)
+            .collect();
+        let losers: Vec<&str> = results
+            .iter()
+            .filter(|(_, result)| result.is_err())
+            .map(|(title, _)| *title)
+            .collect();
+        assert_eq!(winners.len(), 1, "exactly one insert must win");
+        assert_eq!(losers.len(), 1, "exactly one insert must lose");
+        assert!(
+            results
+                .iter()
+                .filter_map(|(_, result)| result.as_ref().err())
+                .all(|error| error.to_lowercase().contains("unique constraint")),
+            "the losing write must fail on the unique index, not another error"
+        );
+
+        let verify = Connection::open(&path).unwrap();
+        let rows: Vec<(String, String)> = verify
+            .prepare(
+                "SELECT title, outlook_entry_id FROM events \
+                 WHERE project_id = ?1 AND outlook_occurrence_key = ?2",
+            )
+            .unwrap()
+            .query_map(params![PROJECT_A, "occ:v1:RACE:5000"], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].0,
+            winners[0].to_string(),
+            "the winner row was not overwritten"
+        );
+        assert_eq!(rows[0].1, "E-RACE");
+        assert_ne!(
+            rows[0].0,
+            losers[0].to_string(),
+            "the loser never replaced the winner"
+        );
+
+        drop(verify);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn distinct_siblings_and_per_project_occurrences_are_allowed() {
+        let path = temp_path();
+        let conn = migrated(&path);
+
+        for (offset, title) in [(1000, "sibling 1"), (2000, "sibling 2"), (3000, "sibling 3")] {
+            insert_verified(
+                &conn,
+                PROJECT_A,
+                "E-SERIES",
+                &format!("occ:v1:GLOBAL-SERIES:{}", offset),
+                title,
+            )
+            .expect("a distinct sibling");
+        }
+        insert_verified(
+            &conn,
+            PROJECT_B,
+            "E-SERIES",
+            "occ:v1:GLOBAL-SERIES:1000",
+            "same occurrence, other project",
+        )
+        .expect("project-scoped uniqueness");
+
+        let a: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE project_id = ?1",
+                params![PROJECT_A],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let b: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE project_id = ?1",
+                params![PROJECT_B],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(a, 3, "all three siblings stay distinct");
+        assert_eq!(b, 1, "the other project keeps its own occurrence");
+
+        drop(conn);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn null_empty_and_manual_identities_stay_outside_the_index() {
+        let path = temp_path();
+        let conn = migrated(&path);
+
+        // Manual events and events with no/empty identity may repeat freely.
+        let manual_rows: &[(&str, Option<&str>, Option<&str>)] = &[
+            ("manual-1", None, None),
+            ("manual-2", None, None),
+            ("empty-entry", Some(""), None),
+            ("blank-entry", Some("   "), None),
+            ("legacy-only", Some("E-LEGACY"), None),
+        ];
+        for (id, provider, occurrence) in manual_rows {
+            conn.execute(
+                "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id, outlook_occurrence_key) \
+                 VALUES (?1, ?2, ?1, 1, 1, 0, 0, 0, 0, ?3, ?4)",
+                params![id, PROJECT_A, provider, occurrence],
+            )
+            .unwrap();
+        }
+
+        // A half-identity is refused: an occurrence key without raw provenance
+        // cannot be audited back to the provider item.
+        let half = insert_event_row(
+            &conn,
+            &json!({
+                "projectId": PROJECT_A,
+                "title": "half identity",
+                "startDate": 1,
+                "endDate": 1,
+                "outlookOccurrenceKey": "occ:v1:G:1",
+            }),
+        );
+        assert!(half.is_err(), "an occurrence key without EntryID must be refused");
+
+        let half_with_blank_entry = insert_event_row(
+            &conn,
+            &json!({
+                "projectId": PROJECT_A,
+                "title": "half identity",
+                "startDate": 1,
+                "endDate": 1,
+                "outlookEntryId": "   ",
+                "outlookOccurrenceKey": "occ:v1:G:1",
+            }),
+        );
+        assert!(
+            half_with_blank_entry.is_err(),
+            "a whitespace EntryID is an ABSENT identity"
+        );
+
+        // The same verified occurrence is still enforced.
+        insert_verified(&conn, PROJECT_A, "E-ONE", "occ:v1:G:ONE", "one").unwrap();
+        assert!(insert_verified(&conn, PROJECT_A, "E-ONE", "occ:v1:G:ONE", "two").is_err());
+
+        drop(conn);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_restore_insert_that_conflicts_with_a_newer_occurrence_is_refused() {
+        let path = temp_path();
+        let conn = migrated(&path);
+
+        // The original synced row.
+        let original = insert_verified(&conn, PROJECT_A, "E-RESTORE", "occ:v1:G:9000", "original")
+            .expect("original row");
+        // It is deleted, then a NEWER sync writes the same occurrence again.
+        conn.execute("DELETE FROM events WHERE id = ?1", params![original.id])
+            .unwrap();
+        insert_verified(&conn, PROJECT_A, "E-RESTORE", "occ:v1:G:9000", "newer winner")
+            .expect("newer winner");
+
+        // An undo/restore replays the ORIGINAL snapshot. It must not overwrite
+        // the newer row and must not create a second one.
+        let restore = insert_event_row(
+            &conn,
+            &json!({
+                "projectId": PROJECT_A,
+                "title": "restored original",
+                "startDate": 12000,
+                "endDate": 12001,
+                "outlookEntryId": "E-RESTORE",
+                "outlookOccurrenceKey": "occ:v1:G:9000",
+            }),
+        );
+        assert!(restore.is_err(), "a conflicting restore must be refused");
+        let rows: Vec<String> = conn
+            .prepare(
+                "SELECT title FROM events \
+                 WHERE project_id = ?1 AND outlook_occurrence_key = ?2",
+            )
+            .unwrap()
+            .query_map(params![PROJECT_A, "occ:v1:G:9000"], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(rows, vec!["newer winner".to_string()]);
+
+        drop(conn);
+        cleanup(&path);
     }
 }

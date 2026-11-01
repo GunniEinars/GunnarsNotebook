@@ -201,6 +201,25 @@ describe('matching Dagatal events by occurrence identity', () => {
     expect(matchMeetingToExistingEvent(m, index)).toEqual({ kind: 'occurrence', eventId: 'ev-1' });
   });
 
+  it('indexes the verified occurrence key WITHOUT the raw series id on the same row', () => {
+    const m = occurrence(7);
+    const key = occurrenceKeyForMeeting(m);
+    const index = buildEventsIndex([
+      { id: 'ev-1', outlookEntryId: 'SERIES-1', outlookOccurrenceKey: key },
+    ]);
+    // The row proves this occurrence...
+    expect(matchMeetingToExistingEvent(m, index)).toEqual({ kind: 'occurrence', eventId: 'ev-1' });
+    // ...but its raw series EntryID must NOT block a sibling occurrence.
+    expect(matchMeetingToExistingEvent(occurrence(14), index)).toEqual({ kind: 'none' });
+  });
+
+  it('still reads an M2-B1 composite stored only in outlook_entry_id', () => {
+    const m = occurrence(7);
+    const key = occurrenceKeyForMeeting(m);
+    const index = buildEventsIndex([{ id: 'ev-old', outlookEntryId: key }]);
+    expect(matchMeetingToExistingEvent(m, index)).toEqual({ kind: 'occurrence', eventId: 'ev-old' });
+  });
+
   it('refuses to treat a legacy series EntryID as proof for a recurring occurrence', () => {
     const m = occurrence(7);
     const index = buildEventsIndex([{ id: 'ev-old', outlookEntryId: 'SERIES-1' }]);
@@ -284,12 +303,19 @@ describe('the diff never collapses sibling occurrences', () => {
   });
 });
 
-describe('the write payload carries the occurrence key', () => {
-  it('writes the composite key for a recurring occurrence, not the shared EntryID', () => {
+describe('the write payload carries BOTH identities', () => {
+  it('writes the raw series EntryID for provenance and the composite key for uniqueness', () => {
     const m = occurrence(7);
     const payload = eventPayloadForMeeting(m, 'pA');
-    expect(payload.outlookEntryId).toBe(occurrenceKeyForMeeting(m));
-    expect(payload.outlookEntryId).not.toBe('SERIES-1');
+    expect(payload.outlookEntryId).toBe('SERIES-1');
+    expect(payload.outlookOccurrenceKey).toBe(occurrenceKeyForMeeting(m));
+    expect(payload.outlookOccurrenceKey).not.toBe('SERIES-1');
+  });
+
+  it('keeps a single appointment raw identity equal to its occurrence key', () => {
+    const payload = eventPayloadForMeeting(meeting({ entryId: 'SINGLE-1' }), 'pA');
+    expect(payload.outlookEntryId).toBe('SINGLE-1');
+    expect(payload.outlookOccurrenceKey).toBe('SINGLE-1');
   });
 
   it('refuses to write an unverified occurrence', () => {
@@ -316,6 +342,7 @@ describe('the sync creates siblings exactly once', () => {
       const row: ExistingEvent = {
         id: `ev-${next++}`,
         outlookEntryId: String(payload.outlookEntryId ?? ''),
+        outlookOccurrenceKey: String(payload.outlookOccurrenceKey ?? ''),
       };
       events.push(row);
       return row;
@@ -361,7 +388,8 @@ describe('the sync creates siblings exactly once', () => {
     });
 
     expect(first.created).toHaveLength(3);
-    expect(h.events.map((e) => e.outlookEntryId).sort()).toEqual([...keys].sort());
+    expect(h.events.map((e) => e.outlookOccurrenceKey).sort()).toEqual([...keys].sort());
+    expect(h.events.every((e) => e.outlookEntryId === 'SERIES-1')).toBe(true);
     expect(first.verified).toBe(true);
 
     const second = await syncCalendarWindow({
@@ -373,6 +401,110 @@ describe('the sync creates siblings exactly once', () => {
     });
     expect(second.created).toHaveLength(0);
     expect(second.analysis.diff.alreadyInDagatal).toBe(3);
+  });
+
+  it('reports a concurrent winner as already present ONLY after verified read-back', async () => {
+    const m = occurrence(7);
+    const h = harness([m]);
+    const key = occurrenceKeyForMeeting(m);
+    let attempts = 0;
+    h.deps.createEvent = async (payload) => {
+      attempts += 1;
+      // The OTHER writer committed first. Our insert then loses the unique race.
+      h.events.push({
+        id: 'ev-winner',
+        outlookEntryId: String(payload.outlookEntryId ?? ''),
+        outlookOccurrenceKey: String(payload.outlookOccurrenceKey ?? ''),
+      });
+      throw new Error(
+        'UNIQUE constraint failed: events.project_id, events.outlook_occurrence_key',
+      );
+    };
+
+    const result = await syncCalendarWindow({
+      window: { startMs: 0, endMs: 1, label: 'test' },
+      preview: false,
+      projectId: projectA.id,
+      reviewedScope: { projectId: projectA.id, outlookEntryIds: [key] },
+      ...h.deps,
+    });
+
+    expect(attempts).toBe(1);
+    expect(result.created).toHaveLength(0);
+    expect(result.failed).toHaveLength(0);
+    expect(result.reviewedOutcomes).toEqual([
+      expect.objectContaining({ outlookEntryId: key, state: 'already_present' }),
+    ]);
+    expect(renderCalendarSync(result)).toMatch(/already in Dagatal/i);
+  });
+
+  it('two concurrent syncs of one occurrence create exactly one row', async () => {
+    const m = occurrence(7);
+    const h = harness([m]);
+    const key = occurrenceKeyForMeeting(m);
+    const writes: ExistingEvent[] = [];
+    let next = 1;
+    // The same uniqueness rule the database enforces, simulated in the seam so
+    // the two syncs actually race instead of both appending.
+    h.deps.createEvent = async (payload) => {
+      const occurrenceKey = String(payload.outlookOccurrenceKey ?? '');
+      if (writes.some((row) => row.outlookOccurrenceKey === occurrenceKey)) {
+        throw new Error(
+          'UNIQUE constraint failed: events.project_id, events.outlook_occurrence_key',
+        );
+      }
+      const row: ExistingEvent = {
+        id: `ev-${next++}`,
+        outlookEntryId: String(payload.outlookEntryId ?? ''),
+        outlookOccurrenceKey: occurrenceKey,
+      };
+      writes.push(row);
+      return row;
+    };
+    h.deps.eventsForProject = async () => writes;
+
+    const options = {
+      window: { startMs: 0, endMs: 1, label: 'test' },
+      preview: false,
+      projectId: projectA.id,
+      reviewedScope: { projectId: projectA.id, outlookEntryIds: [key] },
+      ...h.deps,
+    };
+    const [first, second] = await Promise.all([
+      syncCalendarWindow(options),
+      syncCalendarWindow(options),
+    ]);
+
+    expect(writes).toHaveLength(1);
+    expect(first.created.length + second.created.length).toBe(1);
+    const states = [...first.reviewedOutcomes, ...second.reviewedOutcomes].map((o) => o.state);
+    expect(states.filter((s) => s === 'created')).toHaveLength(1);
+    expect(states.filter((s) => s === 'already_present')).toHaveLength(1);
+    expect([...first.failed, ...second.failed]).toHaveLength(0);
+  });
+
+  it('keeps a different write failure a real failure (no matching row)', async () => {
+    const m = occurrence(7);
+    const h = harness([m]);
+    const key = occurrenceKeyForMeeting(m);
+    h.deps.createEvent = async () => {
+      throw new Error('disk I/O error');
+    };
+
+    const result = await syncCalendarWindow({
+      window: { startMs: 0, endMs: 1, label: 'test' },
+      preview: false,
+      projectId: projectA.id,
+      reviewedScope: { projectId: projectA.id, outlookEntryIds: [key] },
+      ...h.deps,
+    });
+
+    expect(result.created).toHaveLength(0);
+    expect(result.failed).toHaveLength(1);
+    expect(result.reviewedOutcomes).toEqual([
+      expect.objectContaining({ outlookEntryId: key, state: 'failed' }),
+    ]);
+    expect(result.reviewedOutcomes[0].state).not.toBe('already_present');
   });
 
   it('accepts three distinct occurrence keys as a reviewed scope and rejects duplicates', () => {

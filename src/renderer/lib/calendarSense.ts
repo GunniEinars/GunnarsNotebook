@@ -13,8 +13,10 @@
  *   - The APP resolves a relative phrase ("yesterday", "next 3 days") to explicit
  *     epoch bounds. The model never computes a window.
  *   - The APP computes the difference: Outlook entries MINUS events already
- *     carrying the same stable Outlook identity (`events.outlook_entry_id`).
- *     The model never counts.
+ *     carrying the same verified occurrence identity
+ *     (`events.outlook_occurrence_key`, with the legacy
+ *     `events.outlook_entry_id` value as a read-only fallback). The model never
+ *     counts.
  *   - The APP performs the write only after the user confirms (preview first),
  *     and re-checks identity immediately before each create so a repeated sync —
  *     or the loop running at the same time — cannot produce a duplicate.
@@ -328,12 +330,14 @@ export interface CalendarDiff {
 
 /**
  * The computed difference. Pure: associations and the events index are inputs,
- * so the rule "missing = Outlook − existing outlookEntryId" is unit-testable
+ * so the rule "missing = Outlook − existing provider occurrence identity" is unit-testable
  * without Outlook, IPC or a clock.
  *
- * `eventsByProject` maps projectId → (outlookEntryId → eventId). The identity is
- * the PROVIDER id, never title/time (two real meetings can share a title and an
- * hour legitimately); an event without a provider id never satisfies it.
+ * `eventsByProject` maps projectId → (occurrenceKey → eventId). The identity is
+ * the PROVIDER occurrence id, never title/time (two real meetings can share a
+ * title and an hour legitimately); an event without a provider id never
+ * satisfies it. A pre-v44 row contributes its `outlookEntryId` value as a legacy
+ * fallback, which is exactly what the DB backfill could not prove safely.
  */
 export function computeCalendarDiff(input: {
   meetings: CalendarMeeting[];
@@ -475,7 +479,10 @@ export function scopeCalendarAnalysis(analysis: CalendarAnalysis, projectId: str
 /** Minimal event shape the diff needs from `event_list`. */
 export interface ExistingEvent {
   id: string;
+  /** Raw provider provenance (the EntryID; a series id for a recurring series). */
   outlookEntryId?: string | null;
+  /** Verified occurrence identity; absent on pre-v44 rows and manual events. */
+  outlookOccurrenceKey?: string | null;
 }
 
 export interface CalendarSenseDeps {
@@ -578,7 +585,11 @@ export async function defaultCalendarProjectAuthority(
 async function defaultEventsForProject(projectId: string): Promise<ExistingEvent[]> {
   try {
     const events = (await tauriAdapter.invoke<any[]>('event_list', { projectId })) || [];
-    return events.map((e) => ({ id: String(e.id), outlookEntryId: e.outlookEntryId ?? null }));
+    return events.map((e) => ({
+      id: String(e.id),
+      outlookEntryId: e.outlookEntryId ?? null,
+      outlookOccurrenceKey: e.outlookOccurrenceKey ?? null,
+    }));
   } catch (e) {
     appWarn('[CalendarSense]', 'Could not read Dagatal for a project', { projectId, error: String(e) });
     return [];
@@ -698,11 +709,19 @@ function emptyDiff(): CalendarDiff {
  */
 export function eventPayloadForMeeting(meeting: CalendarMeeting, projectId: string): Record<string, unknown> {
   const occurrenceKey = occurrenceKeyForMeeting(meeting);
+  const providerEntryId = String(meeting.entryId ?? '').trim();
   if (!occurrenceKey) {
     // Only a verified occurrence may be written. A caller reaching here with an
     // unverified identity has skipped the diff's fail-closed check.
     throw new Error(
       'refusing to write a Dagatal event without a verified Outlook occurrence identity',
+    );
+  }
+  if (!providerEntryId) {
+    // The occurrence key alone is not enough: the row must remain auditable back
+    // to the provider item. The database refuses a key with no raw provenance.
+    throw new Error(
+      'refusing to write a Dagatal event without the raw Outlook provider identity',
     );
   }
 
@@ -727,11 +746,15 @@ export function eventPayloadForMeeting(meeting: CalendarMeeting, projectId: stri
     location: meeting.location || '',
     ...(attendees.length ? { attendees } : {}),
     projectId,
+    // RAW provider provenance. For a recurring occurrence this is the SERIES
+    // EntryID shared by every sibling, so it must never be used as occurrence
+    // uniqueness — it is kept so a row can be audited back to the provider item.
+    outlookEntryId: providerEntryId,
     // The exactly-once OCCURRENCE identity (see calendarOccurrenceIdentity.ts).
     // For a single appointment this is its EntryID; for a recurring occurrence
     // it is the series id plus the ORIGINAL occurrence start. Never the shared
     // series EntryID, and never a model-supplied value.
-    outlookEntryId: occurrenceKey,
+    outlookOccurrenceKey: occurrenceKey,
   };
 }
 
@@ -743,9 +766,10 @@ export interface CalendarSyncCreated {
   eventId: string;
   /**
    * The provider OCCURRENCE identity the created event carries — the
-   * verification key. Named `outlookEntryId` for compatibility with the stored
-   * column, but for a recurring occurrence it is the composite occurrence key,
-   * not the shared series EntryID.
+   * verification key. Named `outlookEntryId` for compatibility with the sync
+   * result shape, but it is the composite occurrence key (`occ:v1:…`) for a
+   * recurring occurrence, never the shared series EntryID. The stored row keeps
+   * the two apart (`outlook_entry_id` raw, `outlook_occurrence_key` verified).
    */
   outlookEntryId: string;
 }
@@ -1038,7 +1062,32 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
   const createEvent =
     options.createEvent ??
     ((payload: Record<string, unknown>) =>
-      tauriAdapter.invoke<ExistingEvent>('event_create', payload).catch(() => null));
+      // NO `.catch(() => null)`: a unique-conflict must stay distinguishable
+      // from "the write returned nothing". The catch below reads the row back.
+      tauriAdapter.invoke<ExistingEvent>('event_create', payload));
+
+  /**
+   * Prove that a failed insert lost a race to the SAME verified occurrence in
+   * the SAME project. The database's partial UNIQUE index makes exactly one
+   * insert succeed; this is the loser's read-back, not an assumption.
+   */
+  const confirmOccurrenceAfterConflict = async (
+    meeting: CalendarMeeting,
+    projectId: string,
+  ): Promise<string | null> => {
+    try {
+      const loadEvents = options.eventsForProject ?? defaultEventsForProject;
+      const latest = buildEventsIndex(await loadEvents(projectId));
+      const match = matchMeetingToExistingEvent(meeting, latest);
+      return match.kind === 'occurrence' ? match.eventId : null;
+    } catch (e) {
+      appWarn('[CalendarSense]', 'Could not read Dagatal after a write conflict', {
+        projectId,
+        error: String(e),
+      });
+      return null;
+    }
+  };
 
   const created: CalendarSyncCreated[] = [];
   const failed: CalendarSyncFailure[] = [];
@@ -1144,6 +1193,19 @@ export async function syncCalendarWindow(options: CalendarSyncOptions): Promise<
         outlookEntryId: occurrenceKey,
       });
     } catch (e) {
+      // A concurrent writer may have won the same occurrence. Only a verified
+      // read-back of THIS occurrence in THIS project may be reported as
+      // "already present"; any other failure remains a real failure.
+      const existingId = await confirmOccurrenceAfterConflict(row.meeting, projectId);
+      if (existingId) {
+        fresh.set(occurrenceKey, existingId);
+        skippedAlreadyAtWrite.add(occurrenceKey);
+        appLog('[CalendarSense]', 'Already in Dagatal after a concurrent write — skipped', {
+          subject: row.meeting.subject,
+          projectId,
+        });
+        continue;
+      }
       failed.push({
         title: row.meeting.subject,
         error: String(e),

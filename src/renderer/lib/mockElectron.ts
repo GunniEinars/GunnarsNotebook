@@ -279,6 +279,21 @@ const handlers: Record<string, (input: any) => any> = {
   },
   'event:get': (id: string) => storage.events.find((e: CalendarEvent) => e.id === id) || null,
   'event:create': (data: Partial<CalendarEvent>) => {
+    // Mirror the native partial UNIQUE index: one verified occurrence per
+    // project. The dev mock must not certify a duplicate the app would refuse.
+    const occurrenceKey = String(data.outlookOccurrenceKey || '').trim();
+    if (
+      occurrenceKey &&
+      data.projectId &&
+      storage.events.some(
+        (e: CalendarEvent) =>
+          e.projectId === data.projectId && e.outlookOccurrenceKey === occurrenceKey,
+      )
+    ) {
+      throw new Error(
+        'UNIQUE constraint failed: events.project_id, events.outlook_occurrence_key',
+      );
+    }
     const event: CalendarEvent = {
       id: uuid(),
       projectId: data.projectId || null,
@@ -298,6 +313,7 @@ const handlers: Record<string, (input: any) => any> = {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       outlookEntryId: data.outlookEntryId || null,
+      outlookOccurrenceKey: data.outlookOccurrenceKey || null,
     };
     storage.events.push(event);
     persistMockData();

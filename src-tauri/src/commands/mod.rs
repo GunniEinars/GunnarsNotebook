@@ -141,11 +141,18 @@ pub struct CalendarEvent {
     pub created_at: i64,
     #[serde(rename = "updatedAt")]
     pub updated_at: i64,
-    /// The Outlook calendar item this event was synced from, if any — the
-    /// dedup key that stops the Outlook Calendar watcher from re-creating the
-    /// same occurrence on every poll. Never set by a normal chat-time create.
+    /// The RAW provider identity this event was synced from (the Outlook
+    /// EntryID). Provenance only: for a recurring occurrence this is the SERIES
+    /// EntryID shared by every sibling, so it is never used as occurrence
+    /// uniqueness. Never set by a normal chat-time create.
     #[serde(rename = "outlookEntryId")]
     pub outlook_entry_id: Option<String>,
+    /// The VERIFIED occurrence identity (M2-B2). For a single appointment this is
+    /// its EntryID; for a recurring occurrence it is the composite `occ:v1:…`
+    /// key. The partial UNIQUE index `idx_events_project_occurrence` is the
+    /// database authority for exactly one row per project per occurrence.
+    #[serde(rename = "outlookOccurrenceKey")]
+    pub outlook_occurrence_key: Option<String>,
 }
 
 impl CalendarEvent {

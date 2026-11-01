@@ -311,6 +311,55 @@ pub(crate) const B3_V43_INDEXES: &[(&str, &str, &[&str], bool, bool)] = &[
 // milestone sub-dates, queries[], clarifications[], package addenda[] + config) — the same
 // pragmatic split used by meeting_minutes (v21). Traffic-light status is COMPUTED in TS at
 // read time, never stored. Additive: no migration from notes (this is a brand-new domain).
+// Schema v44 — database-enforced Outlook OCCURRENCE identity for Dagatal.
+//
+// BACKGROUND. v30 added `events.outlook_entry_id` as a dedup hint, and M2-B1
+// made the VALUE a composite occurrence key for recurring occurrences. That was
+// still application-level dedup only: two writers racing the same occurrence
+// could both pass a read-then-insert check and create two rows. This migration
+// adds a separate nullable column for the VERIFIED occurrence identity and a
+// partial UNIQUE index so the database is the final authority.
+//
+// ADDITIVE AND LEGACY-SAFE.
+//   * `outlook_entry_id` keeps every existing value byte-for-byte. New sync
+//     writes use it for the RAW provider identity (EntryID), which is provenance,
+//     not occurrence uniqueness.
+//   * `outlook_occurrence_key` is NULL for every pre-v44 row except an exact,
+//     UNAMBIGUOUS composite key M2-B1 already verified (`occ:v1:`). A raw EntryID
+//     on a legacy recurring row may be a series-level link, so it is deliberately
+//     left NULL: guessing it would merge or block real occurrences.
+//   * Existing duplicate legacy links stay duplicate rows. They are NULL in the
+//     new column, so the partial unique index does not see them and the migration
+//     cannot fail on them.
+//   * Manual events and events with no provider identity are unaffected.
+//
+// The index is scoped by project and excludes NULL/empty identity, exactly as the
+// calendar sync contract requires: one verified occurrence per project, siblings
+// stay distinct, and a deleted project (project_id NULL) is not unique-enforced.
+pub(crate) const EVENTS_OCCURRENCE_V44_MIGRATION: &[&str] = &[
+    "ALTER TABLE events ADD COLUMN outlook_occurrence_key TEXT",
+    // Promote ONLY a composite key that M2-B1 already wrote as verified identity,
+    // and only when this project holds exactly one row carrying it. Duplicates
+    // stay NULL rather than being merged or deleted.
+    "UPDATE events \
+     SET outlook_occurrence_key = outlook_entry_id \
+     WHERE (outlook_occurrence_key IS NULL OR outlook_occurrence_key = '') \
+       AND project_id IS NOT NULL \
+       AND outlook_entry_id IS NOT NULL \
+       AND outlook_entry_id LIKE 'occ:v1:%' \
+       AND NOT EXISTS ( \
+         SELECT 1 FROM events AS duplicate \
+         WHERE duplicate.project_id = events.project_id \
+           AND duplicate.outlook_entry_id = events.outlook_entry_id \
+           AND duplicate.id <> events.id \
+       )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_project_occurrence \
+     ON events(project_id, outlook_occurrence_key) \
+     WHERE project_id IS NOT NULL \
+       AND outlook_occurrence_key IS NOT NULL \
+       AND outlook_occurrence_key <> ''",
+];
+
 pub(crate) const PROCUREMENT_V22_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS procurement_packages (
   id TEXT PRIMARY KEY,
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
@@ -3230,6 +3279,31 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         }
     }
 
+    // Schema v44 (M2-B2): database-enforced Outlook occurrence identity.
+    //
+    // Additive only: one nullable column plus a partial unique index. No existing
+    // column changes meaning, no row is deleted or merged, and legacy duplicate
+    // links are outside the index because their occurrence key stays NULL.
+    //
+    // Fail-closed: a genuine failure does NOT stamp v44 and is retried on the
+    // next launch. Every statement is idempotent (`ADD COLUMN` duplicate-column
+    // tolerance + `IF NOT EXISTS`), so a retry finishes a half-applied run.
+    if schema_version < 44 {
+        match apply_migration_statements(conn, EVENTS_OCCURRENCE_V44_MIGRATION) {
+            Ok(()) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 44;");
+                println!(
+                    "[Database] Schema v44 migration complete (events occurrence uniqueness)"
+                );
+            }
+            Err(e) => {
+                if !advance_or_retry(conn, 44, &e) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -3805,6 +3879,206 @@ mod migration_versioning_tests {
 }
 
 #[cfg(test)]
+mod events_occurrence_migration_tests {
+    //! M2-B2 — the occurrence column and partial UNIQUE index are additive and
+    //! legacy-safe. These run the REAL migration statements against a REAL
+    //! SQLite database, including a database that already holds duplicate legacy
+    //! links and a database where the index cannot be built.
+    use super::{run_migrations, EVENTS_OCCURRENCE_V44_MIGRATION};
+    use rusqlite::{params, Connection};
+
+    const PRE_V44_EVENTS: &str = "CREATE TABLE events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        task_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        type TEXT NOT NULL DEFAULT 'meeting',
+        start_date INTEGER NOT NULL,
+        end_date INTEGER NOT NULL,
+        start_time INTEGER NOT NULL,
+        end_time INTEGER NOT NULL,
+        all_day INTEGER NOT NULL DEFAULT 0,
+        recurrence TEXT,
+        attendees TEXT DEFAULT '[]',
+        location TEXT,
+        color TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        outlook_entry_id TEXT
+    )";
+
+    fn insert_legacy(
+        conn: &Connection,
+        id: &str,
+        project: Option<&str>,
+        provider: Option<&str>,
+        title: &str,
+        start: i64,
+    ) {
+        conn.execute(
+            "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id) \
+             VALUES (?1, ?2, ?3, ?4, ?4, 0, 0, 0, 0, ?5)",
+            params![id, project, title, start, provider],
+        )
+        .unwrap();
+    }
+
+    fn index_shape(conn: &Connection) -> Option<(bool, bool, Vec<String>)> {
+        let mut stmt = conn.prepare("PRAGMA index_list(events)").unwrap();
+        let indexes = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)? != 0, row.get::<_, i64>(4)? != 0))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let (unique, partial) = indexes
+            .into_iter()
+            .find(|(name, _, _)| name == "idx_events_project_occurrence")
+            .map(|(_, unique, partial)| (unique, partial))?;
+        let mut info = conn
+            .prepare("PRAGMA index_info(idx_events_project_occurrence)")
+            .unwrap();
+        let columns = info
+            .query_map([], |row| row.get::<_, String>(2))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        Some((unique, partial, columns))
+    }
+
+    fn occurrence_key(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row(
+            "SELECT outlook_occurrence_key FROM events WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn v44_adds_the_column_and_partial_unique_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 44);
+
+        let has_column: bool = conn
+            .prepare("PRAGMA table_info(events)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .iter()
+            .any(|name| name == "outlook_occurrence_key");
+        assert!(has_column, "v44 must add events.outlook_occurrence_key");
+
+        let (unique, partial, columns) = index_shape(&conn).expect("occurrence index");
+        assert!(unique, "the occurrence index must be UNIQUE");
+        assert!(partial, "the occurrence index must be partial");
+        assert_eq!(columns, vec!["project_id", "outlook_occurrence_key"]);
+    }
+
+    #[test]
+    fn v44_preserves_legacy_duplicates_and_leaves_uncertain_keys_null() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRE_V44_EVENTS).unwrap();
+        // Two duplicate composite links, two duplicate raw series links, a single,
+        // a manual event, an empty identity and an orphaned (project NULL) row.
+        for (id, project, provider, title, start) in [
+            ("dup-composite-1", Some("pA"), Some("occ:v1:G:1000"), "Dup composite 1", 1),
+            ("dup-composite-2", Some("pA"), Some("occ:v1:G:1000"), "Dup composite 2", 2),
+            ("unique-composite", Some("pA"), Some("occ:v1:G:2000"), "Unique composite", 3),
+            ("series-1", Some("pA"), Some("SERIES-1"), "Series 1", 4),
+            ("series-2", Some("pA"), Some("SERIES-1"), "Series 2", 5),
+            ("single", Some("pA"), Some("SINGLE-1"), "Single", 6),
+            ("manual", Some("pA"), None, "Manual", 7),
+            ("empty", Some("pA"), Some(""), "Empty", 8),
+            ("orphan", None, Some("occ:v1:G:3000"), "Orphan", 9),
+        ] {
+            insert_legacy(&conn, id, project, provider, title, start);
+        }
+        conn.execute_batch("PRAGMA user_version = 43;").unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 44);
+        assert_eq!(
+            occurrence_key(&conn, "unique-composite").as_deref(),
+            Some("occ:v1:G:2000"),
+            "a single unambiguous composite key is promoted"
+        );
+        assert_eq!(occurrence_key(&conn, "dup-composite-1"), None);
+        assert_eq!(occurrence_key(&conn, "dup-composite-2"), None);
+        assert_eq!(occurrence_key(&conn, "series-1"), None);
+        assert_eq!(occurrence_key(&conn, "series-2"), None);
+        assert_eq!(occurrence_key(&conn, "single"), None);
+        assert_eq!(occurrence_key(&conn, "manual"), None);
+        assert_eq!(occurrence_key(&conn, "empty"), None);
+        assert_eq!(
+            occurrence_key(&conn, "orphan"),
+            None,
+            "a project-less row is outside the project-scoped index"
+        );
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 9, "no legacy row is deleted or merged");
+        assert!(index_shape(&conn).is_some());
+    }
+
+    #[test]
+    fn a_failed_index_build_does_not_advance_or_damage_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRE_V44_EVENTS).unwrap();
+        // Simulate a hand-edited/partially migrated database that already has the
+        // column and TWO equal non-NULL occurrence keys. The partial index cannot
+        // be created, so v44 must not be stamped and nothing may be rewritten.
+        conn.execute_batch("ALTER TABLE events ADD COLUMN outlook_occurrence_key TEXT")
+            .unwrap();
+        for (id, key) in [("a", "occ:v1:G:1"), ("b", "occ:v1:G:1")] {
+            conn.execute(
+                "INSERT INTO events (id, project_id, title, start_date, end_date, start_time, end_time, created_at, updated_at, outlook_entry_id, outlook_occurrence_key) \
+                 VALUES (?1, 'pA', ?1, 1, 1, 0, 0, 0, 0, 'RAW', ?2)",
+                params![id, key],
+            )
+            .unwrap();
+        }
+        conn.execute_batch("PRAGMA user_version = 43;").unwrap();
+
+        run_migrations(&conn).expect("run_migrations reports retry, not a panic");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 43, "a failed index build must not be recorded as applied");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 2, "the failure must not delete or merge rows");
+        let keys: Vec<String> = conn
+            .prepare("SELECT outlook_occurrence_key FROM events ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(keys, vec!["occ:v1:G:1", "occ:v1:G:1"]);
+        // The statement list itself remains the production source of truth.
+        assert!(EVENTS_OCCURRENCE_V44_MIGRATION[2].contains("idx_events_project_occurrence"));
+    }
+}
+
+#[cfg(test)]
 mod email_intel_migration_tests {
     use super::EMAIL_INTEL_V19_MIGRATION;
     use rusqlite::Connection;
@@ -4276,7 +4550,9 @@ mod b3_v43_migration_tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 43, "v43 must be stamped only after a complete run");
+            // v43 is no longer the newest migration (v44 follows it), but a
+            // complete run must still have applied v43 before advancing.
+            assert_eq!(version, 44, "the full migration run reaches the current version");
             b3_storage_readiness(&conn).expect("a complete v43 schema is ready");
 
             // Existing pre-v43 semantics survive: a row written with only the
@@ -4314,7 +4590,7 @@ mod b3_v43_migration_tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 43);
+        assert_eq!(version, 44);
         b3_storage_readiness(&conn).expect("still ready after a repeat run");
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM atlas_action_proposals", [], |r| r.get(0))
@@ -4365,7 +4641,7 @@ mod b3_v43_migration_tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 43, "a completed retry stamps the version");
+            assert_eq!(version, 44, "a completed retry stamps through the current version");
             b3_storage_readiness(&conn).expect("ready after the retry");
 
             let offset_default: String = conn
@@ -4408,7 +4684,7 @@ mod b3_v43_migration_tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 43);
+            assert_eq!(version, 44);
             b3_storage_readiness(&conn).expect("ready after the obstruction is cleared");
         }
     }

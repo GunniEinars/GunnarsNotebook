@@ -169,6 +169,7 @@ function harness(meetings: CalendarMeeting[]): Harness {
     const row: ExistingEvent = {
       id: `ev-${nextId++}`,
       outlookEntryId: String(payload.outlookEntryId ?? ''),
+      outlookOccurrenceKey: String(payload.outlookOccurrenceKey ?? ''),
     };
     const list = events.get(projectId) ?? [];
     list.push(row);
@@ -1066,6 +1067,10 @@ describe('P1 — the watcher recommendation guard in the ONE executor', () => {
         startDate: new Date(todayNoon()).toISOString().slice(0, 10),
         startTime: '14:00',
         projectId: P_A,
+        // A model must be able to ASK for these and still not get them: both
+        // identity columns are application-supplied only (M2-B2).
+        outlookEntryId: 'SERIES-FORGED',
+        outlookOccurrenceKey: 'occ:v1:GLOBAL-FORGED:1234',
       },
       { mutationAuthority: testAuthority(['create_event']) },
     );
@@ -1074,6 +1079,7 @@ describe('P1 — the watcher recommendation guard in the ONE executor', () => {
     expect(creates).toHaveLength(1);
     // A model-authored create never asserts provider identity.
     expect(creates[0].args.outlookEntryId).toBeUndefined();
+    expect(creates[0].args.outlookOccurrenceKey).toBeUndefined();
     expect(result.metadata?.notApplied).toBeUndefined();
   });
 });

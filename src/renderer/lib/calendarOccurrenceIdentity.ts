@@ -253,16 +253,28 @@ export function isOutlookSeriesKey(value: unknown): boolean {
 /** The minimal event shape the identity check needs. */
 export interface ProviderIdentityEvent {
   id: string;
+  /** Raw provider provenance. For a recurring occurrence this is the SERIES id. */
   outlookEntryId?: string | null;
+  /**
+   * Verified occurrence identity (M2-B2). For a single appointment this equals
+   * the EntryID; for a recurring occurrence it is the composite `occ:v1:` key.
+   * Absent on pre-v44 rows and on manual events.
+   */
+  outlookOccurrenceKey?: string | null;
 }
 
 /**
  * Index what Dagatal already holds by provider identity.
  *
- * Values are the stored `events.outlook_entry_id` strings, which may be:
- *   • a raw EntryID from a pre-occurrence-identity sync (a single appointment,
- *     or the legacy series-level link a recurring meeting used to get);
- *   • a composite occurrence key written by this contract.
+ * The index key is the VERIFIED occurrence key when the row has one, and the
+ * stored `outlook_entry_id` only as a legacy fallback:
+ *   • a v44+ row carries BOTH the raw EntryID and the occurrence key. Indexing
+ *     the raw EntryID too would make one synced sibling look like a series-level
+ *     link and BLOCK every other sibling — the exact collapse this contract
+ *     prevents — so a row contributes exactly ONE key.
+ *   • a pre-v44 row has only `outlook_entry_id`, which may be a raw EntryID (a
+ *     single appointment, or the legacy series-level link a recurring meeting
+ *     used to get) or a composite value M2-B1 wrote.
  *
  * An empty/null value is ignored: a manual event never satisfies provider
  * identity and is never modified by this module. Duplicate stored identities
@@ -271,7 +283,7 @@ export interface ProviderIdentityEvent {
 export function buildEventsIndex(events: ReadonlyArray<ProviderIdentityEvent>): Map<string, string> {
   const index = new Map<string, string>();
   for (const event of events) {
-    const providerId = trimmed(event.outlookEntryId);
+    const providerId = trimmed(event.outlookOccurrenceKey) || trimmed(event.outlookEntryId);
     if (providerId) index.set(providerId, event.id);
   }
   return index;

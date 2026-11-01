@@ -19,17 +19,19 @@
  *     tells the user it can be reviewed and added through the calendar sync
  *     preview and approval route, which is the only route that carries provider
  *     occurrence identity. A model-authored `create_event` can never assert that
- *     identity (the executor strips the argument), so an event created from a
+ *     identity (the executor strips both identity arguments), so an event created from a
  *     watcher match would be identity-less and the NEXT sync would duplicate it.
  *     The refusal is enforced at execution time in the ONE executor, because
  *     prompt wording is not an authorization boundary.
  *
- *   * **Dedup is a real column, not a guess.** `events.outlook_entry_id`
- *     (schema v30) is checked before a matched meeting is even surfaced, so a
+ *   * **Dedup is a real column, not a guess.** `events.outlook_occurrence_key`
+ *     (schema v44; with legacy `events.outlook_entry_id` as a read-only
+ *     fallback) is checked before a matched meeting is even surfaced, so a
  *     still-open recurring meeting cannot be proposed twice across polls. The
  *     value is the provider OCCURRENCE identity from
  *     `calendarOccurrenceIdentity.ts`, never the series EntryID a recurring
- *     occurrence shares with its siblings. The model is never given it:
+ *     occurrence shares with its siblings. `events.outlook_entry_id` keeps that
+ *     raw EntryID as provenance only. The model is never given either:
  *     provider identity is application-supplied only.
  *
  *   * **A meeting marked Private or Confidential never reaches this process**
@@ -524,7 +526,11 @@ export function __resetCalendarRecommendations(): void {
 
 export interface CalendarRecommendationGuardDeps {
   /** Test seam: the live Dagatal read. Defaults to `event_list`. */
-  eventList?: (projectId: string) => Promise<Array<{ id: string; outlookEntryId?: string | null }>>;
+  eventList?: (
+    projectId: string,
+  ) => Promise<
+    Array<{ id: string; outlookEntryId?: string | null; outlookOccurrenceKey?: string | null }>
+  >;
 }
 
 export interface CalendarRecommendationRefusal {
@@ -548,7 +554,11 @@ export async function refuseEventCreateForCalendarRecommendation(
   const mine = listCalendarRecommendations(projectId);
   if (mine.length === 0) return null;
 
-  let events: Array<{ id: string; outlookEntryId?: string | null }> = [];
+  let events: Array<{
+    id: string;
+    outlookEntryId?: string | null;
+    outlookOccurrenceKey?: string | null;
+  }> = [];
   try {
     events = deps.eventList
       ? await deps.eventList(projectId)

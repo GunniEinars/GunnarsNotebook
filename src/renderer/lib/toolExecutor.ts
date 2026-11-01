@@ -5754,7 +5754,12 @@ export class ToolExecutor {
           // be able to assert one, so the argument is removed before the payload
           // reaches Rust. Manual event creation (no identity) is unchanged.
           const { _projectName, agenda, ...eventData } = toolCall.args;
+          // BOTH identity fields, not just one: `outlook_entry_id` is raw
+          // provenance and `outlook_occurrence_key` is the verified occurrence
+          // identity the partial UNIQUE index enforces. A model-authored event
+          // may assert neither.
           delete (eventData as Record<string, unknown>).outlookEntryId;
+          delete (eventData as Record<string, unknown>).outlookOccurrenceKey;
           if (eventData.title)
             eventData.title = recoverTitle(eventData.title, context?.rawUserMessage);
 

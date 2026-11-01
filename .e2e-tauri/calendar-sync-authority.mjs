@@ -17,9 +17,11 @@
  * M2-B1 additions (E–F) — occurrence identity and truthful exclusion causes:
  *
  *   E. three occurrences of ONE recurring series (which share a series EntryID)
- *      become three distinct Dagatal rows, each carrying its own composite
- *      occurrence key; no raw series EntryID is ever stored, and a repeat
- *      preview/confirmation creates nothing more;
+ *      become three distinct Dagatal rows, each carrying its own verified
+ *      `outlookOccurrenceKey` while keeping the RAW series EntryID in
+ *      `outlookEntryId` as provenance; a repeat preview/confirmation creates
+ *      nothing more, and a direct second insert of the same occurrence is
+ *      refused by the partial UNIQUE index without touching the winner;
  *   F. a moved recurrence exception whose original start the provider did not
  *      prove is excluded as an OCCURRENCE-IDENTITY fact — never described as a
  *      project-write refusal — and no event or approval card is produced for it.
@@ -596,14 +598,52 @@ async function main() {
       await sleep(1200);
 
       const events = (await invoke(driver, 'event_list', { projectId: active.id })) || [];
-      const siblingRows = events.filter((e) => String(e.outlookEntryId || '').startsWith('occ:v1:'));
+      const siblingRows = events.filter((e) =>
+        String(e.outlookOccurrenceKey || '').startsWith('occ:v1:'));
       check(S, siblingRows.length === 3, 'the confirmed sync created exactly three Dagatal rows');
-      const identities = siblingRows.map((e) => String(e.outlookEntryId));
+      const identities = siblingRows.map((e) => String(e.outlookOccurrenceKey));
       check(S, new Set(identities).size === 3, 'the three rows carry three DISTINCT occurrence identities');
       check(S, identities.every((id) => id.startsWith('occ:v1:')),
         'every recurring row carries a composite occurrence key, not a raw EntryID');
+      check(S, siblingRows.every((e) => String(e.outlookEntryId) === RECURRING_ENTRY),
+        'every recurring row keeps the RAW series EntryID as provenance');
       check(S, identities.every((id) => id !== RECURRING_ENTRY),
-        'no row stores the raw series EntryID for a recurring occurrence');
+        'no row uses the raw series EntryID as its occurrence identity');
+
+      // M2-B2 — the partial UNIQUE index is the final authority. A second insert
+      // of an already-synced occurrence must fail in the REAL database, and the
+      // winning row must be untouched.
+      const winner = siblingRows[0];
+      const beforeDuplicateCount = events.length;
+      let duplicateRejected = false;
+      let duplicateError = '';
+      try {
+        await invoke(driver, 'event_create', {
+          data: {
+            projectId: active.id,
+            title: 'M2B duplicate attempt',
+            startDate: noon,
+            endDate: noon + 3_600_000,
+            outlookEntryId: RECURRING_ENTRY,
+            outlookOccurrenceKey: String(winner.outlookOccurrenceKey),
+          },
+        });
+      } catch (e) {
+        duplicateRejected = true;
+        duplicateError = String(e);
+      }
+      const afterDuplicate = (await invoke(driver, 'event_list', { projectId: active.id })) || [];
+      const duplicateRows = afterDuplicate.filter(
+        (e) => String(e.outlookOccurrenceKey) === String(winner.outlookOccurrenceKey),
+      );
+      check(S, duplicateRejected && /unique constraint/i.test(duplicateError),
+        `the database refused a duplicate verified occurrence (${duplicateError.slice(0, 120)})`);
+      check(S, afterDuplicate.length === beforeDuplicateCount,
+        'a refused duplicate did not add a Dagatal row');
+      check(S, duplicateRows.length === 1 && duplicateRows[0].id === winner.id,
+        'the winning occurrence row was not overwritten');
+      check(S, duplicateRows[0].title !== 'M2B duplicate attempt',
+        'the losing write did not change the winner title');
 
       await fakeReset();
       await fakeQueue(

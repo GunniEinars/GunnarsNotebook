@@ -62,6 +62,7 @@ function harness(meetings: CalendarMeeting[], existing: ExistingEvent[] = []): H
     const row = {
       id: `ev-${events.length + 1}`,
       outlookEntryId: String(payload.outlookEntryId ?? ''),
+      outlookOccurrenceKey: String(payload.outlookOccurrenceKey ?? ''),
     };
     events.push(row);
     return row;
