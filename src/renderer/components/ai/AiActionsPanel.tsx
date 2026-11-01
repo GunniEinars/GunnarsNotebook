@@ -24,9 +24,12 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
+import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { toolExecutor } from '../../lib/toolExecutor';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
+import { wasApplied } from '../../lib/toolOutcome';
+import { undoUnsupportedReason } from '../../lib/aiOperationUndoPolicy';
 import { undoEntry } from '../../lib/aiAuditUndo';
 import { useAiAuditStore, type AiAuditEntry, type AiAuditEntityType } from '../../store/useAiAuditStore';
 import { useAiConversationStore } from '../../store/useAiConversationStore';
@@ -235,6 +238,7 @@ interface AiActionsPanelProps {
 export function AiActionsPanel(_props: AiActionsPanelProps) {
   const navigate = useNavigate();
   const { t } = useTranslation(['ai', 'common']);
+  const { success, error } = useToast();
   const ACTION_LABELS = getActionLabels(t);
   const [operations, setOperations] = useState<AiOperation[]>([]);
   const [expanded, setExpanded] = useState(false);
@@ -322,19 +326,28 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
   // ── Undo handler (operations half) ──────────────────────────────────────
 
   const handleUndo = async (opId: number) => {
+    if (!activeConversationId) return;
     setUndoing(opId);
     try {
-      const result = await toolExecutor.undoOperation(opId, 'default');
-      if (result.content && !result.content.includes('already undone')) {
+      // The operation was recorded under the ACTIVE conversation, so Undo must
+      // ask for that same session. The old hardcoded `'default'` never found
+      // the row, and every click answered "Operation #N not found."
+      const result = await toolExecutor.undoOperation(opId, activeConversationId);
+      if (wasApplied(result.content, result.metadata)) {
+        success(t('ai:undoSucceeded'), result.content);
         window.dispatchEvent(
           new CustomEvent(DATA_CHANGED_EVENT, {
             detail: { type: 'all', action: 'update' },
           })
         );
+      } else {
+        error(t('ai:undoFailed'), result.content);
       }
       await fetchOperations();
     } catch (e) {
-      console.warn('[AiActionsPanel] Undo failed:', e);
+      const msg = e instanceof Error ? e.message : String(e);
+      appError('[AiActionsPanel]', 'Undo failed', { operationId: opId, error: msg });
+      error(t('ai:undoFailed'), msg);
     } finally {
       setUndoing(null);
     }
@@ -423,10 +436,24 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                     const actionLabel = ACTION_LABELS[op.action] || op.action;
                     const entityName = getEntityName(op.argsJson);
                     const isUndone = op.undone === 1;
+                    // Undo is offered only where the stored state can restore
+                    // the SAME row. An RFI (mapped to note:* commands) and a
+                    // delete (re-created under a new id) cannot be reversed,
+                    // so the history stays visible and the action is withheld.
+                    const undoBlockedReason = undoUnsupportedReason(op);
                     const canUndo =
                       !isUndone &&
+                      !undoBlockedReason &&
                       (op.action === 'create' || op.action === 'update' || op.action === 'delete') &&
                       op.undoData;
+                    const undoUnavailableHint =
+                      !isUndone && undoBlockedReason
+                        ? t(
+                            undoBlockedReason === 'rfi_not_a_note'
+                              ? 'ai:undoUnavailableRfi'
+                              : 'ai:undoUnavailableDeleted'
+                          )
+                        : null;
                     const viewRoute = getEntityRoute(op.entityType, op.entityId);
 
                     return (
@@ -473,6 +500,17 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                           >
                             <Eye className="h-3 w-3" />
                           </Button>
+                        )}
+
+                        {/* Undo unavailable — the history is kept, the reversal is withheld */}
+                        {undoUnavailableHint && (
+                          <Badge
+                            variant="outline"
+                            className="h-4 text-[9px] px-1 opacity-60 shrink-0"
+                            title={undoUnavailableHint}
+                          >
+                            {t('ai:undoUnavailable')}
+                          </Badge>
                         )}
 
                         {/* Undo button */}

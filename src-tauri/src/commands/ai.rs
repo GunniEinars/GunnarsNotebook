@@ -1948,3 +1948,101 @@ mod stream_cancel_tests {
             .contains_key("guarded-stream"));
     }
 }
+
+#[cfg(test)]
+mod operation_log_tests {
+    //! The AI operations log is the durable half of Actions + Undo. These
+    //! tests drive the REAL commands against a real on-disk SQLite, so
+    //! persistence, session isolation and one-shot undo marking are proven in
+    //! the store rather than in a mock. Run serially (`--test-threads=1`): the
+    //! commands share the global connection.
+    use super::*;
+
+    fn with_db<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let path = std::env::temp_dir().join(format!(
+            "gn_ai_oplog_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::database::init_database(path.to_str().unwrap()).expect("init db");
+        let result = f();
+        let _ = std::fs::remove_file(&path);
+        result
+    }
+
+    #[test]
+    fn an_applied_update_is_persisted_listed_and_marked_undone_once() {
+        with_db("round_trip", || {
+            let undo_json = serde_json::json!({
+                "undoAction": "update",
+                "entityType": "task",
+                "previousState": { "id": "task-9", "title": "Steypa", "status": "todo" }
+            })
+            .to_string();
+
+            let id = ai_op_log_append(
+                "conv-1".to_string(),
+                "update_task".to_string(),
+                Some("task".to_string()),
+                Some("task-9".to_string()),
+                "update".to_string(),
+                serde_json::json!({"id": "task-9", "status": "done"}).to_string(),
+                Some("Updated \"Steypa\" - status done.".to_string()),
+                Some(undo_json.clone()),
+            )
+            .expect("append must succeed");
+            assert!(id > 0);
+
+            let rows = ai_op_log_list("conv-1".to_string(), Some(20)).expect("list");
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row["id"], serde_json::json!(id));
+            assert_eq!(row["sessionId"], "conv-1");
+            assert_eq!(row["toolName"], "update_task");
+            assert_eq!(row["entityType"], "task");
+            assert_eq!(row["entityId"], "task-9");
+            assert_eq!(row["action"], "update");
+            assert_eq!(row["undone"], 0);
+            assert_eq!(row["undoData"].as_str(), Some(undo_json.as_str()));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(row["argsJson"].as_str().unwrap())
+                    .unwrap()["status"],
+                "done"
+            );
+            assert!(row["ts"].as_i64().unwrap() > 0);
+
+            // Another conversation cannot see it - the panel's scope.
+            assert!(ai_op_log_list("conv-2".to_string(), Some(20))
+                .expect("list other session")
+                .is_empty());
+            assert!(ai_op_log_get_recent("conv-2".to_string(), None, Some(5))
+                .expect("recent other session")
+                .is_empty());
+
+            // Undo returns the stored row, then refuses a second attempt.
+            let op = ai_op_log_undo(id).expect("first undo");
+            assert_eq!(op["entityId"], "task-9");
+            assert_eq!(op["undoData"].as_str(), Some(undo_json.as_str()));
+            assert!(ai_op_log_undo(id).is_err(), "a second undo must be refused");
+
+            let after = ai_op_log_list("conv-1".to_string(), Some(20)).expect("list after");
+            assert_eq!(after[0]["undone"], 1);
+            assert!(after[0]["undoneAt"].as_i64().unwrap() > 0);
+        });
+    }
+
+    #[test]
+    fn an_empty_log_lists_as_empty_and_undoing_an_unknown_row_errors() {
+        with_db("empty", || {
+            assert!(ai_op_log_list("conv-1".to_string(), Some(20))
+                .unwrap()
+                .is_empty());
+            assert!(ai_op_log_get_recent("conv-1".to_string(), Some("task".into()), Some(5))
+                .unwrap()
+                .is_empty());
+            let err = ai_op_log_undo(12345).unwrap_err();
+            assert!(err.contains("not found"), "{}", err);
+        });
+    }
+}

@@ -18,15 +18,27 @@ import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-import '../i18n';
+import i18n from '../i18n';
 
-const invoke = vi.fn(async (_command: string, _args?: any) => []);
+let opLogRows: any[] = [];
+const invoke = vi.fn(async (command: string, _args?: any) => {
+  if (command === 'ai:opLogList') return opLogRows;
+  if (command === 'ai:opLogUndo') return opLogRows[0] ?? {};
+  if (command === 'task:update') return { id: 'task-9', title: 'Steypa', status: 'todo' };
+  return [];
+});
+
+const toastCalls = { success: vi.fn(), error: vi.fn() };
 
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (command: string, args?: any) => invoke(command, args),
     listen: async () => () => {},
   },
+}));
+
+vi.mock('../components/ui/toast', () => ({
+  useToast: () => ({ ...toastCalls, info: vi.fn(), warning: vi.fn() }),
 }));
 
 async function flush() {
@@ -42,6 +54,9 @@ describe('AI operations panel — session contract', () => {
 
   beforeEach(async () => {
     invoke.mockClear();
+    opLogRows = [];
+    toastCalls.success.mockClear();
+    toastCalls.error.mockClear();
     const { useAiConversationStore } = await import('../store/useAiConversationStore');
     useAiConversationStore.setState({ activeConversationId: null });
     container = document.createElement('div');
@@ -103,5 +118,109 @@ describe('AI operations panel — session contract', () => {
     expect(sessions).toContain('conv-a');
     expect(sessions[sessions.length - 1]).toBe('conv-b');
     expect(sessions).not.toContain('default');
+  });
+
+  it('displays the durable operation the log returns for that conversation', async () => {
+    const { useAiConversationStore } = await import('../store/useAiConversationStore');
+    opLogRows = [
+      {
+        id: 7,
+        sessionId: 'conv-real-42',
+        ts: Date.now(),
+        toolName: 'update_task',
+        entityType: 'task',
+        entityId: 'task-9',
+        action: 'update',
+        argsJson: JSON.stringify({ id: 'task-9', title: 'Steypa' }),
+        resultJson: 'Updated "Steypa" - status done.',
+        undoData: JSON.stringify({
+          undoAction: 'update',
+          entityType: 'task',
+          previousState: { id: 'task-9', title: 'Steypa', status: 'todo' },
+        }),
+        undone: 0,
+      },
+    ];
+    act(() => {
+      useAiConversationStore.setState({ activeConversationId: 'conv-real-42' });
+    });
+
+    await renderPanel();
+
+    const toggle = container.querySelector('button[aria-expanded]') as HTMLButtonElement;
+    expect(toggle).toBeTruthy();
+    await act(async () => {
+      toggle.click();
+    });
+    await flush();
+
+    const text = document.body.textContent || '';
+    expect(text).toContain('Steypa');
+    expect(text).toContain(i18n.t('ai:actionUpdated'));
+  });
+
+  it('Undo asks for the rendered conversation, restores the row, and reports the outcome', async () => {
+    const { useAiConversationStore } = await import('../store/useAiConversationStore');
+    opLogRows = [
+      {
+        id: 7,
+        sessionId: 'conv-real-42',
+        ts: Date.now(),
+        toolName: 'update_task',
+        entityType: 'task',
+        entityId: 'task-9',
+        action: 'update',
+        argsJson: JSON.stringify({ id: 'task-9', title: 'Steypa' }),
+        resultJson: 'Updated "Steypa" - status done.',
+        undoData: JSON.stringify({
+          undoAction: 'update',
+          entityType: 'task',
+          previousState: { id: 'task-9', title: 'Steypa', status: 'todo' },
+        }),
+        undone: 0,
+      },
+    ];
+    act(() => {
+      useAiConversationStore.setState({ activeConversationId: 'conv-real-42' });
+    });
+
+    await renderPanel();
+
+    const toggle = container.querySelector('button[aria-expanded]') as HTMLButtonElement;
+    await act(async () => {
+      toggle.click();
+    });
+    await flush();
+
+    const undoButton = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.getAttribute('title') === i18n.t('ai:undoThisAction')
+    );
+    expect(undoButton).toBeTruthy();
+    await act(async () => {
+      undoButton!.click();
+    });
+    await flush();
+
+    // The undo lookup asked for the ACTIVE conversation, never 'default'.
+    const undoLists = invoke.mock.calls.filter(
+      ([c, args]) => c === 'ai:opLogList' && args?.limit === 100
+    );
+    expect(undoLists).toHaveLength(1);
+    expect(undoLists[0][1]).toEqual({ sessionId: 'conv-real-42', limit: 100 });
+
+    // The register was restored with the stored previous state…
+    const updateCall = invoke.mock.calls.find(([c]) => c === 'task:update');
+    expect(updateCall?.[1]).toEqual({
+      id: 'task-9',
+      data: { id: 'task-9', title: 'Steypa', status: 'todo' },
+    });
+    // …and the operation was marked undone with Tauri's argument name.
+    const markCall = invoke.mock.calls.find(([c]) => c === 'ai:opLogUndo');
+    expect(markCall?.[1]).toEqual({ operationId: 7 });
+
+    // The outcome reached the user, not only the console.
+    expect(toastCalls.success).toHaveBeenCalledTimes(1);
+    expect(toastCalls.success.mock.calls[0][1]).toContain('restored previous state');
+    expect(toastCalls.error).not.toHaveBeenCalled();
   });
 });

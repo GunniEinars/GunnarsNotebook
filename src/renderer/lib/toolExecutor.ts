@@ -192,6 +192,7 @@ import {
 import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 import { wasApplied } from './toolOutcome';
+import { undoUnsupportedReason } from './aiOperationUndoPolicy';
 import { afterReadCall, beforeReadCall, clearTurnReadFailures } from './atlasRuntime/readRetryGuard';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation-authority gate. Scope is not
 // permission: this is the runtime check that a mutation is covered by a real,
@@ -14151,7 +14152,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
   /**
    * Log an AI operation to the operations log for undo tracking.
-   * Called after every successful mutation tool execution.
+   *
+   * Called after every tool execution, but only a write that APPLIED is
+   * recorded: a refused write changed nothing, and an operation row is what
+   * gives the Actions panel its "Undo" affordance. Logging a refusal put a
+   * "task updated" row (and an Undo button restoring a state the row already
+   * held) in the user's action history.
+   *
+   * `ai_op_log_append` is a plain `#[tauri::command]`, and Tauri renames every
+   * multi-word Rust parameter to camelCase by default. Sending the Rust names
+   * (`session_id`, `tool_name`, …) failed with `missing required key sessionId`
+   * and the fire-and-forget catch below turned that into a console line, so no
+   * chat-driven operation was ever persisted. The reader in AiActionsPanel has
+   * used camelCase since the same defect was found on the list call.
    */
   async logOperation(params: {
     sessionId: string;
@@ -14162,20 +14175,31 @@ Analyze the current project state and suggest concrete, actionable tasks to move
     args: Record<string, any>;
     result?: string;
     undoData?: Record<string, any>;
+    metadata?: Record<string, unknown>;
   }): Promise<void> {
+    // `wasApplied` is the ONE decision about whether a write happened. It is
+    // asked on the FULL result text (truncation happens below, after the
+    // decision) so a resolver refusal is never mistaken for a short success.
+    if (!wasApplied(params.result ?? '', params.metadata)) return;
     try {
       await tauriAdapter.invoke('ai:opLogAppend', {
-        session_id: params.sessionId,
-        tool_name: params.toolName,
-        entity_type: params.entityType || null,
-        entity_id: params.entityId || null,
+        sessionId: params.sessionId,
+        toolName: params.toolName,
+        entityType: params.entityType || null,
+        entityId: params.entityId || null,
         action: params.action,
-        args_json: JSON.stringify(params.args),
-        result_json: params.result || null,
-        undo_data: params.undoData ? JSON.stringify(params.undoData) : null,
+        argsJson: JSON.stringify(params.args),
+        resultJson: params.result ? params.result.substring(0, 500) : null,
+        undoData: params.undoData ? JSON.stringify(params.undoData) : null,
       });
     } catch (e) {
-      console.warn('[ToolExecutor] Failed to log AI operation:', e);
+      // Fire-and-forget must not block the response, but a log failure is the
+      // reason the Actions panel can be empty after a real write — it belongs
+      // in the in-app log, not only a console nobody opens.
+      appWarn('[ToolExecutor]', 'Failed to log AI operation', {
+        toolName: params.toolName,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
@@ -14187,16 +14211,43 @@ Analyze the current project state and suggest concrete, actionable tasks to move
     try {
       const sid = sessionId || 'unknown';
       const allOps = await tauriAdapter.invoke<any[]>('ai:opLogList', {
-        session_id: sid,
+        // Tauri's default camelCase argument name — `session_id` failed with
+        // `missing required key sessionId`, so this lookup always threw.
+        sessionId: sid,
         limit: 100,
       });
       const op = allOps?.find((o: any) => o.id === operationId);
-      if (!op) return { content: `Operation #${operationId} not found.` };
-      if (op.undone) return { content: `Operation #${operationId} was already undone.` };
+      if (!op)
+        return {
+          content: `Operation #${operationId} not found.`,
+          metadata: { notApplied: true },
+        };
+      if (op.undone)
+        return {
+          content: `Operation #${operationId} was already undone.`,
+          metadata: { notApplied: true },
+        };
+      // The same predicate the panel uses to decide whether to offer Undo. A
+      // row that cannot be safely reversed stays in the history and is refused
+      // here rather than performing a different change.
+      const unsupported = undoUnsupportedReason(op);
+      if (unsupported) {
+        return {
+          content: `Undo is unavailable for operation #${operationId}: ${
+            unsupported === 'rfi_not_a_note'
+              ? 'RFI operations are not restorable through the note commands.'
+              : 'a deleted record cannot be restored with its original identity.'
+          } The operation remains in the actions log. Nothing was changed.`,
+          metadata: { notApplied: true, undoUnsupportedReason: unsupported },
+        };
+      }
       return await this.executeUndo(op);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      return { content: `Failed to undo operation #${operationId}: ${msg}` };
+      return {
+        content: `Failed to undo operation #${operationId}: ${msg}`,
+        metadata: { notApplied: true },
+      };
     }
   }
 
@@ -14207,10 +14258,29 @@ Analyze the current project state and suggest concrete, actionable tasks to move
   async executeUndo(op: any): Promise<ToolResult> {
     const { action, entityId, entityType, undoData: undoDataStr } = op;
 
-    try {
-      // Mark as undone in the log first (even if undo action fails)
-      await tauriAdapter.invoke('ai:opLogUndo', { operation_id: op.id });
+    // `ai_op_log_undo` is a plain `#[tauri::command]`, so Tauri expects
+    // `operationId` (camelCase). The old `operation_id` failed, and because
+    // this call sat FIRST in the try, every undo reported
+    // `Failed to undo operation … missing required key operationId`.
+    //
+    // It now runs AFTER the reversal. The old order cleared the row even when
+    // the restore threw, so the operation could never be retried and the log
+    // claimed a reversal the register disagreed with.
+    const markUndone = async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
+      try {
+        await tauriAdapter.invoke('ai:opLogUndo', { operationId: op.id });
+        return { ok: true };
+      } catch (markError) {
+        const reason = markError instanceof Error ? markError.message : String(markError);
+        appWarn('[ToolExecutor]', 'Undo applied but the operation log could not be marked undone', {
+          operationId: op.id,
+          error: reason,
+        });
+        return { ok: false, reason };
+      }
+    };
 
+    try {
       // If there's explicit undo data, use it
       if (undoDataStr) {
         const undoData = typeof undoDataStr === 'string' ? JSON.parse(undoDataStr) : undoDataStr;
@@ -14229,13 +14299,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const cmd = commandMap[undoData.entityType];
           if (cmd) {
             await tauriAdapter.invoke(cmd, entityId);
+            const mark = await markUndone();
             emitDataChanged({
               type: (undoData.entityType as any) || 'all',
               action: 'delete',
               id: entityId,
             });
             return {
-              content: `Undid ${action} ${entityType || ''}: deleted entity ${entityId.substring(0, 8)}...`,
+              content: `Undid ${action} ${entityType || ''}: deleted entity ${entityId.substring(0, 8)}...${
+                mark.ok ? '' : ` The operation log could not be marked undone: ${mark.reason}`
+              }`,
             };
           }
         }
@@ -14257,13 +14330,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const cmd = commandMap[undoData.entityType];
           if (cmd) {
             await tauriAdapter.invoke(cmd, { id: entityId, data: undoData.previousState });
+            const mark = await markUndone();
             emitDataChanged({
               type: (undoData.entityType as any) || 'all',
               action: 'update',
               id: entityId,
             });
             return {
-              content: `Undid ${action} ${entityType || ''}: restored previous state for ${entityId.substring(0, 8)}...`,
+              content: `Undid ${action} ${entityType || ''}: restored previous state for ${entityId.substring(0, 8)}...${
+                mark.ok ? '' : ` The operation log could not be marked undone: ${mark.reason}`
+              }`,
             };
           }
         }
@@ -14280,14 +14356,26 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const cmd = commandMap[undoData.entityType];
           if (cmd) {
             await tauriAdapter.invoke(cmd, undoData.previousState);
+            const mark = await markUndone();
             emitDataChanged({ type: (undoData.entityType as any) || 'all', action: 'create' });
             return {
-              content: `Undid delete ${entityType || ''}: recreated entity`,
+              content: `Undid delete ${entityType || ''}: recreated entity${
+                mark.ok ? '' : ` The operation log could not be marked undone: ${mark.reason}`
+              }`,
             };
           }
         }
 
-        // Generic fallback — just report that the operation was marked as undone
+        // Generic fallback — no reversible command for this entity type, so
+        // marking the row IS the outcome. A failed mark is therefore a failed
+        // undo, not a success with a footnote.
+        const mark = await markUndone();
+        if (!mark.ok) {
+          return {
+            content: `Could not mark operation #${op.id} as undone: ${mark.reason}`,
+            metadata: { notApplied: true },
+          };
+        }
         return {
           content: `Marked operation #${op.id} (${action} ${entityType || ''}) as undone. Manual verification may be needed.`,
         };
@@ -14307,17 +14395,34 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         const cmd = commandMap[entityType];
         if (cmd) {
           await tauriAdapter.invoke(cmd, entityId);
+          const mark = await markUndone();
           emitDataChanged({ type: (entityType as any) || 'all', action: 'delete', id: entityId });
-          return { content: `Undid create: deleted ${entityType} ${entityId.substring(0, 8)}...` };
+          return {
+            content: `Undid create: deleted ${entityType} ${entityId.substring(0, 8)}...${
+              mark.ok ? '' : ` The operation log could not be marked undone: ${mark.reason}`
+            }`,
+          };
         }
       }
 
+      const mark = await markUndone();
+      if (!mark.ok) {
+        return {
+          content: `Could not mark operation #${op.id} as undone: ${mark.reason}`,
+          metadata: { notApplied: true },
+        };
+      }
       return {
         content: `Operation #${op.id} (${action} ${entityType || ''}) was marked as undone. The change may need manual reversal.`,
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      return { content: `Failed to undo operation #${op.id}: ${msg}` };
+      // The reversal did not happen, so this is not applied: the row stays
+      // undoable and the panel reports the failure instead of a success.
+      return {
+        content: `Failed to undo operation #${op.id}: ${msg}`,
+        metadata: { notApplied: true },
+      };
     }
   }
 }

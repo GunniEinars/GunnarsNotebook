@@ -37,6 +37,12 @@ vi.mock('../lib/tauriAdapter', () => ({
   },
 }));
 
+// The panel reports an undo's real outcome through the shared toast; these
+// tests exercise the launcher's structure, not toast rendering.
+vi.mock('../components/ui/toast', () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+}));
+
 async function flush() {
   await act(async () => {
     await Promise.resolve();

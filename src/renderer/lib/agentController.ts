@@ -861,7 +861,8 @@ export class AgentController {
     toolName: string,
     args: Record<string, any>,
     resultContent?: string,
-    previousState?: Record<string, any>
+    previousState?: Record<string, any>,
+    metadata?: Record<string, unknown>
   ): void {
     // Determine entity type and action from tool name
     const actionMap: Record<string, { entityType: string; action: string }> = {
@@ -898,10 +899,6 @@ export class AgentController {
     const mapping = actionMap[toolName];
     if (!mapping) return; // Only log mutation operations
 
-    // Extract entity ID from result content (matches "ID: uuid" pattern)
-    const idMatch = resultContent?.match(/ID:\s*([a-zA-Z0-9-]+)/);
-    const entityId = args.id || args.projectId || idMatch?.[1] || undefined;
-
     // Build undo data — includes previousState for updates and deletes
     let undoData: Record<string, any> | undefined;
     if (mapping.action === 'create') {
@@ -920,7 +917,25 @@ export class AgentController {
       };
     }
 
-    // Fire-and-forget
+    // The row this operation ACTUALLY changed. `args.projectId` is the
+    // container, not the entity: an update resolved by title carries no id at
+    // all, so the old order fell through to the project id and Undo then tried
+    // to restore `task:update(projectId)` — "Task not found".
+    //   update/delete → the row read before the write (authoritative)
+    //   create        → the id the handler read back (`metadata.createdId`)
+    //   otherwise     → an explicit id, then the "ID: …" in the result text
+    const previousStateId =
+      typeof (undoData?.previousState as any)?.id === 'string'
+        ? ((undoData?.previousState as any).id as string)
+        : undefined;
+    const createdId =
+      typeof metadata?.createdId === 'string' ? (metadata.createdId as string) : undefined;
+    const idMatch = resultContent?.match(/ID:\s*([a-zA-Z0-9-]+)/);
+    const entityId =
+      previousStateId || createdId || args.id || idMatch?.[1] || args.projectId || undefined;
+
+    // Fire-and-forget; `logOperation` itself refuses to record a write that
+    // did not apply and truncates only what it STORES.
     toolExecutor
       .logOperation({
         sessionId,
@@ -929,8 +944,9 @@ export class AgentController {
         entityId,
         action: mapping.action,
         args,
-        result: resultContent?.substring(0, 500), // Truncate large results
+        result: resultContent,
         undoData,
+        metadata,
       })
       .catch((e) => {
         console.warn('[AgentController] Failed to log tool operation:', e);
@@ -4864,7 +4880,8 @@ export class AgentController {
             effectiveToolCall.name,
             effectiveToolCall.args,
             toolResult.content,
-            toolResult.previousState
+            toolResult.previousState,
+            toolResult.metadata
           );
           confirmParts.push(
             this.buildNaturalConfirmation(
@@ -5340,7 +5357,8 @@ User's original request: "${message}"`;
                 effectiveToolCall.name,
                 effectiveToolCall.args,
                 toolResult.content,
-                toolResult.previousState
+                toolResult.previousState,
+                toolResult.metadata
               );
               followUpConfirmParts.push(
                 this.buildNaturalConfirmation(
@@ -6021,7 +6039,8 @@ User's original request: "${message}"`;
           toolName,
           parameters || {},
           toolResult.content,
-          toolResult.previousState
+          toolResult.previousState,
+          toolResult.metadata
         );
         const response: AgentResponse = {
           content: toolResult.content,
@@ -6195,7 +6214,8 @@ User's original request: "${message}"`;
         toolName || 'unknown',
         parameters || {},
         toolResult.content,
-        toolResult.previousState
+        toolResult.previousState,
+        toolResult.metadata
       );
       // Build a natural confirmation message from the tool result
       const resultText = toolResult.content || '';
@@ -6517,7 +6537,8 @@ User's original request: "${message}"`;
           proactiveMatch.name,
           proactiveMatch.args || {},
           toolResult.content,
-          toolResult.previousState
+          toolResult.previousState,
+          toolResult.metadata
         );
         const sink = {
           appliedTools: [] as string[],
@@ -6581,7 +6602,8 @@ User's original request: "${message}"`;
           directToolMatch.name,
           directToolMatch.args,
           toolResult.content,
-          toolResult.previousState
+          toolResult.previousState,
+          toolResult.metadata
         );
         const sink = {
           appliedTools: [] as string[],
