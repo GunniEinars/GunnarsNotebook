@@ -89,7 +89,9 @@ import {
   isBareConfirmation,
   inheritEnvelope,
   buildVerifiedConfirmation,
-  historyForModel,
+  boundedModelHistoryContent,
+  modelHistoryAssistantCharLimit,
+  projectHistoryForModel,
   routeCapability,
   envelopeHintFor,
   renderCapabilityForPrompt,
@@ -3752,7 +3754,16 @@ export class AgentController {
     // history (no egress boundary applies); an explicitly portfolio-scoped
     // cloud turn keeps it too, because that grant says "all projects".
     const historyEntries = historyEntriesForEgress(context.history, effectiveProjectId, useCloud);
-    const priorHistory = historyForModel(historyEntries).slice(-(historyLimit + 1), -1);
+    // The DURABLE transcript keeps the whole answer (see `updateContext`); a
+    // prompt carries only a bounded projection of it. `projectHistoryForModel`
+    // applies the same per-message bound the durable slice used to (local 1,200
+    // / cloud 2,000 chars), so model context is exactly as bounded as before
+    // while the user-visible record is no longer shortened. The total prompt is
+    // still fitted to `policy.maxContextChars` immediately below.
+    const priorHistory = projectHistoryForModel(
+      historyEntries,
+      modelHistoryAssistantCharLimit(policy.mode)
+    ).slice(-(historyLimit + 1), -1);
     for (const h of priorHistory) {
       chatMessages.push({
         role: h.role === 'assistant' ? 'assistant' : 'user',
@@ -7064,7 +7075,7 @@ User's original request: "${message}"`;
         const chatMessages: Array<{ role: string; content: string }> = [
           { role: 'system', content: chatSystemPrompt },
         ];
-        historyForModel(context.history)
+        projectHistoryForModel(context.history, modelHistoryAssistantCharLimit(policy.mode))
           .slice(-historyLimit)
           .forEach((h) => {
             chatMessages.push({
@@ -7183,7 +7194,7 @@ User's original request: "${message}"`;
         const chatMessages: Array<{ role: string; content: string }> = [
           { role: 'system', content: chatSystemPrompt },
         ];
-        historyForModel(context.history)
+        projectHistoryForModel(context.history, modelHistoryAssistantCharLimit(policy.mode))
           .slice(-historyLimit)
           .forEach((h) => {
             chatMessages.push({
@@ -7242,9 +7253,12 @@ User's original request: "${message}"`;
     decision: { tier: 'vision' | 'ocr'; model: string; role?: string },
     signal?: AbortSignal
   ): Promise<AgentResponse> {
+    // Vision is a LOCAL specialist tier; the durable transcript is unbounded by
+    // this projection but the prompt still carries a bounded slice of it.
+    const visionHistoryLimit = modelHistoryAssistantCharLimit('local');
     const historyText = context.history
       .slice(-6)
-      .map((h) => `${h.role}: ${h.content}`)
+      .map((h) => `${h.role}: ${boundedModelHistoryContent(h, visionHistoryLimit)}`)
       .join('\n');
     const prompt = historyText
       ? `Recent History:\n${historyText}\n\nUser: ${input}`
@@ -7461,12 +7475,20 @@ User's original request: "${message}"`;
       );
     }
 
-    // Clean up messages that contain raw document context prompts
-    // CRITICAL: Strip document blobs to prevent 3000+ char dumps from accumulating
+    // Clean up messages that contain raw document context prompts.
+    //
+    // CRITICAL: strip document blobs to prevent 3000+ char dumps from
+    // accumulating — but ONLY from a USER message. A document/attachment blob is
+    // injected into the request the user sent; an assistant answer is prose the
+    // user already read. Running the blob heuristics over an answer rewrote it
+    // on reload (`## Section` + 500 chars became `[Content:Nchars]`), so a
+    // restored conversation could differ from what was displayed. P2 keeps the
+    // durable answer byte-identical to the visible one.
     context.history = context.history
       .map((msg) => {
+        if (msg.role !== 'user') return msg;
         // First extract the clean message (removes context wrappers)
-        let content = msg.role === 'user' ? this.extractCleanMessage(msg.content) : msg.content;
+        let content = this.extractCleanMessage(msg.content);
 
         // Then strip document blobs (replaces [Doc:...] ... [END DOC] with placeholders)
         if (content.includes('[') && content.length > 500) {
@@ -7484,11 +7506,12 @@ User's original request: "${message}"`;
   /**
    * Publish the durable message ids of this turn onto the response metadata.
    *
-   * The live chat surface keeps the COMPLETE answer (the durable row is
-   * deliberately trimmed, and a claim correction is stored as its own typed
-   * entry). The ids are what let `chatHistoryMerge` see that the two
-   * representations are one assistant turn. They are identifiers only — no
-   * content, no authority — and a response with none is left untouched.
+   * The live chat surface and the durable row now hold the SAME complete answer
+   * (P2); a claim correction is still stored as its own typed entry, so the two
+   * representations of one turn are still not one message. The ids are what let
+   * `chatHistoryMerge` see that they are one assistant turn. They are
+   * identifiers only — no content, no authority — and a response with none is
+   * left untouched.
    */
   private attachTurnMessageIds(
     response: AgentResponse,
@@ -7571,27 +7594,20 @@ User's original request: "${message}"`;
       : -1;
 
     // Strip think blocks and tool-call action blocks before saving to history.
-    // Think blocks inflate context on every subsequent turn and degrade model quality.
+    // Think blocks inflate context on every subsequent turn and degrade model
+    // quality; an action fence is hidden machinery the user never reads.
+    //
+    // P2 — NOTHING ELSE IS SHORTENED HERE. This used to apply
+    // `MAX_RESPONSE_CHARS` (local 1,200 / cloud 2,000) to `historyContent`, and
+    // that same string became the DURABLE assistant entry. A 6,313-character
+    // deterministic project briefing was therefore displayed in full and
+    // persisted as 2,001 characters, so the restored conversation showed a
+    // truncation the user had never seen. The model-context bound did not
+    // belong to storage: it now lives in `projectHistoryForModel` at the point a
+    // prompt is built (see `historySemantics.ts`), and the durable row keeps the
+    // complete completed answer.
     let historyContent = this.stripThinkBlocks(response.content);
     historyContent = this.stripToolCallBlock(historyContent);
-    // Trim very long responses — the model doesn't need its own verbatim output.
-    // IMPORTANT: Never trim tool confirmations ("Done —", "created", "logged") — these
-    // prevent hallucination on the next turn by showing the model what was already done.
-    const { aiProvider: _trimProvider } = useAiSettingsStore.getState();
-    const trimCloudSvc = getCloudServiceWithFallback();
-    const trimUseCloud =
-      (_trimProvider === 'openrouter' || _trimProvider === 'hybrid') && trimCloudSvc.isConfigured();
-    const trimPolicy = getModePolicy(_trimProvider, trimUseCloud);
-    const MAX_RESPONSE_CHARS = trimPolicy.mode === 'local' ? 1200 : 2000;
-    const isToolConfirmation =
-      /done\s*[—–-]/i.test(historyContent) ||
-      /(?:created|logged|updated|saved|added)\s+(?:transmittal|task|event|note|rfi|risk|submittal|change\s+order)/i.test(historyContent);
-    if (!isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS) {
-      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS) + '…';
-    } else if (isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS * 2) {
-      // Allow up to 2× limit for confirmations, but still cap extreme cases
-      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS * 2) + '…';
-    }
 
     // An empty assistant turn is not a turn — do not record one.
     //
@@ -7774,12 +7790,16 @@ User's original request: "${message}"`;
   // The durable transcript is now bounded by `trimConversationMessages`
   // (200 messages / 200k chars) alone, and a turn appends only its own entries.
 
-  /** Strip <think>...</think> blocks from model output before storing in history. */
+  /**
+   * Strip `<think>…</think>` blocks from model output before storing in history.
+   *
+   * P2 — this used to also run `.replace(/\s{2,}/g, ' ')`, which collapsed every
+   * run of whitespace INSIDE the answer: paragraph breaks became single spaces
+   * and a structured briefing was stored as one flattened paragraph. Stripping
+   * the hidden block is the job; re-flowing the visible answer is not.
+   */
   private stripThinkBlocks(text: string): string {
-    return text
-      .replace(/<think>[\s\S]*?<\/think>/g, ' ')
-      .replace(/\s{2,}/g, ' ')
-      .trim();
+    return text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   }
 
   /** The ONE durable-retention IO (existing conversation commands only). */

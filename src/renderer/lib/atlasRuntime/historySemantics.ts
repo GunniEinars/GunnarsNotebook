@@ -37,6 +37,7 @@
  */
 
 import type { AgentContext, MessageKind } from '../../types/agent';
+import type { ExecutionMode } from '../models';
 
 export interface HistoryEntry {
   role: 'user' | 'assistant' | 'system';
@@ -97,6 +98,64 @@ export function isReplayedInModelHistory(entry: Pick<HistoryEntry, 'role' | 'kin
  */
 export function historyForModel(history: HistoryEntry[]): HistoryEntry[] {
   return history.filter((h) => isReplayedInModelHistory(h) && String(h.content ?? '').trim().length > 0);
+}
+
+/**
+ * The per-message bound for PRIOR ASSISTANT PROSE replayed into a prompt.
+ *
+ * This is a MODEL-CONTEXT budget, not a storage rule. It used to be applied in
+ * `updateContext` — which meant the same slice became the DURABLE transcript, so
+ * a 6,313-character project briefing was displayed in full and persisted as
+ * 2,001 characters (2,000 + the ellipsis). The durable row now keeps the whole
+ * answer; the model still never receives more than this much of an older
+ * assistant turn, exactly as before.
+ *
+ * Values are the pre-existing product policy (`local` 1,200 / cloud 2,000).
+ */
+export const MODEL_HISTORY_ASSISTANT_CHARS = {
+  local: 1200,
+  cloud: 2000,
+} as const;
+
+/** The projection bound for a resolved execution mode (non-local = cloud). */
+export function modelHistoryAssistantCharLimit(mode: ExecutionMode): number {
+  return mode === 'local'
+    ? MODEL_HISTORY_ASSISTANT_CHARS.local
+    : MODEL_HISTORY_ASSISTANT_CHARS.cloud;
+}
+
+/**
+ * One entry as the MODEL sees it: an assistant turn longer than the bound is
+ * shortened with the same trailing ellipsis the old durable slice used.
+ * Non-assistant entries are returned untouched (the user's own message has its
+ * own, separate size rule at the point it is accepted).
+ */
+export function boundedModelHistoryContent(
+  entry: HistoryEntry,
+  assistantCharLimit: number
+): string {
+  const content = String(entry.content ?? '');
+  if (entry.role !== 'assistant') return content;
+  if (!Number.isFinite(assistantCharLimit) || assistantCharLimit <= 0) return content;
+  return content.length > assistantCharLimit
+    ? `${content.slice(0, assistantCharLimit)}…`
+    : content;
+}
+
+/**
+ * `historyForModel`, with the per-message model-context bound applied.
+ *
+ * The durable transcript is NEVER passed through this: it is the user-visible
+ * record and keeps the complete answer. Only a prompt build uses it.
+ */
+export function projectHistoryForModel(
+  history: HistoryEntry[],
+  assistantCharLimit: number
+): HistoryEntry[] {
+  return historyForModel(history).map((entry) => {
+    const content = boundedModelHistoryContent(entry, assistantCharLimit);
+    return content === entry.content ? entry : { ...entry, content };
+  });
 }
 
 /** Does this history carry a user-visible claim correction? (UI/audit) */

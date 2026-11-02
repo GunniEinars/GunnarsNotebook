@@ -159,6 +159,10 @@ export {
   kindOf,
   hasClaimCorrection,
   claimCorrections,
+  MODEL_HISTORY_ASSISTANT_CHARS,
+  modelHistoryAssistantCharLimit,
+  boundedModelHistoryContent,
+  projectHistoryForModel,
 } from './historySemantics';
 
 // 3.69.0 — the write authority envelope. One named target may not fan out.

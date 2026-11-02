@@ -59,10 +59,11 @@ export interface ConversationRetentionPolicy {
    * strict hard cap. The single newest message is atomic: it is always kept,
    * even when that one message alone exceeds this value, so an over-long
    * provider reply can never empty the transcript (see `boundMessages`).
-   * Upstream per-message size limits keep this effectively bounded in
-   * practice: `updateContext` truncates a stored user message at ~2000 chars
-   * and history compression caps the stored messages, so exceeding the target
-   * by more than one message's worth requires deliberately oversized content.
+   * This is a WHOLE-MESSAGE eviction rule: a completed assistant answer is
+   * stored in full (P2) and is never shortened, but once the conversation
+   * exceeds this total the OLDEST messages are dropped. `updateContext` no
+   * longer per-message truncates the assistant answer; the model-context bound
+   * lives at the prompt boundary (`atlasRuntime/historySemantics.ts`).
    */
   maxCharsPerConversation: number;
 }

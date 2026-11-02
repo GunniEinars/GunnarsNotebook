@@ -1,0 +1,149 @@
+{
+  "startedAt": "2026-11-01T23:48:26.960Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_full_answer_6056_1793576906960",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_full_answer_6056_1793576906960\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_full_answer_6056_1793576906960\\webview2",
+  "fakeModelBase": "http://127.0.0.1:16156",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "synthetic target and decoy projects seeded",
+      "ok": true,
+      "detail": "{\"projects\":2,\"tasks\":11,\"rfis\":12,\"changeOrders\":12,\"risks\":8,\"deliverables\":10,\"conversations\":0}"
+    },
+    {
+      "name": "the deterministic answer is displayed and exceeds 6,000 characters",
+      "ok": true,
+      "detail": "38232 chars"
+    },
+    {
+      "name": "the deterministic briefing made no provider request",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "the target project owns exactly one conversation row",
+      "ok": true,
+      "detail": "1 row(s): default-main-chat::ff210370-7792-44cf-88d4-12b9205553f9"
+    },
+    {
+      "name": "the persisted answer is EXACTLY the displayed answer",
+      "ok": true,
+      "detail": "38232 vs 38232 chars; stored hash 3580d360c7bcbac5afb8cf522764060ac481f60251d7fc8a1327c0457a1a525d"
+    },
+    {
+      "name": "the persisted answer is not a 2,000-character slice",
+      "ok": true,
+      "detail": "38232 chars"
+    },
+    {
+      "name": "the persisted answer carries a stable message id",
+      "ok": true,
+      "detail": "msg_0f5dd0a7-c08e-446b-9810-2cfb750fbdc3"
+    },
+    {
+      "name": "the later deterministic status turn made no provider request",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "a later turn keeps the earlier answer whole and its id unchanged",
+      "ok": true,
+      "detail": "38232 chars"
+    },
+    {
+      "name": "the later turn appended without duplicating the earlier turn",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no register row was written by either turn",
+      "ok": true,
+      "detail": "53 → 53"
+    },
+    {
+      "name": "the decoy project has no conversation row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "after a process restart the chat shows the SAME full answer",
+      "ok": true,
+      "detail": "38232 chars"
+    },
+    {
+      "name": "the restored answer kept its message id and content across the restart",
+      "ok": true,
+      "detail": "msg_0f5dd0a7-c08e-446b-9810-2cfb750fbdc3"
+    },
+    {
+      "name": "the restart changed no register row",
+      "ok": true,
+      "detail": "53"
+    },
+    {
+      "name": "the exact visible text is addressable in the durable record by content hash",
+      "ok": true,
+      "detail": "default-main-chat::ff210370-7792-44cf-88d4-12b9205553f9 / msg_0f5dd0a7-c08e-446b-9810-2cfb750fbdc3"
+    },
+    {
+      "name": "production data and profile are untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "lengths": {
+    "visible": 38232,
+    "persisted": 38232,
+    "secondAnswer": 38045,
+    "restored": 38232
+  },
+  "hashes": {
+    "visible": "3580d360c7bcbac5afb8cf522764060ac481f60251d7fc8a1327c0457a1a525d",
+    "persisted": "3580d360c7bcbac5afb8cf522764060ac481f60251d7fc8a1327c0457a1a525d",
+    "restored": "3580d360c7bcbac5afb8cf522764060ac481f60251d7fc8a1327c0457a1a525d"
+  },
+  "limitations": [
+    "Deterministic localhost fixture provider: this proves application plumbing and deterministic rendering, NOT real-model answer quality.",
+    "Synthetic local data only; no production project, database, credentials, profile or mailbox was read.",
+    "The long answer is produced by the deterministic briefing route (no provider call), which is the reported defect shape (6,313 displayed / 2,001 stored).",
+    "The durable 200-message / 200,000-character cap is existing policy and is unchanged; the unit suite reproduces its whole-message eviction separately."
+  ],
+  "snapshots": {
+    "seeded": {
+      "projects": 2,
+      "tasks": 11,
+      "rfis": 12,
+      "changeOrders": 12,
+      "risks": 8,
+      "deliverables": 10,
+      "conversations": 0
+    },
+    "afterTurn": {
+      "projects": 2,
+      "tasks": 11,
+      "rfis": 12,
+      "changeOrders": 12,
+      "risks": 8,
+      "deliverables": 10,
+      "conversations": 1
+    },
+    "restart": {
+      "projects": 2,
+      "tasks": 11,
+      "rfis": 12,
+      "changeOrders": 12,
+      "risks": 8,
+      "deliverables": 10,
+      "conversations": 1
+    }
+  },
+  "finishedAt": "2026-11-01T23:48:58.430Z",
+  "failures": 0,
+  "result": "PASS"
+}

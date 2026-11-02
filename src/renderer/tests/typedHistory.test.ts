@@ -103,7 +103,12 @@ describe('what a later model turn may see', () => {
       'utf8'
     );
     expect(src).toContain("kind: 'claim_correction'");
-    expect(src).toContain('historyForModel(context.history)');
+    // Every model-history build goes through the ONE semantic filter, now with
+    // the P2 model-context projection applied on top (the DURABLE answer keeps
+    // its full text; only the prompt is bounded).
+    expect(src).toContain(
+      'projectHistoryForModel(context.history, modelHistoryAssistantCharLimit(policy.mode))'
+    );
     expect(src).toContain('answerWithoutCorrection');
     // The correction must not also be glued onto the assistant entry — then the
     // model would read it inside the message it is excluding.
