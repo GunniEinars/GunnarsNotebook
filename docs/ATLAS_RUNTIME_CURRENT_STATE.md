@@ -46,6 +46,14 @@
 > [`acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md`](acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md).
 > Gemini and alternative OpenRouter models are unit-covered but **NOT VERIFIED live** in this
 > environment; the sections below, including §§18–23, remain chronological records.
+>
+> **P-10 multi-action extraction corrected (development tree, 2026-11-02).** One saved meeting item
+> may now yield more than one proposal when it supports more than one action, each with its own
+> canonical evidence quote; proposal identity, the P-8a keys, the P-11 review and the P-9
+> exactly-once task link are unchanged and no migration was needed. See section 28. Committed
+> locally as `fix(atlas): support multiple meeting actions per saved item`; native WebView2
+> acceptance 48/48 (partial approval) and 51/51 (both approved); not installed and not pushed.
+
 
 ---
 
@@ -1637,3 +1645,158 @@ Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHOR
 Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
 Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
 live-provider acceptance **NOT RUN**.
+
+---
+
+## 28. P-10 multi-action extraction and exactly-once proposal identity (development tree, 2026-11-02)
+
+**Installed production remains the release recorded above. This correction is committed locally on
+`feat/atlas-b2-project-intelligence`; no installer was built, installed, tagged, pushed or launched,
+and no production data was touched.**
+
+A saved meeting-minutes item may legitimately name more than one action. The extraction prompt
+already asked for one proposal per distinct action, but the app refused every proposal after the
+first for a given candidate, so the second independently supported action was lost. This is now
+corrected without a schema migration and without changing P-8a (proposal persistence), P-11
+(review/approval) or P-9 (exactly-once task creation).
+
+### What changed
+
+- **`parseMeetingTaskExtractionReply`** no longer de-duplicates by candidate number. It rejects only
+  an IDENTICAL entry — same candidate, same quote AND same title — which is the only duplicate it
+  can prove without the saved text.
+- **The extraction service** (`extractMeetingTasks`) no longer refuses a second candidate proposal.
+  It settles identity AFTER a proposal validates, scoped to the saved candidate:
+  - the same canonical **quote offset** with the same normalised title is `candidate_duplicate`;
+  - the same quote offset with a DIFFERENT title is `evidence_reused` (one evidence offset is one
+    identity; it is refused rather than silently superseding — and therefore redirecting approval
+    away from — the first action);
+  - the same normalised **title** with a different quote is `duplicate_action` (the same action
+    expressed twice stores one proposal, so it cannot create a second task);
+  - a failed upsert does not reserve either identity.
+- **The prompt rule** now states that each proposal needs its own evidence and that a quote must not
+  be reused for two actions.
+
+### Stable identity rules (unchanged)
+
+The persisted identity is still the P-6/P-8a contract:
+
+```
+contentAnchor = meeting | itemTextHash | quoteOffset | toolName | identityField
+supersedeKey  = contentAnchor | token
+valueKey      = normalise(title)
+dedupeKey     = supersedeKey | valueKey | occurrenceId
+```
+
+The content anchor has never included the item token alone; it includes the **canonical quote
+offset** inside the saved item. Two actions with distinct evidence therefore have distinct anchors,
+supersede keys and dedupe keys, and the partial unique index
+`idx_proposal_meeting_actionable(source_meeting_id, supersede_key) WHERE status IN ('pending','approved')`
+still refuses two actionable rows for the SAME evidence. Rust recomputes every key from the saved
+meeting; no caller-supplied identity enters.
+
+Consequences that are deliberate and tested:
+
+- Two distinct actions with distinct quotes produce two pending proposals, two approvals, two tasks.
+- The same quote reused for two different titles produces one proposal (the second supersedes or is
+  refused at extraction), never two approvals for one piece of evidence.
+- Identical quote text in two different saved items produces two proposals (the item text hash and
+  token differ), deterministically.
+- A quote that occurs more than once inside one item is `quote_ambiguous` and stores nothing.
+- Re-extraction of unchanged minutes is idempotent: the same evidence maps to the same row
+  (`existing`); no second proposal and no second task.
+- A source revision expires every pending action whose stored evidence no longer resolves, with the
+  reason recorded; approval is never redirected to the revised text.
+
+### Compatibility with stored proposals
+
+No column, index, key formula or status vocabulary changed. A row written before this correction is
+read, re-derived and re-evaluated by the same code. Rows that share an item token but cite different
+quotes were already representable in the schema; the correction removes the extraction-layer refusal
+that kept the app from creating them.
+
+### Approval and exactly-once
+
+P-11 renders one row per stored proposal and offers approve/reject per row, so partial approval
+(approve A, decline B) and independent approval of both are ordinary cases. P-9 still claims one
+proposal at a time (`atlas_meeting_proposal_claim` then `dispatch`, the ONE `toolExecutor`, then
+`atlas_meeting_proposal_outcome`), and `tasks.created_by_proposal_id` remains UNIQUE. An interrupted
+or repeated apply returns the committed task; it cannot create a second one. Nothing is written by
+extraction alone.
+
+### Evidence (2026-11-02, this pass)
+
+- `meetingMinutesTaskExtraction.test.ts` — parser and orchestration: two and three actions from one
+  item, distinct evidence/owners, duplicate model output, paraphrased duplicate action, reused
+  evidence, identical quote in two items, ambiguous quote inside one item, decision/negated/
+  completed/hedged/existing-reference items, conditional instruction, ambiguous owner, and
+  idempotent re-extraction (82 tests).
+- `meetingTaskExtractionSqlite.test.ts` — real on-disk SQLite: two pending proposal rows for one
+  saved item with distinct offsets, same token, distinct titles/due dates, zero canonical writes,
+  second extraction adds nothing (3 tests).
+- `meetingTaskProposalReview.test.ts` — two independent review rows from one item; a decided A does
+  not settle B (13 tests).
+- Rust `commands::meeting_proposals` (real on-disk SQLite, serial): two/three actions create pending
+  rows with distinct supersede/dedupe keys; unchanged re-extraction is `existing`; shared evidence
+  supersedes rather than creating a second identity; two claims plus two `task_create` calls produce
+  exactly two task rows, each linked to its own proposal; a retry returns the same task; partial
+  approval applies one and denies the other (denied is never re-raised); a source revision expires
+  both pending actions and creates nothing (6 new tests).
+- `npx tsc --noEmit` 0 errors; full renderer suite **8,878 passed / 0 failed / 25 skipped** (536
+  files, 17 skipped). An earlier run in this pass had one failure — `sourceEncoding.test.ts` — because
+  two Markdown files had been appended through an ANSI writer; they were re-encoded as UTF-8, the
+  guard re-passed, and the suite above is the clean re-run. Full Rust suite **707 passed / 0 failed
+  / 11 ignored**.
+- **Native WebView2 (built 2026-11-02 18:03, unbundled release binary, SHA-256
+  `40B7F7C5075000759E85DF4C0E1CEE553F9121B149A21FB1264B0CF7C92C39DF`)** — the existing
+  `one-atlas-meeting-handoff-acceptance.mjs`, extended with one two-action item, run twice against
+  separate disposable data roots and WebView2 profiles with the deterministic localhost provider:
+  - `GNN_MULTI_ACTION_MODE=partial`: **48/48 PASS** — two proposals from one item with distinct
+    quotes/offsets, A approved creates one task with its own owner and receipt, B declined creates
+    none and is recorded `denied`, re-extraction is 5 → 5 proposals and 2 → 2 tasks, restart
+    restores the decisions and the same three tasks, production profile untouched.
+  - `GNN_MULTI_ACTION_MODE=both`: **51/51 PASS** — both actions approved independently create two
+    tasks with distinct ids and correct owners/receipts, re-extraction is 5 → 5 proposals and
+    3 → 3 tasks, restart restores two applied rows, production profile untouched.
+  Evidence: `docs/acceptance-evidence/2026-11-01-one-atlas-meeting-handoff/p10-multi-action-*.json`.
+  The provider is a deterministic fixture, so this proves plumbing/consent/approval/exactly-once,
+  NOT real-model extraction quality.
+- **Real model (DeepSeek Direct `deepseek-flash`, not the OpenRouter 1017 snapshot)** — the frozen
+  11-item benchmark through the production prompt/parser/validator with the real cloud-consent gate:
+  **recall 100 % (7/7), precision 100 %, owner 100 %, date 100 %, evidence 100 %, 7 stored
+  proposals, 0 task writes, 0 duplicate writes**. The model returned BOTH actions for item 9 and
+  both were stored (`K9a` and `K9b`), which is the correction's live evidence. The run's own
+  `inventedActions` assertion returned **1**: a HEDGED extra on non-task candidate 11. The app did
+  NOT store it (7 stored rows, all matching the key) and treats it as report-only; the frozen scorer
+  counts any extra on a non-task candidate as invented without testing `actionable`. The scorer was
+  deliberately **not** changed in this pass. Report preserved as
+  `meeting-benchmark-multi-action-2026-11-02.json`; the prior report is unchanged.
+
+### Verified vs not verified
+
+- **Verified:** deterministic parser/orchestration, real SQLite proposal rows, P-11 review rows, the
+  Rust persistence plus P-9 exactly-once path, the native Tauri/WebView2 flow in both approval
+  modes, and a real DeepSeek Direct extraction that stored both actions from one item.
+- **NOT VERIFIED in this pass:** the pinned OpenRouter `deepseek/deepseek-v4.1-flash-1017` extraction
+  was not exercised live (no OpenRouter key in the environment); Gemini and other providers were not
+  exercised live. The benchmark's `noInventedVerifiedActions` target is reported as failed because
+  of the hedged-extra scoring described above, not because a task was invented or written.
+
+### Remaining limitations
+
+- A model that reuses one quote for two genuinely different actions will have the second refused
+  (`evidence_reused`); it must quote the phrase that states each action.
+- A model that titles two independent actions identically within one item will have the second
+  refused (`duplicate_action`); the app cannot distinguish identical titles, and refusing is safer
+  than creating duplicate work.
+- **A re-extraction that cites a DIFFERENT quote for the same action is a different identity by
+  design** — the content anchor is the evidence. The app does not equate titles across quote offsets,
+  so a model that re-quotes a settled action can raise a second proposal; the reviewer sees it, and
+  approving it would create a second task. Closing that would require a value-based cross-run
+  identity (and would risk suppressing a genuinely new occurrence), which this correction
+  deliberately does not introduce.
+- A model-supplied owner on an item with no `actionBy` is stored as the canonical (lower-case)
+  excerpt, because that is the field evidence the app can prove.
+- `projectIntelligence/review.ts` still reconciles meeting actions at ITEM level (one proposal per
+  meeting item in its display map); with two proposals for one item it reports the item as
+  represented, which is true, but it does not enumerate both actions. Not part of P-10/P-11.

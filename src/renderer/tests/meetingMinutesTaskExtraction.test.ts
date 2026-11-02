@@ -253,11 +253,12 @@ describe('P-10 model reply parsing', () => {
     expect((malformed as any).code).toBe('malformed_json');
   });
 
-  it('rejects unknown, duplicate and out-of-window candidate numbers without discarding good entries', () => {
+  it('admits two distinct proposals for ONE candidate and rejects only an identical repeat', () => {
     const parsed = parseMeetingTaskExtractionReply(
       reply([
         { candidate: 1, quote: 'steypa', title: 'Steypa', certainty: 'confirmed' },
         { candidate: 1, quote: 'mála', title: 'Mála', certainty: 'confirmed' },
+        { candidate: 1, quote: 'steypa', title: 'Steypa', certainty: 'confirmed' },
         { candidate: 99, quote: 'x', title: 'X', certainty: 'confirmed' },
         { candidate: 2, quote: 'mála', title: 'Mála', certainty: 'likely' },
       ]),
@@ -266,7 +267,11 @@ describe('P-10 model reply parsing', () => {
     );
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.items.map((i) => i.candidate)).toEqual([1, 2]);
+    expect(parsed.items.map((i) => [i.candidate, i.title])).toEqual([
+      [1, 'Steypa'],
+      [1, 'Mála'],
+      [2, 'Mála'],
+    ]);
     expect(parsed.rejected.map((r) => r.code)).toContain('candidate_duplicate');
     expect(parsed.rejected.map((r) => r.code)).toContain('candidate_out_of_range');
   });
@@ -697,6 +702,372 @@ describe('P-10 orchestration', () => {
     expect(result.nextCandidateOffset).toBe(1);
     expect(result.coverageComplete).toBe(false);
     expect(result.outcome).toBe('partial');
+  });
+});
+
+describe('P-10 multi-action identity — one saved item, several supported actions', () => {
+  // A real two-action item: two different people, two different verbs, one
+  // shared saved deadline. This is the shape the prompt asks for two proposals
+  // from, and the shape the old per-candidate gate refused.
+  const TWO_ACTIONS = {
+    id: 'i-9',
+    itemNo: '5.1',
+    topic: 'Verkáætlun og tilboð',
+    content:
+      'Tvær aðgerðir fyrir 18. nóvember 2026: Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni.',
+    actionBy: '',
+    dateRequired: '2026-11-18',
+  };
+  const ACT_A_QUOTE = 'Jón Jónsson uppfærir verkáætlun';
+  const ACT_B_QUOTE = 'Anna Jónsdóttir sendir tilboðsefni';
+
+  function actionA(overrides: Record<string, unknown> = {}) {
+    return {
+      candidate: 1,
+      quote: ACT_A_QUOTE,
+      title: 'Uppfæra verkáætlun',
+      assignee: 'Jón Jónsson',
+      datePhrase: '18. nóvember 2026',
+      certainty: 'confirmed',
+      ...overrides,
+    };
+  }
+  function actionB(overrides: Record<string, unknown> = {}) {
+    return {
+      candidate: 1,
+      quote: ACT_B_QUOTE,
+      title: 'Senda tilboðsefni',
+      assignee: 'Anna Jónsdóttir',
+      datePhrase: '18. nóvember 2026',
+      certainty: 'confirmed',
+      ...overrides,
+    };
+  }
+
+  it('stores two proposals from one item with distinct evidence, owners and identities', async () => {
+    const deps = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({ text: reply([actionA(), actionB()]) }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1', engine: 'cloud' }, deps);
+
+    expect(result.ok).toBe(true);
+    expect(result.refusals).toEqual([]);
+    expect(deps.upsert).toHaveBeenCalledTimes(2);
+    expect(result.dispositions.map((d) => [d.title, d.disposition])).toEqual([
+      ['Uppfæra verkáætlun', 'created'],
+      ['Senda tilboðsefni', 'created'],
+    ]);
+    const [a, b] = deps.upsert.mock.calls.map((call) => call[0]);
+    // Same saved item, different evidence — which is exactly what the content
+    // anchor is built from.
+    expect(a.itemKey).toBe('id:i-9');
+    expect(b.itemKey).toBe('id:i-9');
+    expect(a.quote).toBe(ACT_A_QUOTE.toLowerCase());
+    expect(b.quote).toBe(ACT_B_QUOTE.toLowerCase());
+    expect(a.quoteOffset).not.toBe(b.quoteOffset);
+    expect(a.toolArgs).toMatchObject({
+      title: 'Uppfæra verkáætlun',
+      // The item-text path stores the CANONICAL (normalised) excerpt, which is
+      // the same value its field evidence quotes — never a re-cased invention.
+      assignee: 'jón jónsson',
+      dueDate: '2026-11-18',
+    });
+    expect(b.toolArgs).toMatchObject({
+      title: 'Senda tilboðsefni',
+      assignee: 'anna jónsdóttir',
+      dueDate: '2026-11-18',
+    });
+    // Separate actions with the SAME owner remain independently identifiable.
+    expect(a.itemRef).toBe(b.itemRef);
+    expect(a.reason).toContain('5.1');
+    expect(b.reason).toContain('5.1');
+  });
+
+  it('stores three distinct actions from one item', async () => {
+    const three = {
+      ...TWO_ACTIONS,
+      content:
+        'Þrjú verk: Jón Jónsson uppfærir verkáætlun, Anna Jónsdóttir sendir tilboðsefni og Gunnar Einarsson skilar lokaskýrslu.',
+    };
+    const deps = baseDeps(minuteRecord([three]), {
+      chatCloud: async () => ({
+        text: reply([
+          actionA(),
+          actionB(),
+          {
+            candidate: 1,
+            quote: 'Gunnar Einarsson skilar lokaskýrslu',
+            title: 'Skila lokaskýrslu',
+            assignee: 'Gunnar Einarsson',
+            certainty: 'confirmed',
+          },
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(3);
+    expect(result.counts.created).toBe(3);
+    const offsets = deps.upsert.mock.calls.map((call) => call[0].quoteOffset);
+    expect(new Set(offsets).size).toBe(3);
+  });
+
+  it('keeps similar actions with different evidence as two proposals', async () => {
+    const item = {
+      id: 'i-1',
+      itemNo: '1.1',
+      topic: 'Teikningar',
+      content:
+        'Anna Jónsdóttir sendir teikningar til Arkís. Anna Jónsdóttir uppfærir teikningaskrá.',
+      actionBy: 'Anna Jónsdóttir',
+      dateRequired: '',
+    };
+    const deps = baseDeps(minuteRecord([item]), {
+      chatCloud: async () => ({
+        text: reply([
+          {
+            candidate: 1,
+            quote: 'sendir teikningar til Arkís',
+            title: 'Senda teikningar til Arkís',
+            certainty: 'confirmed',
+          },
+          {
+            candidate: 1,
+            quote: 'uppfærir teikningaskrá',
+            title: 'Uppfæra teikningaskrá',
+            certainty: 'confirmed',
+          },
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(result.counts.created).toBe(2);
+    const titles = deps.upsert.mock.calls.map((call) => call[0].toolArgs.title);
+    expect(titles).toEqual(['Senda teikningar til Arkís', 'Uppfæra teikningaskrá']);
+  });
+
+  it('refuses a duplicate model output instead of storing the same action twice', async () => {
+    const deps = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({ text: reply([actionA(), actionA()]) }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(result.counts.created).toBe(1);
+    expect(result.refusals.map((r) => r.code)).toContain('candidate_duplicate');
+  });
+
+  it('refuses the same action paraphrased with different evidence (no duplicate task)', async () => {
+    // Same title, two overlapping quotes: the identity of the ACTION is the
+    // value key, so the second is a duplicate — not a second task.
+    const deps = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({
+        text: reply([
+          actionA(),
+          actionA({ quote: 'uppfærir verkáætlun' }),
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(result.refusals.map((r) => r.code)).toContain('duplicate_action');
+  });
+
+  it('refuses two different actions that reuse the identical evidence quote', async () => {
+    // There is exactly one canonical offset here, so it cannot be the identity
+    // of two actions. The first is stored; the second is refused with its
+    // reason instead of silently superseding (redirecting approval to) it.
+    const deps = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({
+        text: reply([
+          actionA({ quote: 'Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni' }),
+          actionB({ quote: 'Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni' }),
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(result.counts.created).toBe(1);
+    expect(result.refusals.map((r) => r.code)).toContain('evidence_reused');
+  });
+
+  it('resolves identical quote text in two different saved items deterministically', async () => {
+    // Same text, two persisted ids: two content locations and two tokens, so two
+    // proposals. Identity includes the saved item, never position.
+    const shared = {
+      itemNo: '',
+      topic: 'Teikningar',
+      content: 'Anna Jónsdóttir sendir teikningar til Arkís.',
+      actionBy: 'Anna Jónsdóttir',
+      dateRequired: '',
+    };
+    const record = minuteRecord([
+      { ...shared, id: 'i-a' },
+      { ...shared, id: 'i-b' },
+    ]);
+    const deps = baseDeps(record, {
+      chatCloud: async () => ({
+        text: reply([
+          { candidate: 1, quote: 'sendir teikningar til Arkís', title: 'Senda teikningar', certainty: 'confirmed' },
+          { candidate: 2, quote: 'sendir teikningar til Arkís', title: 'Senda teikningar', certainty: 'confirmed' },
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(result.counts.created).toBe(2);
+    expect(deps.upsert.mock.calls.map((call) => call[0].itemKey)).toEqual(['id:i-a', 'id:i-b']);
+    expect(deps.upsert.mock.calls[0][0].quote).toBe(deps.upsert.mock.calls[1][0].quote);
+  });
+
+  it('reports an ambiguous quote inside one item and stores nothing from it', async () => {
+    const repeated = {
+      id: 'i-1',
+      itemNo: '1.1',
+      topic: 'Málning',
+      content: 'Mála vegg. Mála vegg.',
+      actionBy: '',
+      dateRequired: '',
+    };
+    const deps = baseDeps(minuteRecord([repeated]), {
+      chatCloud: async () => ({
+        text: reply([{ candidate: 1, quote: 'Mála vegg', title: 'Mála vegg', certainty: 'confirmed' }]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).not.toHaveBeenCalled();
+    expect(result.refusals.map((r) => r.code)).toContain('quote_ambiguous');
+  });
+
+  it('extracts the explicit action and not the decision beside it', async () => {
+    // Only the action is proposed — the model is responsible for not turning a
+    // decision into a task, and the app stores exactly what was proposed.
+    const deps = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({ text: reply([actionA()]) }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(result.counts.created).toBe(1);
+  });
+
+  it('keeps a conditional action actionable and a negated/decision/hedged item out', async () => {
+    const record = minuteRecord([
+      {
+        id: 'i-cond',
+        itemNo: '1',
+        topic: 'Sýnataka',
+        content: 'Ef sýnataka mistekst á Jón Jónsson að endurtaka hana og skrá frávik í gæðaskrá.',
+        actionBy: 'Jón Jónsson',
+        dateRequired: '',
+      },
+      {
+        id: 'i-neg',
+        itemNo: '2',
+        topic: 'Málning',
+        content: 'Ekki þarf að mála anddyrið núna; ákvörðuninni var frestað.',
+        actionBy: '',
+        dateRequired: '',
+      },
+      {
+        id: 'i-done',
+        itemNo: '3',
+        topic: 'Steypa',
+        content: 'Anna Jónsdóttir kláraði steypuna í kjallara í gær og liðurinn er afgreiddur.',
+        actionBy: '',
+        dateRequired: '',
+      },
+      {
+        id: 'i-hedge',
+        itemNo: '4',
+        topic: 'Útboð',
+        content: 'Við stefnum á að skila útboðsgögnum í næstu viku.',
+        actionBy: '',
+        dateRequired: '',
+      },
+    ]);
+    const deps = baseDeps(record, {
+      chatCloud: async () => ({
+        text: reply([
+          {
+            candidate: 1,
+            quote: 'endurtaka hana og skrá frávik í gæðaskrá',
+            title: 'Endurtaka sýnatöku ef hún mistekst',
+            certainty: 'confirmed',
+          },
+          { candidate: 4, quote: 'stefnum á að skila útboðsgögnum', title: 'Skila útboðsgögnum', certainty: 'hedged' },
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(deps.upsert.mock.calls[0][0].toolArgs.title).toBe('Endurtaka sýnatöku ef hún mistekst');
+    expect(result.reportOnly.map((r) => r.title)).toEqual(['Skila útboðsgögnum']);
+  });
+
+  it('does not invent an owner when the item names no single person', async () => {
+    const ambiguous = {
+      id: 'i-1',
+      itemNo: '1.1',
+      topic: 'Brunahólfun',
+      content:
+        'Það þarf að yfirfara brunahólfun í kjallara. Anna Jónsdóttir og Jón Jónsson munu skoða það saman.',
+      actionBy: '',
+      dateRequired: '',
+    };
+    const deps = baseDeps(minuteRecord([ambiguous]), {
+      chatCloud: async () => ({
+        text: reply([
+          {
+            candidate: 1,
+            quote: 'yfirfara brunahólfun í kjallara',
+            title: 'Yfirfara brunahólfun',
+            certainty: 'confirmed',
+          },
+        ]),
+      }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).toHaveBeenCalledTimes(1);
+    expect(deps.upsert.mock.calls[0][0].toolArgs).not.toHaveProperty('assignee');
+    expect(result.counts.created).toBe(1);
+  });
+
+  it('treats an existing task reference as non-actionable when the model proposes nothing', async () => {
+    const existing = {
+      id: 'i-2',
+      itemNo: '1.2',
+      topic: 'Staða verkþátta',
+      content:
+        'Verkþátturinn „Senda teikningar til Arkís“ er þegar í vinnslu og engrar nýrrar aðgerðar þarf.',
+      actionBy: '',
+      dateRequired: '',
+    };
+    const deps = baseDeps(minuteRecord([existing]), {
+      chatCloud: async () => ({ text: reply([]) }),
+    });
+    const result = await extractMeetingTasks({ meetingId: 'm1' }, deps);
+    expect(deps.upsert).not.toHaveBeenCalled();
+    expect(result.outcome).toBe('no-proposals');
+  });
+
+  it('re-extracts two actions idempotently: the same evidence maps to the same proposal', async () => {
+    const first = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({ text: reply([actionA(), actionB()]) }),
+    });
+    await extractMeetingTasks({ meetingId: 'm1' }, first);
+    expect(first.upsert).toHaveBeenCalledTimes(2);
+    const offsets = first.upsert.mock.calls.map((call) => call[0].quoteOffset);
+
+    const second = baseDeps(minuteRecord([TWO_ACTIONS]), {
+      chatCloud: async () => ({ text: reply([actionA(), actionB()]) }),
+      upsert: async (data: any) => ({
+        disposition: 'existing',
+        reason: 'this proposal is already pending',
+        proposal: { id: `proposal-${data.quoteOffset}`, ...data },
+      }),
+    });
+    const repeated = await extractMeetingTasks({ meetingId: 'm1' }, second);
+    expect(second.upsert).toHaveBeenCalledTimes(2);
+    expect(second.upsert.mock.calls.map((call) => call[0].quoteOffset)).toEqual(offsets);
+    expect(repeated.counts.existing).toBe(2);
+    expect(repeated.counts.created).toBe(0);
   });
 });
 

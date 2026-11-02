@@ -349,4 +349,59 @@ describe('P-11 reconciliation state and page coverage', () => {
     );
     expect(rows.map((r) => r.id)).toEqual(['prop-1', 'prop-2']);
   });
+
+  it('reviews two proposals from ONE saved item independently', () => {
+    // One item, two actions: each row carries its OWN quote and title, and each
+    // decision is offered per row. Approving one must not settle the other.
+    const rows = buildMeetingProposalReviewRows(
+      [
+        proposal({
+          id: 'prop-a',
+          sourceQuote: 'Jón Jónsson uppfærir verkáætlun',
+          sourceQuoteOffset: 28,
+          toolArgs: JSON.stringify({ title: 'Uppfæra verkáætlun', projectId: 'p1' }),
+          valueKey: 'uppfæra verkáætlun',
+        }),
+        proposal({
+          id: 'prop-b',
+          sourceQuote: 'Anna Jónsdóttir sendir tilboðsefni',
+          sourceQuoteOffset: 68,
+          toolArgs: JSON.stringify({ title: 'Senda tilboðsefni', projectId: 'p1' }),
+          valueKey: 'senda tilboðsefni',
+        }),
+      ],
+      CONTEXT,
+      reconcile,
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.sourceItemToken)).toEqual(['id:i-1', 'id:i-1']);
+    expect(rows.map((r) => r.title)).toEqual(['Uppfæra verkáætlun', 'Senda tilboðsefni']);
+    expect(rows.map((r) => r.quote)).toEqual([
+      'Jón Jónsson uppfærir verkáætlun',
+      'Anna Jónsdóttir sendir tilboðsefni',
+    ]);
+    expect(rows.map((r) => r.canApprove)).toEqual([true, true]);
+    expect(rows.map((r) => r.canReject)).toEqual([true, true]);
+
+    // A decision on A (denied) leaves B independently actionable.
+    const mixed = buildMeetingProposalReviewRows(
+      [
+        proposal({
+          id: 'prop-a',
+          status: 'denied',
+          sourceQuote: 'Jón Jónsson uppfærir verkáætlun',
+          toolArgs: JSON.stringify({ title: 'Uppfæra verkáætlun', projectId: 'p1' }),
+        }),
+        proposal({
+          id: 'prop-b',
+          sourceQuote: 'Anna Jónsdóttir sendir tilboðsefni',
+          toolArgs: JSON.stringify({ title: 'Senda tilboðsefni', projectId: 'p1' }),
+        }),
+      ],
+      CONTEXT,
+      reconcile,
+    );
+    expect(mixed.map((r) => r.canApprove)).toEqual([false, true]);
+    expect(mixed.map((r) => r.canReject)).toEqual([false, true]);
+  });
 });

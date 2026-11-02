@@ -104,7 +104,7 @@ function counts(): Record<string, number> {
   return out;
 }
 
-function deps(): MeetingTaskExtractionDeps {
+function deps(replyText?: string): MeetingTaskExtractionDeps {
   let nextId = 1;
   return {
     async getMeeting(id) {
@@ -154,18 +154,20 @@ function deps(): MeetingTaskExtractionDeps {
       }) as any,
     isAuthorizationActive: () => true,
     chatCloud: async () => ({
-      text: JSON.stringify({
-        proposals: [
-          {
-            candidate: 1,
-            quote: 'steypa í kjallara',
-            title: 'Steypa í kjallara',
-            assignee: 'Jón Jónsson',
-            datePhrase: '2026-03-20',
-            certainty: 'confirmed',
-          },
-        ],
-      }),
+      text:
+        replyText ??
+        JSON.stringify({
+          proposals: [
+            {
+              candidate: 1,
+              quote: 'steypa í kjallara',
+              title: 'Steypa í kjallara',
+              assignee: 'Jón Jónsson',
+              datePhrase: '2026-03-20',
+              certainty: 'confirmed',
+            },
+          ],
+        }),
     }),
     chatLocal: async () => ({ text: '{}' }),
     async upsert(data: any) {
@@ -293,6 +295,81 @@ describe('P-10 against an isolated on-disk SQLite file', () => {
     expect(proposals).toHaveLength(1);
     for (const table of CANONICAL_TABLES) {
       expect(after[table], `${table} was written by the repeat extraction`).toBe(before[table]);
+    }
+  });
+
+  it('persists TWO proposals for one saved item and stays idempotent on re-extraction', async () => {
+    // The frozen benchmark's two-action item, against a real proposal table.
+    const twoAction = {
+      id: 'i-9',
+      itemNo: '5.1',
+      topic: 'Verkáætlun og tilboð',
+      content:
+        'Tvær aðgerðir fyrir 18. nóvember 2026: Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni.',
+      actionBy: '',
+      dateRequired: '2026-11-18',
+    };
+    db.prepare(
+      'INSERT INTO meeting_minutes VALUES (?,?,?,?,?,?,?,?,?,?)'
+    ).run(
+      'm2',
+      'p1',
+      JSON.stringify({ date: '2026-11-10', language: 'is', items: [twoAction] }),
+      '2026-11-10',
+      'Samráðsfundur',
+      '007',
+      'is',
+      'Samráðsfundur',
+      2,
+      2000,
+    );
+    const text = JSON.stringify({
+      proposals: [
+        {
+          candidate: 1,
+          quote: 'Jón Jónsson uppfærir verkáætlun',
+          title: 'Uppfæra verkáætlun',
+          assignee: 'Jón Jónsson',
+          certainty: 'confirmed',
+        },
+        {
+          candidate: 1,
+          quote: 'Anna Jónsdóttir sendir tilboðsefni',
+          title: 'Senda tilboðsefni',
+          assignee: 'Anna Jónsdóttir',
+          certainty: 'confirmed',
+        },
+      ],
+    });
+
+    const before = counts();
+    const result = await extractMeetingTasks({ meetingId: 'm2', engine: 'cloud' }, deps(text));
+    expect(result.ok).toBe(true);
+    expect(result.counts.created).toBe(2);
+    expect(result.refusals).toEqual([]);
+
+    const rows = db
+      .prepare('SELECT * FROM atlas_action_proposals WHERE source_meeting_id = ? ORDER BY source_quote_offset')
+      .all('m2') as any[];
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.status)).toEqual(['pending', 'pending']);
+    expect(rows.map((row) => row.source_item_token)).toEqual(['id:i-9', 'id:i-9']);
+    expect(rows[0].source_quote_offset).not.toBe(rows[1].source_quote_offset);
+    expect(rows.map((row) => row.value_key)).toEqual(['Uppfæra verkáætlun', 'Senda tilboðsefni']);
+    const args = rows.map((row) => JSON.parse(row.tool_args));
+    expect(args.map((a) => a.dueDate)).toEqual(['2026-11-18', '2026-11-18']);
+
+    // A second identical extraction adds NOTHING — same evidence, same identity.
+    const repeat = await extractMeetingTasks({ meetingId: 'm2', engine: 'cloud' }, deps(text));
+    expect(repeat.dispositions.map((d) => d.disposition)).toEqual(['existing', 'existing']);
+    expect(
+      db.prepare('SELECT COUNT(*) AS n FROM atlas_action_proposals WHERE source_meeting_id = ?').get('m2') as any,
+    ).toMatchObject({ n: 2 });
+
+    // Still no canonical write: extraction is proposals only.
+    const after = counts();
+    for (const table of CANONICAL_TABLES) {
+      expect(after[table], `${table} was written by multi-action extraction`).toBe(before[table]);
     }
   });
 });

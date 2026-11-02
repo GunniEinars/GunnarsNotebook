@@ -5521,4 +5521,263 @@ mod tests {
         )
         .expect("seed expired parent");
     }
+
+    // ── P-10 multi-action: one saved item, several supported actions ─────────
+    //
+    // The item is the SOURCE, not the identity. The identity is the canonical
+    // quote offset inside it, so two supported actions with their own evidence
+    // are two rows — and the unique pending index on `(meeting, supersede_key)`
+    // still refuses two rows for the SAME evidence.
+
+    fn two_action_item() -> serde_json::Value {
+        json!({
+            "id": "i-9",
+            "itemNo": "5.1",
+            "topic": "Verkáætlun og tilboð",
+            "content": "Tvær aðgerðir fyrir 18. nóvember 2026: Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni.",
+            "actionBy": "",
+            "dateRequired": ""
+        })
+    }
+
+    fn offset_for(item: &serde_json::Value, quote: &str) -> i64 {
+        let text = b3_contract::meeting_item_text(
+            item["topic"].as_str().unwrap_or(""),
+            item["content"].as_str().unwrap_or(""),
+        );
+        b3_contract::resolve_quote_anchor(&text, quote)
+            .expect("the test quote resolves once")
+            .offset
+    }
+
+    fn upsert_action(
+        meeting_id: &str,
+        item: &serde_json::Value,
+        quote: &str,
+        title: &str,
+    ) -> MeetingProposalUpsertResult {
+        upsert(base(
+            meeting_id,
+            "id:i-9",
+            quote,
+            offset_for(item, quote),
+            title,
+        ))
+        .expect("the action upsert answers")
+    }
+
+    const ACT_A: &str = "Jón Jónsson uppfærir verkáætlun";
+    const ACT_B: &str = "Anna Jónsdóttir sendir tilboðsefni";
+
+    #[test]
+    fn p10_one_saved_item_stores_two_pending_proposals_with_distinct_evidence() {
+        init_test_db("p10_multi_created");
+        meeting("m1", "p1", "2026-11-10", json!([two_action_item()]));
+        let item = two_action_item();
+
+        let a = upsert_action("m1", &item, ACT_A, "Uppfæra verkáætlun");
+        let b = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni");
+        assert_eq!(a.disposition, "created");
+        assert_eq!(b.disposition, "created");
+        let a = a.proposal.expect("first row");
+        let b = b.proposal.expect("second row");
+        assert_eq!(a.source_item_token, "id:i-9");
+        assert_eq!(b.source_item_token, "id:i-9");
+        assert_ne!(a.source_quote_offset, b.source_quote_offset);
+        assert_ne!(a.supersede_key, b.supersede_key, "the identity is the evidence");
+        assert_ne!(a.dedupe_key, b.dedupe_key);
+        assert_eq!(a.status, "pending");
+        assert_eq!(b.status, "pending");
+        assert_eq!(
+            row_count(
+                "SELECT COUNT(*) FROM atlas_action_proposals WHERE status = 'pending'"
+            ),
+            2
+        );
+        // P-10 writes proposals only.
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 0);
+
+        // Re-extraction of unchanged minutes is idempotent for BOTH actions.
+        let again_a = upsert_action("m1", &item, ACT_A, "Uppfæra verkáætlun");
+        let again_b = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni");
+        assert_eq!(again_a.disposition, "existing");
+        assert_eq!(again_b.disposition, "existing");
+        assert_eq!(again_a.proposal.unwrap().id, a.id);
+        assert_eq!(again_b.proposal.unwrap().id, b.id);
+        assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 2);
+    }
+
+    #[test]
+    fn p10_three_supported_actions_from_one_item_are_three_rows() {
+        init_test_db("p10_multi_three");
+        let item = json!({
+            "id": "i-9",
+            "itemNo": "5.1",
+            "topic": "Verkáætlun og tilboð",
+            "content": "Þrjú verk: Jón Jónsson uppfærir verkáætlun, Anna Jónsdóttir sendir tilboðsefni og Gunnar Einarsson skilar lokaskýrslu.",
+            "actionBy": "",
+            "dateRequired": ""
+        });
+        meeting("m1", "p1", "2026-11-10", json!([item.clone()]));
+        for (quote, title) in [
+            ("Jón Jónsson uppfærir verkáætlun", "Uppfæra verkáætlun"),
+            ("Anna Jónsdóttir sendir tilboðsefni", "Senda tilboðsefni"),
+            ("Gunnar Einarsson skilar lokaskýrslu", "Skila lokaskýrslu"),
+        ] {
+            let result = upsert_action("m1", &item, quote, title);
+            assert_eq!(result.disposition, "created", "{title}");
+        }
+        assert_eq!(row_count("SELECT COUNT(*) FROM atlas_action_proposals"), 3);
+    }
+
+    #[test]
+    fn p10_the_same_evidence_cannot_carve_two_actions() {
+        init_test_db("p10_shared_evidence");
+        meeting("m1", "p1", "2026-11-10", json!([two_action_item()]));
+        let item = two_action_item();
+        let shared = "Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni";
+
+        let first = upsert_action("m1", &item, shared, "Uppfæra verkáætlun");
+        assert_eq!(first.disposition, "created");
+        let second = upsert_action("m1", &item, shared, "Senda tilboðsefni");
+        assert_eq!(
+            second.disposition, "superseded",
+            "one evidence offset is one identity; a different value supersedes it"
+        );
+        assert_eq!(
+            row_count(
+                "SELECT COUNT(*) FROM atlas_action_proposals WHERE status = 'pending'"
+            ),
+            1
+        );
+        assert_eq!(
+            row_count(
+                "SELECT COUNT(*) FROM atlas_action_proposals WHERE status = 'expired'"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn p10_both_actions_apply_exactly_once_with_their_own_receipts() {
+        init_test_db("p10_multi_applied");
+        meeting("m1", "p1", "2026-11-10", json!([two_action_item()]));
+        let item = two_action_item();
+        let a = upsert_action("m1", &item, ACT_A, "Uppfæra verkáætlun")
+            .proposal
+            .expect("first row");
+        let b = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni")
+            .proposal
+            .expect("second row");
+
+        let mut tasks = Vec::new();
+        for (proposal, token) in [(&a, "tok-a"), (&b, "tok-b")] {
+            assert!(claim_for(proposal, token, now() + 180_000));
+            assert!(
+                atlas_meeting_proposal_dispatch(
+                    proposal.id.clone(),
+                    token.to_string(),
+                    now() + 180_000,
+                )
+                .expect("dispatch")
+            );
+            let owned = stored_row(&proposal.id);
+            let task = crate::commands::task_create(apply_payload(&owned, token))
+                .expect("the task is created");
+            tasks.push(task);
+        }
+        assert_ne!(tasks[0].id, tasks[1].id);
+        assert_eq!(tasks[0].title, "Uppfæra verkáætlun");
+        assert_eq!(tasks[1].title, "Senda tilboðsefni");
+        assert_eq!(task_rows(&a.id), 1);
+        assert_eq!(task_rows(&b.id), 1);
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 2);
+        assert_eq!(stored_row(&a.id).status, "applied");
+        assert_eq!(stored_row(&b.id).status, "applied");
+
+        // An interrupted / repeated apply of the FIRST action returns the SAME
+        // task and cannot create a second one.
+        let retried = crate::commands::task_create(apply_payload(&stored_row(&a.id), "tok-a"))
+            .expect("a retry reports the committed task");
+        assert_eq!(retried.id, tasks[0].id);
+        assert_eq!(task_rows(&a.id), 1);
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 2);
+    }
+
+    #[test]
+    fn p10_partial_approval_applies_one_action_and_declines_the_other() {
+        init_test_db("p10_multi_partial");
+        meeting("m1", "p1", "2026-11-10", json!([two_action_item()]));
+        let item = two_action_item();
+        let a = upsert_action("m1", &item, ACT_A, "Uppfæra verkáætlun")
+            .proposal
+            .expect("first row");
+        let b = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni")
+            .proposal
+            .expect("second row");
+
+        assert!(claim_for(&a, "tok-only-a", now() + 180_000));
+        assert!(
+            atlas_meeting_proposal_dispatch(
+                a.id.clone(),
+                "tok-only-a".to_string(),
+                now() + 180_000,
+            )
+            .expect("dispatch")
+        );
+        let task = crate::commands::task_create(apply_payload(&stored_row(&a.id), "tok-only-a"))
+            .expect("the approved action is created");
+        assert!(crate::commands::atlas_proposal_deny(b.id.clone()).expect("decline"));
+
+        assert_eq!(stored_row(&a.id).status, "applied");
+        assert_eq!(stored_row(&b.id).status, "denied");
+        assert_eq!(task_rows(&a.id), 1);
+        assert_eq!(task_rows(&b.id), 0);
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 1);
+        assert_eq!(task.title, "Uppfæra verkáætlun");
+
+        // A declined action is never silently re-raised by the next extraction.
+        let again = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni");
+        assert_eq!(again.disposition, "terminal");
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 1);
+    }
+
+    #[test]
+    fn p10_a_source_revision_expires_every_pending_action_and_creates_nothing() {
+        init_test_db("p10_multi_revision");
+        meeting("m1", "p1", "2026-11-10", json!([two_action_item()]));
+        let item = two_action_item();
+        let a = upsert_action("m1", &item, ACT_A, "Uppfæra verkáætlun")
+            .proposal
+            .expect("first row");
+        let b = upsert_action("m1", &item, ACT_B, "Senda tilboðsefni")
+            .proposal
+            .expect("second row");
+
+        let revised = json!({
+            "id": "i-9",
+            "itemNo": "5.1",
+            "topic": "Verkáætlun og tilboð",
+            "content": "Verkáætlun var lögð fram; engum var úthlutað verkþætti.",
+            "actionBy": "",
+            "dateRequired": ""
+        });
+        set_meeting_items("m1", "2026-11-10", json!([revised]));
+
+        let reconciled = reconcile("m1").expect("reconcile");
+        assert!(reconciled.expired >= 2, "both pending actions are stale");
+        assert_eq!(stored_row(&a.id).status, "expired");
+        assert_eq!(stored_row(&b.id).status, "expired");
+        assert_eq!(row_count("SELECT COUNT(*) FROM tasks"), 0);
+        // The expired rows still name their own evidence; approval was never
+        // redirected to the revised content.
+        assert_eq!(
+            stored_row(&a.id).source_quote,
+            b3_contract::normalise_item_text(ACT_A)
+        );
+        assert_eq!(
+            stored_row(&b.id).source_quote,
+            b3_contract::normalise_item_text(ACT_B)
+        );
+    }
 }

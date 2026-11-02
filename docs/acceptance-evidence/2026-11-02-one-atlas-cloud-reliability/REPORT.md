@@ -411,3 +411,29 @@ run, but the production `settings` row DOES hold a stored encrypted Gemini crede
 no authorised live Gemini run with an explicit cost ceiling was performed in this closeout. The
 status remains **NOT VERIFIED live**; the accurate reason is "stored but not exercised", not "no
 credential".
+
+---
+
+## 17. Correction (2026-11-02, P-10 multi-action pass) — supersedes limitation 1 above
+
+The first limitation in section 14 (`P-10 parser admits one proposal per saved item`) has been
+corrected in the development tree. `parseMeetingTaskExtractionReply` no longer de-duplicates by
+candidate number; it rejects only an IDENTICAL entry (same candidate, quote AND title). The
+extraction service admits one proposal per distinct canonical quote offset scoped to the saved item,
+and refuses a reused quote (`evidence_reused`) or an identically titled repeat (`duplicate_action`)
+rather than silently superseding or duplicating an action. Proposal identity, the P-8a keys, the
+partial unique pending index, P-11 review and the P-9 exactly-once task link are unchanged; no
+migration was needed.
+
+The precision/recall figures in sections 3 and 7, and the stored-proposal counts, remain the
+measurements of the PRE-correction build and are preserved. The frozen corpus answer key already
+contains both actions for item 9 (`K9a`/`K9b`). A post-correction live rerun is recorded here as
+`meeting-benchmark-multi-action-2026-11-02.json`: **DeepSeek Direct `deepseek-flash`** (not the
+pinned OpenRouter 1017 snapshot) returned BOTH item-9 actions and both were stored, with 100 %
+recall, precision, owner, date and evidence accuracy, 7 stored proposals, 0 task writes and 0
+duplicates. That run's own `inventedActions` target reports **1** because the scorer counts a
+HEDGED extra on non-task candidate 11 as invented even though the app stored nothing for it and
+treats it as report-only; the scorer was deliberately not changed in this pass. Native WebView2
+acceptance (48/48 partial, 51/51 both-approved) is recorded in
+`docs/ATLAS_RUNTIME_CURRENT_STATE.md` section 28. Deterministic, SQLite, P-11 and Rust P-9 evidence
+is recorded there too.

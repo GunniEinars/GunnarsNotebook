@@ -754,7 +754,8 @@ RULES THAT ARE NOT NEGOTIABLE
    "stefnum á", "vonandi"). A hedged statement is information only and will not
    become a task.
 5. ONE proposal per distinct action. If one item names two different actions,
-   return two proposals, each with its own quote.
+   return two proposals, each quoting the words that state THAT action. Never
+   reuse the same quote for two actions; each proposal needs its own evidence.
 6. "candidate" MUST be one of the labels shown below. Never invent a label.
 7. Write the title in the same language as the minutes. Do not translate.
 `.trim();
@@ -807,9 +808,15 @@ function isCertainty(value: unknown): value is ParseCertainty {
 
 /**
  * Strict model-response parsing. A whole-reply shape failure is a failure; an
- * individual entry that names an unknown/duplicate candidate or lacks a
- * quote/title is returned as a refusal by the caller, so one bad entry cannot
- * discard the good ones.
+ * individual entry that names an unknown candidate, repeats an identical
+ * proposal or lacks a quote/title is returned as a refusal by the caller, so
+ * one bad entry cannot discard the good ones.
+ *
+ * ONE saved item may legitimately name more than one action, so a second
+ * proposal for the same candidate is NOT a parse error. Identity and evidence
+ * are settled later against the saved source, where a quote has a canonical
+ * offset; an entry that repeats the same quote AND title is the only duplicate
+ * shape this stage can prove on its own.
  */
 export function parseMeetingTaskExtractionReply(
   raw: string,
@@ -856,7 +863,7 @@ export function parseMeetingTaskExtractionReply(
     };
   }
 
-  const seen = new Set<number>();
+  const seenEntries = new Set<string>();
   const items: ParsedMeetingTaskReplyItem[] = [];
   const rejected: Array<{ candidate: number | null; code: string; reason: string }> = [];
   for (const entry of proposals) {
@@ -885,14 +892,6 @@ export function parseMeetingTaskExtractionReply(
       });
       continue;
     }
-    if (seen.has(candidate)) {
-      rejected.push({
-        candidate,
-        code: 'candidate_duplicate',
-        reason: 'the model returned more than one proposal for the same candidate',
-      });
-      continue;
-    }
     const quote = String((entry as any).quote ?? '').trim();
     const title = String((entry as any).title ?? '').trim();
     const certainty = String((entry as any).certainty ?? '').trim().toLowerCase();
@@ -912,7 +911,19 @@ export function parseMeetingTaskExtractionReply(
       });
       continue;
     }
-    seen.add(candidate);
+    // The only duplicate this stage can prove without the saved text: the very
+    // same quote and title for the same item. Distinct entries for one item are
+    // two actions and are validated individually against their evidence.
+    const entryKey = `${candidate}\u0000${quote}\u0000${title}`;
+    if (seenEntries.has(entryKey)) {
+      rejected.push({
+        candidate,
+        code: 'candidate_duplicate',
+        reason: 'the model returned the same proposal twice for the same candidate',
+      });
+      continue;
+    }
+    seenEntries.add(entryKey);
     const assignee = String((entry as any).assignee ?? '').trim();
     const datePhrase = String((entry as any).datePhrase ?? '').trim();
     const description = String((entry as any).description ?? '').trim();
@@ -2159,7 +2170,16 @@ async function runMeetingTaskExtraction(
   };
 
   const byNumber = new Map(window.candidates.map((candidate) => [candidate.candidateNumber, candidate]));
-  const seenCandidates = new Set<number>();
+  // ONE saved item may support MORE THAN ONE action. What must stay unique is
+  // the EVIDENCE each proposal cites, not the item: a quote resolves to exactly
+  // one canonical offset in the item, and that offset is what the P-6/P-8a
+  // identity is built from. Two actions with distinct quotes are two identities;
+  // the same quote reused for a different action is not a second identity and is
+  // refused here rather than silently superseding the first row.
+  const evidenceByOffset = new Map<string, string>();
+  const actionByTitle = new Map<string, number>();
+  const identityKey = (candidateNumber: number, value: string | number) =>
+    `${candidateNumber}\u0000${value}`;
   const dateObservations: MeetingDateObservation[] = [];
   let cancelledBeforeMoreWrites = false;
 
@@ -2186,17 +2206,6 @@ async function runMeetingTaskExtraction(
       });
       continue;
     }
-    if (seenCandidates.has(reply.candidate)) {
-      result.refusals.push({
-        candidateNumber: reply.candidate,
-        itemToken: candidate.itemToken,
-        code: 'candidate_duplicate',
-        reason: 'the model returned more than one proposal for the same candidate',
-        needsReview: false,
-      });
-      continue;
-    }
-    seenCandidates.add(reply.candidate);
 
     const quote = resolveQuoteAnchor(candidate.itemText, reply.quote);
     if (!quote.ok) {
@@ -2362,6 +2371,39 @@ async function runMeetingTaskExtraction(
       continue;
     }
 
+    // ── Batch identity: distinct evidence, distinct action ──────────────────
+    // Settled AFTER the proposal is proven actionable, so a refused entry never
+    // reserves an identity. Both keys are scoped to this candidate so the same
+    // title from a different saved item stays independent.
+    const canonicalTitle = normaliseItemText(title);
+    const offsetKey = identityKey(reply.candidate, validation.canonical.quoteOffset);
+    const usedOffset = evidenceByOffset.get(offsetKey);
+    if (usedOffset !== undefined) {
+      const sameAction = usedOffset === canonicalTitle;
+      result.refusals.push({
+        candidateNumber: reply.candidate,
+        itemToken: candidate.itemToken,
+        code: sameAction ? 'candidate_duplicate' : 'evidence_reused',
+        reason: sameAction
+          ? 'the model returned the same action twice from the same evidence'
+          : 'a different action for this saved item cited the identical evidence quote; quote the phrase that states this action',
+        needsReview: false,
+      });
+      continue;
+    }
+    const titleKey = identityKey(reply.candidate, canonicalTitle);
+    if (actionByTitle.has(titleKey)) {
+      result.refusals.push({
+        candidateNumber: reply.candidate,
+        itemToken: candidate.itemToken,
+        code: 'duplicate_action',
+        reason:
+          'the model returned the same action more than once for this saved item; one proposal was stored',
+        needsReview: false,
+      });
+      continue;
+    }
+
     const upsertData = buildMeetingProposalUpsertData(proposal, {
       quote: validation.canonical.quote,
       quoteOffset: validation.canonical.quoteOffset,
@@ -2369,6 +2411,10 @@ async function runMeetingTaskExtraction(
     });
     try {
       const stored = await deps.upsert(upsertData);
+      // The identity is claimed only once the write seam answered, so a failed
+      // upsert cannot suppress a later legitimate entry in the same reply.
+      evidenceByOffset.set(offsetKey, canonicalTitle);
+      actionByTitle.set(titleKey, validation.canonical.quoteOffset);
       const disposition = String(stored?.disposition ?? 'failed');
       result.dispositions.push({
         candidateNumber: reply.candidate,

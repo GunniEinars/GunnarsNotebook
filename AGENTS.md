@@ -6035,15 +6035,36 @@ installed, tagged or pushed by this closeout.
 - **DeepSeek Direct end-to-end chat agent** — native JARVIS/acceptance evidence exists from
   v3.79.31–.35; the 2026-11-02 agent run used the OpenRouter snapshot.
 
-### Remaining P-10 limitations (pre-existing; not changed)
+### P-10 multi-action correction (development tree, 2026-11-02) and remaining limitations
 
-- **One proposal per saved item.** The extraction prompt asks for two proposals when one item names
-  two actions, but `parseMeetingTaskExtractionReply` (and the service) refuses the second as
-  `candidate_duplicate`. Recall on such items is capped; changing this would alter P-8a/P-11
-  proposal identity and approval semantics.
+- **One saved item may support more than one action — corrected.** The extraction prompt already asked
+  for two proposals when one item names two actions, but `parseMeetingTaskExtractionReply` (and the
+  service) refused the second as `candidate_duplicate`. That per-candidate gate is removed: the parser
+  rejects only an IDENTICAL entry (same quote AND title for the same candidate), and the service admits
+  one proposal per distinct canonical quote offset, scoped to the saved item. Identity is unchanged —
+  the content anchor still includes the quote offset, `supersede_key`/`dedupe_key` still compose it,
+  and the partial unique index on `(source_meeting_id, supersede_key)` for pending/approved rows still
+  refuses two rows for the SAME evidence. Two different actions that reuse one quote are refused
+  (`evidence_reused`); the same action returned twice is refused (`duplicate_action`) instead of
+  creating a second row. No schema migration and no change to P-8a/P-11 approval semantics.
+  A re-extraction that cites a DIFFERENT quote for the same action is a different identity by design
+  (the anchor is the evidence); the app does not equate titles across quote offsets, so the reviewer
+  must notice a re-quoted settled action before approving it again.
+
+  The 2026-11-02 recall figures above (85.7% / 71.4%) were measured with the old gate. Re-verified in
+  this pass: the native WebView2 flow passed **48/48 (A approved, B declined)** and **51/51 (both
+  approved)** with two tasks and no duplicates across a restart, and a real DeepSeek Direct
+  (`deepseek-flash`) run through the frozen corpus stored **both** item-9 actions with 100 % recall,
+  precision, owner, date and evidence accuracy, 0 task writes. The pinned OpenRouter 1017 snapshot
+  and Gemini were not exercised live; see `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §28 for the
+  benchmark's hedged-extra scoring caveat.
 - **An ambiguous owner is stored as a compound assignee.** For "Anna Jónsdóttir og Jón Jónsson" the
   proposal carries the literal compound string rather than `needs_review`; the register has one
   `assignee` field and a human still approves the proposal.
+- **A model-supplied owner on an item with no `actionBy` is stored as the canonical (lower-case)
+  excerpt** quoted from the item text, because that is the field evidence the app can prove. The
+  register matches assignees case-insensitively (`teamRollup`), so the person is not lost, but the
+  stored case is the source excerpt rather than the model's spelling.
 - **OpenRouter streamed token counts are estimates**, not provider-reported usage. DeepSeek Direct
   non-streaming calls return measured usage.
 - **The full parallel unit suite is load-sensitive** (a few first-test module-load timeouts after a

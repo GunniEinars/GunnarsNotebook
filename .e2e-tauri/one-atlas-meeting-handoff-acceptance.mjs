@@ -61,10 +61,21 @@ const ALPHA_MEETING_TITLE = 'Handoff Alpha design meeting';
 const BRAVO_MEETING_TITLE = 'Handoff Alpha design meeting — Bravo';
 const REPRESENTED_TASK = 'Senda teikningar til Arkís';
 const BRAVO_ONLY_TOKEN = 'BRAVO ONLY — must never reach Alpha';
+/**
+ * ONE saved item with TWO independently supported actions. `partial` approves
+ * the first and declines the second; `both` approves both. Two runs of this
+ * harness (separate disposable roots) prove both outcomes.
+ */
+const MULTI_MODE = process.env.GNN_MULTI_ACTION_MODE === 'both' ? 'both' : 'partial';
+const MULTI_A_TITLE = 'Uppfæra verkáætlun';
+const MULTI_B_TITLE = 'Senda tilboðsefni';
+const MULTI_ITEM_TEXT =
+  'Tvær aðgerðir: Björn Sveinsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni.';
 
 const results = [];
 const report = {
   startedAt: new Date().toISOString(),
+  multiActionMode: MULTI_MODE,
   appExe: APP_EXE,
   isolatedRoot: ROOT,
   isolatedWebviewProfile: WEBVIEW_PROFILE,
@@ -287,6 +298,7 @@ const ALPHA_ITEMS = [
   item('a-2', '2', 'Steypa kjallara fyrir næsta fund', 'Björn Sveinsson', '2026-11-12'),
   item('a-3', '3', 'Mála veggi í anddyri', 'Anna Jónsdóttir'),
   item('a-4', '4', 'Senda áminningu um brunahólfun', 'Björn Sveinsson'),
+  item('a-5', '5', MULTI_ITEM_TEXT),
 ];
 
 const BRAVO_ITEMS = [
@@ -320,6 +332,23 @@ const EXTRACTION_REPLY = JSON.stringify({
       title: 'Senda áminningu um brunahólfun',
       description: 'Björn sendir áminningu um brunahólfun.',
       assignee: 'Björn Sveinsson',
+      certainty: 'confirmed',
+    },
+    // TWO independent actions from ONE saved item — the P-10 multi-action case.
+    {
+      candidate: 5,
+      quote: 'Björn Sveinsson uppfærir verkáætlun',
+      title: MULTI_A_TITLE,
+      description: 'Björn uppfærir verkáætlunina.',
+      assignee: 'Björn Sveinsson',
+      certainty: 'confirmed',
+    },
+    {
+      candidate: 5,
+      quote: 'Anna Jónsdóttir sendir tilboðsefni',
+      title: MULTI_B_TITLE,
+      description: 'Anna sendir tilboðsefnið.',
+      assignee: 'Anna Jónsdóttir',
       certainty: 'confirmed',
     },
   ],
@@ -672,15 +701,31 @@ async function main() {
     check('consent request is the meeting-extraction trigger', trigger === 'meeting_extraction', trigger);
     check('no extraction request was sent before consent', beforeConsent === 0);
 
-    await waitFor(async () => (await reviewCards(driver)).length >= 3, 60000, 'the proposals did not render');
+    await waitFor(async () => (await reviewCards(driver)).length >= 5, 60000, 'the proposals did not render');
     const extraction = extractionRequests(await fakeRequests());
     check('exactly one extraction provider request after consent', extraction.length === 1, `n=${extraction.length}`);
 
     const stored = await proposalPage(driver, alphaMeeting.id);
-    check('P-8a persisted the proposals', (stored.items ?? []).length >= 3, `n=${(stored.items ?? []).length}`);
+    check('P-8a persisted the proposals', (stored.items ?? []).length >= 5, `n=${(stored.items ?? []).length}`);
     check(
       'the represented action is not proposed as a new task',
       !(stored.items ?? []).some((p) => String(p.toolArgs ?? '').includes(REPRESENTED_TASK))
+    );
+    const multiRows = (stored.items ?? []).filter((p) => p.sourceItemToken === 'id:a-5');
+    check(
+      'TWO proposals are stored from ONE saved item',
+      multiRows.length === 2,
+      `rows=${multiRows.length}`
+    );
+    check(
+      'each of the two actions cites its OWN evidence',
+      new Set(multiRows.map((p) => p.sourceQuote)).size === 2 &&
+        new Set(multiRows.map((p) => p.sourceQuoteOffset)).size === 2,
+      multiRows.map((p) => p.sourceQuoteOffset).join(',')
+    );
+    check(
+      'both proposals keep the same saved provenance',
+      multiRows.every((p) => p.sourceMeetingId === alphaMeeting.id && p.projectId === alpha.id)
     );
     const tasksAfterExtraction = await taskRows(driver, alpha.id);
     check(
@@ -697,27 +742,65 @@ async function main() {
       (await bodyText(driver)).toLowerCase().includes('likely')
     );
 
-    // ── ONE deliberate approval; ONE decline; one left pending ─────────────
-    await clickCard(driver, 'Steypa kjallara', 'meeting-proposal-approve');
-    await waitCardStatus(driver, 'Steypa kjallara', 'applied');
-    const tasksAfterApprove = await taskRows(driver, alpha.id);
-    check('exactly one task was created by the approved proposal', tasksAfterApprove.length === 2);
-    const approvedTask = tasksAfterApprove.find((t) => t.projectId === alpha.id && t.id !== represented.id);
-    check('the created task belongs to Alpha', Boolean(approvedTask));
-    const appliedRow = (await proposalPage(driver, alphaMeeting.id)).items.find((p) => p.status === 'applied');
+    // ── The two actions from ONE item: partial approval, or both approved ──
+    await clickCard(driver, MULTI_A_TITLE, 'meeting-proposal-approve');
+    await waitCardStatus(driver, MULTI_A_TITLE, 'applied');
+    const tasksAfterApproveA = await taskRows(driver, alpha.id);
     check(
-      'the proposal receipt and the task agree',
-      Boolean(appliedRow) && appliedRow.resultId === approvedTask?.id,
-      appliedRow ? `${appliedRow.status}:${appliedRow.resultId}` : 'missing'
+      'approving action A creates exactly one task',
+      tasksAfterApproveA.length === alphaTasksBefore.length + 1,
+      `tasks=${tasksAfterApproveA.length}`
     );
-    check('the UI reports the real creation', /Task created/i.test(await bodyText(driver)));
+    const taskA = tasksAfterApproveA.find((t) => t.title === MULTI_A_TITLE);
+    check('task A carries the approved title', Boolean(taskA));
+    check('task A carries its own owner', taskA?.assignee === 'björn sveinsson', String(taskA?.assignee));
+    const rowA = (await proposalPage(driver, alphaMeeting.id)).items.find(
+      (p) => String(p.toolArgs ?? '').includes(MULTI_A_TITLE)
+    );
+    check(
+      'action A receipt and task agree',
+      Boolean(rowA) && rowA.status === 'applied' && rowA.resultId === taskA?.id,
+      rowA ? `${rowA.status}:${rowA.resultId}` : 'missing'
+    );
 
-    await clickCard(driver, 'Mála veggi í anddyri', 'meeting-proposal-reject');
-    await waitCardStatus(driver, 'Mála veggi í anddyri', 'denied');
-    const tasksAfterReject = await taskRows(driver, alpha.id);
-    check('a declined proposal creates no task', tasksAfterReject.length === 2, `tasks=${tasksAfterReject.length}`);
+    let tasksAfterDecisions = tasksAfterApproveA;
+    if (MULTI_MODE === 'both') {
+      await clickCard(driver, MULTI_B_TITLE, 'meeting-proposal-approve');
+      await waitCardStatus(driver, MULTI_B_TITLE, 'applied');
+      tasksAfterDecisions = await taskRows(driver, alpha.id);
+      check(
+        'independently approving action B creates a SECOND task',
+        tasksAfterDecisions.length === alphaTasksBefore.length + 2,
+        `tasks=${tasksAfterDecisions.length}`
+      );
+      const taskB = tasksAfterDecisions.find((t) => t.title === MULTI_B_TITLE);
+      check('task B carries the approved title', Boolean(taskB));
+      check('task B carries its own owner', taskB?.assignee === 'anna jónsdóttir', String(taskB?.assignee));
+      check('the two independently approved tasks have distinct ids', Boolean(taskA && taskB) && taskA.id !== taskB.id);
+      const rowB = (await proposalPage(driver, alphaMeeting.id)).items.find(
+        (p) => String(p.toolArgs ?? '').includes(MULTI_B_TITLE)
+      );
+      check(
+        'action B receipt and task agree',
+        Boolean(rowB) && rowB.status === 'applied' && rowB.resultId === taskB?.id,
+        rowB ? `${rowB.status}:${rowB.resultId}` : 'missing'
+      );
+    } else {
+      await clickCard(driver, MULTI_B_TITLE, 'meeting-proposal-reject');
+      await waitCardStatus(driver, MULTI_B_TITLE, 'denied');
+      tasksAfterDecisions = await taskRows(driver, alpha.id);
+      check(
+        'declining action B creates no task',
+        tasksAfterDecisions.length === alphaTasksBefore.length + 1,
+        `tasks=${tasksAfterDecisions.length}`
+      );
+      const rowB = (await proposalPage(driver, alphaMeeting.id)).items.find(
+        (p) => String(p.toolArgs ?? '').includes(MULTI_B_TITLE)
+      );
+      check('action B is recorded as denied, not applied', rowB?.status === 'denied', String(rowB?.status));
+    }
     const pendingRows = (await proposalPage(driver, alphaMeeting.id)).items.filter((p) => p.status === 'pending');
-    check('an unapproved proposal stays pending and creates nothing', pendingRows.length >= 1, `pending=${pendingRows.length}`);
+    check('unapproved proposals stay pending and create nothing', pendingRows.length >= 3, `pending=${pendingRows.length}`);
     const bravoTasksAfter = await taskRows(driver, bravo.id);
     check('Bravo tasks were never touched', bravoTasksAfter.length === bravoTasksBefore.length);
 
@@ -743,7 +826,7 @@ async function main() {
     const proposalsAfterReextract = await proposalPage(driver, alphaMeeting.id);
     check(
       're-extraction does not duplicate the applied task',
-      tasksAfterReextract.length === tasksAfterReject.length,
+      tasksAfterReextract.length === tasksAfterDecisions.length,
       `tasks=${tasksAfterReextract.length}`
     );
     check(
@@ -751,9 +834,15 @@ async function main() {
       proposalsAfterReextract.items.length === proposalCountBefore,
       `${proposalCountBefore} → ${proposalsAfterReextract.items.length}`
     );
+    const appliedAfterReextract = proposalsAfterReextract.items.filter((p) => p.status === 'applied');
     check(
-      'the previously applied proposal is still exactly one applied row',
-      proposalsAfterReextract.items.filter((p) => p.status === 'applied').length === 1
+      'the previously applied proposal(s) are still exactly the approved rows',
+      appliedAfterReextract.length === (MULTI_MODE === 'both' ? 2 : 1),
+      `applied=${appliedAfterReextract.length}`
+    );
+    check(
+      'the two actions from one item are still exactly two rows',
+      proposalsAfterReextract.items.filter((p) => p.sourceItemToken === 'id:a-5').length === 2
     );
     await closeDialog(driver);
 
@@ -787,13 +876,14 @@ async function main() {
 
     await fakeReset();
     await openReviewFromHandoff(driver2);
-    await waitFor(async () => (await reviewCards(driver2)).length >= 2, 30000, 'the review state did not restore');
-    await waitCardStatus(driver2, 'Steypa kjallara', 'applied');
-    await waitCardStatus(driver2, 'Mála veggi í anddyri', 'denied');
+    await waitFor(async () => (await reviewCards(driver2)).length >= 5, 30000, 'the review state did not restore');
+    await waitCardStatus(driver2, MULTI_A_TITLE, 'applied');
+    await waitCardStatus(driver2, MULTI_B_TITLE, MULTI_MODE === 'both' ? 'applied' : 'denied');
     check('proposal state survives a restart', true);
     check(
-      'restart does not recreate the task',
-      (await taskRows(driver2, alpha.id)).length === 2
+      'restart does not recreate the task(s)',
+      (await taskRows(driver2, alpha.id)).length === alphaTasksBefore.length + (MULTI_MODE === 'both' ? 2 : 1),
+      `tasks=${(await taskRows(driver2, alpha.id)).length}`
     );
     check(
       'restart does not re-run extraction automatically',
@@ -873,12 +963,16 @@ async function main() {
     report.passed = passed;
     report.failed = results.length - passed;
     report.fatal = fatal ? String(fatal) : null;
-    writeFileSync(join(EVIDENCE_DIR, 'report.json'), JSON.stringify(report, null, 2));
     writeFileSync(
-      join(EVIDENCE_DIR, 'summary.md'),
+      join(EVIDENCE_DIR, `p10-multi-action-${MULTI_MODE}.json`),
+      JSON.stringify(report, null, 2)
+    );
+    writeFileSync(
+      join(EVIDENCE_DIR, `p10-multi-action-${MULTI_MODE}.md`),
       [
-        '# ONE ATLAS Increment 1D — native meeting-handoff acceptance',
+        '# ONE ATLAS — native P-10 multi-action acceptance',
         '',
+        `- Mode: **${MULTI_MODE}** (${MULTI_MODE === 'both' ? 'both actions approved' : 'A approved, B declined'})`,
         `- App: \`${APP_EXE}\``,
         `- Isolated data root: \`${ROOT}\``,
         `- Isolated WebView2 profile: \`${WEBVIEW_PROFILE}\``,
