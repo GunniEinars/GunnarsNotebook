@@ -1,0 +1,109 @@
+{
+  "version": "1.0",
+  "frozenAt": "2026-11-02T10:55:00Z",
+  "purpose": "Synthetic Icelandic meeting minutes for ONE ATLAS P-10 extraction quality. No production data.",
+  "meeting": {
+    "id": "bench-meeting-001",
+    "title": "Samráðsfundur — framkvæmd",
+    "meetingNo": "007",
+    "meetingDate": "2026-11-10",
+    "language": "is"
+  },
+  "project": {
+    "id": "bench-project-001",
+    "name": "Benchmark Menningarhúsið",
+    "projectNr": "26099",
+    "status": "active",
+    "lifecycle": "active"
+  },
+  "items": [
+    {
+      "id": "i-1",
+      "itemNo": "1.1",
+      "topic": "Burðarteikningar",
+      "content": "Anna Jónsdóttir á að senda uppfærðar burðarteikningar til Arkís fyrir 20. nóvember 2026.",
+      "actionBy": "Anna Jónsdóttir",
+      "dateRequired": "2026-11-20"
+    },
+    {
+      "id": "i-2",
+      "itemNo": "1.2",
+      "topic": "Staða verkþátta",
+      "content": "Verkþátturinn „Senda teikningar til Arkís“ er þegar í vinnslu og engrar nýrrar aðgerðar þarf.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-3",
+      "itemNo": "2.1",
+      "topic": "Sýnataka",
+      "content": "Ef sýnataka mistekst á Jón Jónsson að endurtaka hana og skrá frávik í gæðaskrá.",
+      "actionBy": "Jón Jónsson",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-4",
+      "itemNo": "2.2",
+      "topic": "Málun",
+      "content": "Ekki þarf að mála anddyrið núna; ákvörðuninni var frestað.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-5",
+      "itemNo": "3.1",
+      "topic": "Loftræsing",
+      "content": "Ákveðið var að halda núverandi hönnun á loftræsingu óbreyttri.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-6",
+      "itemNo": "3.2",
+      "topic": "Brunahólfun",
+      "content": "Það þarf að yfirfara brunahólfun í kjallara. Anna Jónsdóttir og Jón Jónsson munu skoða það saman.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-7",
+      "itemNo": "4.1",
+      "topic": "Lokaskýrsla",
+      "content": "Gunnar Einarsson skilar lokaskýrslu verkefnisins fyrir 1. desember 2026.",
+      "actionBy": "Gunnar Einarsson",
+      "dateRequired": "2026-12-01"
+    },
+    {
+      "id": "i-8",
+      "itemNo": "4.2",
+      "topic": "Steypa",
+      "content": "Anna Jónsdóttir kláraði steypuna í kjallara í gær og liðurinn er afgreiddur.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-9",
+      "itemNo": "5.1",
+      "topic": "Verkáætlun og tilboð",
+      "content": "Tvær aðgerðir fyrir 18. nóvember 2026: Jón Jónsson uppfærir verkáætlun og Anna Jónsdóttir sendir tilboðsefni.",
+      "actionBy": "",
+      "dateRequired": "2026-11-18"
+    },
+    {
+      "id": "i-10",
+      "itemNo": "5.2",
+      "topic": "Raki",
+      "content": "Skoða þarf rakavandamál í kjallara; enginn hefur verið útnefndur og enginn frestur gefinn.",
+      "actionBy": "",
+      "dateRequired": ""
+    },
+    {
+      "id": "i-11",
+      "itemNo": "6.1",
+      "topic": "Útboð",
+      "content": "Við stefnum á að skila útboðsgögnum í næstu viku.",
+      "actionBy": "",
+      "dateRequired": ""
+    }
+  ]
+}

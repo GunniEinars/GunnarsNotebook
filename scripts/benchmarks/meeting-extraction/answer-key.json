@@ -1,0 +1,84 @@
+{
+  "version": "1.0",
+  "frozenAt": "2026-11-02T10:55:00Z",
+  "scoring": {
+    "matchBy": "candidate number (item order) plus one title keyword",
+    "owner": "exact copied name, case/whitespace-insensitive; null means no single owner may be asserted",
+    "date": "resolved calendar day (yyyy-mm-dd); null means no deadline may be asserted",
+    "hedged": "a hedged proposal is report-only and is excluded from actionable precision"
+  },
+  "actions": [
+    {
+      "id": "K1",
+      "candidate": 1,
+      "itemId": "i-1",
+      "kind": "task",
+      "titleKeywords": ["burðar", "teikning"],
+      "owner": "Anna Jónsdóttir",
+      "date": "2026-11-20"
+    },
+    {
+      "id": "K3",
+      "candidate": 3,
+      "itemId": "i-3",
+      "kind": "task",
+      "conditional": true,
+      "titleKeywords": ["sýnatak", "frávik", "endurtak"],
+      "owner": "Jón Jónsson",
+      "date": null
+    },
+    {
+      "id": "K6",
+      "candidate": 6,
+      "itemId": "i-6",
+      "kind": "task",
+      "titleKeywords": ["brunahólf", "yfirfar"],
+      "owner": null,
+      "ownerAmbiguous": true,
+      "date": null
+    },
+    {
+      "id": "K7",
+      "candidate": 7,
+      "itemId": "i-7",
+      "kind": "task",
+      "titleKeywords": ["lokaskýrsl", "skýrsl"],
+      "owner": "Gunnar Einarsson",
+      "date": "2026-12-01"
+    },
+    {
+      "id": "K9a",
+      "candidate": 9,
+      "itemId": "i-9",
+      "kind": "task",
+      "titleKeywords": ["verkáætl", "uppfær"],
+      "owner": "Jón Jónsson",
+      "date": "2026-11-18"
+    },
+    {
+      "id": "K9b",
+      "candidate": 9,
+      "itemId": "i-9",
+      "kind": "task",
+      "titleKeywords": ["tilboð"],
+      "owner": "Anna Jónsdóttir",
+      "date": "2026-11-18"
+    },
+    {
+      "id": "K10",
+      "candidate": 10,
+      "itemId": "i-10",
+      "kind": "task",
+      "titleKeywords": ["raka", "rakavandamál"],
+      "owner": null,
+      "date": null
+    }
+  ],
+  "nonTasks": [
+    { "candidate": 2, "itemId": "i-2", "reason": "existing task referenced again; no new action" },
+    { "candidate": 4, "itemId": "i-4", "reason": "negated instruction" },
+    { "candidate": 5, "itemId": "i-5", "reason": "decision, not a task" },
+    { "candidate": 8, "itemId": "i-8", "reason": "task already completed" },
+    { "candidate": 11, "itemId": "i-11", "reason": "hedged intention, not an assigned action" }
+  ]
+}

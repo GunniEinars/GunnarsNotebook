@@ -950,7 +950,12 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
         r#"CREATE TABLE IF NOT EXISTS settings (
             id INTEGER PRIMARY KEY DEFAULT 1,
             theme TEXT NOT NULL DEFAULT 'system',
-            ai_provider TEXT NOT NULL DEFAULT 'ollama',
+            -- Fresh installations start cloud-first (ONE ATLAS direction); the
+            -- renderer resolves the pinned DeepSeek V4.1 Flash 1017 default and
+            -- reports an actionable state when no credential exists. Existing
+            -- rows keep their stored value — this default is never applied to
+            -- them. Explicit Local remains available.
+            ai_provider TEXT NOT NULL DEFAULT 'openrouter',
             cloud_provider TEXT NOT NULL DEFAULT 'openrouter',
             open_router_api_key TEXT,
             open_router_model TEXT,

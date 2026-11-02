@@ -280,7 +280,12 @@ import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
-import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
+import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, userNamedPerson, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
+import {
+  endOfLocalDay,
+  isRealIsoCalendarDate,
+  readRequestedTaskFields,
+} from './atlasRuntime/taskRequestedFields';
 import { projectWriteAuthorityOf, verdictForProjectTarget } from './atlasRuntime/projectWriteAuthority';
 import { appLog, appWarn } from '../store/useLogStore';
 // Phase B — start a supervised workflow without creating a dependency cycle:
@@ -5392,6 +5397,114 @@ export class ToolExecutor {
               { status: ['todo'], priority: ['medium'] }
             );
 
+            // ── Requested-field completeness ────────────────────────────────
+            //
+            // The provenance guard above stops a model INVENTING a value. It does
+            // not stop it DROPPING one the user explicitly stated, which is the
+            // live cloud failure this block exists for: asked for a task with
+            // "ábyrgð Anna Jónsdóttir, skiladagur 15.11.2026", the model sent
+            // only a title and a project; the row was written and the answer
+            // reported success with both facts silently gone.
+            //
+            // The app can settle this deterministically from the user's own
+            // words. It recovers the literal values when they are unambiguous,
+            // and REFUSES the write when they are not — a partial row that says
+            // it is complete is worse than a refusal that says what is missing.
+            // Only the non-proposal branch runs this: a proposal-bound create
+            // must apply exactly what a human approved.
+            const requestedTask = readRequestedTaskFields(taskMessage);
+            const requestedGaps: Array<{ field: string; requested: string; code: string }> = [];
+
+            if (requestedTask.owner.requested) {
+              const supplied = String(taskData.assignee ?? '').trim();
+              if (requestedTask.owner.problem === 'ambiguous') {
+                requestedGaps.push({
+                  field: 'assignee',
+                  requested: requestedTask.owner.candidates.join(', '),
+                  code: 'REQUESTED_FIELD_AMBIGUOUS',
+                });
+              } else if (
+                requestedTask.owner.problem === 'unreadable' ||
+                requestedTask.owner.candidates.length !== 1
+              ) {
+                requestedGaps.push({
+                  field: 'assignee',
+                  requested: '(not readable)',
+                  code: 'REQUESTED_FIELD_MISSING',
+                });
+              } else if (!supplied || !userNamedPerson(taskMessage, supplied)) {
+                // The user's own literal words are the canonical value; a model
+                // that supplied a different (or no) owner is corrected, never
+                // allowed to replace it.
+                taskData.assignee = requestedTask.owner.candidates[0];
+              }
+            }
+
+            if (requestedTask.dueDate.requested) {
+              const problem = requestedTask.dueDate.problem;
+              if (problem) {
+                requestedGaps.push({
+                  field: 'dueDate',
+                  requested: requestedTask.dueDate.scan?.invalidDates?.[0]?.matched ?? '(not a single real day)',
+                  code:
+                    problem === 'invalid'
+                      ? 'REQUESTED_FIELD_INVALID'
+                      : problem === 'ambiguous'
+                        ? 'REQUESTED_FIELD_AMBIGUOUS'
+                        : 'REQUESTED_FIELD_MISSING',
+                });
+              } else if (requestedTask.dueDate.iso) {
+                const userDay = endOfLocalDay(requestedTask.dueDate.iso);
+                if (userDay == null) {
+                  requestedGaps.push({
+                    field: 'dueDate',
+                    requested: requestedTask.dueDate.iso,
+                    code: 'REQUESTED_FIELD_INVALID',
+                  });
+                } else {
+                  // The user's stated deadline is the truth for this write. It
+                  // also replaces an impossible model date ("2026-02-31", which
+                  // `new Date` silently rolls to 3 March) instead of storing it.
+                  if (
+                    taskData.dueDate != null &&
+                    taskData.dueDate !== '' &&
+                    typeof taskData.dueDate === 'string' &&
+                    /^\d{4}-\d{2}-\d{2}/.test(taskData.dueDate) &&
+                    !isRealIsoCalendarDate(taskData.dueDate)
+                  ) {
+                    requestedGaps.push({
+                      field: 'dueDate',
+                      requested: String(taskData.dueDate),
+                      code: 'REQUESTED_FIELD_INVALID',
+                    });
+                  } else {
+                    taskData.dueDate = userDay;
+                  }
+                }
+              }
+            }
+
+            if (requestedGaps.length > 0) {
+              const names = requestedGaps
+                .map((gap) =>
+                  gap.field === 'assignee'
+                    ? `the assignee you named (${gap.requested})`
+                    : `the due date you named (${gap.requested})`
+                )
+                .join(' and ');
+              const code = requestedGaps[0].code;
+              return {
+                content:
+                  `Error: I could not use ${names} unambiguously, so the task was not created. ` +
+                  'Name exactly one owner and one real calendar day, then try again. Nothing was changed.',
+                metadata: {
+                  notApplied: true,
+                  outcomeCode: code,
+                  missingFields: requestedGaps.map((gap) => gap.field),
+                },
+              };
+            }
+
             // Normalize dates (using AI if needed)
             if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
             if (taskData.startDate)
@@ -5518,8 +5631,12 @@ export class ToolExecutor {
           const dueDateStr = taskData.dueDate
             ? ` due ${formatDate(taskData.dueDate)}`
             : '';
+          // Say everything the row actually carries — the confirmation is the
+          // user's only read-back, and omitting the owner is how a partial
+          // write could still read as a complete one.
+          const assigneeStr = taskData.assignee ? `, owner ${String(taskData.assignee)}` : '';
           return {
-            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
+            content: `Task "${result.title}" created${dueDateStr}${assigneeStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
             // The row it made — so a composite caller (create_artifact_tasks) can
             // record provenance by identity rather than by title.
             metadata: { createdId: result.id },

@@ -1,0 +1,144 @@
+{
+  "generatedAt": "2026-11-02T10:54:01.713Z",
+  "live": true,
+  "engine": {
+    "provider": "deepseek",
+    "requestedModel": "deepseek-flash",
+    "reportedModel": "deepseek-flash",
+    "finishReason": "stop",
+    "usage": {
+      "prompt_tokens": 1212,
+      "completion_tokens": 700,
+      "total_tokens": 1912,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 1212
+    }
+  },
+  "consent": {
+    "outcome": "granted-request",
+    "reusedNone": true
+  },
+  "corpus": {
+    "path": "C:\\Users\\goe\\Build\\GunnarsNotebook\\scripts\\benchmarks\\meeting-extraction\\corpus.json",
+    "sha256": "934694bb3544597b49da71a29cd876d9c1cf60e548d6c85eb4c92b5669b6a0f9",
+    "items": 11
+  },
+  "answerKey": {
+    "path": "C:\\Users\\goe\\Build\\GunnarsNotebook\\scripts\\benchmarks\\meeting-extraction\\answer-key.json",
+    "sha256": "c303c2ad13f793bf1806086201eb781706f01dfdd9566ce365efceb8fcadea8b"
+  },
+  "metrics": {
+    "rawProposals": 6,
+    "actionableProposals": 6,
+    "truePositive": 6,
+    "falsePositive": 0,
+    "inventedActions": 0,
+    "duplicates": 0,
+    "recallPct": 85.7,
+    "precisionPct": 100,
+    "ownerAccuracyPct": 100,
+    "dateAccuracyPct": 100,
+    "evidenceAccuracyPct": 100,
+    "storedProposals": 6,
+    "storedTaskRecallPct": 85.7,
+    "approvalCorrect": true,
+    "taskWrites": 0
+  },
+  "stored": [
+    {
+      "itemId": "i-1",
+      "title": "Senda uppfærðar burðarteikningar til Arkís",
+      "assignee": "Anna Jónsdóttir",
+      "dueDate": "",
+      "quote": "anna jónsdóttir á að senda uppfærðar burðarteikningar til arkís fyrir 20. nóvember 2026.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-3",
+      "title": "Endurtaka sýnatöku og skrá frávik í gæðaskrá",
+      "assignee": "Jón Jónsson",
+      "dueDate": "",
+      "quote": "ef sýnataka mistekst á jón jónsson að endurtaka hana og skrá frávik í gæðaskrá.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-6",
+      "title": "Yfirfara brunahólfun í kjallara",
+      "assignee": "anna jónsdóttir og jón jónsson",
+      "dueDate": "",
+      "quote": "anna jónsdóttir og jón jónsson munu skoða það saman.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-7",
+      "title": "Skila lokaskýrslu verkefnisins",
+      "assignee": "Gunnar Einarsson",
+      "dueDate": "",
+      "quote": "gunnar einarsson skilar lokaskýrslu verkefnisins fyrir 1. desember 2026.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-9",
+      "title": "Uppfæra verkáætlun",
+      "assignee": "jón jónsson",
+      "dueDate": "",
+      "quote": "jón jónsson uppfærir verkáætlun",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-10",
+      "title": "Skoða rakavandamál í kjallara",
+      "assignee": null,
+      "dueDate": "",
+      "quote": "skoða þarf rakavandamál í kjallara",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    }
+  ],
+  "refusals": [
+    {
+      "candidateNumber": 9,
+      "itemToken": "id:i-9",
+      "code": "candidate_duplicate",
+      "reason": "the model returned more than one proposal for the same candidate",
+      "needsReview": false
+    }
+  ],
+  "reportOnly": [],
+  "failures": [],
+  "targets": {
+    "precisionAtLeast90": true,
+    "recallAtLeast70": true,
+    "ownerAtLeast90": true,
+    "dateAtLeast90": true,
+    "noInventedVerifiedActions": true,
+    "noUnauthorizedTaskCreation": true,
+    "noDuplicateWrites": true,
+    "everyStoredProposalMatchesKey": true
+  },
+  "notes": [
+    "Policy is enforced before scoring: nothing in the prompt, parser, date resolver or validator was tuned for this run.",
+    "Hedged proposals are report-only and are excluded from actionable precision.",
+    "A stored proposal is PENDING: this benchmark does not approve or apply it, so an approved-task check is covered by the deterministic P-9 exactly-once suite."
+  ]
+}

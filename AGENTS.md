@@ -22,9 +22,10 @@ new branch (`feature/atlas-pm-workflows`), built *on* the existing primitives.
 invariants that must not be accidentally undone (one identity, one tool executor, one Skill
 executor, one Mission evaluator, one Activity writer, canonical identity, the ambiguous/unresolved
 scope veto, the review-turn write restriction, no provider-owned authority, `wasApplied()` as
-mutation truth, no model-derived Mission completion, `OpenRouter → Gemini Direct` on
-`Gemini 3.1 Flash-Lite`, the local `run_skill` restriction, no workers, no blanket Mission
-permissions, ephemeral semantic events). The Atlas sections below remain accurate and in force.
+mutation truth, no model-derived Mission completion, a cloud-first pinned default (DeepSeek V4.1
+Flash 1017 via OpenRouter) with explicit model/local choices preserved, the local `run_skill`
+restriction, no workers, no blanket Mission permissions, ephemeral semantic events). The Atlas
+sections below remain accurate and in force.
 
 ---
 
@@ -86,7 +87,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 
 | Role | Model | Backend |
 |---|---|---|
-| Primary text (cloud) | `google/gemini-3.1-flash-lite` (OpenRouter) / `gemini-3.1-flash-lite` (Gemini direct) | OpenRouter / Google |
+| Primary text (cloud) | `deepseek/deepseek-v4.1-flash-1017` (OpenRouter, intended default) / `deepseek-flash` (DeepSeek Direct) | OpenRouter / DeepSeek |
 | Primary text (local) | `qwen3.5:4b` (Qwen3.5-4B Q4_K_M GGUF) | **llama.cpp / llama-server :8080** |
 | Vision | `qwen3-vl:4b-instruct` | Ollama :11434 (keep_alive 600s) |
 | OCR | `maternion/LightOnOCR-2:1b` | Ollama :11434 (keep_alive 120s) |
@@ -97,6 +98,24 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   `ai_text_chat_blocking` route through `BackendRouter` honoring `AI_BACKEND="llamacpp"`
   (`constants.rs`). `top_p`/`top_k`/`stop` are ignored on llama.cpp — only temp + max_tokens + tools.
 - **Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local; `'hybrid'` → task-dependent.
+  A cloud selection with no usable credential routes local under this policy and prepends an
+  app-authored notice; explicit Local never falls back to cloud.
+- **Cloud-first default (ONE ATLAS).** A fresh profile stores `aiProvider='openrouter'`,
+  `cloudProvider='openrouter'`; Rust `default_settings()` and the `settings.ai_provider` column
+  default are `openrouter` (`commands/settings.rs`, `database.rs`). Only an OpenRouter selection
+  with **no stored model** resolves to the pinned `deepseek/deepseek-v4.1-flash-1017` snapshot
+  (`lib/defaultCloudRoute.ts`). An explicit stored model, Gemini Direct, DeepSeek Direct
+  (`deepseek-flash`) or a custom endpoint always wins and is never rewritten; other OpenRouter
+  models remain manually selectable. `resolveCloudSelection` is the documented precedence.
+- **Cloud content is permissioned (B2 final closure).** Every Atlas cloud dispatch — Hybrid's
+  automatic route, the TTF/error fallback, the follow-up tool loop, history compression and the
+  vision pre-pass — asks `lib/cloudConsent.ts` before it constructs a provider request. A provider
+  selection is **not** consent. A one-request grant is bound to the provider/model, conversation,
+  project, content fingerprint and prepared-payload digest; the only broad scope is the user's
+  explicit “Allow for this conversation (30 min)”. Missing, mismatched, expired, revoked or
+  headless authorization fails closed with a notice that says nothing was sent. A follow-up is a
+  new provider request and re-checks the live grant. Never call a cloud adapter on a chat path
+  without this gate.
 - `think: false` must be injected for any model starting with `qwen3` or `gemma4`.
 - **Local reasoning mode:** Qwen3.5 enables thinking in its own chat template. llama-server launches
   with `--reasoning off` (`constants::reasoning_mode()`; override `GNN_REASONING=on`) — a think block
@@ -118,11 +137,13 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Never pass `--chat-template` to llama-server.** `--jinja` (on by default) uses the GGUF's own
   template, which is what drives Qwen3.5 tool-call formatting; forcing `chatml` silently breaks tool
   calling. Launch args have one source of truth: `build_server_command()` in `llama_server_manager.rs`.
-- **Cloud providers:** `cloudProvider` union = `'openrouter' | 'gemini' | 'openai-compatible'`.
+- **Cloud providers:** `cloudProvider` union = `'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible'`.
   Ollama Cloud was removed; store migration v20 maps saved `'ollama'` → `'openrouter'`. Note
-  `aiProvider === 'ollama'` (the fully-local stack) is unrelated and stays. Gemini 2.5 was retired
-  upstream — `cloudProviderFactory` + `api_server` auto-migrate `2.5-flash-lite`→`3.1-flash-lite`
-  and `2.5-flash`→`3.5-flash`.
+  `aiProvider === 'ollama'` (the fully-local stack) is unrelated and stays. DeepSeek Direct is a
+  first-class provider (`deepseek-flash`, encrypted `deepseek_api_key`/`deepseek_model`, schema
+  v37) and is never appended as another primary's fallback. Gemini 2.5 was retired upstream —
+  `cloudProviderFactory` + `api_server` auto-migrate `2.5-flash-lite`→`3.1-flash-lite` and
+  `2.5-flash`→`3.5-flash`.
 - **Atlas loop engine:** `autonomousAgentEngine` (`'local' | 'cloud' | 'inherit'`, default `'local'`)
   picks the engine for the autonomous loop independently of chat. `'local'` is an **urgency-gated
   hybrid** — routine cycles run free on qwen3.5:4b, but a cycle with urgency ≥
@@ -1471,6 +1492,11 @@ including after a SECOND sweep.** The second sweep is the one that shipped.
 
 ### Can the local model run all of this?
 
+> **Measured again 2026-10-25 (source of truth):** `toolSchemas.ts` advertises **127** chat tools,
+> **104** of them local (`LOCAL_TOOL_NAMES`), leaving **23** cloud-only. The v3.53.0 figures below
+> are historical and are not the current catalogue. See
+> [`docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md) §1.
+
 Measured on **3.44.0** (regenerate these, do not trust them — the previous set was measured at
 3.32.0 and had drifted by 3 cloud tools, 3 local, 242 chars and 9 cloud-only entries):
 **95 cloud tools, 79 local** (v3.53.0 — local gained correspondence, reminders, links, project analysis and estimate comparison; see the v3.53.0 section). The generated local tool catalogue is **6,478 chars**, inside a
@@ -1567,8 +1593,11 @@ Production Local remains `deterministic → Qwen3.5-4B on llama.cpp`, unchanged 
   unchanged** — so the gate needs 2+ repeated trigrams and exempts text carrying distinct
   digit-bearing anchors, with a diversity floor so junk looping the *same* values stays rejected.
   Re-measure before touching these thresholds; do not reason about them from intuition.
-- **Memory:** decisions extracted to `atlas_memory` (v20), top-5 injected into the planning prompt.
-  UI at `/memory`. `atlasMemory.ts` has 4 spam guards (tool gate, keyword gate, dedup, 5/day cap).
+- **Memory:** `atlas_memory` ("Minni") is **LEGACY and read-only** since Stage 6 — the model writer
+  and every prompt injection were removed. Durable user memory is `project_memory_assertions`
+  (`lib/assertions/`), read explicitly through `list_memories`; it is not an ambient chat/loop
+  injection. UI at `/memory`. See
+  [`docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md) §3.8.
 - **Self-trigger suppression:** 90s cooldown after each action so Atlas doesn't re-observe its own writes.
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass the inter-step rate limit.
 - **Fallback:** cloud failure → the OTHER configured cloud provider → local (v3.39.0, see "Cloud
@@ -3273,6 +3302,11 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
 | `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` |
 | `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4399 lines) |
+| `src/renderer/lib/cloudConsent.ts` | **The ONE cloud-content authorization boundary.** Request grants are content/payload/project/conversation/provider-bound; conversation grants are the explicit broad scope; missing/mismatched/expired/revoked/headless fails closed |
+| `src/renderer/components/ai/CloudConsentBar.tsx` | The ONE consent prompt, shared by Global and Notebook Atlas. Renders from the pending store; "Keep local" also revokes a broader grant |
+| `src/renderer/lib/defaultCloudRoute.ts` | **The intended default cloud route and its precedence.** Only an OpenRouter selection with no stored model resolves to the pinned DeepSeek V4.1 Flash 1017 snapshot; an explicit stored model, Gemini Direct, DeepSeek Direct or a custom endpoint always wins and is never rewritten |
+| `src/renderer/lib/atlasRuntime/turnAttribution.ts` | **Who answered this turn.** `model` is the requested identity; `reportedModel` is the provider's own statement and the only verified identity; plus `route`/`provider`. Never the configured local model |
+| `src/renderer/lib/atlasRuntime/taskRequestedFields.ts` | **Did the user explicitly name an owner or due date?** Pure reader used by `create_task` to recover an unambiguous stated field or refuse an ambiguous/impossible one before any write |
 | `src/renderer/lib/toolExecutor.ts` | All tool handlers + `resolveRegisterTarget()` for register write resolution (5286 lines) |
 | `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch; one that is gated and implemented but **advertised to nobody satisfies the invariant while being unreachable** |
 | `src/renderer/directives/` | Atlas's layered directive files — the only place identity is written |
@@ -4209,7 +4243,7 @@ model call from the AI-requests ledger.)
 
 Cheap-model evidence for Atlas, measured with this bound in place:
 [ATLAS_CLOUD_BAKEOFF_2026-09-24.md](ATLAS_CLOUD_BAKEOFF_2026-09-24.md). It is NOT the 161-turn
-benchmark, and Invariant 11's documented primary is unchanged by it.
+benchmark, and the documented primary at the time (Gemini 3.1 Flash-Lite) was unchanged by it.
 
 **Measured after the fix** (built 3.68.1, the same real-mailbox sequence, read-only, cold start):
 the five-turn sequence went from 303–328 s to **141 s** (turn 1 68 s, of which 33 s is the Outlook
@@ -4459,7 +4493,7 @@ same bytes the same wrong way in the code and in the assertion. Recovered from 3
 
 Everything above passed the fake-model suite, and so did everything below — because a scripted
 model writes exactly the shapes the app expects. These appeared only when Gemini 3.1 Flash-Lite
-(invariant 11's model) wrote the content, and each was captured byte-for-byte from the provider
+(the documented default at the time) wrote the content, and each was captured byte-for-byte from the provider
 exchange before it was fixed. **Run a live turn before certifying anything a model writes.**
 
 - **Every document turn's write envelope was UNRESTRICTED.** Registers were read from the words
@@ -5905,3 +5939,118 @@ build 10453, with no cloud fallback and the existing CPU/context settings.
 No NSIS installer, no installation/upgrade, no installed-production launch, no production
 database/Settings/schema write, no model or llama.cpp replacement, no cloud inference and no Git
 push. Production remains **v3.79.36**.
+
+### Isolated installer acceptance - BLOCKED (2026-10-25)
+
+The separately authorised isolated installer gate could not start: **no disposable Windows
+environment is available**. Hyper-V and Windows Sandbox are both disabled (and the non-admin session
+cannot enable them), no third-party hypervisor or VM image exists, WSL is not installed, and the only
+profile is production (`C:\Users\goe`, OneDrive-redirected Desktop,
+`%LOCALAPPDATA%\Gunnars Notebook`, `%APPDATA%\com.gunnar.notebook\backups`). The installer was
+therefore **not executed**. Frozen installer identity was verified read-only: 9,446,896 bytes,
+SHA-256 `7B86FDF5...6D6C`, FileVersion 3.79.37, **unsigned**. The expected installed payload
+`B9BD44E6...` remains unverified until Gate 3. Production remains v3.79.36 and byte-identical.
+Record: [`docs/V3_79_37_ISOLATED_INSTALLER_ACCEPTANCE_BLOCKED.md`](docs/V3_79_37_ISOLATED_INSTALLER_ACCEPTANCE_BLOCKED.md).
+
+---
+
+## Personal single-machine development policy (2026-10-25)
+
+Gunnars Notebook is a **private, single-user, single-machine** application built for its owner and
+the existing Windows workstation. It is **not** a commercial product, **not** intended for public
+distribution, and does **not** need to support arbitrary PCs, users, hardware or external
+customers. Machine-specific paths and configuration are acceptable when verified and documented.
+
+- **Target environment:** Windows 11 Enterprise 25H2, Core Ultra 7 255U, 32 GB RAM, integrated
+  graphics; installed **v3.79.36**; SQLite **schema 42**; Qwen3.5-4B Q4_K_M; llama.cpp **10453**;
+  existing project/document/register infrastructure.
+- **TRACK A — frozen v3.79.37:** installer archived at
+  [`release-archive/v3.79.37/`](release-archive/v3.79.37/RELEASE_MANIFEST.md) (9,446,896 bytes,
+  SHA-256 `7B86FDF5…6D6C`, unsigned, **never executed**); production v3.79.36 preserved; no feature
+  creep. The installer-upgrade path is **UNVERIFIED**.
+- **TRACK B — Atlas capability development:** inventory first, then gaps and a proposed order.
+  Capability baseline:
+  [`docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md).
+  Do not start a new development phase until the owner authorises it.
+- **External Windows installation test is not a release prerequisite.** The isolated installer
+  acceptance is **BLOCKED** (no disposable environment) and the BLOCKED verdict is preserved. Do
+  not require a second computer, enable Hyper-V/Sandbox, create accounts, request elevation, modify
+  VBS/endpoint security, or execute the installer in the production profile to clear a gate.
+- **Testing:** isolated synthetic data and controlled native builds where isolation is demonstrable;
+  environment-variable isolation is not installer isolation; mark unavailable tests **UNVERIFIED**;
+  never test destructive installation behaviour against production.
+- **Reliability:** no silent data loss; correct project identity and scope; durable history;
+  human authorisation for consequential changes; traceable results; pause/resume and crash
+  recovery; no duplicate writes; correct backup/rollback; explicit uncertainty; truthful completion.
+- **Restrictions unless separately authorised:** no production app launch, production DB/Settings
+  write, installer execution, Windows security/virtualization change, DPAPI/credential/salt
+  operation, model/runtime replacement, cloud inference, Git push or unrelated process termination.
+
+Policy: [`docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md`](docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md).
+
+---
+
+## ONE ATLAS — cloud-first DeepSeek primary closeout (2026-11-02; builder acceptance)
+
+**Status: implemented, unit-tested and native-accepted on the changed source. This is a builder
+acceptance, not an independent review and not an installer release.** Evidence:
+[`docs/acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md`](docs/acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md)
+and its `native-cloud-acceptance-closeout.json` (49/49 on the changed-source binary, SHA-256
+`89BB62E679A56095B038E6EBA75E4C9BF23465D8083C27CFC25EDDA9A4296115`). No schema migration, no new
+executor, no second task API and no second validation system.
+
+**Baseline:** branch `feat/atlas-b2-project-intelligence`, HEAD `6bc537df…`, tree `5d5c57bd…`;
+installed 3.79.38-rc.1, SQLite schema 44. The accepted native run used the changed-source
+unbundled release build, which postdates every changed production file. No installer was built,
+installed, tagged or pushed by this closeout.
+
+### What is now true
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| 1 | ONE ATLAS is cloud-first; a fresh profile defaults to the pinned `deepseek/deepseek-v4.1-flash-1017` | **IMPLEMENTED + INTEGRATED + TESTED** | `defaultCloudRoute.ts`; `AI_SETTINGS_DEFAULTS`; Rust `default_settings()` and the `settings.ai_provider` column default; native fresh-DB `openrouter/openrouter`; `defaultCloudRoute.test.ts` 9/9 |
+| 2 | Explicit model/provider choices are preserved (OpenRouter model, Gemini Direct, DeepSeek Direct, custom endpoint) | **IMPLEMENTED + TESTED (unit)** | `resolveCloudSelection` explicit branch; `modelPicker` / `cloudFallback` / `cloudProviders` tests. Live Gemini **NOT VERIFIED** (credential stored; not exercised) |
+| 3 | Local Qwen remains available for explicit/offline use | **IMPLEMENTED + PARTIAL** | `routeTurn` honours `aiProvider='ollama'`; a real `qwen3.5:4b`/`llamacpp` request succeeded in the prior isolated run; no interactive local turn in the 2026-11-02 closeout |
+| 4 | Cloud consent is required and unchanged; no credential → local with an explicit app-authored notice | **IMPLEMENTED + INTEGRATED + TESTED** | `cloudConsent.ts`; native consent bound to project + model on every cloud leg; `routeTurn` policy; `cloudConsent` / `cloudFallback` suites |
+| 5 | Effective-model attribution: requested vs provider-reported | **IMPLEMENTED + INTEGRATED + TESTED** | `turnAttribution.ts`; durable assistant metadata after restart carries `model` / `provider` / `route` / `reportedModel` / `modelIdentityVerified`; `turnAttribution.test.ts` 9/9 |
+| 6 | `create_task` recovers an explicitly stated owner/date or refuses before writing | **IMPLEMENTED + INTEGRATED + TESTED** | `taskRequestedFields.ts` + the `toolExecutor` completeness gate; 26 unit cases; native closeout run: model args `null`, row written with `Anna Jónsdóttir` / `2026-11-15` |
+| 7 | Approval, duplicate and exactly-once contracts | **IMPLEMENTED + TESTED** | Existing `wasApplied`, proposal-bound branch untouched; native exactly one row + durable operation log + undo recipe |
+| 8 | Gemini and alternative cloud models remain selectable | **IMPLEMENTED; live NOT VERIFIED** | `cloudProvider` union includes `deepseek`; `getCloudServicesInOrder`; unit coverage of explicit Gemini / alternative-model selection and identity labels |
+| 9 | No unauthorized cross-provider substitution | **IMPLEMENTED + TESTED** | consent recipients bind provider/model/endpoint; the fallback wrapper reports the provider that actually answered; `cloudFallback` 21 cases; native 13/13 requests target the pinned model |
+| 10 | JARVIS / agent / tool boundaries | **UNCHANGED** | Cloud JARVIS workers remain read-only and tool-less; the parent alone writes through the ONE `toolExecutor`; offline JARVIS remains read-only analysis |
+
+### Model-routing routes: implemented vs live-verified
+
+- **DeepSeek V4.1 Flash 1017 via OpenRouter — LIVE VERIFIED.** Native 49/49; 13/13 model requests
+  on the pinned id; durable attribution verified after a process restart.
+- **DeepSeek Direct `deepseek-flash` — LIVE VERIFIED** for the frozen meeting-extraction benchmark
+  (precision 100%; recall 85.7% / 71.4% over the 11-item synthetic corpus).
+- **Gemini Direct — IMPLEMENTED, unit-covered, NOT VERIFIED live.** A stored encrypted Gemini
+  credential exists in the production settings row, but it was not exercised: no authorised live
+  run with an explicit cost ceiling was performed in this closeout.
+- **Alternative OpenRouter models — IMPLEMENTED, unit-covered, NOT VERIFIED live** (not configured
+  in this pass).
+- **Explicit Local interactive turn — PARTIAL.** The prior isolated run completed a real local
+  request; the 2026-11-02 closeout did not repeat an interactive local turn.
+- **DeepSeek Direct end-to-end chat agent** — native JARVIS/acceptance evidence exists from
+  v3.79.31–.35; the 2026-11-02 agent run used the OpenRouter snapshot.
+
+### Remaining P-10 limitations (pre-existing; not changed)
+
+- **One proposal per saved item.** The extraction prompt asks for two proposals when one item names
+  two actions, but `parseMeetingTaskExtractionReply` (and the service) refuses the second as
+  `candidate_duplicate`. Recall on such items is capped; changing this would alter P-8a/P-11
+  proposal identity and approval semantics.
+- **An ambiguous owner is stored as a compound assignee.** For "Anna Jónsdóttir og Jón Jónsson" the
+  proposal carries the literal compound string rather than `needs_review`; the register has one
+  `assignee` field and a human still approves the proposal.
+- **OpenRouter streamed token counts are estimates**, not provider-reported usage. DeepSeek Direct
+  non-streaming calls return measured usage.
+- **The full parallel unit suite is load-sensitive** (a few first-test module-load timeouts after a
+  long LTO build); every flagged file passes individually. No product failure was found.
+
+### What this is not
+
+It is not a model-quality benchmark beyond the frozen 11-item meeting corpus, not an independent
+review, and not an installer/release certification. Alternative cloud providers were not exercised
+against a live provider in this environment.

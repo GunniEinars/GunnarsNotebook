@@ -2,6 +2,21 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
+> **Personal, single-user, single-machine.** Gunnars Notebook is a private application built for
+> its owner and the existing Windows workstation. It is not a commercial product, not intended for
+> public distribution, and does not need to support arbitrary PCs, users or external customers.
+> Machine-specific paths and configuration are acceptable when verified and documented. The
+> installer-upgrade path is **UNVERIFIED** until explicitly authorised; the isolated installer test
+> is **BLOCKED** because no disposable Windows environment exists. Policy:
+> [`docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md`](docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md).
+> Capability inventory and proposed order:
+> [`docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md).
+>
+> **Current installed base: `3.79.38-rc.1` (SQLite schema 44), verified 2026-11-02.** The
+> v3.79.36 / v3.79.37 notes below are retained as history. The ONE ATLAS cloud-first DeepSeek
+> primary closeout is builder-accepted on a changed-source unbundled build; this closeout built
+> and installed no installer.
+>
 > **Installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
 > (2026-10-23) — FIRST LAUNCH PASS.** ONE fail-closed automatic-execution gate, bound one-shot
 > Playbook approvals with verified continuation, cancellation propagation, refused stale cards,
@@ -23,14 +38,16 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > writes. Live provider performance was not re-benchmarked at first launch. Contract and
 > limitations: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md).
 >
-> **Offline JARVIS — native acceptance PASS; v3.79.37 release candidate preparation in progress.**
-> A read-only local worker runs bounded analysis on the production llama.cpp build 10453 and
-> Qwen3.5-4B, selected explicitly by the user, with loopback/model identity verification, no
-> cloud fallback, no actions and no writes. Native synthetic acceptance **PASS** and the
-> post-acceptance pause/recovery delta **PASS** (45/45); the earlier CONDITIONAL report is
-> preserved unchanged and is superseded by the closeout. An independent release preflight is
-> **PASS** for preparation only. **Installed production remains v3.79.36; no installer was built
-> or run.** Records:
+> **Offline JARVIS — native acceptance PASS; v3.79.37 release candidate prepared; installer
+> archived and unexecuted.** A read-only local worker runs bounded analysis on the production
+> llama.cpp build 10453 and Qwen3.5-4B, selected explicitly by the user, with loopback/model
+> identity verification, no cloud fallback, no actions and no writes. Native synthetic acceptance
+> **PASS** and the post-acceptance pause/recovery delta **PASS** (45/45); the earlier CONDITIONAL
+> report is preserved unchanged and is superseded by the closeout. The installer was built later
+> and is archived at
+> [`release-archive/v3.79.37/`](release-archive/v3.79.37/RELEASE_MANIFEST.md) (9,446,896 bytes,
+> SHA-256 `7B86FDF5…6D6C`, unsigned, **never executed**). **Installed production remains
+> v3.79.36; the upgrade path is UNVERIFIED.** Records:
 > [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md),
 > [`docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md).
 > Contract: [`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
@@ -83,8 +100,14 @@ ollama pull maternon/LightOnOCR-2:1b  # Document OCR
 ollama pull nomic-embed-text          # Embeddings
 ```
 
-Cloud is the recommended interactive configuration: `Gemini 3.1 Flash-Lite` via OpenRouter, with
-Gemini Direct as the fallback. See [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md).
+Cloud is the recommended interactive configuration, and a fresh profile is **cloud-first**: the
+intended default is **DeepSeek V4.1 Flash 1017** via OpenRouter
+(`deepseek/deepseek-v4.1-flash-1017`), with DeepSeek Direct (`deepseek-flash`) as the same model on
+the vendor API. Gemini Direct, any other OpenRouter model, a custom endpoint and explicit Local
+(`qwen3.5:4b` on llama.cpp) remain manually selectable; an explicit stored choice is never
+rewritten, and with no cloud credential the app answers locally and says so. See
+[`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) and
+[`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md).
 
 ## Installation
 

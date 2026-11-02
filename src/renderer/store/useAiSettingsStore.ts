@@ -305,7 +305,13 @@ export function sanitizeAutonomySettings(input: Partial<AiSettings> | null | und
 }
 
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
-  aiProvider: 'ollama',
+  // ONE ATLAS is primarily a cloud-powered assistant; the intended default cloud
+  // route is the pinned DeepSeek V4.1 Flash 1017 snapshot (see
+  // `lib/defaultCloudRoute.ts`). This is the compiled default for a FRESH
+  // profile only — an existing stored selection always wins, and explicit Local
+  // remains available and unchanged. With no cloud credential the app says so
+  // and answers locally; it never silently substitutes another model.
+  aiProvider: 'openrouter',
   cloudProvider: 'openrouter', // Default to OpenRouter for backward compatibility
   customEndpointUrl: '',
   customEndpointApiKey: '',

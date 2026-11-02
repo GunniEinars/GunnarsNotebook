@@ -47,6 +47,7 @@ import type { ReasoningRequestSignals } from './atlasReasoning/bands';
 import type { CloudChatMessage } from './cloudMessages';
 import type { CloudRecipient } from './cloudConsent';
 import { cloudEndpointIdentity } from './cloudEndpoint';
+import { resolveCloudSelection, resolveOpenRouterModel } from './defaultCloudRoute';
 
 // Kept as a factory export for callers that already import it here; the ONE
 // implementation lives in `cloudEndpoint.ts`.
@@ -86,6 +87,17 @@ export function getCachedCloudTestResult(): 'ok' | 'fail' | null {
  * Returns null when no cloud provider is configured. Cached for CLOUD_TEST_CACHE_TTL.
  */
 export async function runCloudModelTest(): Promise<'ok' | 'fail' | null> {
+  // Hydrate from the SAVED settings BEFORE probing. The header dot mounts before
+  // the chat surface's own hydration, so without this the very first health
+  // request used the adapter's compiled default rather than the user's saved
+  // model (observed: a fresh cloud-first install probed Gemini while the saved
+  // route was the pinned DeepSeek 1017). A probe must never exercise a model the
+  // app is not configured to use.
+  try {
+    await initCloudServicesFromDB();
+  } catch {
+    /* hydration is best-effort; the configured check below still fails closed */
+  }
   // The CONFIGURED provider (store), not the sync cache: a probe of a different
   // provider than the one real turns use is how the header chip could disagree
   // with the chat. `getCloudService()` reads `cloudProvider` via getState().
@@ -203,6 +215,13 @@ export interface CloudChatOptions {
     generationId?: string;
     /** The effort this request ACTUALLY carried after policy resolution. */
     reasoningEffort?: string | null;
+    /**
+     * The provider that produced this metadata. The fallback wrapper sets it,
+     * so a caller can attribute an answer to the provider that ACTUALLY
+     * answered after an approved fallback rather than to the configured
+     * primary. Absent on a direct adapter call, where the caller already knows.
+     */
+    provider?: CloudProvider;
   }) => void;
   /**
    * Thinking-mode text from a STREAM, delivered as the provider emits it. Used
@@ -596,7 +615,18 @@ class FallbackCloudService implements CloudService {
       for (const svc of services) {
         let startedYielding = false;
         try {
-          for await (const chunk of svc.streamChat(messages, options)) {
+          for await (const chunk of svc.streamChat(messages, {
+            ...options,
+            // Attribute the stream's identity to the candidate that is
+            // actually running: a fallback provider must never be reported as
+            // the configured primary.
+            ...(options?.onProviderMetadata
+              ? {
+                  onProviderMetadata: (metadata) =>
+                    options.onProviderMetadata?.({ ...metadata, provider: svc.getProviderName() }),
+                }
+              : {}),
+          })) {
             startedYielding = true;
             yield chunk;
           }
@@ -1175,9 +1205,19 @@ export async function initCloudServicesFromDB(): Promise<void> {
 
     // --- OpenRouter ---
     hydrateProviderCredential('openrouter', settings.openRouterApiKey, (k) => openRouterService.setApiKey(k));
-    if (settings.openRouterModel) {
+    // The intended default cloud route is the PINNED DeepSeek 1017 snapshot.
+    // An explicitly stored model wins; only an OpenRouter selection with no
+    // stored model is "unconfigured" (see `defaultCloudRoute`). This never
+    // writes settings, so the production user's own selection is untouched.
+    {
+      const selection = resolveCloudSelection({
+        cloudProvider: settings.cloudProvider,
+        openRouterModel: settings.openRouterModel,
+        geminiModel: settings.geminiModel,
+        deepseekModel: settings.deepseekModel,
+      });
       const OR_DEFAULT = 'google/gemini-3.1-flash-lite';
-      const correctedORModel = (settings.openRouterModel as string)
+      const correctedORModel = resolveOpenRouterModel(settings.openRouterModel)
         .replace('arcee-ai/arcee-trinity-large-preview:free', OR_DEFAULT)
         .replace('arcee-ai/trinity-large-preview:free', OR_DEFAULT)
         .replace('arcee-ai/arcee-trinity-mini:free', OR_DEFAULT)
@@ -1194,6 +1234,9 @@ export async function initCloudServicesFromDB(): Promise<void> {
       // Learn the model's reasoning profile before the first request needs it,
       // so a reasoning model is bounded from the start (see `boundedReasoningEffort`).
       void prewarmReasoningProfile(correctedORModel);
+      console.log(
+        `[CloudProviderFactory] Cloud selection: ${selection.provider}/${selection.model} (${selection.source})`
+      );
     }
 
     // --- Gemini Direct ---

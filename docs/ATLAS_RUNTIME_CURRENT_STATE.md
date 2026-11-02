@@ -16,16 +16,36 @@
 > [`APP_STATUS.md`](APP_STATUS.md). §0a below is the **v3.79.35** pointer retained as history.
 > §0 and §§18–23 are chronological certification records, preserved as history.
 >
-> **v3.79.37 release candidate preparation (2026-10-25) — IN PROGRESS; production unchanged.**
+> **v3.79.37 release candidate prepared; installer archived; production unchanged (2026-10-25).**
 > Offline JARVIS native synthetic acceptance is **PASS** (closeout supersedes the preserved
 > CONDITIONAL report), the post-acceptance pause/recovery delta is **PASS** (45/45), and the
 > independent release preflight is **PASS for preparation only**. The latent full-message JARVIS
 > tool-authority MEDIUM is fixed (`turnAuthority.ts` + `toolAuthority.ts`, pinned by
-> `jarvisFullMessageToolAuthority.test.ts`). An isolated unbundled v3.79.37 executable is prepared;
-> **no installer, installation, production launch, schema migration or production data write is
-> authorised by this preparation.** Offline JARVIS remains read-only analysis, not full offline
-> Atlas tool autonomy. See
+> `jarvisFullMessageToolAuthority.test.ts`). An isolated unbundled v3.79.37 executable and its NSIS
+> installer are archived: [`release-archive/v3.79.37/`](../release-archive/v3.79.37/RELEASE_MANIFEST.md)
+> (installer 9,446,896 bytes, SHA-256 `7B86FDF5…6D6C`, unsigned, **never executed**). The
+> isolated installer/upgrade acceptance remains **BLOCKED**; **no installation, production launch,
+> schema migration or production data write is authorised.** Offline JARVIS remains read-only
+> analysis, not full offline Atlas tool autonomy. For the capability inventory, cloud/offline
+> comparison, gaps and proposed order, see
+> [`ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](ATLAS_CAPABILITY_BASELINE_2026-10-25.md); for the
+> preparation record, see
 > [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md).
+>
+> **ONE ATLAS is cloud-first — intended default DeepSeek V4.1 Flash 1017 (2026-11-02).** A fresh
+> profile stores `aiProvider`/`cloudProvider` = `openrouter`; only an OpenRouter selection with
+> **no stored model** resolves to the pinned `deepseek/deepseek-v4.1-flash-1017` snapshot
+> (`lib/defaultCloudRoute.ts`). An explicit stored model, Gemini Direct, DeepSeek Direct
+> (`deepseek-flash`) or a custom endpoint always wins and is never rewritten; explicit Local
+> (`qwen3.5:4b`) remains available. Cloud consent (`lib/cloudConsent.ts`) and the
+> cloud→cloud→local fallback policy are unchanged; with cloud selected but no credential the app
+> answers locally and prepends an app-authored notice. Effective provider/model attribution rides
+> on the durable assistant metadata (`model`, `provider`, `route`, `reportedModel`,
+> `modelIdentityVerified`). Builder acceptance — **DEEPSEEK PRIMARY ATLAS ACCEPTED** — and the
+> changed-source native rerun (49/49) are in
+> [`acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md`](acceptance-evidence/2026-11-02-one-atlas-cloud-reliability/REPORT.md).
+> Gemini and alternative OpenRouter models are unit-covered but **NOT VERIFIED live** in this
+> environment; the sections below, including §§18–23, remain chronological records.
 
 ---
 

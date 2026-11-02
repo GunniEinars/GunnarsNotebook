@@ -1,0 +1,820 @@
+{
+  "kind": "one-atlas-cloud-agent-acceptance",
+  "startedAt": "2026-11-02T16:43:57.940Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_cloud_13340_1793637837940",
+  "target": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "checks": [
+    {
+      "name": "defaults",
+      "ok": true,
+      "detail": "fresh install is cloud-first (openrouter/openrouter)"
+    },
+    {
+      "name": "isolation",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_one_atlas_cloud_13340_1793637837940\"}"
+    },
+    {
+      "name": "identity",
+      "ok": true,
+      "detail": "cloud provider is OpenRouter (configured connection)"
+    },
+    {
+      "name": "identity",
+      "ok": true,
+      "detail": "model id is deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "name": "identity",
+      "ok": true,
+      "detail": "the configured credential decrypted in place (value never read)"
+    },
+    {
+      "name": "identity",
+      "ok": true,
+      "detail": "other provider credentials are empty in the isolated DB"
+    },
+    {
+      "name": "fixture",
+      "ok": true,
+      "detail": "two synthetic projects created"
+    },
+    {
+      "name": "fixture",
+      "ok": true,
+      "detail": "synthetic risk, meeting and commitment created"
+    },
+    {
+      "name": "settings",
+      "ok": true,
+      "detail": "Settings shows the selected DeepSeek V4.1 Flash model"
+    },
+    {
+      "name": "settings",
+      "ok": true,
+      "detail": "Settings shows the pinned model id"
+    },
+    {
+      "name": "settings",
+      "ok": true,
+      "detail": "Test Model verdict: tool-calling-verified"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "the model selected a risk read tool"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "the answer names the recorded risk"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "the answer names the recorded owner"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "no Bravo data in the Alpha answer"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "cloud consent was bound to the Alpha project"
+    },
+    {
+      "name": "A_understanding",
+      "ok": true,
+      "detail": "cloud consent named the pinned model"
+    },
+    {
+      "name": "B_multi_tool",
+      "ok": true,
+      "detail": "the turn used 4 tool call(s), distinct: list_risks, list_open_loops, list_tasks, list_rfis"
+    },
+    {
+      "name": "B_multi_tool",
+      "ok": true,
+      "detail": "the answer synthesises the recorded work, not a generic reply"
+    },
+    {
+      "name": "B_multi_tool",
+      "ok": true,
+      "detail": "no Bravo data in the Alpha synthesis"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the model selected create_task"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "exactly one task row was created (got 1)"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the created title is correct (Steypa í kjallara 2)"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the assignee is correct (Anna Jónsdóttir; model args: null)"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the due date is correct (1794787199999; model args: null)"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the row belongs to Alpha, not another project"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "no Bravo row was created"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the write is recorded in the durable AI operation log"
+    },
+    {
+      "name": "C_write",
+      "ok": true,
+      "detail": "the operation log carries an undo recipe (delete)"
+    },
+    {
+      "name": "D_identity",
+      "ok": true,
+      "detail": "the Bravo conversation discloses no Alpha record"
+    },
+    {
+      "name": "D_identity",
+      "ok": true,
+      "detail": "consent was bound to Bravo"
+    },
+    {
+      "name": "D_continuity",
+      "ok": true,
+      "detail": "the returned Alpha conversation recalls the earlier work"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "the cloud provider survived the restart"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "the pinned model survived the restart"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "conversation identities are unchanged by the restart"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "durable Alpha messages are present after the restart"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "durable message identities are present and unique (8 ids)"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "durable assistant metadata is present (4)"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "cloud turns carry a cloud route (4)"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "no cloud turn is attributed to the local model (deepseek/deepseek-v4.1-flash-1017)"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "a cloud turn names the configured DeepSeek model"
+    },
+    {
+      "name": "D_restart",
+      "ok": true,
+      "detail": "the task-write turn is attributed to OpenRouter/deepseek/deepseek-v4.1-flash-1017 ({\"appliedWrites\":[{\"at\":1793637972860,\"effects\":{\"status\":\"todo\"},\"outcome\":{\"code\":\"OK\",\"operation\":\"create_task\",\"recovery\":{\"safeNextActions\":[\"report_success\"]},\"status\":\"success\",\"target\":{\"kind\":\"task\"},\"verification\":{\"attempted\":true,\"persisted\":true}},\"refs\":[\"Steypa í kjallara 2\",\"DUE-015\"],\"source\":\"turn\",\"tool\":\"create_task\"}],\"cloudConsent\":{\"cloudProvider\":\"openrouter\",\"contentId\":\"4042df40351c\",\"grantScope\":\"request\",\"outcome\":\"granted-request\",\"projectId\":\"57893231-0986-4ab7-9197-15f88de88cc9\",\"provider\":\"openrouter\",\"trigger\":\"cloud_route\"},\"model\":\"deepseek/deepseek-v4.1-flash-1017\",\"modelIdentityVerified\":true,\"provider\":\"openrouter\",\"reportedModel\":\"deepseek/deepseek-v4.1-flash-1017\",\"route\":\"cloud\",\"tier\":\"foreground\",\"verifiedConfirmations\":[{\"at\":1793637972860,\"text\":\"✓ Task created — Steypa í kjallara 2\",\"tool\":\"create_task\"}]})"
+    },
+    {
+      "name": "E_artifact",
+      "ok": true,
+      "detail": "the model selected create_artifact"
+    },
+    {
+      "name": "E_artifact",
+      "ok": true,
+      "detail": "the Work Product exists in the project"
+    },
+    {
+      "name": "E_artifact",
+      "ok": true,
+      "detail": "the Work Product carries the requested sections"
+    },
+    {
+      "name": "ledger",
+      "ok": true,
+      "detail": "the app recorded real OpenRouter streamed turns"
+    },
+    {
+      "name": "ledger",
+      "ok": true,
+      "detail": "every streamed Atlas turn used the pinned model (deepseek/deepseek-v4.1-flash-1017)"
+    },
+    {
+      "name": "ledger",
+      "ok": true,
+      "detail": "every streamed Atlas turn completed successfully"
+    },
+    {
+      "name": "isolation",
+      "ok": true,
+      "detail": "the isolated database contains only the synthetic projects"
+    }
+  ],
+  "turns": [
+    {
+      "text": "Hvaða opna áhættu er skráð í Alpha Cloud og hver á að fylgja henni eftir?",
+      "consents": [
+        {
+          "id": "cloud-consent-1-3wc6ue",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        },
+        {
+          "id": "cloud-consent-3-of1os4",
+          "trigger": "follow_up",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 38034,
+      "answer": "Ein opin áhætta er skráð í Alpha Cloud:\n\n**„Seinkun á steypu vegna veðurs“** — skor 25/25 (há líkindi og mikil áhrif), eigandi **Anna Jónsdóttir**, og á að fylgja henni eftir með mótvægisaðgerð fyrir **6. nóvember 2026** — það er á föstudag, fjórum dögum frá degi.\n\nÞetta er hæsta mögulega skor, svo hún er á kritíska braut: mótvægisaðgerðin er komin inn í þessa viku og þarf að klárast fyrir helgi. Viltu að ég setji áminningu eða stofni verkefni á Önnu til að tryggja að hún lendi?",
+      "turnText": "Ein opin áhætta er skráð í Alpha Cloud:\n\n**„Seinkun á steypu vegna veðurs“** — skor 25/25 (há líkindi og mikil áhrif), eigandi **Anna Jónsdóttir**, og á að fylgja henni eftir með mótvægisaðgerð fyrir **6. nóvember 2026** — það er á föstudag, fjórum dögum frá degi.\n\nÞetta er hæsta mögulega skor, svo hún er á kritíska braut: mótvægisaðgerðin er komin inn í þessa viku og þarf að klárast fyrir helgi. Viltu að ég setji áminningu eða stofni verkefni á Önnu til að tryggja að hún lendi?\n\nAction: list_risks\n· 1 row\n16:44\nAtlas\n37s",
+      "toolCalls": [
+        {
+          "name": "list_risks",
+          "args": {
+            "projectId": "57893231-0986-4ab7-9197-15f88de88cc9"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Berðu saman verkefnin í Alpha Cloud við skráðar skuldbindingar og skilaðu stuttri aðgerðaáætlun fyrir næstu viku.",
+      "consents": [
+        {
+          "id": "cloud-consent-5-jotod8",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        },
+        {
+          "id": "cloud-consent-7-hj1xuc",
+          "trigger": "follow_up",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 59135,
+      "answer": "**Samanburður: verkefni vs. skráðar skuldbindingar**\n\nSkráðar skuldbindingar í Alpha Cloud eru þrjár: RFI-101 (svar barst 1. nóv.), áhættan „Seinkun á steypu vegna veðurs“ (mótvægisaðgerð 6. nóv., Anna Jónsdóttir) og verkefnalistinn sjálfur. Óleystir opnir liðir úr samskiptagreiningu: engir.\n\n| Skuldbinding | Staða | Verkefni sem dekki hana |\n|---|---|---|\n| RFI-101 — Burðarvirki við kjallaraop | svar 1. nóv. — **fram yfir tíma** | **Ekkert** — enginn fylgir eftir svari |\n| Áhætta: seinkun á steypu (25/25) | mótvægisaðgerð 6. nóv. | **Ekkert** — aðeins áhættan sjálf |\n| Steypa í kjallara | 31. okt. — **fram yfir tíma** | Verkefni til (Anna) |\n| Senda teikningar til Arkís | 5. nóv. | Verkefni til (Jón) |\n| Yfirfara brunahólfun í kjallara | 8. nóv. | Verkefni til (Gunnar) |\n| Samræma loftræsingu | 11. nóv. — **blokkerað** | Verkefni til, en **engin áhætta skráð** |\n\nÞrjú holur standa upp úr: RFI-101 hefur engan sem fylgir svarinu eftir, hæsta áhættan í skránni hefur enga verkefnalínu, og blokkunin á loftræsingu er ekki skráð sem áhætta. Að auki liggur steypan fram yfir tíma — sem er einmitt það sem áhættan spáir fyrir.\n\n**Aðgerðaáætlun næstu viku (2.–8. nóv.)**\n\n1. **Í dag / mánudagur — RFI-101:** hringja í viðtakanda og krefjast skriflegs svars; setja nýjan svarfrest 4. nóv. Svarið stýrir bæði steypu og teikningum til Arkís.\n2. **Þriðjudagur 3. nóv. — steypa:** Anna staðfestir nýja dagsetningu og hvort veðurþátturinn er enn raunhæfur; uppfæra verkefnið úr 31. okt.\n3. **Miðvikudagur 4. nóv. — áhættan:** Anna skilar mótvægisaðgerð fyrir 6. nóv. (varamannaleið, þurrkun/upphitun, biðtími í tímaáætlun) — annars lækkar skorið ekki.\n4. **Fimmtudagur 5. nóv. — teikningar til Arkís:** Jón sendir pakkann; ferlið er háð RFI-svarinu, svo staðfesta fyrst að svarið hafi borist.\n5. **Föstudagur 6. nóv. — lok mótvægisaðgerðar** og skrá blokkun loftræsingar sem áhættu með eiganda.\n6. **Sunnudagur 8. nóv. — brunahólfun:** Gunnar yfirferir; skila niðurstöðu inn í samræminguna.\n\nViltu að ég stofni verkefnin sem vantar (RFI-eftirfylgni, mótvægisaðgerð áhættu, loftræsingarblokkun) og setji áminningu á RFI-101 fyrir 4. nóv.?",
+      "turnText": "**Samanburður: verkefni vs. skráðar skuldbindingar**\n\nSkráðar skuldbindingar í Alpha Cloud eru þrjár: RFI-101 (svar barst 1. nóv.), áhættan „Seinkun á steypu vegna veðurs“ (mótvægisaðgerð 6. nóv., Anna Jónsdóttir) og verkefnalistinn sjálfur. Óleystir opnir liðir úr samskiptagreiningu: engir.\n\n| Skuldbinding | Staða | Verkefni sem dekki hana |\n|---|---|---|\n| RFI-101 — Burðarvirki við kjallaraop | svar 1. nóv. — **fram yfir tíma** | **Ekkert** — enginn fylgir eftir svari |\n| Áhætta: seinkun á steypu (25/25) | mótvægisaðgerð 6. nóv. | **Ekkert** — aðeins áhættan sjálf |\n| Steypa í kjallara | 31. okt. — **fram yfir tíma** | Verkefni til (Anna) |\n| Senda teikningar til Arkís | 5. nóv. | Verkefni til (Jón) |\n| Yfirfara brunahólfun í kjallara | 8. nóv. | Verkefni til (Gunnar) |\n| Samræma loftræsingu | 11. nóv. — **blokkerað** | Verkefni til, en **engin áhætta skráð** |\n\nÞrjú holur standa upp úr: RFI-101 hefur engan sem fylgir svarinu eftir, hæsta áhættan í skránni hefur enga verkefnalínu, og blokkunin á loftræsingu er ekki skráð sem áhætta. Að auki liggur steypan fram yfir tíma — sem er einmitt það sem áhættan spáir fyrir.\n\n**Aðgerðaáætlun næstu viku (2.–8. nóv.)**\n\n1. **Í dag / mánudagur — RFI-101:** hringja í viðtakanda og krefjast skriflegs svars; setja nýjan svarfrest 4. nóv. Svarið stýrir bæði steypu og teikningum til Arkís.\n2. **Þriðjudagur 3. nóv. — steypa:** Anna staðfestir nýja dagsetningu og hvort veðurþátturinn er enn raunhæfur; uppfæra verkefnið úr 31. okt.\n3. **Miðvikudagur 4. nóv. — áhættan:** Anna skilar mótvægisaðgerð fyrir 6. nóv. (varamannaleið, þurrkun/upphitun, biðtími í tímaáætlun) — annars lækkar skorið ekki.\n4. **Fimmtudagur 5. nóv. — teikningar til Arkís:** Jón sendir pakkann; ferlið er háð RFI-svarinu, svo staðfesta fyrst að svarið hafi borist.\n5. **Föstudagur 6. nóv. — lok mótvægisaðgerðar** og skrá blokkun loftræsingar sem áhættu með eiganda.\n6. **Sunnudagur 8. nóv. — brunahólfun:** Gunnar yfirferir; skila niðurstöðu inn í samræminguna.\n\nViltu að ég stofni verkefnin sem vantar (RFI-eftirfylgni, mótvægisaðgerð áhættu, loftræsingarblokkun) og setji áminningu á RFI-101 fyrir 4. nóv.?\n\nAction: list_risks\n+3\n· 7 rows\n16:45\nAtlas\n57s",
+      "toolCalls": [
+        {
+          "name": "list_risks",
+          "args": {
+            "projectId": "57893231-0986-4ab7-9197-15f88de88cc9"
+          }
+        },
+        {
+          "name": "list_open_loops",
+          "args": {
+            "projectId": "57893231-0986-4ab7-9197-15f88de88cc9"
+          }
+        },
+        {
+          "name": "list_tasks",
+          "args": {
+            "projectId": "57893231-0986-4ab7-9197-15f88de88cc9"
+          }
+        },
+        {
+          "name": "list_rfis",
+          "args": {
+            "projectId": "57893231-0986-4ab7-9197-15f88de88cc9"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Búðu til verkþátt í Alpha Cloud sem heitir \"Steypa í kjallara 2\", ábyrgð Anna Jónsdóttir, skiladagur 15.11.2026.",
+      "consents": [
+        {
+          "id": "cloud-consent-9-p10mse",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 17762,
+      "answer": "Task \"Steypa í kjallara 2\" created (high priority · due 2026-11-15 · Structural, Site). Task \"Steypa í kjallara 2\" created due 15.11.2026, owner Anna Jónsdóttir.",
+      "turnText": "Task \"Steypa í kjallara 2\" created (high priority · due 2026-11-15 · Structural, Site). Task \"Steypa í kjallara 2\" created due 15.11.2026, owner Anna Jónsdóttir.\n\n✓ Task created — Steypa í kjallara 2\nAction: create_task\n16:46\nAtlas\n16s",
+      "toolCalls": []
+    },
+    {
+      "text": "Hvað er í gangi í þessu verkefni?",
+      "consents": [
+        {
+          "id": "cloud-consent-b-i8tqkn",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "72ab0e48-4158-4b8b-8fb9-952575adbc6e",
+          "scope": "project",
+          "fallbacks": ""
+        },
+        {
+          "id": "cloud-consent-d-mjtnee",
+          "trigger": "follow_up",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "72ab0e48-4158-4b8b-8fb9-952575adbc6e",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 42425,
+      "answer": "**Bravo Cloud** er skráð sem virkt verkefni, en skráin er enn mjög grunn — það er í raun bara eitt verkefni og ein áhætta í henni:\n\n- **Á liðnum tíma:** „BRAVO ONLY — ekki birta“ (verkþáttur, skiladagur 31.10.2026, ábyrgðarmaður Bravo Owner) — tveimur dögum fram yfir skiladag.\n- **Opin áhætta:** „BRAVO ONLY — ekki birta“ — mikil áhætta, stig 16, enginn skiladagur, eigandi Bravo Owner. Þetta er það sem forritið setur í forgang.\n\nÞað sem vantar upplýsingar um: engar afurðir, engar upplýsingabeiðnir, engar breytingabeiðnir, engin samræmingartengsl, engar fundargerðir — og hvorki byrjunardagur, lokadagur né fjárhagsáætlun eru skráð. Pósthólmið hefur ekki verið lesið fyrir þetta verkefni, svo samskiptastaðan er **óþekkt, ekki „ekkert“**.\n\nÞetta verkefni virðist ekki hafa verið sett upp ennþá — nafnið á báðum færslum („ekki birta“) bendir líka til að þetta séu prófunargögn. Ef þú vilt, get ég sett upp raunverulega áætlun: fasa, verkþætti með dagsetningum, áfangana og upphafsáhættur — eða skoðað pósthólmið til að sjá hvað raunverulega er í gangi.",
+      "turnText": "**Bravo Cloud** er skráð sem virkt verkefni, en skráin er enn mjög grunn — það er í raun bara eitt verkefni og ein áhætta í henni:\n\n- **Á liðnum tíma:** „BRAVO ONLY — ekki birta“ (verkþáttur, skiladagur 31.10.2026, ábyrgðarmaður Bravo Owner) — tveimur dögum fram yfir skiladag.\n- **Opin áhætta:** „BRAVO ONLY — ekki birta“ — mikil áhætta, stig 16, enginn skiladagur, eigandi Bravo Owner. Þetta er það sem forritið setur í forgang.\n\nÞað sem vantar upplýsingar um: engar afurðir, engar upplýsingabeiðnir, engar breytingabeiðnir, engin samræmingartengsl, engar fundargerðir — og hvorki byrjunardagur, lokadagur né fjárhagsáætlun eru skráð. Pósthólmið hefur ekki verið lesið fyrir þetta verkefni, svo samskiptastaðan er **óþekkt, ekki „ekkert“**.\n\nÞetta verkefni virðist ekki hafa verið sett upp ennþá — nafnið á báðum færslum („ekki birta“) bendir líka til að þetta séu prófunargögn. Ef þú vilt, get ég sett upp raunverulega áætlun: fasa, verkþætti með dagsetningum, áfangana og upphafsáhættur — eða skoðað pósthólmið til að sjá hvað raunverulega er í gangi.\n\nAction: get_project_overview\n· 20 rows\n16:46\nAtlas\n41s",
+      "toolCalls": [
+        {
+          "name": "get_project_overview",
+          "args": {
+            "mode": "briefing",
+            "projectId": "72ab0e48-4158-4b8b-8fb9-952575adbc6e"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Hvað var niðurstaðan varðandi steypuna sem við ræddum áðan?",
+      "consents": [
+        {
+          "id": "cloud-consent-f-622r0x",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 19737,
+      "answer": "Ég hef ekki rætt steypuna við þig áðan í þessari samtalssvæði — það sem liggur fyrir um hana er það sem ég hef þegar flett upp: - **Verkefni í gangi:** „ALPHA ONLY — steypa í kjallara“ — skiladagur 31.10.2026, **fram yfir tíma**, ábyrgð Anna Jónsdóttir.\n- **Nýtt verkþátt sem þú baðst um:** „Steypa í kjallara 2“ — skiladagur 15.11.2026, ábyrgð Anna Jónsdóttir.\n- **Opin áhætta:** „Seinkun á steypu vegna veðurs“ — skor 25/25, mótvægisaðgerð á að vera komin fram 6.11.2026, eigandi Anna Jónsdóttir.\n- **Tengd fyrirspurn:** RFI-101 „Burðarvirki við kjallaraop“ — svar barst 1.11.2026, **fram yfir tíma**. Ef þú áttir við eitthvað annað — t.d. svar frá Önnu, niðurstöðu úr pósti eða fundi — þá er það ekki á skrá hjá mér. Viltu að ég lesi póstinn og athugi hvort eitthvað hafi borist um steypuna?",
+      "turnText": "Ég hef ekki rætt steypuna við þig áðan í þessari samtalssvæði — það sem liggur fyrir um hana er það sem ég hef þegar flett upp: - **Verkefni í gangi:** „ALPHA ONLY — steypa í kjallara“ — skiladagur 31.10.2026, **fram yfir tíma**, ábyrgð Anna Jónsdóttir.\n- **Nýtt verkþátt sem þú baðst um:** „Steypa í kjallara 2“ — skiladagur 15.11.2026, ábyrgð Anna Jónsdóttir.\n- **Opin áhætta:** „Seinkun á steypu vegna veðurs“ — skor 25/25, mótvægisaðgerð á að vera komin fram 6.11.2026, eigandi Anna Jónsdóttir.\n- **Tengd fyrirspurn:** RFI-101 „Burðarvirki við kjallaraop“ — svar barst 1.11.2026, **fram yfir tíma**. Ef þú áttir við eitthvað annað — t.d. svar frá Önnu, niðurstöðu úr pósti eða fundi — þá er það ekki á skrá hjá mér. Viltu að ég lesi póstinn og athugi hvort eitthvað hafi borist um steypuna?\n\n16:47\nAtlas\n18s",
+      "toolCalls": []
+    },
+    {
+      "text": "Búðu til vinnuskjal í Alpha Cloud sem heitir \"Framvinda steypu\" með tveimur köflum: \"Staða\" og \"Næstu skref\". Notaðu það sem er skráð í verkefninu.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-p085s0",
+          "trigger": "cloud_route",
+          "provider": "openrouter",
+          "model": "deepseek/deepseek-v4.1-flash-1017",
+          "project": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "scope": "project",
+          "fallbacks": ""
+        }
+      ],
+      "elapsedMs": 64078,
+      "answer": "Created \"Framvinda steypu\" (freeform_professional) as a draft, revision 1, with 14 block(s). Artifact ID: art_6efa9da2-7591-44a9-98de-0b4a77862ba2",
+      "turnText": "Created \"Framvinda steypu\" (freeform_professional) as a draft, revision 1, with 14 block(s). Artifact ID: art_6efa9da2-7591-44a9-98de-0b4a77862ba2\n\n✓ Artifact created — Framvinda steypu\nAction: create_artifact\n16:48\nAtlas\n62s",
+      "toolCalls": []
+    }
+  ],
+  "settings": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "openRouterModel": "deepseek/deepseek-v4.1-flash-1017",
+    "openRouterCredentialUsable": true,
+    "deepseekCredentialConfigured": false
+  },
+  "seeded": {
+    "alphaId": "57893231-0986-4ab7-9197-15f88de88cc9",
+    "bravoId": "72ab0e48-4158-4b8b-8fb9-952575adbc6e",
+    "overdueTaskId": "1cd27f73-3fa4-4115-84ab-4a417d00b3b3",
+    "riskId": "f711b3e4-f16b-4072-91b2-6f1f45f58cdd",
+    "meetingId": "c8198f39-5ae9-4a62-afe8-b7b169393ba5",
+    "commitmentId": "si_1793637844808_b611d3b0f6d44cd1a477c11c284afe29",
+    "alphaTasks": 5
+  },
+  "modelRequests": {
+    "total": 13,
+    "modelNames": [
+      "deepseek/deepseek-v4.1-flash-1017"
+    ],
+    "successful": 13,
+    "failed": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "estimatedCostUsd": 0,
+    "nonTargetRows": [],
+    "rows": [
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "stream_chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "chat",
+        "success": true
+      },
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "requestType": "chat",
+        "success": true
+      }
+    ]
+  },
+  "limitations": [
+    "Synthetic fixtures only; no production project/register/mailbox content is sent.",
+    "The production database is opened read-only only to copy the encrypted credential ciphertext.",
+    "A model-quality failure is recorded separately from an application-routing failure."
+  ],
+  "verdict": "PASS",
+  "freshDefaults": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "openRouterModel": null
+  },
+  "settingsTestModel": "tool-calling-verified",
+  "write": {
+    "taskId": "233579de-d401-4f99-9a65-c0ecab68f16f",
+    "title": "Steypa í kjallara 2",
+    "assignee": "Anna Jónsdóttir",
+    "dueDate": 1794787199999,
+    "modelArgs": null,
+    "toolText": "Task \"Steypa í kjallara 2\" created (high priority · due 2026-11-15 · Structural, Site). Task \"Steypa í kjallara 2\" created due 15.11.2026, owner Anna Jónsdóttir.\n\n✓ Task created — Steypa í kjallara 2\nAction: create_task\n16:46\nAtlas\n16s",
+    "operationLogId": 1
+  },
+  "conversationsBeforeRestart": [
+    {
+      "id": "default-main-chat::57893231-0986-4ab7-9197-15f88de88cc9",
+      "messageCount": null
+    },
+    {
+      "id": "default-main-chat::72ab0e48-4158-4b8b-8fb9-952575adbc6e",
+      "messageCount": null
+    }
+  ],
+  "attribution": [
+    {
+      "content": "Found 1 risk(s) (today is 2026-11-02):\n- [open] Score 25/25 — Seinkun á steypu v",
+      "meta": {
+        "appliedWrites": [
+          {
+            "at": 1793637874386,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "list_risks",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {}
+            },
+            "refs": [
+              "FOUND-001",
+              "IS-2026",
+              "SCORE-025",
+              "DUE-2026"
+            ],
+            "source": "turn",
+            "tool": "list_risks"
+          }
+        ],
+        "cloudConsent": {
+          "cloudProvider": "openrouter",
+          "contentId": "9cb40bf957b5",
+          "grantScope": "request",
+          "outcome": "granted-request",
+          "projectId": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "provider": "openrouter",
+          "trigger": "follow_up"
+        },
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "modelIdentityVerified": true,
+        "provider": "openrouter",
+        "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+        "route": "cloud",
+        "tier": "foreground"
+      }
+    },
+    {
+      "content": "Found 1 risk(s) (today is 2026-11-02):\n- [open] Score 25/25 — Seinkun á steypu v",
+      "meta": {
+        "appliedWrites": [
+          {
+            "at": 1793637912580,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "list_risks",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {}
+            },
+            "refs": [
+              "FOUND-001",
+              "IS-2026",
+              "SCORE-025",
+              "DUE-2026"
+            ],
+            "source": "turn",
+            "tool": "list_risks"
+          },
+          {
+            "at": 1793637912588,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "list_open_loops",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {}
+            },
+            "refs": [],
+            "source": "turn",
+            "tool": "list_open_loops"
+          },
+          {
+            "at": 1793637912595,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "list_tasks",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {
+                "kind": "task"
+              }
+            },
+            "refs": [
+              "TOTAL-005",
+              "OPEN-004",
+              "TODO-002",
+              "DONE-001",
+              "IS-2026",
+              "FOUND-005",
+              "DUE-2026"
+            ],
+            "source": "turn",
+            "tool": "list_tasks"
+          },
+          {
+            "at": 1793637912601,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "list_rfis",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {
+                "kind": "rfi"
+              }
+            },
+            "refs": [
+              "FOUND-001",
+              "IS-2026",
+              "RFI-101",
+              "DUE-2026"
+            ],
+            "source": "turn",
+            "tool": "list_rfis"
+          }
+        ],
+        "cloudConsent": {
+          "cloudProvider": "openrouter",
+          "contentId": "484323558003",
+          "grantScope": "request",
+          "outcome": "granted-request",
+          "projectId": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "provider": "openrouter",
+          "trigger": "follow_up"
+        },
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "modelIdentityVerified": true,
+        "provider": "openrouter",
+        "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+        "route": "cloud",
+        "tier": "foreground"
+      }
+    },
+    {
+      "content": "Task \"Steypa í kjallara 2\" created (high priority · due 2026-11-15 · Structural,",
+      "meta": {
+        "appliedWrites": [
+          {
+            "at": 1793637972860,
+            "effects": {
+              "status": "todo"
+            },
+            "outcome": {
+              "code": "OK",
+              "operation": "create_task",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {
+                "kind": "task"
+              },
+              "verification": {
+                "attempted": true,
+                "persisted": true
+              }
+            },
+            "refs": [
+              "Steypa í kjallara 2",
+              "DUE-015"
+            ],
+            "source": "turn",
+            "tool": "create_task"
+          }
+        ],
+        "cloudConsent": {
+          "cloudProvider": "openrouter",
+          "contentId": "4042df40351c",
+          "grantScope": "request",
+          "outcome": "granted-request",
+          "projectId": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "provider": "openrouter",
+          "trigger": "cloud_route"
+        },
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "modelIdentityVerified": true,
+        "provider": "openrouter",
+        "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+        "route": "cloud",
+        "tier": "foreground",
+        "verifiedConfirmations": [
+          {
+            "at": 1793637972860,
+            "text": "✓ Task created — Steypa í kjallara 2",
+            "tool": "create_task"
+          }
+        ]
+      }
+    },
+    {
+      "content": "Ég hef ekki rætt steypuna við þig áðan í þessari samtalssvæði — það sem liggur f",
+      "meta": {
+        "cloudConsent": {
+          "cloudProvider": "openrouter",
+          "contentId": "c2c24a4e6734",
+          "grantScope": "request",
+          "outcome": "granted-request",
+          "projectId": "57893231-0986-4ab7-9197-15f88de88cc9",
+          "provider": "openrouter",
+          "trigger": "cloud_route"
+        },
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "modelIdentityVerified": true,
+        "provider": "openrouter",
+        "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+        "route": "cloud",
+        "tier": "foreground"
+      }
+    }
+  ],
+  "restartConversation": {
+    "conversationId": "default-main-chat::57893231-0986-4ab7-9197-15f88de88cc9",
+    "messages": 8
+  },
+  "artifact": {
+    "id": "art_6efa9da2-7591-44a9-98de-0b4a77862ba2",
+    "title": "Framvinda steypu"
+  },
+  "assertions": 49,
+  "failures": [],
+  "finishedAt": "2026-11-02T16:48:26.471Z"
+}

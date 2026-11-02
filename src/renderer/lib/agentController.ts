@@ -317,6 +317,14 @@ import { nativeToolCapabilityForRequest, type NativeToolCapability } from './clo
 // drift from production: it must measure the SAME `MAX_TOOL_ITERATIONS` /
 // `TOOL_LOOP_TIME_BUDGET_MS` this loop runs. Values are UNCHANGED (3 / 90 s).
 import { MAX_TOOL_ITERATIONS, TOOL_LOOP_TIME_BUDGET_MS } from './atlasRuntime/toolLoop';
+import {
+  cloudAttribution,
+  localAttribution,
+  turnModelMetadata,
+  withReportedModel,
+  type AttributedProvider,
+  type TurnAttribution,
+} from './atlasRuntime/turnAttribution';
 import type { CloudChatMessage } from './cloudMessages';
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
@@ -3081,7 +3089,6 @@ export class AgentController {
     });
 
     // Compute legacy variables for downstream code that references them
-    const forceOpenRouter = aiProvider === 'openrouter' && useCloudConfigured;
     const hybridHeavyToCloud = aiProvider === 'hybrid' && hasInlineDocContext && useCloudConfigured;
 
     // Build the full assistant prompt with live data context
@@ -3938,13 +3945,27 @@ export class AgentController {
     let providerReportedModel: string | undefined;
     let providerGenerationId: string | undefined;
     let providerIdentityLogged = false;
-    const captureProviderMetadata = (metadata: { model?: string; generationId?: string }) => {
+    // WHO actually ran this turn. Set immediately before each route starts
+    // producing output and updated with the provider's own reported identity.
+    // The response metadata is built from THIS, never from `chatModel` — which
+    // is the configured local model and was therefore written onto DeepSeek
+    // turns as `qwen3.5:4b`.
+    let turnAttribution: TurnAttribution | null = null;
+    const captureProviderMetadata = (metadata: {
+      model?: string;
+      generationId?: string;
+      provider?: AttributedProvider;
+    }) => {
       if (metadata?.model?.trim()) providerReportedModel = metadata.model.trim();
       if (metadata?.generationId?.trim()) providerGenerationId = metadata.generationId.trim();
+      turnAttribution = withReportedModel(turnAttribution, {
+        ...(providerReportedModel ? { model: providerReportedModel } : {}),
+        ...(metadata?.provider ? { provider: metadata.provider } : {}),
+      });
       if (!providerIdentityLogged && (providerReportedModel || providerGenerationId)) {
         providerIdentityLogged = true;
         appLog('[Atlas]', 'Provider reported identity', {
-          provider: providerName,
+          provider: turnAttribution?.provider ?? providerName,
           requested: cloudService.getModel(),
           ...(providerReportedModel ? { reportedModel: providerReportedModel } : {}),
           ...(providerGenerationId ? { generationId: providerGenerationId } : {}),
@@ -4250,6 +4271,7 @@ export class AgentController {
       // Shared cloud streaming logic for both forceCloud and useCloud paths
       const _runCloudStream = async function* (_label: string) {
         const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
+        turnAttribution = cloudAttribution(providerName, cloudService.getModel());
         try {
           const _deepNumPredict1 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
           for await (const chunk of dispatchCloudService(turnCloudAuthorization).streamChat(orMessages, {
@@ -4329,6 +4351,25 @@ export class AgentController {
       };
 
       const cloudRoute = (forceCloud && useCloudConfigured) || (!forceCloud && useCloud);
+
+      // ── Cloud selected, nothing configured: say so, do not pretend ────────
+      //
+      // `routeTurn` correctly refuses to spend credit nobody authorised and
+      // falls back to local. Doing that silently is the failure this notice
+      // removes: the user believes they are talking to the cloud Atlas and is
+      // talking to the 4B. It is app-authored (never model prose), so it cannot
+      // be mistaken for a completion claim, and it is shown on every turn until
+      // a credential exists.
+      if (!cloudRoute && aiProvider !== 'ollama' && !useCloudConfigured) {
+        const notice =
+          '\n\n☁️ **Cloud is selected, but no cloud provider is configured.** This answer came ' +
+          'from the local model. Add an API key in **Settings → AI** to use cloud Atlas, or ' +
+          'choose Local deliberately.\n\n';
+        fullContent += notice;
+        noteAppOwned(notice);
+        yield notice;
+      }
+
       if (cloudRoute) {
         // The authorization decision is made BEFORE _runCloudStream builds or
         // sends anything. A refusal ends the turn with an app-authored notice;
@@ -4379,6 +4420,9 @@ export class AgentController {
         const ttfMs = canFallback || aiProvider === 'ollama' ? TTF_MS : undefined;
         let firstTokenReceived = false;
         let ttfTimedOut = false;
+        // The local route is the one that produced this answer unless a
+        // timeout/error fallback below replaces it with a cloud attribution.
+        turnAttribution = localAttribution(chatModel);
 
         for await (const token of ollamaService.streamChatResponse(
           preparedMessages,
@@ -4540,6 +4584,7 @@ export class AgentController {
           }
           if (cloudFallbackAuthorized) {
             const beforeFallback = fullContent.length;
+            turnAttribution = cloudAttribution(providerName, cloudService.getModel());
             try {
               const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
               const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
@@ -4630,18 +4675,18 @@ export class AgentController {
       // Rust command `ai_telemetry_append(data: serde_json::Value)` expects a `data` wrapper
       tauriAdapter
         .invoke('ai:telemetryAppend', {
-          data: {
-            model: chatModel,
-            provider: forceOpenRouter
-              ? providerName
-              : _usedFallback
-                ? `${providerName}_fallback`
-                : 'ollama',
-            ttfMs: _ttfMs,
-            totalMs: Date.now() - _reqStartMs,
-            timedOut: _usedFallback,
-            fallbackUsed: _usedFallback,
-          },
+          data: (() => {
+            const attribution = turnAttribution ?? localAttribution(chatModel);
+            return {
+              model: attribution.model,
+              provider: attribution.route === 'cloud' ? String(attribution.provider) : 'ollama',
+              ...(attribution.reportedModel ? { reportedModel: attribution.reportedModel } : {}),
+              ttfMs: _ttfMs,
+              totalMs: Date.now() - _reqStartMs,
+              timedOut: _usedFallback,
+              fallbackUsed: _usedFallback,
+            };
+          })(),
         })
         .catch(() => {
           /* telemetry is best-effort */
@@ -4754,6 +4799,7 @@ export class AgentController {
       }
       if (cloudErrorFallbackAuthorized) {
         const beforeFallback = fullContent.length;
+        turnAttribution = cloudAttribution(providerName, cloudService.getModel());
         try {
           const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
@@ -5477,6 +5523,10 @@ User's original request: "${message}"`;
             }
           }
           if (followUpAuthorization) {
+            // The follow-up is the leg that usually performs the write, so the
+            // attribution must move with it: a cloud continuation is a cloud
+            // turn even when the first leg was local.
+            turnAttribution = cloudAttribution(providerName, cloudService.getModel());
             if (nativeToolsEnabled) {
               // The route speaks provider-native tools, so the follow-up goes
               // through the STREAM path (the only path that surfaces the native
@@ -5522,8 +5572,17 @@ User's original request: "${message}"`;
                 allowedRecipients: followUpAuthorization.recipients,
               });
               followUpRaw = followUpCloud.response || '';
+              if (followUpCloud.reportedModel) {
+                providerReportedModel = followUpCloud.reportedModel;
+                turnAttribution = cloudAttribution(
+                  (followUpCloud.provider as AttributedProvider | undefined) ?? providerName,
+                  cloudService.getModel(),
+                  followUpCloud.reportedModel
+                );
+              }
             }
           } else {
+            turnAttribution = localAttribution(chatModel);
             const followUpLocal = await ollamaService.executeChatRequest(
               followUpPrompt,
               followUpSystemPrompt,
@@ -6058,7 +6117,10 @@ User's original request: "${message}"`;
         ...(tc.resultContent ? { resultContent: tc.resultContent } : {}),
       })),
       metadata: {
-        model: chatModel,
+        // The route that ACTUALLY answered — never the configured local model.
+        // `model` stays the requested identity; `reportedModel` (when present)
+        // is the provider's own statement and is the only verified identity.
+        ...turnModelMetadata(turnAttribution ?? localAttribution(chatModel)),
         tier: isHeavyTier ? 'heavy' : 'foreground',
         // B2 — the app replaced the model's prose with the deterministic
         // project overview. The chat renders it whole rather than collapsing

@@ -75,7 +75,11 @@ fn settings_get_raw() -> Result<AppSettings, String> {
 fn default_settings() -> AppSettings {
     AppSettings {
         theme: "system".into(),
-        ai_provider: "ollama".into(),
+        // ONE ATLAS is primarily cloud-powered. Fresh rows start on cloud; the
+        // renderer resolves the pinned DeepSeek V4.1 Flash 1017 default model and
+        // reports an actionable state when no credential exists. Stored rows are
+        // never rewritten, so an explicit Local or Gemini choice is preserved.
+        ai_provider: "openrouter".into(),
         cloud_provider: "openrouter".into(),
         open_router_api_key: None,
         open_router_model: None,

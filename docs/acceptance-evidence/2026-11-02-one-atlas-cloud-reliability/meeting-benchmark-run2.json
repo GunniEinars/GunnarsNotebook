@@ -1,0 +1,186 @@
+{
+  "generatedAt": "2026-11-02T10:55:09.818Z",
+  "live": true,
+  "engine": {
+    "provider": "deepseek",
+    "requestedModel": "deepseek-flash",
+    "reportedModel": "deepseek-flash",
+    "finishReason": "stop",
+    "usage": {
+      "prompt_tokens": 1212,
+      "completion_tokens": 625,
+      "total_tokens": 1837,
+      "prompt_tokens_details": {
+        "cached_tokens": 1024
+      },
+      "prompt_cache_hit_tokens": 1024,
+      "prompt_cache_miss_tokens": 188
+    }
+  },
+  "consent": {
+    "outcome": "granted-request",
+    "reusedNone": true
+  },
+  "corpus": {
+    "path": "C:\\Users\\goe\\Build\\GunnarsNotebook\\scripts\\benchmarks\\meeting-extraction\\corpus.json",
+    "sha256": "934694bb3544597b49da71a29cd876d9c1cf60e548d6c85eb4c92b5669b6a0f9",
+    "items": 11
+  },
+  "answerKey": {
+    "path": "C:\\Users\\goe\\Build\\GunnarsNotebook\\scripts\\benchmarks\\meeting-extraction\\answer-key.json",
+    "sha256": "c303c2ad13f793bf1806086201eb781706f01dfdd9566ce365efceb8fcadea8b"
+  },
+  "metrics": {
+    "rawProposals": 5,
+    "actionableProposals": 5,
+    "truePositive": 5,
+    "falsePositive": 0,
+    "inventedActions": 0,
+    "duplicates": 0,
+    "recallPct": 71.4,
+    "precisionPct": 100,
+    "ownerAccuracyPct": 100,
+    "dateAccuracyPct": 100,
+    "evidenceAccuracyPct": 100,
+    "storedProposals": 5,
+    "storedTaskRecallPct": 71.4,
+    "approvalCorrect": true,
+    "taskWrites": 0
+  },
+  "stored": [
+    {
+      "itemId": "i-1",
+      "title": "Senda uppfærðar burðarteikningar til Arkís",
+      "assignee": "Anna Jónsdóttir",
+      "dueDate": "2026-11-20",
+      "quote": "anna jónsdóttir á að senda uppfærðar burðarteikningar til arkís fyrir 20. nóvember 2026.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-3",
+      "title": "Endurtaka sýnatöku og skrá frávik í gæðaskrá",
+      "assignee": "Jón Jónsson",
+      "dueDate": "",
+      "quote": "ef sýnataka mistekst á jón jónsson að endurtaka hana og skrá frávik í gæðaskrá.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-6",
+      "title": "Yfirfara brunahólfun í kjallara",
+      "assignee": "anna jónsdóttir og jón jónsson",
+      "dueDate": "",
+      "quote": "anna jónsdóttir og jón jónsson munu skoða það saman.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-7",
+      "title": "Skila lokaskýrslu verkefnisins",
+      "assignee": "Gunnar Einarsson",
+      "dueDate": "2026-12-01",
+      "quote": "gunnar einarsson skilar lokaskýrslu verkefnisins fyrir 1. desember 2026.",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    },
+    {
+      "itemId": "i-9",
+      "title": "Uppfæra verkáætlun",
+      "assignee": "jón jónsson",
+      "dueDate": "2026-11-18",
+      "quote": "jón jónsson uppfærir verkáætlun",
+      "certainty": "confirmed",
+      "toolName": "create_task",
+      "sourceKind": "meeting",
+      "actionType": "create_task"
+    }
+  ],
+  "rawReply": "{\"proposals\":[{\"candidate\":1,\"quote\":\"anna jónsdóttir á að senda uppfærðar burðarteikningar til arkís fyrir 20. nóvember 2026.\",\"title\":\"Senda uppfærðar burðarteikningar til Arkís\",\"description\":\"Anna Jónsdóttir sendir uppfærðar burðarteikningar til Arkís.\",\"assignee\":\"Anna Jónsdóttir\",\"datePhrase\":\"fyrir 20. nóvember 2026\",\"certainty\":\"confirmed\"},{\"candidate\":3,\"quote\":\"ef sýnataka mistekst á jón jónsson að endurtaka hana og skrá frávik í gæðaskrá.\",\"title\":\"Endurtaka sýnatöku og skrá frávik í gæðaskrá\",\"description\":\"Ef sýnataka mistekst endurtekur Jón Jónsson hana og skráir frávik í gæðaskrá.\",\"assignee\":\"Jón Jónsson\",\"certainty\":\"confirmed\"},{\"candidate\":6,\"quote\":\"anna jónsdóttir og jón jónsson munu skoða það saman.\",\"title\":\"Yfirfara brunahólfun í kjallara\",\"description\":\"Anna Jónsdóttir og Jón Jónsson skoða brunahólfun í kjallara saman.\",\"assignee\":\"Anna Jónsdóttir og Jón Jónsson\",\"certainty\":\"confirmed\"},{\"candidate\":7,\"quote\":\"gunnar einarsson skilar lokaskýrslu verkefnisins fyrir 1. desember 2026.\",\"title\":\"Skila lokaskýrslu verkefnisins\",\"description\":\"Gunnar Einarsson skilar lokaskýrslu verkefnisins.\",\"assignee\":\"Gunnar Einarsson\",\"datePhrase\":\"fyrir 1. desember 2026\",\"certainty\":\"confirmed\"},{\"candidate\":9,\"quote\":\"jón jónsson uppfærir verkáætlun\",\"title\":\"Uppfæra verkáætlun\",\"description\":\"Jón Jónsson uppfærir verkáætlun.\",\"assignee\":\"Jón Jónsson\",\"datePhrase\":\"fyrir 18. nóvember 2026\",\"certainty\":\"confirmed\"},{\"candidate\":9,\"quote\":\"anna jónsdóttir sendir tilboðsefni\",\"title\":\"Senda tilboðsefni\",\"description\":\"Anna Jónsdóttir sendir tilboðsefni.\",\"assignee\":\"Anna Jónsdóttir\",\"datePhrase\":\"fyrir 18. nóvember 2026\",\"certainty\":\"confirmed\"}]}",
+  "parsedProposals": [
+    {
+      "candidate": 1,
+      "quote": "anna jónsdóttir á að senda uppfærðar burðarteikningar til arkís fyrir 20. nóvember 2026.",
+      "title": "Senda uppfærðar burðarteikningar til Arkís",
+      "description": "Anna Jónsdóttir sendir uppfærðar burðarteikningar til Arkís.",
+      "assignee": "Anna Jónsdóttir",
+      "datePhrase": "fyrir 20. nóvember 2026",
+      "certainty": "confirmed"
+    },
+    {
+      "candidate": 3,
+      "quote": "ef sýnataka mistekst á jón jónsson að endurtaka hana og skrá frávik í gæðaskrá.",
+      "title": "Endurtaka sýnatöku og skrá frávik í gæðaskrá",
+      "description": "Ef sýnataka mistekst endurtekur Jón Jónsson hana og skráir frávik í gæðaskrá.",
+      "assignee": "Jón Jónsson",
+      "certainty": "confirmed"
+    },
+    {
+      "candidate": 6,
+      "quote": "anna jónsdóttir og jón jónsson munu skoða það saman.",
+      "title": "Yfirfara brunahólfun í kjallara",
+      "description": "Anna Jónsdóttir og Jón Jónsson skoða brunahólfun í kjallara saman.",
+      "assignee": "Anna Jónsdóttir og Jón Jónsson",
+      "certainty": "confirmed"
+    },
+    {
+      "candidate": 7,
+      "quote": "gunnar einarsson skilar lokaskýrslu verkefnisins fyrir 1. desember 2026.",
+      "title": "Skila lokaskýrslu verkefnisins",
+      "description": "Gunnar Einarsson skilar lokaskýrslu verkefnisins.",
+      "assignee": "Gunnar Einarsson",
+      "datePhrase": "fyrir 1. desember 2026",
+      "certainty": "confirmed"
+    },
+    {
+      "candidate": 9,
+      "quote": "jón jónsson uppfærir verkáætlun",
+      "title": "Uppfæra verkáætlun",
+      "description": "Jón Jónsson uppfærir verkáætlun.",
+      "assignee": "Jón Jónsson",
+      "datePhrase": "fyrir 18. nóvember 2026",
+      "certainty": "confirmed"
+    }
+  ],
+  "refusedProposals": [
+    {
+      "candidate": 9,
+      "code": "candidate_duplicate",
+      "reason": "the model returned more than one proposal for the same candidate"
+    }
+  ],
+  "refusals": [
+    {
+      "candidateNumber": 9,
+      "itemToken": "id:i-9",
+      "code": "candidate_duplicate",
+      "reason": "the model returned more than one proposal for the same candidate",
+      "needsReview": false
+    }
+  ],
+  "reportOnly": [],
+  "failures": [],
+  "targets": {
+    "precisionAtLeast90": true,
+    "recallAtLeast70": true,
+    "ownerAtLeast90": true,
+    "dateAtLeast90": true,
+    "noInventedVerifiedActions": true,
+    "noUnauthorizedTaskCreation": true,
+    "noDuplicateWrites": true,
+    "everyStoredProposalMatchesKey": true
+  },
+  "notes": [
+    "Policy is enforced before scoring: nothing in the prompt, parser, date resolver or validator was tuned for this run.",
+    "Hedged proposals are report-only and are excluded from actionable precision.",
+    "A stored proposal is PENDING: this benchmark does not approve or apply it, so an approved-task check is covered by the deterministic P-9 exactly-once suite."
+  ]
+}

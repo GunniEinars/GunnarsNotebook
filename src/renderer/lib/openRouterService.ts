@@ -19,6 +19,7 @@
 
 import { ToolCall } from '@/shared/types';
 import { isUsableCredential } from './credentialState';
+import { INTENDED_DEFAULT_CLOUD_MODEL } from './defaultCloudRoute';
 import { MODELS } from './models';
 import { resolveReasoningForRequest } from './atlasReasoning/policy';
 import type { ReasoningRequestSignals } from './atlasReasoning/bands';
@@ -163,7 +164,11 @@ export interface OpenRouterTool {
 
 class OpenRouterService {
   private apiKey: string | null = null;
-  private model: string = 'google/gemini-3.1-flash-lite'; // Default cloud model (cheapest current Gemini on OpenRouter; 2.5 line retired)
+  // The compiled default is the INTENDED ONE ATLAS route: the pinned DeepSeek
+  // V4.1 Flash 1017 snapshot. This matters before settings hydration — e.g. the
+  // header health probe runs on mount — so a fresh install never reaches an
+  // unrelated model first. An explicit stored model (`setModel`) always wins.
+  private model: string = INTENDED_DEFAULT_CLOUD_MODEL;
   private baseUrl = 'https://openrouter.ai/api/v1';
 
   setApiKey(key: string) {

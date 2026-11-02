@@ -93,6 +93,7 @@ import {
   setDeepSeekCredentials,
   type CloudProvider,
 } from '../lib/cloudProviderFactory';
+import { INTENDED_DEFAULT_CLOUD_MODEL } from '../lib/defaultCloudRoute';
 
 // ─── Adaptive reasoning labels ────────────────────────────────────────────────
 // A provider effort word maps through this table to a real i18n key; an
@@ -155,7 +156,11 @@ export function Settings() {
   const [aiProvider, setAiProvider] = useState<SimpleAIProvider>('ollama');
   const [cloudProvider, setCloudProvider] = useState<CloudProvider>('openrouter');
   const [openRouterApiKey, setOpenRouterApiKey] = useState('');
-  const [openRouterModel, setOpenRouterModel] = useState<string>('google/gemini-3.1-flash-lite');
+  // The INITIAL value is the intended cloud-first route, not an unrelated
+  // model: Settings auto-tests on mount, and that probe must never fire against
+  // a model the app is not configured to use. `loadSettings` replaces this with
+  // the saved choice a moment later.
+  const [openRouterModel, setOpenRouterModel] = useState<string>(INTENDED_DEFAULT_CLOUD_MODEL);
   // Separate Gemini Direct credentials
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState<string>('gemini-3.1-flash-lite');
@@ -647,7 +652,9 @@ export function Settings() {
         setCloudProvider(storedCloudProvider || 'openrouter');
 
         setOpenRouterApiKey(settings.openRouterApiKey || '');
-        setOpenRouterModel(settings.openRouterModel || 'google/gemini-3.1-flash-lite');
+        // The UNCONFIGURED default is the intended pinned DeepSeek 1017 route;
+        // a stored model is always an explicit choice and is shown as-is.
+        setOpenRouterModel(settings.openRouterModel || INTENDED_DEFAULT_CLOUD_MODEL);
         // Load Gemini Direct credentials
         setGeminiApiKey(settings.geminiApiKey || '');
         setGeminiModel(settings.geminiModel || 'gemini-3.1-flash-lite');
