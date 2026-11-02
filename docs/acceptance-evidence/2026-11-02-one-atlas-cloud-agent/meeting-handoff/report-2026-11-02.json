@@ -1,0 +1,320 @@
+{
+  "startedAt": "2026-11-02T09:53:41.662Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_handoff_36820_1793613221662",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_handoff_36820_1793613221662\\webview2",
+  "fakeModelBase": "http://127.0.0.1:19820",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_handoff_36820_1793613221662\\data"
+    },
+    {
+      "name": "seeded two projects with lookalike meetings and overlapping tasks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Alpha starts with exactly the represented task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bravo has its decoy task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "handoff is visible in the conversation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "handoff names the resolved project",
+      "ok": true,
+      "detail": "Meeting selected for review"
+    },
+    {
+      "name": "handoff names the resolved meeting",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "handoff names the meeting date",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "handoff says nothing has run yet",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the handoff turn issued NO extraction provider request",
+      "ok": true,
+      "detail": "0 extraction request(s)"
+    },
+    {
+      "name": "the handoff turn was not sent to a model at all",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the handoff alone created no task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the handoff alone created no proposal",
+      "ok": true,
+      "detail": "proposals=0"
+    },
+    {
+      "name": "the handoff opened the existing P-11 review surface",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "opening the review surface issued NO provider request",
+      "ok": true,
+      "detail": "0 extraction request(s)"
+    },
+    {
+      "name": "the panel offers the user its own extraction control",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "consent request is the meeting-extraction trigger",
+      "ok": true,
+      "detail": "meeting_extraction"
+    },
+    {
+      "name": "no extraction request was sent before consent",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "exactly one extraction provider request after consent",
+      "ok": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "P-8a persisted the proposals",
+      "ok": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "the represented action is not proposed as a new task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "extraction created no task",
+      "ok": true,
+      "detail": "tasks=1"
+    },
+    {
+      "name": "Bravo decoy data never appears in the Alpha review",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the uncertain candidate is marked as uncertain",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "exactly one task was created by the approved proposal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the created task belongs to Alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the proposal receipt and the task agree",
+      "ok": true,
+      "detail": "applied:30678e87-37fa-4011-9a6b-2c26c3ed8ce3"
+    },
+    {
+      "name": "the UI reports the real creation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "a declined proposal creates no task",
+      "ok": true,
+      "detail": "tasks=2"
+    },
+    {
+      "name": "an unapproved proposal stays pending and creates nothing",
+      "ok": true,
+      "detail": "pending=1"
+    },
+    {
+      "name": "Bravo tasks were never touched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "re-extraction used the existing consent gate (prompt or a live identical-payload grant)",
+      "ok": true,
+      "detail": "live identical-payload grant"
+    },
+    {
+      "name": "re-extraction does not duplicate the applied task",
+      "ok": true,
+      "detail": "tasks=2"
+    },
+    {
+      "name": "re-extraction does not duplicate proposals",
+      "ok": true,
+      "detail": "3 → 3"
+    },
+    {
+      "name": "the previously applied proposal is still exactly one applied row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the handoff is restored from durable conversation metadata",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "proposal state survives a restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restart does not recreate the task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restart does not re-run extraction automatically",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the acceptance meeting was deleted for the stale check",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "an old handoff whose meeting was deleted says so",
+      "ok": true,
+      "detail": "Meeting selected for review | Project: Handoff Alpha | Meeting: Handoff Alpha design meeting — 05.11.2026 | No extraction has run, no proposals have been create"
+    },
+    {
+      "name": "a stale handoff offers no review control",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production data and profile are untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false}"
+    }
+  ],
+  "turns": [
+    {
+      "kind": "handoff",
+      "request": "Review the latest meeting minutes in Project Handoff Alpha and show proposed tasks."
+    }
+  ],
+  "seeded": {
+    "alphaProjectId": "2e6070fa-9461-4a67-bc06-391f70b05b92",
+    "bravoProjectId": "3fafd535-20f3-4913-a855-99d0b4f37fcb",
+    "alphaMeetingId": "8da4ecf7-cb78-420d-847d-958299b326bd",
+    "alphaOlderMeetingId": "ff8c4363-9488-4680-af26-3e7623a1f329",
+    "bravoMeetingId": "32b603a2-7d36-4ecd-8978-6e1861b64f29",
+    "representedTaskId": "78d6403e-afbe-4566-8490-d2f72c0d8d3c",
+    "bravoTaskId": "a6e27c8b-d769-4215-8946-4fc3e4d3a4fb"
+  },
+  "providerRequests": [
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793613264386
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793613264638
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966282165,
+        "digest": "4c5e81ccf89ca0ae627307b31bc055e9c2eba6288ad91d829952c8665ab68df6"
+      },
+      "local": {
+        "exists": true,
+        "files": 5540,
+        "bytes": 266191683,
+        "digest": "966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966282165,
+        "digest": "4c5e81ccf89ca0ae627307b31bc055e9c2eba6288ad91d829952c8665ab68df6"
+      },
+      "local": {
+        "exists": true,
+        "files": 5540,
+        "bytes": 266191683,
+        "digest": "966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7"
+      }
+    }
+  },
+  "limitations": [
+    "Deterministic localhost fixture provider: this proves plumbing, consent, approval, isolation and exactly-once — NOT real-model extraction quality.",
+    "Synthetic local data only; no production project, database, credentials or mailbox was read.",
+    "The review dialog is the existing P-11 surface; this harness does not re-certify P-10 extraction quality."
+  ],
+  "finishedAt": "2026-11-02T09:54:33.484Z",
+  "passed": 43,
+  "failed": 0,
+  "fatal": null
+}

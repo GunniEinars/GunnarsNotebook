@@ -52,6 +52,55 @@ code 0 = pass. A Gunnars Notebook window will appear and close during the run.
 > Note: the harness starts its own app instance on an isolated DB; if your day-to-day app is
 > also open, the test instance may fail to bind port 9001 (non-fatal — the UI still drives).
 
+### Cloud chat requires the REAL consent prompt (2026-11-02)
+
+A cloud Atlas chat turn is suspended by `CloudConsentBar` until a person answers it. A harness that
+only waits for the chat input will time out with no dispatch — the exact blocker that stopped
+`atlas-e2e.mjs` at its first cloud turn. Every harness now answers the real prompt through
+[`lib/cloud-consent.mjs`](lib/cloud-consent.mjs):
+
+```js
+import { readConsentBar, resolveConsentThroughUi } from './lib/cloud-consent.mjs';
+
+const prompt = await readConsentBar(driver);          // real DOM, real disclosure
+await resolveConsentThroughUi(driver, {
+  expected: { provider: 'openai-compatible', model: 'fixture-model', endpoint: 'http://127.0.0.1:18080/v1' },
+  decision: 'request',                               // 'request' | 'conversation' | 'deny'
+  countDispatches: () => countCloudRequests(text),   // proves no request while the prompt is open
+});
+```
+
+It REFUSES a prompt whose provider/model/endpoint/scope does not match `expected` — a harness must
+never auto-approve an arbitrary real provider — and it never writes consent state directly.
+`atlas-e2e.mjs` answers `cloud_route` and `follow_up` prompts in `sendChatMessage`; Part 30 covers
+denial and the mismatch refusal.
+
+### Deterministic cloud-agent fixture acceptance
+
+```
+node .e2e-tauri/one-atlas-cloud-fixture-acceptance.mjs
+```
+
+Runs the production chat path against the existing fake model server on an isolated
+`GUNNARS_DATA_DIR` and proves selection, consent, dispatch, a tool call + execution + tool-result
+continuation, final reply, durable persistence, a real process restart, model attribution, denial,
+conversation grant/revocation, project isolation and explicit Local — **with zero external
+requests**. It writes `docs/acceptance-evidence/2026-11-02-one-atlas-cloud-agent/fixture-native-acceptance.json`.
+The real-cloud counterpart remains `one-atlas-cloud-agent-acceptance.mjs` (requires a configured
+provider credential).
+
+### Legacy suite status (2026-11-02)
+
+`node .e2e-tauri/atlas-e2e.mjs` passes its cloud consent turns (Parts 4, 10 and the new Part 30) and
+still aborts at Part 22. Two genuinely stale fixtures are corrected in the working tree for review:
+Part 14's self-consistent create is asked from the named project's page (the chat is project-scoped),
+and Part 16 names `deadline_review` so it no longer collides with the deterministic
+`get_project_overview` route. The remaining failures are **application/authority coverage gaps, not
+stale ids**: task update by title has no chat grant (Parts 6/9/11), the HTTP bridge deliberately
+fails writes closed (Parts 12/13), and `watch_for_event` / `create_mission` have no
+`REGISTER_GRANTS` family (Parts 18–22). Legacy verdict:
+`CLOUD HARNESS CLOSED — LEGACY E2E PARTIAL`.
+
 ### Playbook durable-approval acceptance (v3.79.36)
 
 `node .e2e-tauri/atlas-playbook-approval.mjs` drives a manual **RFI Management** Playbook through

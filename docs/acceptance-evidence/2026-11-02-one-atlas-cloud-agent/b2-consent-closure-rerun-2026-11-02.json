@@ -1,0 +1,195 @@
+{
+  "startedAt": "2026-11-02T19:03:16.413Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_consent_14480_1793646196413",
+  "mode": "native WebView2 + localhost OpenAI-compatible provider",
+  "checks": [
+    {
+      "name": "isolated projects created",
+      "ok": true,
+      "detail": "5b8ab383-e21f-4ade-8ee4-1cd15c5122a4 / 33656a4b-915d-4afd-bed9-6c943664cb78"
+    },
+    {
+      "name": "A: the prompt appears and names the project before any provider request",
+      "ok": true,
+      "detail": "project=5b8ab383-e21f-4ade-8ee4-1cd15c5122a4 provider=openai-compatible probeCalls=0"
+    },
+    {
+      "name": "A: the prompt states the ACTUAL authorized scope (project + name)",
+      "ok": true,
+      "detail": "scope=project name=B2 Consent Project A text=Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:"
+    },
+    {
+      "name": "A: the prompt explains that nothing has been sent and offers both scopes",
+      "ok": true,
+      "detail": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:49691/v1 · Project: B2 Consent Project A\nKeep local\nAllow fo"
+    },
+    {
+      "name": "A: \"Use cloud for this request\" dispatches exactly one request and answers",
+      "ok": true,
+      "detail": "probeCalls=1 answer=CONSENT-ANSWER: the cloud path ran only after authorization."
+    },
+    {
+      "name": "B: Clear withdraws the previous grant, so the next content asks again",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B: the conversation scope dispatches the authorized content",
+      "ok": true,
+      "detail": "probeCalls=1"
+    },
+    {
+      "name": "C: an active conversation grant needs no second prompt",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C: the next turn is dispatched under the conversation grant",
+      "ok": true,
+      "detail": "probeCalls=1"
+    },
+    {
+      "name": "D: the grant does not cross a project boundary",
+      "ok": true,
+      "detail": "project=33656a4b-915d-4afd-bed9-6c943664cb78"
+    },
+    {
+      "name": "D: Keep local sends nothing and says so",
+      "ok": true,
+      "detail": "probeCalls=0 answer=You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed."
+    },
+    {
+      "name": "E: Stop while the prompt is open dispatches nothing and clears it",
+      "ok": true,
+      "detail": "probeCalls=0 bar=false"
+    },
+    {
+      "name": "G: global Atlas states the ACTUAL portfolio scope, not \"no scope\"",
+      "ok": true,
+      "detail": "scope=portfolio project= text=Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:"
+    },
+    {
+      "name": "G: global Keep local sends nothing and says so",
+      "ok": true,
+      "detail": "probeCalls=0 answer=You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed."
+    },
+    {
+      "name": "F: provider settings disclose permissioned cloud egress",
+      "ok": true,
+      "detail": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nClose Atlas\nGUNNAR\nSettings\n\nConfigure your application and AI preferences\n\nSave Changes\nAI & Models\nInfrastructure\nDisplay\nIntegrations\nData\nPerformance\nConnection Status\nRefresh\n\nLocal"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1815,\"bytes\":966282165,\"digest\":\"11a96ff403bfabd6c15219db0ec6def47e10c289e700944d233059cbe2e28aae\"},\"local\":{\"exists\":true,\"files\":5540,\"bytes\":266191683,\"digest\":\"966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1815,\"bytes\":966282165,\"digest\":\"11a96ff403bfabd6c15219db0ec6def47e10c289e700944d233059cbe2e28aae\"},\"local\":{\"exists\":true,\"files\":5540,\"bytes\":266191683,\"digest\":\"966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7\"}}}"
+    }
+  ],
+  "mockRequests": [
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793646201732,
+      "probe": false,
+      "user": ""
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793646201736,
+      "probe": false,
+      "user": "Say OK"
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793646207361,
+      "probe": false,
+      "user": ""
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793646207364,
+      "probe": true,
+      "user": "[B2-CONSENT] A1 explain the risers in one sentence"
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793646210353,
+      "probe": false,
+      "user": ""
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793646210355,
+      "probe": true,
+      "user": "[B2-CONSENT] B1 a different question about the site"
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793646211796,
+      "probe": false,
+      "user": ""
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793646211798,
+      "probe": true,
+      "user": "[B2-CONSENT] C1 a third, distinct question"
+    }
+  ],
+  "turns": [
+    {
+      "id": "A",
+      "answer": "CONSENT-ANSWER: the cloud path ran only after authorization.",
+      "probeCalls": 1
+    }
+  ],
+  "before": null,
+  "after": null,
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966282165,
+        "digest": "11a96ff403bfabd6c15219db0ec6def47e10c289e700944d233059cbe2e28aae"
+      },
+      "local": {
+        "exists": true,
+        "files": 5540,
+        "bytes": 266191683,
+        "digest": "966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966282165,
+        "digest": "11a96ff403bfabd6c15219db0ec6def47e10c289e700944d233059cbe2e28aae"
+      },
+      "local": {
+        "exists": true,
+        "files": 5540,
+        "bytes": 266191683,
+        "digest": "966810de5f824f05bc00b1c2a5d60cca740f7dbe2c074c21c42a0c6f1861a4a7"
+      }
+    }
+  },
+  "finishedAt": "2026-11-02T19:03:50.380Z",
+  "failures": 0
+}

@@ -41,6 +41,11 @@ import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession } from './lib/tauri-session.mjs';
 import { waitForChatStart } from './lib/chat-readiness.mjs';
+import { readConsentBar, resolveConsentThroughUi } from './lib/cloud-consent.mjs';
+import {
+  readLatestAssistant as readLatestAssistantFromDb,
+  readOperationLogForEntity as readOperationLogFromDb,
+} from './lib/atlas-db.mjs';
 
 const { By, until, Key } = seleniumPkg;
 
@@ -55,6 +60,18 @@ const TEMP_DB = join(os.tmpdir(), `gn_e2e_atlas_${process.pid}.db`);
 
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
+const FAKE_CLOUD_ENDPOINT = `${FAKE_MODEL_BASE}/v1`;
+const FAKE_CLOUD_MODEL = 'fake-deterministic-model';
+
+/**
+ * The ONLY cloud destination this harness may ever approve.
+ *
+ * Set by `switchToCloudFake` (after the provider switch is verified) and cleared
+ * by `switchToLocalFake`. A cloud-consent prompt that does not match this exact
+ * fixture is REFUSED, never clicked — a harness must not auto-approve an
+ * arbitrary or unexpected real-provider request.
+ */
+let expectedCloudDestination = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -152,7 +169,49 @@ async function openAtlasPanel(driver) {
   await driver.wait(until.elementIsVisible(textarea), 10000, 'chat textarea did not become visible/interactable');
 }
 
-async function sendChatMessage(driver, text, { timeoutMs = 30000 } = {}) {
+/** Cloud-adapter requests that carry THIS turn's user text. */
+async function countCloudDispatches(text) {
+  const requests = await fakeRequests();
+  return requests.filter(
+    (r) =>
+      r.body?.model === FAKE_CLOUD_MODEL &&
+      JSON.stringify(r.body?.messages || []).includes(text),
+  ).length;
+}
+
+/** The newest durable assistant message (shared reader; isolated DB). */
+function readLatestAssistantDurable() {
+  return readLatestAssistantFromDb(TEMP_DB);
+}
+
+/** The durable operation log row for one entity (shared reader). */
+function readOperationLogForEntity(entityId) {
+  return readOperationLogFromDb(TEMP_DB, entityId);
+}
+
+/** The project the app is currently routed to, when it is on a project page. */
+async function currentRouteProjectId(driver) {
+  const hash = await driver.executeScript('return window.location.hash || "";').catch(() => '');
+  const match = /#\/projects\/([0-9a-f-]{36})/i.exec(String(hash));
+  return match ? match[1] : null;
+}
+
+/**
+ * Send ONE chat turn and answer every cloud-consent prompt it raises.
+ *
+ * The B2 gate suspends a cloud turn until the operator answers the real prompt.
+ * This suite used to wait only for the textarea to re-enable, so its first
+ * cloud turn stalled forever and the suite timed out. The prompt is now read,
+ * its disclosure is VERIFIED against the fixture this harness configured, and
+ * only then is the real button clicked. A prompt that does not match the fixture
+ * is refused (see `lib/cloud-consent.mjs`), so this cannot auto-approve a real
+ * provider.
+ *
+ * A turn can legitimately raise more than one prompt (the primary call, then a
+ * follow-up continuation after a tool result), so each DISTINCT prompt id is
+ * answered exactly once.
+ */
+async function sendChatMessage(driver, text, { timeoutMs = 30000, consent = 'request', expectedOverride = null } = {}) {
   const textarea = await driver.findElement(By.css('textarea'));
   await driver.wait(until.elementIsVisible(textarea), 10000, 'chat textarea is not visible before send');
   // A long conversation scrolls the panel and a message bubble can end up
@@ -168,6 +227,19 @@ async function sendChatMessage(driver, text, { timeoutMs = 30000 } = {}) {
   await textarea.sendKeys(Key.chord(Key.CONTROL, 'a'));
   await textarea.sendKeys(Key.DELETE);
   await textarea.sendKeys(text);
+
+  const routeProjectId = await currentRouteProjectId(driver);
+  const expected = expectedOverride
+    ? { ...(expectedCloudDestination ?? {}), ...expectedOverride }
+    : expectedCloudDestination
+      ? {
+          ...expectedCloudDestination,
+          scope: routeProjectId ? 'project' : 'portfolio',
+          projectId: routeProjectId ?? '',
+        }
+      : null;
+
+  const dispatchBefore = await countCloudDispatches(text);
   await textarea.sendKeys(Key.ENTER);
 
   // handleSend() sets loading=true and clears the input in the SAME React
@@ -176,8 +248,39 @@ async function sendChatMessage(driver, text, { timeoutMs = 30000 } = {}) {
   // lib/chat-readiness.mjs for the intermittent "chat did not start" this fixes.
   await waitForChatStart(driver, textarea, { timeoutMs: 5000,
     message: 'chat did not appear to start (textarea never disabled)' });
-  await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, timeoutMs,
-    'chat turn did not finish within the timeout');
+
+  const consents = [];
+  const seenConsentIds = new Set();
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const prompt = await readConsentBar(driver);
+    if (prompt && !seenConsentIds.has(prompt.meta.id)) {
+      seenConsentIds.add(prompt.meta.id);
+      const answered = await resolveConsentThroughUi(driver, {
+        expected,
+        decision: consent,
+        countDispatches: () => countCloudDispatches(text),
+      });
+      consents.push(answered);
+      console.log(
+        `[atlas-e2e]     consent ${answered.trigger} · ${answered.provider}/${answered.model} · ` +
+          `${answered.scope} · ${answered.decision}`,
+      );
+      continue;
+    }
+    if ((await textarea.getAttribute('disabled')) === null) break;
+    if (Date.now() >= deadline) throw new Error('chat turn did not finish within the timeout');
+    await sleep(250);
+  }
+
+  const dispatchAfter = await countCloudDispatches(text);
+  return {
+    consents,
+    dispatchBefore,
+    dispatchAfter,
+    dispatchDelta: dispatchAfter - dispatchBefore,
+    preApprovalDispatchCount: consents[0]?.preApprovalDispatchCount ?? dispatchBefore,
+  };
 }
 
 async function lastAssistantMessageText(driver) {
@@ -297,6 +400,17 @@ async function applyProviderMode(driver, mode) {
   if (mode === 'cloud' && (!effective.hasEndpoint || effective.cloudProvider !== 'openai-compatible')) {
     throw new Error(`cloud switch is incomplete: ${JSON.stringify(effective)}`);
   }
+  // Only the fixture destination may ever be approved from here on. A real
+  // provider prompt (which this suite must never produce) fails the turn instead
+  // of being clicked.
+  expectedCloudDestination = mode === 'cloud'
+    ? {
+        provider: 'openai-compatible',
+        model: FAKE_CLOUD_MODEL,
+        endpoint: FAKE_CLOUD_ENDPOINT,
+        forbidFallbacks: true,
+      }
+    : null;
   return effective;
 }
 
@@ -1102,11 +1216,30 @@ async function scenarioCloudToolPolicy(driver) {
   await fakeReset();
   await fakeQueue(
     'Closing it.\n```action\n' +
-    JSON.stringify({ name: 'update_rfi', args: { targetName: 'E2E-POLICY — Breytingar á samningi', status: 'closed' } }) +
+    // Address the row by the canonical id the application itself resolved.
+    // The tightened chat write authority binds an exact target and refuses a
+    // name-only substitution (the model may not re-aim a grant); this scenario
+    // is about the CLOUD TOOL CATALOGUE, so it uses the authorised address.
+    JSON.stringify({ name: 'update_rfi', args: { id: rfi.id, status: 'closed' } }) +
     '\n```',
     'Done — the RFI has been closed.',
   );
-  await sendChatMessage(driver, 'Lokaðu RFI — E2E-POLICY — Breytingar á samningi');
+  const turn = await sendChatMessage(driver, 'Lokaðu RFI — E2E-POLICY — Breytingar á samningi');
+
+  // ── The B2 consent gate is part of the cloud path, and it was answered ──
+  const consent = turn.consents[0] ?? null;
+  check(scenario, !!consent,
+    'the cloud turn raised the REAL consent prompt (the pre-B2 harness waited for a dispatch that could never happen)');
+  check(scenario, consent?.provider === 'openai-compatible' && consent?.model === 'fake-deterministic-model',
+    `the prompt named the configured provider AND model (${consent?.provider}/${consent?.model})`);
+  check(scenario, String(consent?.endpoint ?? '').replace(/\/+$/, '') === FAKE_CLOUD_ENDPOINT,
+    `the prompt disclosed the exact destination endpoint (${consent?.endpoint})`);
+  check(scenario, consent?.scope === 'project' && consent?.project === project.id,
+    `the prompt bound the payload to THIS project (${consent?.scope}/${consent?.project})`);
+  check(scenario, consent?.preApprovalDispatchCount === 0,
+    `no provider request existed while the prompt was open (${consent?.preApprovalDispatchCount})`);
+  check(scenario, turn.dispatchDelta >= 1,
+    `after approval the cloud request actually ran (${turn.dispatchDelta} cloud request(s))`);
 
   // The CHAT TURN, not "the newest request": the app emits traffic of its own
   // (the header status dot's health check), and on the CLOUD path that can land
@@ -1143,6 +1276,18 @@ async function scenarioCloudToolPolicy(driver) {
   const refreshed = await invoke(driver, 'rfi_list', { projectId: project.id });
   const row = (refreshed || []).find((r) => r.id === rfi.id);
   check(scenario, row?.status === 'closed', 'the real RFI row was actually closed end-to-end on the cloud path');
+
+  // ── Durable message persistence, attribution and the final reply ─────────
+  const operation = readOperationLogForEntity(rfi.id);
+  check(scenario, operation?.tool_name === 'update_rfi',
+    `the durable operation log records the REAL tool execution (${operation?.tool_name ?? 'none'})`);
+  const durable = readLatestAssistantDurable();
+  check(scenario, durable?.metadata?.model === 'fake-deterministic-model',
+    `the durable message is attributed to the CLOUD model, not the local 4B (${durable?.metadata?.model})`);
+  check(scenario, durable?.metadata?.route === 'cloud' && durable?.metadata?.provider === 'openai-compatible',
+    `the durable route/provider are recorded (${durable?.metadata?.route}/${durable?.metadata?.provider})`);
+  check(scenario, /Done|closed/i.test(String(durable?.content ?? '')),
+    `the final assistant reply persisted (${String(durable?.content ?? '').slice(0, 80)})`);
 
   // Restore the suite's default provider. Every scenario BEFORE this one ran
   // local (a fresh database defaults to `aiProvider: 'ollama'`), and the ones
@@ -2776,6 +2921,94 @@ async function scenarioWriteEnvelope(driver) {
   check(scenario, /create_task|Nothing was changed/i.test(reply),
     `the refusal names the tool and carries the contract sentence ("${reply.slice(0, 90)}")`);
 }
+// Part 30 — the consent gate's DENIAL path, answered through the real UI.
+//
+// A test harness that only ever clicks "allow" cannot tell an authorization
+// boundary from a dispatch path. This scenario proves:
+//   • "Keep local" sends NOTHING and says so;
+//   • a denied turn leaves the real database untouched;
+//   • the next turn asks AGAIN (a denial is not a standing grant);
+//   • the harness itself REFUSES to answer a prompt whose disclosed destination
+//     does not match the fixture it configured — it never auto-approves an
+//     arbitrary provider.
+async function scenarioCloudConsentDenial(driver) {
+  const scenario = 'Part30 — cloud consent denial';
+  await switchToCloudFake(driver);
+
+  const project = await invoke(driver, 'project_create', {
+    data: { name: 'E2E Atlas — Consent Denial Project', status: 'active' },
+  });
+  const task = await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'E2E-CONSENT-DENY — óbreytt', status: 'todo' },
+  });
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // ── 1. Deny the first cloud turn ────────────────────────────────────────
+  await fakeReset();
+  const denied = await sendChatMessage(
+    driver,
+    'Lokaðu RFI-999 — E2E-CONSENT-DENY spurning',
+    { consent: 'deny' },
+  );
+  const deniedConsent = denied.consents[0] ?? null;
+  check(scenario, !!deniedConsent, 'the cloud turn raised its consent prompt');
+  check(scenario, deniedConsent?.decision === 'deny', 'the harness answered through "Keep local"');
+  check(scenario, denied.dispatchDelta === 0,
+    `denial sent NOTHING to the cloud model (${denied.dispatchDelta} request(s))`);
+  const deniedAnswer = await lastAssistantMessageText(driver);
+  check(scenario, /Nothing was sent to the cloud model/i.test(deniedAnswer),
+    `the refusal says so truthfully ("${deniedAnswer.slice(0, 120)}")`);
+
+  const tasksAfterDenial = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, tasksAfterDenial.length === 1 && tasksAfterDenial[0]?.id === task.id,
+    'the denied turn changed no register row');
+
+  // ── 2. The next turn asks again: a denial creates no standing grant ─────
+  const deniedAgain = await sendChatMessage(
+    driver,
+    'og hvað með RFI-998 — E2E-CONSENT-DENY önnur spurning',
+    { consent: 'deny' },
+  );
+  check(scenario, deniedAgain.consents.length === 1,
+    'the next cloud turn raised a FRESH prompt — denial is not a standing grant');
+  check(scenario, deniedAgain.dispatchDelta === 0, 'and it too sent nothing');
+
+  // ── 3. The harness refuses an UNEXPECTED destination ───────────────────
+  await fakeReset();
+  const guardText = 'Lokaðu RFI-997 — E2E-CONSENT-GUARD';
+  let guardError = null;
+  try {
+    await sendChatMessage(driver, guardText, {
+      consent: 'request',
+      expectedOverride: { model: 'not-the-fixture-model' },
+    });
+  } catch (error) {
+    guardError = error;
+  }
+  check(scenario, /UNEXPECTED cloud-consent prompt|model ".*" ≠/i.test(String(guardError?.message ?? '')),
+    `with a different expected destination the harness REFUSED to click (${String(guardError?.message ?? '').slice(0, 140)})`);
+
+  // Resolve the deliberately-mismatched prompt the honest way, so the turn ends.
+  const textarea = await driver.findElement(By.css('textarea'));
+  const guardConsent = await resolveConsentThroughUi(driver, {
+    expected: {
+      ...expectedCloudDestination,
+      scope: 'project',
+      projectId: project.id,
+    },
+    decision: 'deny',
+    countDispatches: () => countCloudDispatches(guardText),
+  });
+  check(scenario, guardConsent.preApprovalDispatchCount === 0, 'the refused prompt never dispatched either');
+  await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, 30000,
+    'the guard turn did not finish');
+  check(scenario, (await countCloudDispatches(guardText)) === 0,
+    'after the harness refused and the user denied, still no provider request');
+
+  await switchToLocalFake(driver);
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -3236,6 +3469,7 @@ const scenarios = [
       ['Part 27 — write authority envelope: one named target cannot fan out (3.69.0)', scenarioWriteEnvelope],
       ['Part 28 — artifact workspace: create from chat, edit, real publish (3.69.0)', scenarioArtifactWorkspace],
       ['Part 29 — create the missing tasks from a document, then zero (3.69.0)', scenarioArtifactActionExtraction],
+      ['Part 30 — cloud consent denial (real UI, no dispatch)', scenarioCloudConsentDenial],
     ];
 
     // A debugging seam: `GNN_E2E_ONLY` runs the scenarios whose label contains

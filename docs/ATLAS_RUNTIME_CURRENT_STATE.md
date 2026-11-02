@@ -47,6 +47,14 @@
 > Gemini and alternative OpenRouter models are unit-covered but **NOT VERIFIED live** in this
 > environment; the sections below, including §§18–23, remain chronological records.
 >
+> **Alternative cloud-model verification (2026-11-02, uncommitted).** Routing, explicit-selection
+> precedence, consent and fallback are verified at code/fixture level. Gemini **Direct** remains
+> **NOT VERIFIED live** (the authorization blocker is in section 29); Gemini 3.1 Flash-Lite via
+> **OpenRouter** has prior native live evidence (2026-10-07, 5/6 dimensions) on an older build.
+> Gemini Direct deliberately uses the textual ```action transport because its native-tool
+> capability is `unknown`; the adapter itself supports native tools. Verdict:
+> **ROUTING ACCEPTED — LIVE AGENT QUALITY UNVERIFIED**.
+>
 > **P-10 multi-action extraction corrected (development tree, 2026-11-02).** One saved meeting item
 > may now yield more than one proposal when it supports more than one action, each with its own
 > canonical evidence quote; proposal identity, the P-8a keys, the P-11 review and the P-9
@@ -1800,3 +1808,153 @@ extraction alone.
 - `projectIntelligence/review.ts` still reconciles meeting actions at ITEM level (one proposal per
   meeting item in its display map); with two proposals for one item it reports the item as
   represented, which is true, but it does not enumerate both actions. Not part of P-10/P-11.
+
+---
+
+## 29. Alternative cloud-model selection and Gemini Direct transport (uncommitted verification, 2026-11-02)
+
+**Status: routing/consent/fallback accepted at code and fixture level; live Gemini Direct agent
+quality UNVERIFIED.** No implementation change, no settings change, no credential read/copy and no
+provider spend. This section records Part 2 of the P-10 closeout brief; it is uncommitted by design.
+
+### Selection contract (verified)
+
+- A fresh/unconfigured cloud profile is `ai_provider='openrouter'`, `cloud_provider='openrouter'`;
+  an EMPTY OpenRouter model resolves to `deepseek/deepseek-v4.1-flash-1017`.
+  `defaultCloudRoute.ts`, Rust `default_settings()`, `defaultCloudRoute.test.ts`.
+- Explicit selections win and are never rewritten: Gemini Direct (`geminiModel`), DeepSeek Direct
+  (`deepseek-flash`), an explicit OpenRouter model, a custom endpoint (`resolveCloudSelection`).
+- Current production selection (read-only, non-secret): `ai_provider=openrouter`,
+  `cloud_provider=deepseek`, `deepseek_model=deepseek-flash`, `gemini_model=gemini-3.1-flash-lite`,
+  `foreground_model=qwen3.5:4b`. DeepSeek Direct remains primary and was not changed.
+- Fallback: `getCloudServicesInOrder()` = primary + Gemini + OpenRouter; DeepSeek is never appended
+  for another primary. The consent grant filters recipients
+  (`FallbackCloudService.authorizedServices`) and fails closed. Explicit Local stays local
+  (`atlasRuntime.test.ts`; the native cloud-seam fixture made no cloud request).
+
+### Settings → Test Model
+
+It uses the on-screen provider/model/key and performs `chat('Say OK', maxTokens 10)` plus
+`probeProviderToolCalling` (one native `atlas_probe`, maxTokens 256). It verifies reachability,
+credential acceptance, the REQUESTED model and native tool-call emission; it does **not** verify
+the provider-reported identity, streaming, multi-step Atlas use, context, tokens, latency or full
+agent capability. Errors are classified and redacted. It was NOT run on Gemini Direct in this pass.
+
+### Gemini Direct transport
+
+`nativeToolCapabilityForRequest('gemini', …)` returns `'unknown'` by design, so the agent sends no
+native schemas to Gemini Direct and uses the generated markdown catalogue plus the ```action
+protocol. The adapter (`geminiService.ts` / `GeminiAdapter`) DOES support native tools (converts
+schemas to `functionDeclarations`, parses `functionCall`, emits the native sentinel), and Settings
+Test Model exercises it. This is a conservative transport policy, not an adapter limitation; no
+functional failure was demonstrated because no live Direct turn was run. The smallest bounded
+correction would be a verified capability record for the Direct model plus a live textual/native
+A/B, not a new router or executor.
+
+### Live verification boundary
+
+- Live-verified previously: DeepSeek Direct and OpenRouter DeepSeek 1017 (prior acceptance); Gemini
+  3.1 Flash-Lite via **OpenRouter** (2026-10-07, 5/6 dimensions, `edit-checklist` →
+  `repair_refused`). These are not current-build Gemini Direct results.
+- NOT verified in this pass: any Gemini Direct request; multi-tool/context, Icelandic quality,
+  evidence accuracy, latency, tokens or cost.
+- Blocking prerequisite: a disposable Gemini key via the isolated `GUNNARS_TEST_PROVIDER` override,
+  OR an explicit one-time waiver to use the app's own encrypted `gemini_api_key` plus
+  `.encryption_salt` in a disposable root (never read/printed by the harness). The current brief
+  forbids copying the production credential, so no live run was attempted.
+
+### Fixture evidence (this pass)
+
+- Unit: 440 passed (18 files) plus 51 passed / 5 skipped live-gated (7 files); `tsc` 0. Full suite
+  for the P-10 commit: 8,878 passed / 25 skipped / 0 failed; Rust 707/0/11.
+- Native: `cloud-seam-regression.mjs` PASS (custom-endpoint cloud seam, request model identity,
+  Local makes no cloud request); `atlas-e2e-failures.mjs` PASS (unreachable provider, interrupted
+  streaming, cancellation, exactly-once reload). Prior native consent closure 16/16.
+- `atlas-e2e.mjs` was attempted but stopped at the first cloud chat turn: the chat path requires an
+  interactive consent decision and that harness does not click the consent bar. Harness limitation;
+  no product failure concluded. **Corrected in the later pass recorded below.**
+
+### Native consent harness correction (later pass, 2026-11-02)
+
+The blocker above was reproduced and corrected. The cloud turn WAS suspended on the real
+`CloudConsentBar` (disclosure: provider, model, endpoint, project scope; buttons `Keep local` /
+`Allow for this conversation (30 min)` / `Use cloud for this request`), and no provider request
+carried the turn until a real button was clicked. The harness waited only for the chat input.
+
+- **One shared interaction:** `.e2e-tauri/lib/cloud-consent.mjs` reads the real prompt, verifies the
+  disclosed provider/model/endpoint/scope against the harness's expected fixture, proves the request
+  count is stable while the prompt is open, and clicks the real button. With no expected destination
+  it REFUSES; it never auto-approves an unexpected provider.
+- **`atlas-e2e.mjs`** answers each distinct prompt (including a `follow_up`), and Part 10 now
+  asserts the disclosure, the zero-request window before approval, the durable operation log, cloud
+  attribution and the final reply. New **Part 30** proves denial (0 requests, no write, truthful
+  notice), a fresh prompt on the next turn, and the harness's refusal of a mismatched destination.
+- **`one-atlas-cloud-fixture-acceptance.mjs`** is the reusable deterministic journey: selection →
+  real consent → dispatch → `list_tasks` → `create_task` → tool-result continuation → final reply →
+  durable persistence → process restart → attribution → denial → conversation grant/revocation →
+  project isolation → explicit Local. **34/34 assertions**, isolated `GUNNARS_DATA_DIR`, zero
+  external requests. Evidence:
+  [`acceptance-evidence/2026-11-02-one-atlas-cloud-agent/fixture-native-acceptance.json`](acceptance-evidence/2026-11-02-one-atlas-cloud-agent/fixture-native-acceptance.json).
+- **Existing consent regression:** `atlas-b2-consent-closure.mjs` **16/16**, production data root
+  unchanged.
+- **Fixed-provider disclosure:** `cloudConsentProviders.test.tsx` renders the real bar for
+  OpenRouter, DeepSeek Direct, Gemini Direct and a custom endpoint (label, model, endpoint,
+  project/portfolio scope, fallbacks); 6/6. Fixed-host providers cannot be redirected to the local
+  fixture without changing production transport, so their native dispatch is NOT EXERCISED and
+  their real-model behaviour remains unverified.
+- **Gemini channels:** `geminiTransportChannelComparison.test.ts` 4/4 proves the textual
+  action-fence channel and the adapter's `functionDeclarations` channel produce the same canonical
+  `{ name, args }`; production remains textual because
+  `nativeToolCapabilityForRequest('gemini', …) === 'unknown'`. A gate change still requires an
+  authorized live Gemini run and was NOT made.
+- **Full legacy suite:** the consent path passes (Part 4, Part 10, new Part 30), but the suite
+  still aborts at Part 22 (`Approve button not found`). A bounded fixture correction (left
+  **uncommitted** for review) fixes the two cases that were genuinely stale TEST DATA: Part 14's
+  self-consistent create is now asked from the named project's page (the chat is project-scoped),
+  and Part 16's request names `deadline_review` so it no longer collides with the deterministic
+  `get_project_overview` route. Both pass in isolation. The remaining failures are **not** stale
+  ids and were deliberately not "fixed":
+  - **Parts 6, 9, 11 — task update by title is not authorisable through a chat grant.** A task has
+    no reference number, and `entityPreflight` deliberately excludes task titles (short, duplicated
+    across projects), so `resolveChatMutationAuthority` issues no binding grant and the executor's
+    `resolveWriteTarget` name tier is never reached. Adding the canonical id to the model call does
+    not help: the grant is never created. This is an authority-coverage gap, not fixture drift.
+  - **Parts 12, 13 — the HTTP bridge fails every write closed.** `/v1/notebook/chat/completions` and
+    `/v1/notebook/analyze` execute through `renderer_bridge`, which deliberately supplies NO
+    `mutationAuthority` (2b-1). Their project-resolution positives cannot pass until the bridge
+    carries the originating user message (2b-3).
+  - **Part 18 — `watch_for_event` has no chat grant family.** It is advertised and gated but has no
+    `REGISTER_GRANTS` entry, so the grant resolver cannot authorise it; the watch is never created.
+  - **Parts 19–22 — `create_mission` has no chat grant family.** The same gap prevents Mission
+    creation, so the Mission lifecycle/activity/proposal scenarios cannot run.
+  Verdict for the legacy suite: **PARTIAL — consent and provider routing pass; the remaining
+  failures are application/authority coverage gaps recorded for a separate remediation, not
+  provider-routing failures.**
+
+### Remaining limitations
+
+- Gemini Direct live agent quality, latency and cost are unknown.
+- The textual protocol on Gemini Direct is unproven; Gemini-via-OpenRouter native evidence is from
+  an older build.
+- Settings Test Model can report native tool support for Gemini Direct while the agent remains
+  textual (a policy/UI inconsistency, not a reproduced defect).
+- DeepSeek live quality was not re-measured this pass; only routing and prior evidence were checked.
+- Fixed-host providers (OpenRouter, DeepSeek Direct, Gemini Direct) were not dispatched to a local
+  fixture: changing their base URLs is production transport, not test infrastructure. Their
+  selection, consent disclosure and adapter contracts are verified; their native dispatch is not.
+- The custom-endpoint URL/model are renderer state, so the fixture harness re-asserts the same
+  configuration after a restart (configuration is not consent); the durable conversation,
+  attribution and provider key did survive.
+- **Live Gemini Direct prerequisite:** a disposable, separately authorized Gemini key can be supplied
+  to an isolated instance through the existing `GUNNARS_TEST_PROVIDER=gemini` /
+  `GUNNARS_TEST_PROVIDER_KEY` / `GUNNARS_TEST_PROVIDER_MODEL` override (Rust `test_provider`,
+  memory-only, refused on the production root, never persisted or logged). The production encrypted
+  credential and encryption salt were NOT read, copied or decrypted. Once authorized, the bounded
+  native multi-tool acceptance is: `atlas-acceptance-ordinary-chat-live.mjs` for the
+  transport/credential proof, then a seeded-project turn that (a) lists a register, (b) updates one
+  row by the canonical id the app resolved, and (c) continues after the tool result — asserting the
+  provider/model recorded in `ai_model_performance`, exactly one row changed, durable attribution,
+  no OpenRouter/local fallback, an isolated data root, an untouched production root, and the
+  latency/usage/cost recorded from the AI ledger. **No Gemini call was made in this pass.**
+
+Verdict: **MULTI-PROVIDER NATIVE HARNESS ACCEPTED — LIVE GEMINI DIRECT NOT VERIFIED.**
