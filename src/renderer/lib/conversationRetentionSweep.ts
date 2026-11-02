@@ -16,12 +16,19 @@
  *
  * P3 — it deliberately does NOT bound individual messages. That bound is a
  * model-context/renderer-cache budget, and applying it to `ai_conversations`
- * silently deleted the oldest messages from the user's own transcript. Whole
- * conversations are still pruned by age and the per-project count (rule
- * unchanged), so the store is bounded across conversations without ever
- * shortening one the user may still be reading.
+ * silently deleted the oldest messages from the user's own transcript.
  *
- * The active conversation is protected from whole-conversation deletion.
+ * CONTROLLED INTERNAL RELEASE POLICY (v3.79.38-rc.1): automatic
+ * whole-conversation pruning is DISABLED for ordinary chat persistence. The
+ * reviewed orchestrator below (`sweepDurableConversations`) is retained for
+ * explicit maintenance and its pure policy tests, but the production save path
+ * goes through `maybeSweepDurableConversations`, which consults
+ * `AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED` and performs NO list/delete
+ * call while that flag is false. Explicit Clear Chat and deliberate
+ * conversation deletion are unaffected: they never come through this module.
+ *
+ * This is a release-policy switch, not a new retention subsystem: there is no
+ * schema migration, no archive service, and no second algorithm.
  *
  * It never produces summaries, assertions or memory records — it deletes
  * conversations, and nothing else.
@@ -84,9 +91,11 @@ export interface DurableSweepResult {
  * (200 messages, then 200,000 characters) on every ordinary save. The durable
  * row keeps every message it was given; the prompt is bounded at the point it
  * is built, and the localStorage mirror stays bounded by `applyRetention`.
- * Whole-conversation policy (age, then the per-project conversation cap) is
- * unchanged and still bounds growth across conversations — and the active
- * conversation is protected from whole deletion, as before.
+ *
+ * v3.79.38-rc.1 — this orchestrator is NOT called automatically from the
+ * production save path. Whole-conversation pruning by age / per-project count
+ * is an explicit maintenance decision. `maybeSweepDurableConversations` is the
+ * guarded entry point the controller uses.
  */
 export async function sweepDurableConversations(
   io: ConversationRetentionIo,
@@ -123,6 +132,39 @@ export async function sweepDurableConversations(
   }
 
   return result;
+}
+
+/**
+ * v3.79.38-rc.1 CONTROLLED INTERNAL RELEASE POLICY.
+ *
+ * `false` means an ordinary chat save NEVER deletes a whole conversation. It
+ * does not mean conversations are preserved for ever: explicit Clear Chat,
+ * deliberate deletion, backup/restore, database corruption and filesystem
+ * limits are separate concerns. The durable rows are simply no longer pruned by
+ * an age or per-project-count rule as a side effect of saving a turn.
+ *
+ * This is deliberately a single explicit constant, not a setting: turning
+ * automatic destructive pruning back on must be a reviewed code decision, and
+ * the regression suite asserts the production save path does not bypass it.
+ */
+export const AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED = false;
+
+/**
+ * The guarded entry point for the PRODUCTION save path.
+ *
+ * While `AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED` is false this returns
+ * without even listing the store — no IPC, no decision, no deletion. The
+ * reviewed orchestrator `sweepDurableConversations` remains available for an
+ * explicit maintenance action and for its pure policy tests.
+ */
+export async function maybeSweepDurableConversations(
+  io: ConversationRetentionIo,
+  options: DurableSweepOptions = {}
+): Promise<DurableSweepResult> {
+  if (!AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED) {
+    return { deleted: [] };
+  }
+  return sweepDurableConversations(io, options);
 }
 
 /**

@@ -1,12 +1,13 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 2 (B1): the durable-retention sweep is wired to
- * the OWNER boundary, not merely implemented.
+ * ATLAS RUNTIME STAGE 6 — PHASE 2 (B1): the durable-retention sweep was wired to
+ * the OWNER boundary.
  *
- * `stage6Retention.test.ts` proves the orchestrator's semantics against an
- * in-memory durable store. This test proves the WIRING: `agentController`'s
- * durable write path (`saveContext`) actually runs the sweep, so the SQLite
- * mirror can never outgrow the bounded local mirror — and a restart reading the
- * same durable store cannot resurrect pruned rows or messages.
+ * v3.79.38-rc.1 — CONTROLLED INTERNAL RELEASE POLICY: that wiring is now the
+ * GUARDED entry point (`maybeSweepDurableConversations`), and automatic
+ * whole-conversation pruning is DISABLED. `saveContext` therefore still runs
+ * after every durable write but performs no list/delete, so a normal save can
+ * never remove a conversation by age or the per-project cap. The reviewed
+ * orchestrator (`sweepDurableConversations`) and its policy tests remain.
  *
  * The mocked `tauriAdapter` models `ai_conversations` as a Map: the four
  * conversation commands (`conversation_save` / `_load` / `_list` / `_delete`)
@@ -80,9 +81,10 @@ vi.mock('../lib/tauriAdapter', () => ({
 }));
 
 import { agentController } from '../lib/agentController';
+import { applyRetention } from '../lib/conversationRetention';
+import { AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED } from '../lib/conversationRetentionSweep';
 
 const HISTORY_CAP = 200; // CONVERSATION_RETENTION.maxMessagesPerConversation
-const CONVO_CAP = 20; // CONVERSATION_RETENTION.maxConversationsPerProject
 
 function seed(id: string, projectId: string, updatedAt: number, messageCount: number) {
   store.rows.set(id, {
@@ -117,7 +119,9 @@ beforeEach(() => {
 });
 
 describe('durable retention is wired to the owner boundary (B1)', () => {
-  it('saveContext prunes over-cap durable conversations per project', async () => {
+  it('saveContext does NOT automatically prune over-cap conversations (v3.79.38-rc.1)', async () => {
+    expect(AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED).toBe(false);
+
     const now = Date.now();
     // 25 conversations in Project A (cap is 20), and one quiet Project B row.
     for (let i = 0; i < 25; i++) {
@@ -125,14 +129,29 @@ describe('durable retention is wired to the owner boundary (B1)', () => {
     }
     seed('b-only', PROJECT_B, now - 40 * 24 * HOUR, 2);
 
-    // A normal save for one of them runs the sweep.
+    // A normal save for one of them would have run the sweep under the old
+    // policy. It now runs the GUARDED entry point, which performs nothing.
     await saveConversation('a24', PROJECT_A, 2);
 
     const aRows = [...store.rows.values()].filter((r) => r.projectId === PROJECT_A);
-    expect(aRows.length).toBeLessThanOrEqual(CONVO_CAP + 1); // +1 = protected active
+    // 25 seeded rows + the per-project storage row the save created.
+    expect(aRows.length).toBe(26);
     expect(store.rows.has('b-only')).toBe(true);
-    // The oldest were physically removed.
-    expect(store.rows.has('a0')).toBe(false);
+    // Nothing was physically removed by the save.
+    expect(store.rows.has('a0')).toBe(true);
+
+    // Non-vacuous: the pure policy WOULD have dropped rows with this metadata,
+    // which is exactly what automatic sweeping would have done on every save.
+    const wouldDrop = applyRetention(
+      aRows.map((r) => ({
+        id: r.id,
+        projectId: r.projectId ?? undefined,
+        lastActivity: r.updatedAt,
+        messages: [],
+      })),
+      { now, protectConversationId: `a24::${PROJECT_A}` }
+    );
+    expect(wouldDrop.droppedConversations.length).toBeGreaterThan(0);
   });
 
   it('saveContext keeps every message on disk and a reload cannot lose them (P3)', async () => {

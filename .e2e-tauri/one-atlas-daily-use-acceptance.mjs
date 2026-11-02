@@ -921,7 +921,7 @@ async function main() {
     report.turns.push({ id: 's1-briefing-is', answer: briefingIs.answer });
     check(
       'S1 Icelandic briefing: same deterministic facts, routable in Icelandic',
-      briefingIs.answer.includes(`Project: "${ALPHA}"`) && /Tasks:/.test(briefingIs.answer)
+      briefingIs.answer.includes(`Verkefni: "${ALPHA}"`) && /Verkþættir:/.test(briefingIs.answer)
     );
     note('s1_icelandic_answer_language', {
       heading: briefingIs.answer.split('\n')[0],

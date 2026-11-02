@@ -782,7 +782,7 @@ async function main() {
     report.turns.push({ kind: 'status-is', text: statusIs.answer });
     check(
       'Icelandic status routing is unchanged',
-      /FACTS — from project records/.test(statusIs.answer) &&
+      /STAÐREYNDIR — úr verkefnaskrám/.test(statusIs.answer) &&
         !/PROJECT REVIEW — RECORDED MEETING ACTIONS/.test(statusIs.answer)
     );
 

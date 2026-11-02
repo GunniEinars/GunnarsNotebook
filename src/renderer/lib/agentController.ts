@@ -28,7 +28,7 @@ import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { clearWorkingSet, setWorkingSetProject } from './workingSet';
 import {
-  sweepDurableConversations,
+  maybeSweepDurableConversations,
   createTauriConversationIo,
 } from './conversationRetentionSweep';
 import {
@@ -7815,8 +7815,11 @@ User's original request: "${message}"`;
     // (`projectHistoryForModel(...).slice(...)` and `policy.maxContextChars`),
     // and the renderer mirror (`useAiConversationStore`) is a cache that stays
     // bounded. Neither is a reason to erase the durable record, so the row keeps
-    // every message it was given. Whole-conversation policy (age and the
-    // per-project count) is unchanged and runs in the sweep below.
+    // every message it was given.
+    //
+    // v3.79.38-rc.1: automatic whole-conversation pruning (90-day age and the
+    // 20-per-project cap) is DISABLED for ordinary saves through the guarded
+    // sweep below. Explicit Clear Chat and deliberate deletion still apply.
     //
     // Stage 6 Phase 3 (B2): the persistence boundary assigns a stable id to any
     // message that lacks one (a legacy row, or a caller that pushed directly),
@@ -7881,14 +7884,15 @@ User's original request: "${message}"`;
       );
     }
 
-    // Stage 6 Phase 2 (B1): bound the DURABLE store, not just the mirror. Whole
-    // conversations beyond the age/per-project cap are deleted and every
-    // survivor is trimmed, per project, through the existing conversation
-    // commands (no schema migration, no Rust change). The active conversation is
-    // protected from whole deletion but still obeys its message bounds above.
-    // A sweep failure never breaks the save that just succeeded.
+    // CONTROLLED INTERNAL RELEASE (v3.79.38-rc.1): automatic whole-conversation
+    // pruning is OFF. `maybeSweepDurableConversations` consults
+    // `AUTOMATIC_DURABLE_CONVERSATION_SWEEP_ENABLED` (false) and returns without
+    // even listing the store, so an ordinary save can never delete a
+    // conversation the user did not explicitly clear or delete. The reviewed
+    // sweep is retained for an explicit maintenance action and its policy tests.
+    // A failure here still never breaks the save that just succeeded.
     try {
-      await sweepDurableConversations(this.conversationRetentionIo, {
+      await maybeSweepDurableConversations(this.conversationRetentionIo, {
         protectConversationId: storageId,
       });
     } catch (e) {

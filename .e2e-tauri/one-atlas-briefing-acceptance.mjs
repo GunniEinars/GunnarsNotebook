@@ -609,9 +609,9 @@ async function main() {
     report.turns.push({ id: 'briefing-is', text: isText, ...is });
     check(
       'IS briefing: correct project and required sections',
-      is.answer.includes(`Project: "${ALPHA_NAME}"`) &&
-        is.answer.includes('COMMITMENTS — RECORDED RESPONSIBILITIES') &&
-        is.answer.includes('RECENT CORRESPONDENCE — RECORDED FACTS') &&
+      is.answer.includes(`Verkefni: "${ALPHA_NAME}"`) &&
+        is.answer.includes('SKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR') &&
+        is.answer.includes('NÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR') &&
         !is.answer.includes(DECOY_NAME),
       is.answer.slice(0, 260)
     );
@@ -632,9 +632,9 @@ async function main() {
     report.turns.push({ id: 'status-compact', text: statusText, ...status });
     check(
       'status request still returns the compact overview',
-      status.answer.includes('FACTS — from project records') &&
-        !status.answer.includes('COMMITMENTS — RECORDED RESPONSIBILITIES') &&
-        !status.answer.includes('RECENT CORRESPONDENCE — RECORDED FACTS'),
+      status.answer.includes('STAÐREYNDIR — úr verkefnaskrám') &&
+        !status.answer.includes('SKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR') &&
+        !status.answer.includes('NÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR'),
       status.answer.slice(0, 240)
     );
     check(

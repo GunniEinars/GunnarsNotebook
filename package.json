@@ -1,6 +1,6 @@
 {
   "name": "gunnars-notebook",
-  "version": "3.79.37",
+  "version": "3.79.38-rc.1",
   "description": "AI-Powered Project Management System with NotebookLM capabilities",
   "private": true,
   "scripts": {
