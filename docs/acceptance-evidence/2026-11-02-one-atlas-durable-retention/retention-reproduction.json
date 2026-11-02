@@ -1,0 +1,32 @@
+{
+  "measuredAt": "2026-11-02T02:07:16.130Z",
+  "policy": {
+    "maxAgeDays": 90,
+    "maxConversationsPerProject": 20,
+    "maxMessagesPerConversation": 200,
+    "maxCharsPerConversation": 200000
+  },
+  "note": "This is the rule the REMOVED durable path applied on every save. P3 keeps it for the renderer mirror only; ai_conversations no longer calls it.",
+  "countAxis": {
+    "beforeCount": 201,
+    "beforeFirstId": "msg_0",
+    "beforeLastId": "msg_200",
+    "afterCount": 200,
+    "afterFirstId": "msg_1",
+    "afterLastId": "msg_200",
+    "dropped": 1,
+    "oldestMessageEvicted": true,
+    "oldestContentBefore": "e4223ed20d7ea5740a326e2b268ca6db91d041cf5194f577e393a8ba3b85d8e9",
+    "oldestContentAfter": "ca0df2c95aa144c1d0ff2ff3c8f967fdc1de9ef0c4120b3726416701b519d619"
+  },
+  "charAxis": {
+    "beforeCount": 111,
+    "beforeChars": 226196,
+    "afterCount": 100,
+    "afterChars": 199910,
+    "dropped": 11,
+    "earlyAnswerPresentAfter": false,
+    "earlyHashBefore": "f90321f6523af2a1f5702eef626c0224107b67120dc869add48bd764e64f07ba",
+    "earlyHashAfter": "08b6a0bc6906cd596f1458be5ac2911c478709b27e4f3c52e8edd0293e2f4c56"
+  }
+}

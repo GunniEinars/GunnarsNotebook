@@ -1,0 +1,55 @@
+{
+  "measuredAt": "2026-11-02T02:05:23.568Z",
+  "method": "node:sqlite against the exact ai_conversations schema, using the same SELECT + JSON.parse + push + JSON.stringify + INSERT OR REPLACE operations as conversation_load / appendTurnEntries / conversation_save. No production database was opened. The model projection applies the production per-message assistant bound (cloud 2,000 chars) and the cloud maxHistoryTurns window (10).",
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "sizes": [
+    {
+      "messages": 200,
+      "storedJsonChars": 233581,
+      "dbFileBytes": 245760,
+      "loadMsMedian": 0.63,
+      "appendMsMedian": 6.51,
+      "fullSaveMsMedian": 5.53,
+      "projection": {
+        "entries": 10,
+        "chars": 11035,
+        "projectedAllChars": 220645,
+        "durableChars": 221090
+      }
+    },
+    {
+      "messages": 500,
+      "storedJsonChars": 584281,
+      "dbFileBytes": 835584,
+      "loadMsMedian": 1.49,
+      "appendMsMedian": 11.55,
+      "fullSaveMsMedian": 9.3,
+      "projection": {
+        "entries": 10,
+        "chars": 11035,
+        "projectedAllChars": 551695,
+        "durableChars": 552890
+      }
+    },
+    {
+      "messages": 1000,
+      "storedJsonChars": 1168781,
+      "dbFileBytes": 2002944,
+      "loadMsMedian": 2.63,
+      "appendMsMedian": 17.29,
+      "fullSaveMsMedian": 15.81,
+      "projection": {
+        "entries": 10,
+        "chars": 11035,
+        "projectedAllChars": 1103445,
+        "durableChars": 1105890
+      }
+    }
+  ],
+  "runsPerPoint": 15,
+  "assistantChars": 2000
+}

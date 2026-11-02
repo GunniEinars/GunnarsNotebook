@@ -154,7 +154,7 @@ describe('durable retention on a real scratch SQLite database (B1)', () => {
     expect(db.prepare('SELECT id FROM ai_conversations WHERE id = ?').get('fresh')).toBeDefined();
   });
 
-  it('persists a trimmed message array back, and a restart keeps it trimmed', async () => {
+  it('keeps every message on disk, and a restart keeps them (P3)', async () => {
     const now = Date.now();
     seed('long', PROJECT_A, now - HOUR, 220);
 
@@ -166,7 +166,8 @@ describe('durable retention on a real scratch SQLite database (B1)', () => {
     const stored = db
       .prepare('SELECT messages FROM ai_conversations WHERE id = ?')
       .get('long') as any;
-    expect((JSON.parse(stored.messages) as unknown[]).length).toBe(200);
+    // P3 — the message bound is a model/cache budget, not a storage rule.
+    expect((JSON.parse(stored.messages) as unknown[]).length).toBe(220);
 
     // REAL restart: close the file, reopen it, and read again.
     db.close();
@@ -174,7 +175,7 @@ describe('durable retention on a real scratch SQLite database (B1)', () => {
     const afterRestart = db
       .prepare('SELECT messages FROM ai_conversations WHERE id = ?')
       .get('long') as any;
-    expect((JSON.parse(afterRestart.messages) as unknown[]).length).toBe(200);
+    expect((JSON.parse(afterRestart.messages) as unknown[]).length).toBe(220);
   });
 
   it('a full restart does not resurrect pruned rows', async () => {
@@ -201,7 +202,7 @@ describe('durable retention on a real scratch SQLite database (B1)', () => {
     expect(rows.map((r) => r.id)).not.toContain('a0');
   });
 
-  it('protects the active conversation from whole deletion but bounds its messages', async () => {
+  it('protects the active conversation from whole deletion AND from message eviction (P3)', async () => {
     const now = Date.now();
     seed('active', PROJECT_A, now - 60 * DAY, 250);
     for (let i = 0; i < 24; i++) seed(`a${i}`, PROJECT_A, now - (24 - i) * HOUR, 1);
@@ -216,6 +217,6 @@ describe('durable retention on a real scratch SQLite database (B1)', () => {
       .prepare('SELECT messages FROM ai_conversations WHERE id = ?')
       .get('active') as any;
     expect(active).toBeDefined();
-    expect((JSON.parse(active.messages) as unknown[]).length).toBe(200);
+    expect((JSON.parse(active.messages) as unknown[]).length).toBe(250);
   });
 });

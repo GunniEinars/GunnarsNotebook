@@ -27,7 +27,6 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { clearWorkingSet, setWorkingSetProject } from './workingSet';
-import { trimConversationMessages } from './conversationRetention';
 import {
   sweepDurableConversations,
   createTauriConversationIo,
@@ -7787,8 +7786,9 @@ User's original request: "${message}"`;
   // summary was re-derived from scratch (one provider call per turn) and then
   // discarded. Its only durable effect was deleting the user's transcript.
   //
-  // The durable transcript is now bounded by `trimConversationMessages`
-  // (200 messages / 200k chars) alone, and a turn appends only its own entries.
+  // The durable transcript keeps every message it was given (P3). The only
+  // automatic bound left is whole-conversation policy (age and the per-project
+  // count), applied by the durable sweep; no ordinary turn shortens a row.
 
   /**
    * Strip `<think>…</think>` blocks from model output before storing in history.
@@ -7806,18 +7806,25 @@ User's original request: "${message}"`;
   private conversationRetentionIo = createTauriConversationIo();
 
   private async saveContext(context: AgentContext) {
-    // Stage 6 Phase 2 (B1): the active conversation obeys the SAME per-message /
-    // per-char bounds BEFORE it reaches SQLite, so the durable row can never be
-    // larger than the bounded mirror. `trimConversationMessages` is the ONE
-    // retention algorithm — never a second SQL-side policy. Non-mutating: the
-    // caller's `context.history` is left as it was for the remainder of the turn.
+    // P3 — DURABLE HISTORY IS NOT A MODEL-CONTEXT BUDGET.
+    //
+    // This used to pass `context.history` through `trimConversationMessages`
+    // (200 messages / 200,000 chars) before every write, so an ordinary turn
+    // silently deleted the oldest messages from the user's own transcript. The
+    // model window is already bounded where a PROMPT is built
+    // (`projectHistoryForModel(...).slice(...)` and `policy.maxContextChars`),
+    // and the renderer mirror (`useAiConversationStore`) is a cache that stays
+    // bounded. Neither is a reason to erase the durable record, so the row keeps
+    // every message it was given. Whole-conversation policy (age and the
+    // per-project count) is unchanged and runs in the sweep below.
+    //
     // Stage 6 Phase 3 (B2): the persistence boundary assigns a stable id to any
     // message that lacks one (a legacy row, or a caller that pushed directly),
     // ONCE, and the id is persisted with the message. Every turn crosses this
     // point, so a legacy history is migrated the first time it is saved; until
     // then a promotion naming it resolves to nothing and fails closed.
     stampMessageIds(context.history);
-    const boundedHistory = trimConversationMessages(context.history).messages;
+    const durableHistory = context.history;
     const storageProjectId =
       context.conversationProjectId === undefined
         ? context.projectId
@@ -7828,7 +7835,7 @@ User's original request: "${message}"`;
     // distinction once, here, is what lets a project conversation read its own
     // history without admitting a portfolio turn that merely named that project.
     // An already-stamped message is never re-stamped: ownership does not move.
-    for (const message of boundedHistory) {
+    for (const message of durableHistory) {
       if (message && message.conversationProjectId === undefined) {
         message.conversationProjectId = storageProjectId ?? null;
       }
@@ -7859,7 +7866,7 @@ User's original request: "${message}"`;
         // the effective project; the row must stay portfolio/project scoped so
         // retention and the legacy fallback keep treating it correctly.
         projectId: storageProjectId,
-        messages: boundedHistory,
+        messages: durableHistory,
         historySummary: context.historySummary,
       });
     } catch (e) {
@@ -7867,7 +7874,7 @@ User's original request: "${message}"`;
       localStorage.setItem(
         `conversation_${storageId}`,
         JSON.stringify({
-          history: boundedHistory,
+          history: durableHistory,
           projectId: storageProjectId,
           historySummary: context.historySummary,
         })

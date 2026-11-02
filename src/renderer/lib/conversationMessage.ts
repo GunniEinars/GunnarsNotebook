@@ -3,12 +3,12 @@
  *
  * A durable promotion must name a source that CANNOT move. The Phase-3 defect
  * identified a conversation turn by `(conversationId, array index)` — but the
- * stored history array is mutable by construction: Phase 2 legitimately trims
- * it (`maxMessagesPerConversation`), drops characters (`maxCharsPerConversation`),
- * replaces it with a sliding window on compression, and the durable retention
- * sweep rewrites it. Index `N` today is a different message tomorrow, so an
- * assertion promoted "from turn 2" could, after a trim, cite a turn the user
- * never promoted.
+ * stored history array is mutable by construction: it is appended to on every
+ * turn, replaced by a clear, and the RENDERER MIRROR applies the 200-message /
+ * 200,000-char budget. (P3 removed the durable per-message trim: the durable row
+ * keeps every message. The array is still not a stable identity.) Index `N`
+ * today is a different message tomorrow, so an assertion promoted "from turn 2"
+ * could, after a clear, cite a turn the user never promoted.
  *
  * This module owns the ONE stable identity:
  *

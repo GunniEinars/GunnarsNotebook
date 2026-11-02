@@ -10,29 +10,24 @@
  * This module is the durable half. It is an ORCHESTRATOR, not a second policy:
  *   • it maps `conversation_list` metadata into the SAME `RetainedConversation`
  *     shape `applyRetention` already takes;
- *   • it calls the SAME pure `applyRetention` / `trimConversationMessages`;
+ *   • it calls the SAME pure `applyRetention`;
  *   • it uses only the EXISTING commands (`conversation_list`,
- *     `conversation_load`, `conversation_save`, `conversation_delete`) — no new
- *     schema, no Rust change, no v41.
+ *     `conversation_delete`) — no new schema, no Rust change, no v41.
  *
- * Ordering (identical logical outcome to the mirror):
- *   1. whole-conversation pruning is decided from metadata alone — age, then the
- *      PER-PROJECT conversation cap (applyRetention groups by project, so one
- *      project's volume can never evict another's rows);
- *   2. each survivor is loaded and its message array trimmed to the message /
- *      char bounds; a survivor is written back ONLY when something was dropped,
- *      so the durable row always reflects the bounded form.
+ * P3 — it deliberately does NOT bound individual messages. That bound is a
+ * model-context/renderer-cache budget, and applying it to `ai_conversations`
+ * silently deleted the oldest messages from the user's own transcript. Whole
+ * conversations are still pruned by age and the per-project count (rule
+ * unchanged), so the store is bounded across conversations without ever
+ * shortening one the user may still be reading.
  *
- * The active conversation is protected from whole-conversation deletion but
- * still obeys its per-message / per-char bounds (the caller trims it before its
- * own save; the sweep trims any survivor that arrived over-limit).
+ * The active conversation is protected from whole-conversation deletion.
  *
- * It never produces summaries, assertions or memory records — it deletes and
- * re-saves conversations, and nothing else.
+ * It never produces summaries, assertions or memory records — it deletes
+ * conversations, and nothing else.
  */
 import {
   applyRetention,
-  trimConversationMessages,
   type ConversationRetentionPolicy,
   type RetainedConversation,
   type RetainedMessage,
@@ -76,28 +71,35 @@ export interface DurableSweepOptions {
 export interface DurableSweepResult {
   /** Conversation ids removed whole. */
   deleted: string[];
-  /** Conversation ids whose trimmed messages were written back. */
-  resaved: string[];
 }
 
 /**
- * Apply the ONE retention rule to the durable store. Never throws for an
- * individual row: a failed delete/save is left for the next sweep so a single
- * bad row cannot abort retention for every other conversation.
+ * Apply the durable whole-conversation policy. Never throws for an individual
+ * row: a failed delete is left for the next sweep so a single bad row cannot
+ * abort retention for every other conversation.
+ *
+ * P3 — this NO LONGER trims individual messages. The 200-message / 200,000-char
+ * array bound is a MODEL-CONTEXT and RENDERER-CACHE budget; applying it here
+ * silently deleted the oldest messages from the user's own durable transcript
+ * (200 messages, then 200,000 characters) on every ordinary save. The durable
+ * row keeps every message it was given; the prompt is bounded at the point it
+ * is built, and the localStorage mirror stays bounded by `applyRetention`.
+ * Whole-conversation policy (age, then the per-project conversation cap) is
+ * unchanged and still bounds growth across conversations — and the active
+ * conversation is protected from whole deletion, as before.
  */
 export async function sweepDurableConversations(
   io: ConversationRetentionIo,
   options: DurableSweepOptions = {}
 ): Promise<DurableSweepResult> {
-  const result: DurableSweepResult = { deleted: [], resaved: [] };
+  const result: DurableSweepResult = { deleted: [] };
 
   const metas = await io.list();
   if (!metas || metas.length === 0) return result;
 
-  // 1. Whole-conversation pruning, decided from metadata alone. `messages: []`
-  //    is deliberate — this pass only decides which CONVERSATIONS survive; the
-  //    per-message bounds run in pass 2 on the survivors, so we never load a
-  //    row we are about to delete.
+  // Whole-conversation pruning, decided from metadata alone. `messages: []` is
+  // deliberate — this pass only decides which CONVERSATIONS survive, so a row
+  // that is about to be deleted is never loaded.
   const asConversations: RetainedConversation[] = metas.map((m) => ({
     id: m.id,
     projectId: m.projectId ?? undefined,
@@ -105,7 +107,7 @@ export async function sweepDurableConversations(
     messages: [],
   }));
 
-  const { kept, droppedConversations } = applyRetention(asConversations, {
+  const { droppedConversations } = applyRetention(asConversations, {
     now: options.now,
     policy: options.policy,
     protectConversationId: options.protectConversationId,
@@ -117,25 +119,6 @@ export async function sweepDurableConversations(
       result.deleted.push(id);
     } catch {
       // Left for the next sweep; a transient failure must not abort the rest.
-    }
-  }
-
-  // 2. Per-conversation message / char bounds on the survivors, persisted back
-  //    so the durable row can never be larger than the mirror. `dropped === 0`
-  //    (the common case) writes nothing.
-  for (const survivor of kept) {
-    try {
-      const record = await io.load(survivor.id);
-      if (!record) continue; // removed between list and load
-      const { messages, dropped } = trimConversationMessages(
-        record.messages,
-        options.policy
-      );
-      if (dropped <= 0) continue;
-      await io.save({ ...record, messages });
-      result.resaved.push(record.id);
-    } catch {
-      // Left for the next sweep.
     }
   }
 

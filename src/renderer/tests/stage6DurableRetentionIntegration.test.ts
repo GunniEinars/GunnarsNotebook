@@ -135,30 +135,30 @@ describe('durable retention is wired to the owner boundary (B1)', () => {
     expect(store.rows.has('a0')).toBe(false);
   });
 
-  it('saveContext persists a trimmed conversation and a reload cannot resurrect it', async () => {
+  it('saveContext keeps every message on disk and a reload cannot lose them (P3)', async () => {
     const now = Date.now();
-    // An over-limit conversation already on disk, well beyond the message cap.
+    // An over-limit conversation already on disk, well beyond the old message cap.
     seed('huge', PROJECT_A, now - HOUR, HISTORY_CAP + 20);
 
     await saveConversation('other', PROJECT_A, 1);
 
     const huge = store.rows.get('huge');
-    expect(huge?.messages.length).toBeLessThanOrEqual(HISTORY_CAP);
+    expect(huge?.messages.length).toBe(HISTORY_CAP + 20);
 
     // "Restart": a fresh read over the SAME durable backing store.
     const visible = [...store.rows.values()].map((r) => ({ id: r.id }));
     const reloadedHuge = store.rows.get('huge');
     expect(visible.map((r) => r.id)).toContain('huge');
-    expect(reloadedHuge?.messages.length).toBeLessThanOrEqual(HISTORY_CAP);
+    expect(reloadedHuge?.messages.length).toBe(HISTORY_CAP + 20);
   });
 
-  it('saveContext bounds the ACTIVE conversation before writing it', async () => {
+  it('saveContext keeps every message of the ACTIVE conversation (P3)', async () => {
     await saveConversation('active', PROJECT_A, HISTORY_CAP + 15);
 
     // B2 project identity — the durable transcript is stored per project, so the
-    // owner boundary writes `active::<projectId>` (the retention cap is unchanged).
+    // owner boundary writes `active::<projectId>`.
     const row = store.rows.get(`active::${PROJECT_A}`);
-    expect(row?.messages.length).toBeLessThanOrEqual(HISTORY_CAP);
+    expect(row?.messages.length).toBe(HISTORY_CAP + 15);
   });
 
   it('does not create summaries/assertions/memory rows', async () => {

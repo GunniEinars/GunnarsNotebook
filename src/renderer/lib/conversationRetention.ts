@@ -156,9 +156,10 @@ function boundMessages<T extends { content?: string }>(
 
 /**
  * Trim ONE conversation's messages to the policy bounds, using the SAME
- * algorithm as `applyRetention` (there is only ever one). Returns the bounded
- * messages and how many were dropped, so a durable caller can decide whether
- * the row needs to be written back. `policy` overrides any axis.
+ * algorithm as `applyRetention` (there is only ever one). This is the RENDERER
+ * MIRROR / model-projection bound — the localStorage cache stays small while
+ * `ai_conversations` keeps every durable message (P3). Returns the bounded
+ * messages and how many were dropped.
  */
 export function trimConversationMessages<T extends { content?: string }>(
   messages: readonly T[],
@@ -228,14 +229,12 @@ export function applyRetention<T extends RetainedConversation>(
     capped = ageKept.filter((c) => keep.has(c.id));
   }
 
-  // 3 + 4. Per-conversation bounds.
+  // 3 + 4. Per-conversation bounds. These bound the RENDERER MIRROR (a cache);
+  // they are NOT applied to `ai_conversations`, whose durable rows keep every
+  // message (P3). A model prompt is bounded separately at the point it is built.
   const droppedMessages: Record<string, number> = {};
   const kept = capped.map((c) => {
-    const { messages, dropped } = boundMessages(
-      c.messages,
-      policy.maxMessagesPerConversation,
-      policy.maxCharsPerConversation
-    );
+    const { messages, dropped } = trimConversationMessages(c.messages, policy);
     if (dropped > 0) droppedMessages[c.id] = dropped;
     return dropped > 0 ? { ...c, messages } : c;
   });

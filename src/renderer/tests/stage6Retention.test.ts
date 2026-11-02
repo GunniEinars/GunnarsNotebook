@@ -386,7 +386,7 @@ describe('durable conversation retention (B1)', () => {
     expect(result.deleted).toContain('old');
   });
 
-  it('3. persists the trimmed message array back to the durable row', async () => {
+  it('3. does NOT trim a durable row — message bounds are not storage policy (P3)', async () => {
     const { io, rows } = makeDurableStore([
       durableConvo('c', PROJECT_A, NOW, ['m1', 'm2', 'm3', 'm4', 'm5']),
     ]);
@@ -397,11 +397,11 @@ describe('durable conversation retention (B1)', () => {
     });
 
     const stored = rows.get('c');
-    expect(stored?.messages.map((m) => m.content)).toEqual(['m4', 'm5']);
-    expect(result.resaved).toEqual(['c']);
+    expect(stored?.messages.map((m) => m.content)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(result).toEqual({ deleted: [] });
   });
 
-  it('3b. persists the char-trimmed array back to the durable row', async () => {
+  it('3b. does NOT char-trim a durable row (P3)', async () => {
     const { io, rows } = makeDurableStore([
       durableConvo('c', PROJECT_A, NOW, [
         'aaaaaaaaaa',
@@ -418,11 +418,16 @@ describe('durable conversation retention (B1)', () => {
     });
 
     const kept = rows.get('c')?.messages.map((m) => m.content) ?? [];
-    expect(kept).toEqual(['dddddddddd', 'eeeeeeeeee']);
-    expect(kept.reduce((n, s) => n + s.length, 0)).toBeLessThanOrEqual(25);
+    expect(kept).toEqual([
+      'aaaaaaaaaa',
+      'bbbbbbbbbb',
+      'cccccccccc',
+      'dddddddddd',
+      'eeeeeeeeee',
+    ]);
   });
 
-  it('4. a reload from the durable store does NOT resurrect pruned rows or messages', async () => {
+  it('4. a reload from the durable store does NOT resurrect pruned rows, and keeps every message', async () => {
     const { io, rows } = makeDurableStore([
       durableConvo('old', PROJECT_A, NOW - 100 * DAY, ['gamalt']),
       ...Array.from({ length: 24 }, (_, i) =>
@@ -442,7 +447,8 @@ describe('durable conversation retention (B1)', () => {
     expect(visible.map((r) => r.id)).not.toContain('old');
     for (const meta of visible) {
       const rec = await reloaded.io.load(meta.id);
-      expect(rec?.messages.length).toBeLessThanOrEqual(2);
+      // P3 — whole-conversation pruning survives; message trimming does not happen.
+      expect(rec?.messages.map((m) => m.content)).toEqual(['m1', 'm2', 'm3', 'm4']);
     }
   });
 
@@ -470,7 +476,7 @@ describe('durable conversation retention (B1)', () => {
     expect(rows.size).toBe(21);
   });
 
-  it('6. the protected active conversation still obeys its message/char limits', async () => {
+  it('6. the protected active conversation keeps every message (P3)', async () => {
     const { io, rows } = makeDurableStore([
       durableConvo('active', PROJECT_A, NOW, ['m1', 'm2', 'm3', 'm4']),
     ]);
@@ -481,7 +487,12 @@ describe('durable conversation retention (B1)', () => {
       policy: { maxMessagesPerConversation: 2 },
     });
 
-    expect(rows.get('active')?.messages.map((m) => m.content)).toEqual(['m3', 'm4']);
+    expect(rows.get('active')?.messages.map((m) => m.content)).toEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+    ]);
   });
 
   it('7. Project A volume does not delete a valid Project B conversation', async () => {
@@ -515,25 +526,32 @@ describe('durable conversation retention (B1)', () => {
       policy: { maxMessagesPerConversation: 1 },
     });
 
-    expect(Object.keys(result).sort()).toEqual(['deleted', 'resaved']);
+    expect(Object.keys(result).sort()).toEqual(['deleted']);
     const serialized = JSON.stringify([...rows.values(), result]).toLowerCase();
     for (const forbidden of ['summary', 'assertion', 'memory']) {
       expect(serialized).not.toContain(forbidden);
     }
-    // Every surviving durable row is still a conversation with messages.
+    // P3 — the row keeps every message; the sweep never rewrites a survivor.
+    expect(rows.get('c')?.messages.map((m) => m.content)).toEqual(['m1', 'm2', 'm3']);
     for (const r of rows.values()) {
       expect(r).toHaveProperty('id');
       expect(Array.isArray(r.messages)).toBe(true);
     }
   });
 
-  it('leaves an already-bounded store untouched (no needless writes)', async () => {
+  it('never loads or rewrites a surviving row (no repeated full-history copies)', async () => {
     const { io } = makeDurableStore([
       durableConvo('c', PROJECT_A, NOW - 1 * HOUR, ['m1', 'm2']),
+      durableConvo('d', PROJECT_A, NOW - 2 * HOUR, Array.from({ length: 250 }, (_, i) => `m${i}`)),
     ]);
+    let loads = 0;
     let saves = 0;
     const countingIo: ConversationRetentionIo = {
       ...io,
+      load: async (id) => {
+        loads++;
+        return io.load(id);
+      },
       save: async (rec) => {
         saves++;
         await io.save(rec);
@@ -542,7 +560,7 @@ describe('durable conversation retention (B1)', () => {
 
     const result = await sweepDurableConversations(countingIo, { now: NOW });
     expect(result.deleted).toEqual([]);
-    expect(result.resaved).toEqual([]);
+    expect(loads).toBe(0);
     expect(saves).toBe(0);
   });
 });

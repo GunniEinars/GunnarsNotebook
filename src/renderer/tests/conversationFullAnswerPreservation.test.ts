@@ -624,8 +624,8 @@ describe('9–11. Clear, failed Clear and truthful non-answers are unchanged', (
   });
 });
 
-describe('LIMITATION — the existing total-history cap still evicts whole old messages', () => {
-  it('the 200-message cap drops the oldest message (existing policy, not the P2 contract)', async () => {
+describe('P3 — the durable transcript is not message-capped by a model/cache budget', () => {
+  it('201 messages do not evict the oldest durable message', async () => {
     // Written through the REAL append path, so this is the production rule.
     const entries = Array.from({ length: 201 }, (_, i) => ({
       role: 'user' as const,
@@ -641,9 +641,9 @@ describe('LIMITATION — the existing total-history cap still evicts whole old m
     );
 
     const stored = storedMessages(PORTFOLIO_ROW);
-    expect(stored).toHaveLength(200);
-    // The oldest message is gone; every completed answer up to the cap is whole.
-    expect(stored[0].messageId).toBe('msg_cap_1');
-    expect(storedContent(PORTFOLIO_ROW)[0]).toBe('m1');
+    expect(stored).toHaveLength(201);
+    expect(stored[0].messageId).toBe('msg_cap_0');
+    expect(storedContent(PORTFOLIO_ROW)[0]).toBe('m0');
+    expect(stored[200].messageId).toBe('msg_cap_200');
   });
 });
