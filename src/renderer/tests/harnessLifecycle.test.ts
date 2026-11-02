@@ -541,7 +541,15 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     expect(held.acquired).toBe(true);
     try {
       await expect(
-        openTauriSession({ appExe: 'gunnars-notebook.exe', tauriDriverPath: 'x', msedgedriverPath: 'y' }),
+        openTauriSession({
+          appExe: 'gunnars-notebook.exe',
+          tauriDriverPath: 'x',
+          msedgedriverPath: 'y',
+          // The fail-closed launch guard runs BEFORE the profile lock: without
+          // an explicit disposable root it refuses first. Pass one so this test
+          // still reaches — and proves — the shared-profile refusal it is about.
+          env: { GUNNARS_DB_PATH: join(os.tmpdir(), `gn_lifecycle_${process.pid}.db`) },
+        }),
       ).rejects.toMatchObject({ code: 'PROFILE_BUSY' });
     } finally {
       held.release();

@@ -162,6 +162,15 @@ interface AuthorityState {
   origin: MutationOrigin;
   turnId?: string;
   projectBinding?: string;
+  /**
+   * The app-established NAME of the bound project, when the caller has one.
+   * A model may address the bound project by either its canonical id or the
+   * name the user/app established; a DIFFERENT name is still refused. This is
+   * never model-supplied — it comes from the same preflight that produced the
+   * binding — and a name-only call is still re-resolved and scope-checked by
+   * the handler.
+   */
+  projectBindingName?: string;
   grants: readonly ResolvedWriteGrant[];
   /** Exact tool names AND family keys this authority may touch. */
   allowed: ReadonlySet<string>;
@@ -213,6 +222,7 @@ interface CreateAuthorityParams {
   origin: MutationOrigin;
   turnId?: string;
   projectBinding?: string;
+  projectBindingName?: string;
   grants?: readonly ResolvedWriteGrant[];
   /** Exact tool names this authority may touch (system origins). */
   tools?: readonly string[];
@@ -239,6 +249,7 @@ function buildAuthority(params: CreateAuthorityParams): TurnMutationAuthority {
     origin: params.origin,
     turnId: params.turnId,
     projectBinding: params.projectBinding,
+    projectBindingName: params.projectBindingName,
     grants: Object.freeze(grants),
     allowed: frozenAllowed,
     oneShot: params.oneShot === true,
@@ -274,12 +285,14 @@ function buildAuthority(params: CreateAuthorityParams): TurnMutationAuthority {
 export function createChatMutationAuthority(params: {
   turnId?: string;
   projectBinding?: string;
+  projectBindingName?: string;
   grants?: readonly ResolvedWriteGrant[];
 } = {}): TurnMutationAuthority {
   return buildAuthority({
     origin: 'chat',
     turnId: params.turnId,
     projectBinding: params.projectBinding,
+    projectBindingName: params.projectBindingName,
     grants: params.grants ?? [],
   });
 }
@@ -481,6 +494,29 @@ function normaliseGrantName(value: string): string {
     .replace(/\s+/gu, ' ');
 }
 
+/**
+ * Does a call's project argument name the BOUND project?
+ *
+ * The binding is the app-established id. The optional bound NAME comes from the
+ * same preflight, so a model that repeats the name the user/app established
+ * (the ordinary cross-project request shape: "… in Project X") is still inside
+ * the authority. Any OTHER name or id is refused — and the handler re-resolves
+ * the name and re-checks it against the trusted project scope, so this is a
+ * syntactic agreement check, never an identification.
+ */
+function matchesProjectBinding(
+  callProject: string | undefined,
+  bindingId: string | undefined,
+  bindingName: string | undefined
+): boolean {
+  if (!callProject) return true;
+  if (bindingId && callProject === bindingId) return true;
+  if (bindingName && normaliseGrantName(callProject) === normaliseGrantName(bindingName)) {
+    return true;
+  }
+  return false;
+}
+
 // ── Grant matching (chat-origin) ──────────────────────────────────────────────
 
 interface GrantMatch {
@@ -614,7 +650,8 @@ function grantMatches(
   grant: ResolvedWriteGrant,
   tool: string,
   args: Record<string, any> | undefined,
-  projectBinding?: string
+  projectBinding?: string,
+  projectBindingName?: string
 ): boolean {
   // The tool must be a proven single-record operation. This is what stops a
   // single-target grant from matching `update_tasks`, whose `updates[]` array
@@ -626,7 +663,9 @@ function grantMatches(
   if (grant.family !== family && grant.family !== tool) return false;
   // A grant bound to a project cannot authorise a call that names another.
   const callProject = projectArgOf(args);
-  if (projectBinding && callProject && callProject !== projectBinding) return false;
+  if (projectBinding && !matchesProjectBinding(callProject, projectBinding, projectBindingName)) {
+    return false;
+  }
   // update/delete bind to ONE resolved existing row: the call must carry exactly
   // that id, OR — for a grant the application resolved by NAME (an artifact the
   // user named) — the app-owned title the grant carries. A call that names NO
@@ -697,11 +736,12 @@ function findGrantIndex(
   tool: string,
   args: Record<string, any> | undefined,
   projectBinding?: string,
-  consumed?: readonly boolean[]
+  consumed?: readonly boolean[],
+  projectBindingName?: string
 ): GrantLookup {
   let sawMatch = false;
   for (let i = 0; i < grants.length; i++) {
-    if (!grantMatches(grants[i], tool, args, projectBinding)) continue;
+    if (!grantMatches(grants[i], tool, args, projectBinding, projectBindingName)) continue;
     sawMatch = true;
     if (consumed && consumed[i]) continue;
     return { status: 'ok', index: i };
@@ -719,9 +759,11 @@ export function matchGrant(
   grants: readonly ResolvedWriteGrant[],
   tool: string,
   args: Record<string, any> | undefined,
-  projectBinding?: string
+  projectBinding?: string,
+  projectBindingName?: string
 ): GrantMatch {
-  return findGrantIndex(grants, tool, args, projectBinding).status === 'ok'
+  return findGrantIndex(grants, tool, args, projectBinding, undefined, projectBindingName)
+    .status === 'ok'
     ? { ok: true }
     : { ok: false, reason: GRANT_MISS_REASON };
 }
@@ -785,7 +827,9 @@ export function authorizeMutation(
   //     injecting it (also below), so its resolution cannot reach another project.
   if (state.projectBinding) {
     const callProject = projectArgOf(toolCall.args);
-    if (callProject && callProject !== state.projectBinding) {
+    if (
+      !matchesProjectBinding(callProject, state.projectBinding, state.projectBindingName)
+    ) {
       return refuse(
         'PROJECT_MISMATCH',
         `this execution is authorised only for project ${state.projectBinding}`
@@ -794,7 +838,14 @@ export function authorizeMutation(
   }
 
   if (state.origin === 'chat') {
-    const found = findGrantIndex(state.grants, tool, toolCall.args, state.projectBinding, state.grantConsumed);
+    const found = findGrantIndex(
+      state.grants,
+      tool,
+      toolCall.args,
+      state.projectBinding,
+      state.grantConsumed,
+      state.projectBindingName
+    );
     if (found.status === 'none') return refuse('NO_MATCHING_GRANT', GRANT_MISS_REASON);
     if (found.status === 'replay') {
       return refuse('REPLAY', 'that single-use grant has already been used this turn');

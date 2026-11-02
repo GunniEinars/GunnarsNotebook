@@ -13,7 +13,6 @@
  * Run: node .e2e-tauri/isolated-data-root.mjs
  */
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
@@ -21,6 +20,7 @@ import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession } from './lib/tauri-session.mjs';
 import { killProcessTree, waitFor } from './lib/process-lifecycle.mjs';
 import { collectProductionSnapshot, compareProductionSnapshot, productionRoots } from './lib/prod-protection.mjs';
+import { spawnIsolatedApp } from './lib/test-launch-guard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -195,10 +195,14 @@ async function main() {
     const rootDirect = join(os.tmpdir(), `gn_isolated_direct_${process.pid}_${Date.now()}`);
     mkdirSync(rootDirect, { recursive: true });
     const beforeDirect = collectProductionSnapshot();
-    const child = spawn(APP_EXE, [], {
-      env: { ...process.env, GUNNARS_DATA_DIR: rootDirect },
-      stdio: 'ignore',
-      windowsHide: true,
+    // Same fail-closed guard as every harness launch: the direct diagnostic
+    // cannot start unless the isolated root validates as disposable.
+    const { child } = spawnIsolatedApp({
+      appExe: APP_EXE,
+      env: {
+        GUNNARS_DATA_DIR: rootDirect,
+        WEBVIEW2_USER_DATA_FOLDER: join(rootDirect, 'webview2'),
+      },
     });
     const populated = await waitFor(() => countFiles(join(rootDirect, 'webview2')) > 0, {
       timeoutMs: 45000,

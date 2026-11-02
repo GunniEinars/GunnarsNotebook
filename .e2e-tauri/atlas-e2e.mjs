@@ -34,12 +34,13 @@
  */
 
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { removeDisposableTestRoot } from './lib/test-launch-guard.mjs';
 import { waitForChatStart } from './lib/chat-readiness.mjs';
 import { readConsentBar, resolveConsentThroughUi } from './lib/cloud-consent.mjs';
 import {
@@ -56,7 +57,27 @@ const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
 const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH
   || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
-const TEMP_DB = join(os.tmpdir(), `gn_e2e_atlas_${process.pid}.db`);
+// ONE disposable root for the whole run: SQLite, WAL/SHM, library, logs and the
+// WebView2 profile all live under it. The launch guard refuses a root that is
+// not positively disposable, so a failed shell prefix cannot fall back to the
+// production app-data directory.
+const TEMP_ROOT = join(os.tmpdir(), `gn_e2e_atlas_${process.pid}`);
+const TEMP_DB = join(TEMP_ROOT, 'gunnars.db');
+const TEMP_PROFILE = join(TEMP_ROOT, 'webview2');
+let removedTempRoot = false;
+function cleanTempRoot() {
+  if (removedTempRoot) return;
+  removedTempRoot = true;
+  // Diagnostic escape hatch: keep the isolated root (under %TEMP%) so its own
+  // app log and SQLite can be inspected after a failure.
+  if (process.env.GNN_E2E_KEEP_ROOT === '1') {
+    console.log(`[atlas-e2e] keeping isolated temp root: ${TEMP_ROOT}`);
+    return;
+  }
+  // The guard refuses anything that is not positively disposable, so this can
+  // never target production even if TEMP_ROOT were mis-set.
+  try { removeDisposableTestRoot(TEMP_ROOT, { purpose: 'atlas-e2e temp root' }); } catch { /* best effort */ }
+}
 
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
@@ -592,6 +613,11 @@ async function scenarioUpdateByReference(driver) {
 
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver);
+  // A fresh guard-isolated profile has no inherited provider settings, so each
+  // scenario that runs alone must establish the deterministic local seam it
+  // asserts on (a full-suite run has already done this in Part 4).
+  await switchToLocalFake(driver);
+  await openAtlasPanel(driver);
 
   await fakeReset();
   await fakeQueue(
@@ -679,6 +705,9 @@ async function scenarioWorkingSetIsolation(driver) {
   // First, a read in project A's context, to populate its working set.
   await navigateToProject(driver, projectA.id, projectA.name);
   await openAtlasPanel(driver);
+  // Self-sufficient under a fresh guard-isolated profile (see Part 6).
+  await switchToLocalFake(driver);
+  await openAtlasPanel(driver);
   await fakeReset();
   await fakeQueue('The open task here is "E2E-ISO — Loka verkþætti".');
   await sendChatMessage(driver, 'What is the open task on this project?');
@@ -744,6 +773,9 @@ async function scenarioProjectNameResolution(driver) {
 
   await navigateToProject(driver, projectExact.id, projectExact.name);
   await openAtlasPanel(driver);
+  // Self-sufficient under a fresh guard-isolated profile (see Part 6).
+  await switchToLocalFake(driver);
+  await openAtlasPanel(driver);
 
   // 1. Sitting ON the exact project's page, still name it explicitly by its
   // COMPLETE, EXACT name — the live reproduction, verbatim. LONG sorts
@@ -797,6 +829,11 @@ async function scenarioProjectNameResolution(driver) {
   const taskLong2 = await invoke(driver, 'task_create', { data: { title: 'E2E-DASH — Frágangur', projectId: projectLong.id, status: 'todo' } });
   const taskExact2 = await invoke(driver, 'task_create', { data: { title: 'E2E-DASH — Frágangur', projectId: projectExact.id, status: 'todo' } });
 
+  // 3a. NEGATIVE CONTROL — the original fixture shape, asked from EXACT's (the
+  // SHORT project's) conversation while naming LONG. That is a CROSS-PROJECT
+  // request: the separate `conversationProjectMismatchNotice` contract must
+  // refuse it. Nothing may change and no durable operation-log row may be
+  // written for the row the request named.
   await fakeReset();
   await fakeQueue(
     'Updating that.\n```action\n' +
@@ -809,15 +846,48 @@ async function scenarioProjectNameResolution(driver) {
   );
   await sendChatMessage(driver, 'Mark "E2E-DASH — Frágangur" as done in E2E Atlas — Hverfisgata 12 – viðbygging.');
 
-  const refreshedLong2 = await invoke(driver, 'task_list', { projectId: projectLong.id });
-  const refreshedExact2 = await invoke(driver, 'task_list', { projectId: projectExact.id });
-  const rowLong2 = (refreshedLong2 || []).find((t) => t.id === taskLong2.id);
-  const rowExact2 = (refreshedExact2 || []).find((t) => t.id === taskExact2.id);
+  let refreshedLong2 = await invoke(driver, 'task_list', { projectId: projectLong.id });
+  let refreshedExact2 = await invoke(driver, 'task_list', { projectId: projectExact.id });
+  let rowLong2 = (refreshedLong2 || []).find((t) => t.id === taskLong2.id);
+  let rowExact2 = (refreshedExact2 || []).find((t) => t.id === taskExact2.id);
+
+  check(scenario, rowLong2?.status === 'todo' && rowExact2?.status === 'todo',
+    'a LONG-project request asked from the SHORT project\'s conversation is refused — neither row changed');
+  check(scenario, readOperationLogForEntity(taskLong2.id) === null,
+    'a cross-conversation refusal writes NO durable operation-log row for the named task');
+
+  // 3b. POSITIVE CONTROL — the SAME request asked from LONG's OWN conversation,
+  // where the project is legitimately bound. This is the corrected fixture: the
+  // conversation-scope contract is not weakened to satisfy a test.
+  await navigateToProject(driver, projectLong.id, projectLong.name);
+  await openAtlasPanel(driver);
+  await fakeReset();
+  await fakeQueue(
+    'Updating that.\n```action\n' +
+    JSON.stringify({
+      name: 'update_task',
+      args: { targetName: 'E2E-DASH — Frágangur', _projectName: 'E2E Atlas — Hverfisgata 12 – viðbygging', status: 'done' },
+    }) +
+    '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Mark "E2E-DASH — Frágangur" as done in E2E Atlas — Hverfisgata 12 – viðbygging.');
+
+  refreshedLong2 = await invoke(driver, 'task_list', { projectId: projectLong.id });
+  refreshedExact2 = await invoke(driver, 'task_list', { projectId: projectExact.id });
+  rowLong2 = (refreshedLong2 || []).find((t) => t.id === taskLong2.id);
+  rowExact2 = (refreshedExact2 || []).find((t) => t.id === taskExact2.id);
 
   check(scenario, rowLong2?.status === 'done',
     'a dash-variant (en dash) reference to LONG\'s hyphenated name updated LONG\'s row');
   check(scenario, rowExact2?.status === 'todo',
     'the SHORT project\'s identically-titled row is untouched — a dash variant must never fall through to a shorter project it merely contains');
+
+  const dashOperation = readOperationLogForEntity(taskLong2.id);
+  check(scenario, dashOperation?.tool_name === 'update_task' && dashOperation?.entity_id === taskLong2.id,
+    'the applied dash-variant update is logged ONCE against the canonical LONG task id');
+  check(scenario, readOperationLogForEntity(taskExact2.id) === null,
+    'the SHORT project\'s untouched row has no operation-log entry');
 }
 
 // Simple raw-HTTP POST helper for Parts 12/13 — these hit the real axum
@@ -1062,7 +1132,12 @@ async function scenarioProjectIdentityConflict(driver) {
 
   // 4 — sanity/positive control: an id and a name that genuinely AGREE must
   // still resolve and create the row — the fix must not break the ordinary,
-  // self-consistent case.
+  // self-consistent case. The chat is scoped to the project it is open on (the
+  // project-switch guard above), so this case must be asked FROM the named
+  // project's page; asking it from the Active Page conversation is a
+  // cross-project request and is refused by design.
+  await navigateToProject(driver, projectNamed.id, projectNamed.name);
+  await openAtlasPanel(driver);
   await fakeReset();
   await fakeQueue(
     'Creating that.\n```action\n' +
@@ -1334,7 +1409,7 @@ async function scenarioRunSkillDeadlineReview(driver) {
       JSON.stringify({ name: 'run_skill', args: { skillId: 'deadline_review', lookaheadDays: 14 } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'Run deadline review for this project');
+  await sendChatMessage(driver, 'Notaðu deadline_review fyrir þetta verkefni');
 
   // The Skill's rendered review is a read-only tool result, collapsed into the
   // chat's ToolCallSummary under v3.79.20's compact presentation. Read the WHOLE
@@ -3013,7 +3088,7 @@ async function scenarioCloudConsentDenial(driver) {
 
 async function main() {
   preflight();
-  for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+  cleanTempRoot();
 
   console.log('[atlas-e2e] starting fake model server …');
   const fakeServer = spawn(process.execPath, [join(HERE, 'fake-model-server.mjs'), String(FAKE_MODEL_PORT)], {
@@ -3035,7 +3110,12 @@ async function main() {
       // the fake server instead of a real llama-server process. Set BEFORE
       // the app process exists — inherited through the grandchild chain,
       // exactly like GUNNARS_DB_PATH below.
-      env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+      env: {
+        GUNNARS_DATA_DIR: TEMP_ROOT,
+        GUNNARS_DB_PATH: TEMP_DB,
+        WEBVIEW2_USER_DATA_FOLDER: TEMP_PROFILE,
+        GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE,
+      },
       label: 'atlas-e2e',
       mountTimeoutMs: 60000,
     });
@@ -3496,7 +3576,7 @@ const scenarios = [
   } finally {
     try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[atlas-e2e] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch {}
     try { fakeServer.kill(); } catch {}
-    for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+    cleanTempRoot();
   }
   process.exit(hardFailure ? 1 : 0);
 }

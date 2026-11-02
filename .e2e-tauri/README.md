@@ -96,9 +96,13 @@ still aborts at Part 22. Two genuinely stale fixtures are corrected in the worki
 Part 14's self-consistent create is asked from the named project's page (the chat is project-scoped),
 and Part 16 names `deadline_review` so it no longer collides with the deterministic
 `get_project_overview` route. The remaining failures are **application/authority coverage gaps, not
-stale ids**: task update by title has no chat grant (Parts 6/9/11), the HTTP bridge deliberately
-fails writes closed (Parts 12/13), and `watch_for_event` / `create_mission` have no
-`REGISTER_GRANTS` family (Parts 18–22). Legacy verdict:
+stale ids**: the HTTP bridge deliberately fails writes closed (Parts 12/13), and `watch_for_event` /
+`create_mission` have no `REGISTER_GRANTS` family (Parts 18–22). **Task update by title (Parts 6/9)
+is corrected** — the app now resolves the one task row before inference and binds a status-only
+grant; both cases pass natively. **Part 11's stale fixture is corrected**: the positive dash-variant
+LONG case now runs from LONG's own conversation (where the request is legitimately bound) and the
+original cross-conversation request is kept as a separate NEGATIVE assertion — it must change
+neither row and write no operation-log entry. Legacy verdict:
 `CLOUD HARNESS CLOSED — LEGACY E2E PARTIAL`.
 
 ### Playbook durable-approval acceptance (v3.79.36)
@@ -148,6 +152,40 @@ proving the lifecycle without Gemini:
 ```
 node .e2e-tauri/atlas-acceptance-artifacts.mjs --dry-lifecycle --runs 2
 ```
+
+## Fail-closed native launch isolation (2026-11-02)
+
+On 2026-11-02 at 20:15 local, a direct diagnostic launch used the PRODUCTION data root because the
+PowerShell environment prefix that was meant to isolate it did not take effect. The window opened,
+initialised the existing database and started `llama-server`; it was stopped ~25 s later. No business
+row changed (the DB file's mtime and WAL were unchanged, and no business/operation-log row was
+written), but no pre-launch hash existed, so byte-identical preservation is **not claimed**.
+
+That failure mode is now refused before a process exists. `lib/test-launch-guard.mjs` is the ONE
+guard, called by `openTauriSession` / `startTauriSession` and available for direct diagnostics:
+
+- **Explicit isolation only.** The launch call must pass `GUNNARS_DATA_DIR` (preferred) or
+  `GUNNARS_DB_PATH`. Isolation variables inherited from the shell are stripped first, so a stale
+  value can neither substitute for nor override the call's intent. A missing/blank path refuses.
+- **Positively disposable root.** The root the APP will use (the data dir, or the DB path's parent —
+  the app's own `paths.rs` precedence) must be under the OS temp directory or carry the
+  `.gn-e2e-disposable` marker. Relative, drive-root, user-profile, repository-root and non-disposable
+  paths refuse.
+- **Production refused.** The production data root, the production WebView2 profile, their
+  descendants and their ANCESTORS (e.g. `%APPDATA%`) refuse. The configured DB and profile must live
+  under the isolated root.
+- **Before spawn.** Validation runs synchronously before `spawn()`, so a refusal creates no process.
+
+Diagnostic launches use the same mechanism:
+
+```
+node .e2e-tauri/lib/launch-isolated-app.mjs --data-root "$env:TEMP\gn_diag_1"
+```
+
+Destructive cleanup must call `removeDisposableTestRoot()`, which re-validates the target and can
+never delete a production path. Guard regression suite (no app launch needed):
+`npm run test:native-guard` or
+`node --test .e2e-tauri/tests/test-launch-guard.test.mjs`.
 
 ## Stage-6 release re-baseline (3.79.19)
 

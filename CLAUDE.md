@@ -2802,6 +2802,8 @@ coin-flip as "already looked up" would be the confident-wrong-id failure this
 prevents. It stays a HINT: writes still resolve through `targetResolution.ts`,
 so a stale hint degrades to "look it up yourself", never to a wrong write.
 
+**A task named by its title can be UPDATED.** A task has no reference number, so `entityPreflight` scans task titles on an UPDATE turn (full title containment, project-scoped, ambiguity dropped) and `resolveChatMutationAuthority` derives ONE update grant when the user's own instruction also settles a status value. The grant binds the canonical id AND the app-resolved name (`allowedFields: ['status']`), so `update_task` may address that one row by id or by the resolved name, but cannot be re-aimed, given a sibling field, or replayed. A model-supplied id, a duplicate title, a cross-project portfolio title, and "update X" with no settled change all yield NO grant. The project binding carries the app-established project NAME as well as its id, so a model repeating "… in Project X" agrees with the binding instead of being compared to a UUID; a different name or id still refuses. Guard: `taskChatAuthority.test.ts`. The conversation-scope contract is unchanged: a request about another project must be asked in that project's conversation.
+
 - **Icelandic boundaries, again.** Every classifier written before this one was
   English-only (`detectTaskType`, `ragService.detectRAGQuery`), and while
   writing this one I made the documented mistake myself: `\b` is defined on
@@ -6191,10 +6193,22 @@ Direct **unverified**; no source, setting or credential was changed.
   (uncommitted for review): Part 14's self-consistent create is asked from the named project's page
   (the chat is project-scoped), and Part 16 names `deadline_review` so it does not collide with the
   deterministic `get_project_overview` route. The remaining failures are **application/authority
-  coverage gaps, not stale ids**: task update by title has no chat grant (Parts 6/9/11), the HTTP
-  bridge deliberately fails writes closed (Parts 12/13), and `watch_for_event` / `create_mission`
-  have no `REGISTER_GRANTS` family (Parts 18–22). Legacy verdict:
+  coverage gaps, not stale ids**: the HTTP bridge deliberately fails writes closed (Parts 12/13),
+  and `watch_for_event` / `create_mission` have no `REGISTER_GRANTS` family (Parts 18–22). **Task
+  update by title (Parts 6/9/11) is corrected**: `entityPreflight` resolves the one task row on an
+  update turn (project-scoped, full title), the resolver binds both its canonical id and its
+  app-resolved name with a status-only field set, and all three native cases pass. Part 11's
+  positive dash-variant LONG case now runs from LONG's own conversation; the original
+  cross-conversation request is retained as a negative assertion (no write, no operation log).
+  Legacy verdict:
   `CLOUD HARNESS CLOSED — LEGACY E2E PARTIAL`.
+- **Native harness launches are fail-closed (2026-11-02).** `lib/test-launch-guard.mjs` validates an
+  explicitly configured disposable data root before any process starts: inherited isolation
+  variables are stripped, production data/profile and their ancestors are refused, and a
+  blank/relative/malformed path refuses. Direct diagnostics use `lib/launch-isolated-app.mjs`;
+  destructive cleanup must use `removeDisposableTestRoot()`. Guard: `npm run test:native-guard`. This
+  follows an accidental production-root diagnostic launch that wrote no business rows but has no
+  pre-launch hash; see `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §31.
 - **Verdict:** `ROUTING ACCEPTED — LIVE AGENT QUALITY UNVERIFIED`; the consent-correct test path is
   `MULTI-PROVIDER NATIVE HARNESS ACCEPTED`.
 

@@ -1159,7 +1159,7 @@ describe('Phase 0 — the approval execution path refuses a re-aimed approval', 
 // ════════════════════════════════════════════════════════════════════════════
 
 describe('Phase 0 — delete authority binds the named row before the model runs', () => {
-  it('preflights a TASK title only on a delete turn, and never on an update turn', async () => {
+  it('preflights a TASK title on a delete turn and on an update turn, never on a create', async () => {
     const { classifyTurn } = await import('../lib/atlasRuntime/intent');
     const { preflightEntities } = await import('../lib/atlasRuntime/entityPreflight');
     const msg = 'Delete the task E2E-APPROVAL — Steypa.';
@@ -1169,13 +1169,24 @@ describe('Phase 0 — delete authority binds the named row before the model runs
     const task = resolved.find((e) => e.register === 'task');
     expect(task?.id).toBe(T1);
 
-    // An UPDATE turn does NOT scan task titles: the documented choice that a
-    // task update still resolves inside `resolveWriteTarget` is preserved.
+    // An UPDATE turn resolves a task the user named by its full title, so the
+    // chat authority can bind the canonical row before inference. This is the
+    // bounded correction: before it, the resolver had no entity and issued no
+    // grant, even though `resolveWriteTarget` could resolve the name.
     const updateMsg = 'Change the task E2E-APPROVAL — Steypa to done.';
     const updateIntent = classifyTurn(updateMsg);
     expect(updateIntent.writeKind).toBe('update');
     const updateResolved = await preflightEntities(updateMsg, updateIntent, { projectId: P1 });
-    expect(updateResolved.some((e) => e.register === 'task')).toBe(false);
+    const updatedTask = updateResolved.find((e) => e.register === 'task');
+    expect(updatedTask?.id).toBe(T1);
+    expect(updatedTask?.via).toBe('title');
+
+    // A CREATE turn needs no existing row, so it must not pay a task listing.
+    const createMsg = 'Create a task E2E-APPROVAL — Steypa.';
+    const createIntent = classifyTurn(createMsg);
+    expect(createIntent.writeKind).toBe('create');
+    const createResolution = await preflightEntities(createMsg, createIntent, { projectId: P1 });
+    expect(createResolution.some((e) => e.register === 'task')).toBe(false);
   });
 
   it('turns that preflight into a single delete grant', async () => {

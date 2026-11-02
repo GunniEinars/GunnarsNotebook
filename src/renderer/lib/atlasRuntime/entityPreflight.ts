@@ -63,9 +63,14 @@ export interface ResolvedEntity {
  * to". A second copy of that map is how `RFI-031` in an email and `RFI-031` in a
  * chat turn would end up resolving through different registers.
  *
- * Tasks and notes are deliberately absent: their titles are short, numerous and
- * frequently near-duplicates across projects, so `resolveWriteTarget`'s tiered
- * matching with its ambiguity refusal is the right mechanism for them.
+ * Tasks and notes are deliberately absent here: their titles are short,
+ * numerous and frequently near-duplicates across projects, so
+ * `resolveWriteTarget`'s tiered matching with its ambiguity refusal remains the
+ * mechanism that decides. A task UPDATE is the one exception (see
+ * `TITLE_ONLY_UPDATE_SOURCES` below): the chat authority resolver binds an
+ * existing row before inference, and without a resolved id it could issue no
+ * grant at all for "Mark '<title>' as done" — the executor's name tier was
+ * unreachable. Notes remain absent.
  *
  * `risk` and `submittal` carry no reference PREFIX a user types — nobody writes
  * "RISK-004" — but they do carry a title, and since this module learned to
@@ -194,7 +199,7 @@ function looseText(value: string): string {
  * hand the turn back to the model rather than assert a row — so short labels
  * are simply not eligible.
  */
-const MIN_LABEL_CHARS = 8;
+export const MIN_LABEL_CHARS = 8;
 
 /** `RFI-4`, `rfi 004`, `RFI-004` all normalise to the same key. */
 export function normalizeRef(raw: string): string {
@@ -214,14 +219,14 @@ export function normalizeRef(raw: string): string {
 /**
  * Title-only sources used ONLY on a DELETE turn (3.79.30).
  *
- * Tasks and notes are excluded from `REFERENCE_SOURCES` on purpose: on an
- * UPDATE their short, near-duplicate titles belong to `resolveWriteTarget`'s
- * tiered matching, which runs in the handler with its own ambiguity refusal. A
- * DELETE is different — the authority boundary must bind the exact row before
- * the model runs, and without this the human-approval card could never be
- * raised for "delete the task …". Resolved only when the turn's write kind is
- * `delete`, so an update turn's authority is unchanged; an ambiguous title is
+ * Tasks and notes are excluded from `REFERENCE_SOURCES` on purpose: their
+ * short, near-duplicate titles still belong to `resolveWriteTarget`'s tiered
+ * matching once a call reaches the handler. A DELETE is different — the
+ * authority boundary must bind the exact row before the model runs, and without
+ * this the human-approval card could never be raised for "delete the task …".
+ * Resolved only when the turn's write kind is `delete`; an ambiguous title is
  * still dropped (no grant), and the delete handler re-resolves and refuses.
+ * Task UPDATES gained their own, narrower source below.
  */
 const TITLE_ONLY_DELETE_SOURCES: ReferenceSource[] = [
   {
@@ -234,6 +239,40 @@ const TITLE_ONLY_DELETE_SOURCES: ReferenceSource[] = [
   {
     register: 'note',
     channel: 'note:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+];
+
+/**
+ * Title-only sources used ONLY on an UPDATE turn — the task half of the
+ * authority gap.
+ *
+ * `resolveChatMutationAuthority` binds an update to the ONE row the app
+ * resolved before inference; a model-supplied id is never consulted. A task has
+ * no reference number, and every ordinary request names it by its title
+ * ("Mark 'Steypa í kjallara' as done"), so without this source the resolver saw
+ * no entity, issued no grant, and the ONE executor refused a legitimate update
+ * with NO_MATCHING_GRANT — `resolveWriteTarget`'s name tier was never reached.
+ * The E2E parts that exercise this are the atomic-update / working-set
+ * isolation / project-name cases.
+ *
+ * Still bounded and still CERTAIN:
+ *   • only an UPDATE turn (a create needs no row; a read can list freely), so
+ *     the one listing is paid only where a missing id costs a re-plan cycle;
+ *   • only when the task's FULL stored title appears in the user's message,
+ *     exactly as the risk/submittal title half already requires;
+ *   • an ambiguous title (two rows sharing it) is still dropped by the
+ *     `byReference` collapse below and yields NO grant;
+ *   • the listing is project-scoped when the caller establishes a project, and
+ *     the resolver re-checks the row's own `projectId` against that binding.
+ * Notes are deliberately absent — this increment is tasks only.
+ */
+const TITLE_ONLY_UPDATE_SOURCES: ReferenceSource[] = [
+  {
+    register: 'task',
+    channel: 'task:list',
     prefixes: [],
     refOf: () => '',
     labelOf: (r) => String(r.title ?? ''),
@@ -275,17 +314,30 @@ export async function preflightEntities(
   // And only on a WRITE turn: that is where a missing id costs a whole re-plan
   // cycle (or an invented one), whereas a read turn can call `list_*` freely.
   const haystack = normalizeText(message);
-  const deleteSources = intent.verb === 'write' && intent.writeKind === 'delete' ? TITLE_ONLY_DELETE_SOURCES : [];
-  const allSources = [...REFERENCE_SOURCES, ...deleteSources];
+  const deleteSources =
+    intent.verb === 'write' && intent.writeKind === 'delete' ? TITLE_ONLY_DELETE_SOURCES : [];
+  // An update turn binds a task the user named by its full title. This is the
+  // only task path a write grant can use, because a task carries no reference
+  // number the user would type.
+  const updateSources =
+    intent.verb === 'write' && intent.writeKind === 'update' ? TITLE_ONLY_UPDATE_SOURCES : [];
+  const allSources = [...REFERENCE_SOURCES, ...deleteSources, ...updateSources];
+  const titleSources = [...deleteSources, ...updateSources];
   const titleRegisters =
     intent.verb === 'write'
       ? [...intent.registers].filter((r) => allSources.some((s) => s.register === r))
       : [];
 
-  const registers = [...new Set<RegisterId>([...wanted.keys(), ...titleRegisters])].slice(
-    0,
-    maxLookups
-  );
+  // Task-first on an update turn: every other register here was already
+  // reachable by its own reference prefix, while this is the only source that
+  // makes a title-only task update authorisable at all.
+  const registers = [
+    ...new Set<RegisterId>([
+      ...updateSources.map((s) => s.register),
+      ...wanted.keys(),
+      ...titleRegisters,
+    ]),
+  ].slice(0, maxLookups);
   if (registers.length === 0) return [];
 
   const resolved: ResolvedEntity[] = [];
@@ -306,7 +358,8 @@ export async function preflightEntities(
     }
 
     const targets = wanted.get(register);
-    const scanTitles = titleRegisters.includes(register);
+    const scanTitles =
+      titleRegisters.includes(register) || titleSources.some((s) => s.register === register);
 
     for (const row of rows) {
       if (typeof row.id !== 'string' || !row.id) continue;

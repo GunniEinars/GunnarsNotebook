@@ -39,7 +39,8 @@
 import type { RegisterId } from './intent';
 import { REGISTERS, isNoWriteRequest, isReminderCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
-import { normalizeRef } from './entityPreflight';
+import { MIN_LABEL_CHARS, normalizeRef } from './entityPreflight';
+import { findQuotedSpans, withoutQuotedSpans } from './quotedSpans';
 import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
@@ -166,11 +167,18 @@ function statusVocabulary(register: RegisterId): readonly string[] | null {
   }
 }
 
-/** The explicit status constraint the user's OWN words settle, if any. */
+/**
+ * The explicit status constraint the user's OWN words settle, if any.
+ *
+ * `register` is passed explicitly (rather than read from the candidate) because
+ * a task named only by its title carries no register noun in the user's own
+ * words — the app settles the register from the row it resolved, and the SAME
+ * bounded vocabulary rule then applies.
+ */
 function statusConstraint(
+  register: RegisterId | undefined,
   candidate: ExplicitWriteBasisCandidate
 ): ReadonlyMap<string, readonly string[]> | undefined {
-  const register = candidate.register;
   if (!register || candidate.actionFamily !== 'update') return undefined;
   const rules = STATUS_CONSTRAINTS[register];
   if (!rules) return undefined;
@@ -225,6 +233,131 @@ function entityMatchesCandidate(
   return false;
 }
 
+/**
+ * The user's OWN words around the clause that named the task.
+ *
+ * The clause splitter breaks on the em dash INSIDE a quoted title
+ * ("Mark \"A — B\" as done." → clause "Mark \"A"), which is harmless for the
+ * title match (it reads the whole message) but fatal for the status value: the
+ * only word that settles the change, "done", lands in the next fragment. The
+ * opening sentence is therefore reconstructed past the closing quote, with
+ * every quoted span blanked so a title that itself contains a status word
+ * ("Loka verkþætti") can never authorise that status.
+ */
+function ownInstructionSentenceForStatus(
+  userMessage: string,
+  candidate: ExplicitWriteBasisCandidate
+): string {
+  const source = String(userMessage ?? '');
+  const start = Math.max(0, candidate.provenance.start ?? 0);
+  const clauseEnd = Math.max(start, candidate.provenance.end ?? source.length);
+  let end = clauseEnd;
+  // Finish a quoted span the clause split cut in half.
+  for (const span of findQuotedSpans(source)) {
+    if (span.start < end && end < span.end) end = span.end;
+  }
+  // Then only as far as this sentence's terminator — a later sentence's status
+  // word is a different instruction and must not bind this row.
+  while (end < source.length && !/[.!?\n]/.test(source[end])) end += 1;
+  return withoutQuotedSpans(source.slice(start, end)).trim();
+}
+
+/**
+ * Remove the resolved row's OWN title from the instruction before the status
+ * value is settled.
+ *
+ * A quoted title is already blanked above, but a task may be named unquoted
+ * ("Update Done deal."). Without this, the title's own word could supply the
+ * status: a task called "Done deal" would be marked done by an instruction that
+ * only asked to update it. The removal is dash- and whitespace-tolerant because
+ * the user may type an en dash where the stored title has a hyphen.
+ */
+function withoutResolvedLabel(text: string, label: string): string {
+  const trimmed = String(label ?? '').trim();
+  if (!trimmed) return text;
+  const pattern = trimmed
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/[\u2010-\u2015\u2212-]+/gu, '[-\\u2010-\\u2015\\u2212]')
+    .replace(/\s+/gu, '\\s+');
+  try {
+    return text.replace(new RegExp(pattern, 'giu'), ' ');
+  } catch {
+    // A pathological label must degrade to "no status settled", never a throw.
+    return text;
+  }
+}
+
+/**
+ * A task UPDATE named only by its title — the grant the chat authority could
+ * not produce.
+ *
+ * `writeBasis` settles the OPERATION ("Mark … as done" is an update) but not
+ * the register, because the user quoted a title and never typed the word
+ * "task". The app can still be certain which register it is: `entityPreflight`
+ * resolved exactly ONE task whose full stored title appears in the message,
+ * inside the turn's established project. That is what settles the register —
+ * never the model, and never title equality on its own:
+ *
+ *   • the operation must be an UPDATE the user's own words settle;
+ *   • exactly ONE resolved task title may appear — two is a refusal, because
+ *     the app cannot tell which row was meant;
+ *   • the row's own `projectId` must match the turn binding when one exists;
+ *   • the user's own clause must ALSO settle the canonical status value, so
+ *     "update the task" with no change still yields NO grant;
+ *   • the grant carries BOTH the canonical id and the app-resolved title, so a
+ *     name-addressed call is accepted only for that exact row and the runtime
+ *     gate refuses any other id, any other name and any sibling field.
+ */
+function taskUpdateGrantFromResolvedTitle(params: {
+  candidate: ExplicitWriteBasisCandidate;
+  entities: readonly ResolvedEntity[];
+  userMessage: string;
+  projectBinding?: string;
+  clauseProvenance: GrantClauseProvenance;
+}): ResolvedWriteGrant | null {
+  const { candidate, entities, userMessage, projectBinding, clauseProvenance } = params;
+  const message = normaliseText(userMessage);
+  const matches = entities.filter(
+    (e) =>
+      e.register === 'task' &&
+      e.via === 'title' &&
+      e.label.trim().length >= MIN_LABEL_CHARS &&
+      !!normaliseText(e.label) &&
+      message.includes(normaliseText(e.label)) &&
+      (!projectBinding || !e.projectId || e.projectId === projectBinding)
+  );
+  // No row, or more than one: the app is not certain, so there is no grant.
+  // `resolveWriteTarget`/the handler still refuse independently; this is the
+  // authority boundary doing the same.
+  if (matches.length !== 1) return null;
+
+  const instruction = withoutResolvedLabel(
+    ownInstructionSentenceForStatus(userMessage, candidate),
+    matches[0].label
+  );
+  if (!instruction) return null;
+  const constraint = statusConstraint('task', {
+    ...candidate,
+    provenance: { ...candidate.provenance, instruction },
+  });
+  if (!constraint) return null;
+
+  const grant: ResolvedWriteGrant = {
+    operation: 'update',
+    family: 'task',
+    register: 'task',
+    exactTargetId: matches[0].id,
+    // The application resolved this title; a call that addresses the row by
+    // name is accepted only when it repeats exactly this one.
+    targetName: matches[0].label,
+    cardinality: 'single',
+    clauseProvenance,
+  };
+  grant.allowedFields = Object.freeze([...constraint.keys()]);
+  grant.allowedValues = constraint;
+  return grant;
+}
+
 // ── The resolver ─────────────────────────────────────────────────────────────
 
 /**
@@ -267,8 +400,37 @@ export function resolveChatMutationAuthority(
     // An unsettled family is NOT authorization. `mutationOperationOf`'s update
     // default is never used as a substitute for a settled operation.
     if (candidate.actionFamily === 'unknown') continue;
+    const operation = candidate.actionFamily as MutationOperation;
+    const clauseProvenance: GrantClauseProvenance = {
+      clause: candidate.provenance.clause,
+      instruction: candidate.provenance.instruction,
+      start: candidate.provenance.start,
+      end: candidate.provenance.end,
+    };
     const register = candidate.register;
-    if (!register) continue;
+    if (!register) {
+      // The user named a TASK by its quoted title and typed no register noun.
+      // The app — not the model — settles both the row and the register from
+      // the single task `entityPreflight` resolved, and only where the user's
+      // own words settle the change. An update is the only operation this
+      // derivation covers; create needs no row, and delete has its own
+      // title-only source and approval path.
+      if (operation === 'update') {
+        const derived = taskUpdateGrantFromResolvedTitle({
+          candidate,
+          entities,
+          userMessage: input.userMessage,
+          projectBinding,
+          clauseProvenance,
+        });
+        // One row, one grant: a second clause that happens to mention the same
+        // task must not produce a second one-shot authorisation for it.
+        if (derived && !grants.some((g) => g.exactTargetId === derived.exactTargetId)) {
+          grants.push(derived);
+        }
+      }
+      continue;
+    }
     // A MINUTES request's own object is the minutes record. Its incidental
     // "meeting" noun ("… fyrir fundinn", "… for the project meeting") is subject
     // matter, not a request to change the calendar — so the clause resolver's
@@ -283,7 +445,6 @@ export function resolveChatMutationAuthority(
     }
     const spec = REGISTER_GRANTS[register];
     if (!spec) continue;
-    const operation = candidate.actionFamily as MutationOperation;
     if (!spec.operations.has(operation)) continue;
 
     // ONE instruction, ONE calendar operation. When the clause's principal
@@ -291,13 +452,6 @@ export function resolveChatMutationAuthority(
     // authorise creating a single event: "Bættu við fundi í Dagatal sem vantar."
     // is settled as the sync, never as sync + `create_event` (D1 case F).
     if (syncCandidate === candidate && register === 'calendar' && operation === 'create') continue;
-
-    const clauseProvenance: GrantClauseProvenance = {
-      clause: candidate.provenance.clause,
-      instruction: candidate.provenance.instruction,
-      start: candidate.provenance.start,
-      end: candidate.provenance.end,
-    };
 
     if (operation === 'create') {
       // A create needs no existing row. Content is the model's ordinary tool
@@ -336,7 +490,7 @@ export function resolveChatMutationAuthority(
       // unrestricted update on a row the user merely named. The permitted FIELD
       // set is bound alongside the value, so the runtime gate can refuse any
       // sibling field the model tries to add.
-      const constraint = statusConstraint(candidate);
+      const constraint = statusConstraint(register, candidate);
       if (!constraint) continue;
       grant.allowedFields = Object.freeze([...constraint.keys()]);
       grant.allowedValues = constraint;

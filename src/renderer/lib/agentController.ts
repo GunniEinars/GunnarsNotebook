@@ -1900,17 +1900,49 @@ export class AgentController {
     // continuity, direct CRUD, a confirmed proposal) is deliberate — those are
     // writes too, and they must be covered by the SAME authority as the model
     // dispatch rather than a second, unchecked one.
+    //
+    // The project the authority is bound to: a typed Notebook operation's
+    // explicitly selected project, else the one the user NAMED (trusted), else
+    // the active project the surface has open, else none. It is established
+    // BEFORE row preflight so a title search is scoped to the authorised
+    // project rather than the whole portfolio — a title-only task update must
+    // never resolve a row in a project the user did not establish.
+    const authorityProjectBinding = turnOperation
+      ? turnOperation.projectId
+      : namedProject.kind === 'trusted'
+        ? namedProject.projectId
+        : effectiveProjectId;
+    // The app-established NAME alongside the id. A model that repeats the name
+    // the user just used ("… in Project X") is addressing the same project; the
+    // authority accepts that name, and any other, only when it agrees with the
+    // binding. The name is never model-supplied and the handler still
+    // re-resolves it against the trusted scope.
+    const authorityProjectName = turnOperation
+      ? turnOperationProjectName
+      : namedProject.kind === 'trusted'
+        ? namedProject.projectName
+        : effectiveProjectName;
+
     let preflightAppend = '';
     let resolvedTargets: ResolvedEntity[] = [];
+    // An explicitly-named project that could not be identified resolves
+    // NOTHING: scoping the search to the page on screen would let an ambiguous
+    // reference bind a row (and mint a grant) before the write boundary refuses
+    // it. No project id is passed in that case, and no search runs.
+    const namedProjectUnresolved =
+      !turnOperation &&
+      (namedProject.kind === 'ambiguous' || namedProject.kind === 'explicit_unresolved');
     if (
       hasTrustedUserMessage &&
-      (turnIntent.references.length > 0 ||
-        (turnIntent.verb === 'write' && turnIntent.registers.size > 0))
+      !namedProjectUnresolved &&
+      (turnIntent.verb === 'write' || turnIntent.references.length > 0)
     ) {
       try {
         // Row resolution is an AUTHORITY input (a grant binds the row it finds).
         // It may only read the user's own message, never a document body.
-        resolvedTargets = await preflightEntities(authorityMessage, turnIntent);
+        resolvedTargets = await preflightEntities(authorityMessage, turnIntent, {
+          projectId: authorityProjectBinding,
+        });
       } catch (err) {
         console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
       }
@@ -1928,15 +1960,6 @@ export class AgentController {
       .filter(
         (t): t is { kind: TurnEntityKind; id: string; label: string } => t !== null
       );
-
-    // The project the authority is bound to: a typed Notebook operation's
-    // explicitly selected project, else the one the user NAMED (trusted), else
-    // the active project the surface has open, else none.
-    const authorityProjectBinding = turnOperation
-      ? turnOperation.projectId
-      : namedProject.kind === 'trusted'
-        ? namedProject.projectId
-        : effectiveProjectId;
 
     const resolvedChatGrants = resolveChatMutationAuthority({
       // Empty for a legacy concatenated prompt: an empty message grants
@@ -1960,6 +1983,7 @@ export class AgentController {
     const chatMutationAuthority = createChatMutationAuthority({
       turnId,
       projectBinding: authorityProjectBinding,
+      projectBindingName: authorityProjectName,
       grants: chatGrants,
     });
     if (chatMutationAuthority.grants.length > 0) {
@@ -6837,22 +6861,28 @@ User's original request: "${message}"`;
     // ONE authority into every deterministic sub-path (`executeAction`,
     // proactive and direct matches) so none of them executes a write without it.
     const chatIntent = classifyTurn(turnAuthority.trusted ? authorityInput : cleanInput);
-    let chatEntities: ResolvedEntity[] = [];
-    if (
-      turnAuthority.trusted &&
-      (chatIntent.references.length > 0 ||
-        (chatIntent.verb === 'write' && chatIntent.registers.size > 0))
-    ) {
-      chatEntities = await preflightEntities(authorityInput, chatIntent).catch(() => []);
-    }
     const chatProject = turnAuthority.trusted
       ? await preflightProject(authorityInput, chatIntent).catch(
           () => ({ kind: 'none' }) as ProjectScopeState
         )
       : ({ kind: 'none' } as ProjectScopeState);
     const chatProjectBinding = chatProject.kind === 'trusted' ? chatProject.projectId : projectId;
+    const chatProjectName = chatProject.kind === 'trusted' ? chatProject.projectName : undefined;
+    const chatProjectUnresolved =
+      chatProject.kind === 'ambiguous' || chatProject.kind === 'explicit_unresolved';
+    let chatEntities: ResolvedEntity[] = [];
+    if (
+      turnAuthority.trusted &&
+      !chatProjectUnresolved &&
+      (chatIntent.verb === 'write' || chatIntent.references.length > 0)
+    ) {
+      chatEntities = await preflightEntities(authorityInput, chatIntent, {
+        projectId: chatProjectBinding,
+      }).catch(() => []);
+    }
     const chatMutationAuthority = createChatMutationAuthority({
       projectBinding: chatProjectBinding,
+      projectBindingName: chatProjectName,
       grants: gateWriteGrants(
         resolveChatMutationAuthority({
           userMessage: authorityInput,

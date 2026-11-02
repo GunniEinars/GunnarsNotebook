@@ -25,6 +25,7 @@ import {
   ACCEPTANCE_LOCK_PATH, ProcessLedger, acquireSuiteLock, findFreePorts, installAbortHandlers,
   isPortListening, killProcessTree, listProcessesByName, portOwnerPid, sleep, waitFor, waitForQuiescence,
 } from './process-lifecycle.mjs';
+import { buildVerifiedLaunchEnv } from './test-launch-guard.mjs';
 
 const { Builder, Capabilities } = seleniumPkg;
 
@@ -67,10 +68,17 @@ export async function startTauriSession({
   label = '', preexistingAppPids = [], capabilities = {}, mount = null,
   driverBootTimeoutMs = 25000, sessionTimeoutMs = 60000, mountTimeoutMs = 90000,
 } = {}) {
+  // FAIL CLOSED: the app inherits this environment through the driver chain, so
+  // it is validated BEFORE any process is spawned. An absent/blank isolation
+  // path, a production root (or a parent of one), or a non-disposable path
+  // refuses here — a failed PowerShell prefix can never become a production
+  // launch. Inherited isolation variables are stripped; only this call's
+  // explicit `env` may select the root (see test-launch-guard.mjs).
+  const { env: verifiedEnv } = buildVerifiedLaunchEnv(env);
   const td = spawn(
     tauriDriverPath,
     ['--port', String(ports.td), '--native-port', String(ports.native), '--native-driver', msedgedriverPath],
-    { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    { env: verifiedEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   ledger.add(td, { role: 'tauri-driver', image: 'tauri-driver.exe' });
   forward(td.stdout, `[td:${label}]`);
@@ -209,6 +217,9 @@ export async function openTauriSession({
   allowExistingApp = false, driverBootTimeoutMs, sessionTimeoutMs, mountTimeoutMs, ledger = sessionLedger,
 } = {}) {
   const appImage = basename(appExe || APP_IMAGE_DEFAULT) || APP_IMAGE_DEFAULT;
+  // Validate isolation before taking the suite lock / allocating ports, so a
+  // refused launch has no side effects at all.
+  buildVerifiedLaunchEnv(env);
   ensureProfileLock();
   const preexistingAppPids = listProcessesByName(appImage);
   if (!allowExistingApp && preexistingAppPids.length) {

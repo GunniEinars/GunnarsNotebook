@@ -1914,11 +1914,14 @@ carried the turn until a real button was clicked. The harness waited only for th
   and Part 16's request names `deadline_review` so it no longer collides with the deterministic
   `get_project_overview` route. Both pass in isolation. The remaining failures are **not** stale
   ids and were deliberately not "fixed":
-  - **Parts 6, 9, 11 — task update by title is not authorisable through a chat grant.** A task has
-    no reference number, and `entityPreflight` deliberately excludes task titles (short, duplicated
-    across projects), so `resolveChatMutationAuthority` issues no binding grant and the executor's
-    `resolveWriteTarget` name tier is never reached. Adding the canonical id to the model call does
-    not help: the grant is never created. This is an authority-coverage gap, not fixture drift.
+  - **Parts 6, 9 and 11 — CORRECTED (§30).** Task update by visible title now resolves the one row
+    before inference, binds its canonical id and issues a status-only update grant. All three native
+    cases pass on the changed-source binary. Part 11's positive dash-variant LONG case now runs from
+    LONG's own conversation, and the original cross-conversation request is retained as a separate
+    NEGATIVE assertion: it must change neither row and write no operation-log entry. The
+    conversation-scope contract itself is unchanged and still refuses a request about another
+    project. (Historical text: a task has no reference number and `entityPreflight` used to exclude
+    task titles on an update turn, so no grant existed.)
   - **Parts 12, 13 — the HTTP bridge fails every write closed.** `/v1/notebook/chat/completions` and
     `/v1/notebook/analyze` execute through `renderer_bridge`, which deliberately supplies NO
     `mutationAuthority` (2b-1). Their project-resolution positives cannot pass until the bridge
@@ -1958,3 +1961,255 @@ carried the turn until a real button was clicked. The harness waited only for th
   latency/usage/cost recorded from the AI ledger. **No Gemini call was made in this pass.**
 
 Verdict: **MULTI-PROVIDER NATIVE HARNESS ACCEPTED — LIVE GEMINI DIRECT NOT VERIFIED.**
+
+
+---
+
+## 30. Bounded chat authority correction — exact task resolution by title (development tree, 2026-11-02)
+
+**Status: implemented, unit-tested and native-accepted on the changed-source binary. NOT committed
+in this increment, NOT installed, NOT pushed.** No schema migration, no new executor, no second task
+lookup service and no change to provider routing, cloud consent, Local routing, P-10/P-11 proposal
+identity, task completeness validation, Mission/Event-watch creation, the HTTP/Telegram authority
+bridge, JARVIS or Playbooks.
+
+### Before (the gap)
+
+A user naming ONE existing task by its visible title ("Mark \"E2E-UPDATE — Yfirfara teikningar\" as
+done.") could not be authorised:
+
+1. `entityPreflight` deliberately excluded task titles on an UPDATE turn (it scanned them only on a
+   DELETE, and only when the message named the task register or carried a reference).
+2. `resolveChatMutationAuthority` binds an update to the ONE row the app resolved before inference;
+   a task has no reference number, so the resolver saw no entity and issued **no grant**.
+3. The mutation authority therefore refused `update_task` with `NO_MATCHING_GRANT` before the
+   handler ran. `resolveWriteTarget`'s name tier — which already resolved such a title correctly —
+   was never reached.
+4. A call carrying the app's project *name* (`_projectName`) was also refused when a chat authority
+   was bound to the project by id: the gate compared a name to a UUID.
+
+The legacy suite recorded this precisely: `.e2e-tauri/atlas-e2e.mjs` Parts 6, 9 and 11 failed for
+"task update by title has no chat grant", not fixture drift.
+
+### After (the correction)
+
+- **`atlasRuntime/entityPreflight.ts`** gained `TITLE_ONLY_UPDATE_SOURCES` (tasks only). On an
+  UPDATE turn the app lists tasks **project-scoped** to the turn's established project and resolves
+  a row only when its FULL stored title appears in the user's own message. Create turns pay no
+  listing; reads are unchanged; notes remain excluded.
+- **`atlasRuntime/chatAuthority.ts`** derives a task update grant when — and only when — the
+  `writeBasis` candidate has NO settled register (a quoted title with no register noun), the
+  operation is an update, **exactly one** resolved task title appears in the message, its project
+  agrees with the binding, and the user's own instruction sentence settles a status value from
+  `TASK_STATUSES`. That sentence is reconstructed past a closing quote (the clause splitter cuts on
+  the em dash INSIDE a quoted title) with quoted spans blanked, so a title containing "loka" cannot
+  authorise "closed".
+- **The grant binds BOTH** `exactTargetId` (the app-resolved canonical id) **and** `targetName`
+  (the app-resolved title), with `allowedFields: ['status']` and the exact permitted value. A
+  name-addressed call is accepted only for that one row; any other id, any other name, and any
+  sibling field are refused by the runtime gate.
+- **`atlasRuntime/mutationAuthority.ts`** carries the app-established project NAME alongside the
+  binding id (`projectBindingName`, from the same preflight that produced the binding). A
+  model-repeated name is accepted only when it agrees with the binding; a different name or id is
+  still refused, and the handler re-resolves the name and re-checks it against the trusted scope.
+- **`agentController.ts`** establishes the project binding BEFORE row preflight, scopes the task
+  listing to it, widens the preflight trigger to any trusted WRITE turn (the earlier trigger missed
+  a title-only update with no register noun), and passes the binding name into both chat-authority
+  constructors. An explicitly-named project that is `ambiguous` / `explicit_unresolved` resolves
+  NOTHING, so no grant is minted for a write the scope gate will refuse.
+
+### Canonical identity rules
+
+- A task is identified by **exactly one** app-resolved row: full stored title containment
+  (`MIN_LABEL_CHARS` floor), inside the established project, after the ambiguity collapse.
+- Two rows sharing a title, two different titles matching in one message, a cross-project portfolio
+  ambiguity, a missing task, or a similar-but-not-identical title all yield **NO grant**.
+- Title equality alone is never authority: the user's own instruction must ALSO settle the change
+  (today: a canonical `status` value), and only the permitted field set is writable.
+- A model-supplied canonical id that differs from the bound id is refused. A rename between
+  resolution and execution cannot redirect the write: a different row now carrying the old title is
+  refused by the handler's named-target check, and the executor logs/returns a truthful refusal.
+
+### Scope, approval and limitations
+
+- This increment authorises **existing-task UPDATE only**. Create needs no row; delete keeps its own
+  title-only source and human-approval path; notes and every other register are unchanged.
+- The deterministic field set for a task update grant remains **status only**. Due-date/owner/title
+  extraction for an update grant is NOT added; an instruction that only says "update X" yields no
+  grant.
+- `update_task` is not added to `APPROVAL_REQUIRED_TOOLS` / the high-impact set. Interactive task
+  and note updates were already deliberately outside that card under the existing policy; this
+  correction does not change the approval contract, it makes the existing authority reachable.
+- One `task:list` is paid on an update turn that names no reference. It is bounded by the existing
+  `maxLookups` cap and is the listing the executor would otherwise make anyway.
+- **Conversation scope is unchanged and still refuses.** A request about Project B asked from
+  Project A's chat is refused by `conversationProjectMismatchNotice` ("… so it was not added here.
+  Open <B> and ask again there."). That is a separate, deliberate contract — not a task-authority
+  failure. Legacy Part 11's positive dash-variant LONG case now runs from **LONG's own
+  conversation**, where the request is legitimately bound, and the original cross-conversation
+  request is retained as a **negative assertion** (no row changes, no operation-log entry).
+
+### Evidence
+
+- Unit: **`taskChatAuthority.test.ts` — 24 cases** through the REAL preflight → resolver → grant
+  gate → executor: unique title, duplicate title, same title in two projects, explicit project,
+  portfolio vs project scope, missing task, similar title, rename-after-resolution, wrong canonical
+  id, no settled change, read-only, unrelated field, replay, absent authority, project-name binding,
+  wrong project name, dash-variant project name, operation log, undo recipe. Updated
+  `atlasMasterPhase01`'s old "never scan task titles on update" assertion to the new contract.
+- Targeted authority/Task/cloud/harness batch: **575 passed / 0 failed** (19 files). Final full
+  renderer suite: **8,912 passed / 25 skipped / 0 failed** (522 passed, 17 skipped).
+  `tsc` **0 errors**. Rust was not re-run in this closeout because **no Rust file changed** (the
+  previously accepted `707 passed / 11 ignored / 0 failed` remains the last Rust result).
+  ESLint reports **one pre-existing error** in the untouched
+  `src/renderer/tests/jarvisRestoreErrorPanel.test.tsx` (`prefer-const`); the changed files add no
+  lint error.
+- Native (changed-source `tauri build --no-bundle` binary, SHA-256
+  `41937384E98A8DFE73799FDD98EFE6BC29D203DF2D84337203C22E293FE3DA49`, one isolated
+  `GUNNARS_DATA_DIR` root per run — DB, WAL/SHM, library, logs and profile all under it):
+  - Part 6 **PASS** — the real row resolved by NAME and its status changed in SQLite.
+  - Part 9 **PASS** — project A's identically-named row untouched; project B's row updated.
+  - Part 11 **PASS — 10 assertions**: adversarial ordering proven; the exact-name project's row
+    updated and the other untouched; the ambiguous reference changed nothing; the cross-conversation
+    LONG request refused both rows and wrote no operation log; the same dash-variant request from
+    LONG's own conversation updated only LONG's row and logged ONCE against the canonical task id;
+    the SHORT project's row has no log entry.
+  - Part 14 **PASS (6 assertions)** and Part 16 **PASS (5 assertions)** — the previously accepted
+    fixture corrections retained and re-run.
+  - The earlier accepted Part 6 diagnostic restart check (`ai_operations_log` bound to the actual
+    task id, unchanged after a true process restart) remains valid evidence; it was not repeated in
+    this closeout.
+
+### Still unresolved (separate increments)
+
+- Parts 12/13: the HTTP bridge deliberately supplies no chat authority (writes fail closed).
+- Parts 18–22: `watch_for_event` / `create_mission` have no `REGISTER_GRANTS` family.
+- Task-update grants are status-only; owner/due-date/title updates by name are not yet authorised
+  deterministically.
+- The Telegram/HTTP chat-turn path still does not execute through the renderer's claim check (the
+  documented pre-existing gap), and no authority was propagated there in this increment.
+
+**Implemented:** task-title preflight on update, task grant derivation, id+name binding, project-name
+agreement, controller scoping. **Tested:** the 20-case unit matrix, the 470-test targeted batch, the
+full unit suite, native Parts 6/9/11 as above. **Unverified:** installation, an installer, live
+provider model quality, and every authority surface deliberately excluded above.
+
+---
+
+## 31. Native launch isolation — the accidental production-root launch and the fail-closed guard (2026-11-02)
+
+**Status: the incident is assessed read-only; the guard is implemented and unit/native tested on the
+working tree. Nothing was installed, pushed or repaired.** Installed production remains
+**v3.79.38-rc.1** — installed `%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe`, 28,316,060
+bytes, SHA-256 `0AAD47137E8E3F36D28D200B92D7560EDB00E4DA8DB5615C05A399A4125D12D7`. The
+changed-source unbundled binary used for the native evidence is 28,319,132 bytes, SHA-256
+`41937384E98A8DFE73799FDD98EFE6BC29D203DF2D84337203C22E293FE3DA49`; it is **not installed**. The
+task-authority and guard changes are changed-source behaviour only.
+
+### The incident
+
+At **2026-11-02 20:15:08–20:15:33 local**, a direct diagnostic launch of the newly built unbundled
+binary was started from PowerShell with the isolation variable as a command PREFIX. The prefix
+assignment failed, so the child inherited no isolation and the app opened the **production data root**
+(`%APPDATA%\com.gunnar.notebook`) and the production WebView2 profile. It initialised the existing
+database and started `llama-server`; it was stopped ~25 s later. No chat turn, tool call, Settings
+change or command was issued through that window.
+
+### What can and cannot be proven
+
+Established read-only; production SQLite was opened `mode=ro&immutable=1`, so no WAL/SHM write was
+performed by the assessment.
+
+**VERIFIED unchanged / no business write:**
+
+- Database file: **57,737,216 bytes**, mtime **2026-11-02T09:29:50.556** — unchanged across the
+  20:15 window.
+- WAL: **0 bytes**, mtime **2026-11-02T09:29:57.380** — no WAL frame was appended at 20:15, and no
+  clean checkpoint/truncate occurred at 20:15.
+- Schema **44**; `PRAGMA integrity_check` = `ok`; `PRAGMA quick_check` = `ok`.
+- Every business register's latest `updated_at` is **2026-10-21 or earlier** (projects, tasks,
+  RFIs, change orders, risks, transmittals, notes, events, conversations, Atlas Activity,
+  agent action log, communications all have **zero** rows on/after 2026-11-01).
+- `ai_operations_log` has **0 rows**; `agent_approvals` has **0 rows**.
+- `app_state` has only the two `backup.*` entries written at **2026-11-02T09:23:48** (the scheduled
+  backup on the ordinary 09:22 launch); nothing at 20:15.
+- Backup history: newest backup is **2026-11-02 09:23:48**; no backup was produced during the
+  20:15 window.
+- Ingest jobs: 96 completed / 14 failed, **no queued/running rows**, so the boot-time
+  "Orphaned ingest jobs reset to queued" updated zero rows.
+
+**Observed changes attributable to ordinary initialization/profile activity:**
+
+- `gunnars.db-shm` mtime **20:15:09.805** (SQLite shared-memory index touched on open; no DB/WAL
+  page write).
+- `logs/app.log` appended the 20:15:08–09 boot lines; `logs/llama-server-stderr.log` written
+  20:15:14; a `llama-server` process was started and then killed.
+- Production WebView2 profile cache files under `EBWebView` were written between 20:15:09 and
+  20:15:33 (browser profile activity, not application records).
+
+**NOT PROVEN:**
+
+- **Byte-identical preservation of the production database.** No pre-launch hash was captured. The
+  unchanged DB mtime plus an empty WAL and zero business/operation-log/app_state writes are strong
+  evidence that no committed record changed, but they are not a byte-for-byte proof.
+- The production WebView2 profile was **not** byte-identical: its cache/profile files were written
+  by the launch. No credential, setting or application record in SQLite was observed to change.
+- For completeness, the current DB SHA-256 is
+  `BE432DF4DD69F8509B9323AB74A10CC55FFEDF16501DAC0A03235B33B3A0A05F` — this is the **current**
+  state and must not be read as a pre-launch hash.
+
+No integrity failure or suspicious row change was found; no repair or restore was attempted.
+
+### The guard
+
+[`.e2e-tauri/lib/test-launch-guard.mjs`](../.e2e-tauri/lib/test-launch-guard.mjs) is the ONE
+fail-closed policy, called by `openTauriSession` / `startTauriSession` before any process is
+spawned:
+
+- **Explicit isolation only.** The launch call must supply `GUNNARS_DATA_DIR` (preferred) or
+  `GUNNARS_DB_PATH`. Isolation variables inherited from the shell are stripped first, so a stale
+  value can neither substitute for nor override the call's intent; a missing or blank value refuses.
+- **Positively disposable root.** The root the app will actually use (the data dir, or the DB
+  path's parent — `src-tauri/src/paths.rs` precedence) must be under the OS temp directory or carry
+  the `.gn-e2e-disposable` marker. Relative, drive-root, user-profile, repository-root and
+  non-disposable paths refuse.
+- **Production refused.** The production data root, the production WebView2 profile, their
+  descendants and their **ancestors** (e.g. `%APPDATA%`) refuse. The configured DB and profile must
+  live under the isolated root.
+- **Before spawn.** Validation is synchronous; a refusal creates no process. `spawnIsolatedApp()`
+  builds the verified environment and is the direct-launch helper;
+  `node .e2e-tauri/lib/launch-isolated-app.mjs --data-root <dir>` is the guarded diagnostic CLI.
+- **Cleanup.** `removeDisposableTestRoot()` re-validates the target and refuses production, the
+  shared temp directory, and any path not positively disposable.
+- **A legacy single-file shape** (`GUNNARS_DB_PATH` directly in `%TEMP%`, used by many older
+  harnesses) is accepted as a **shared** temp root and is explicitly never a cleanup target.
+
+**A real integration defect was caught by the first native run and fixed:** `startTauriSession`
+initially passed the `{ env, plan }` wrapper returned by `buildVerifiedLaunchEnv` as the child
+environment, so the app received no isolation variables at all while the guard appeared to pass.
+The probe `data_root_status` returned the production root; the caller now destructures `env`, and
+the probe returned `ISOLATED — GUNNARS_DATA_DIR`. This is why the native probe is part of the
+evidence, not just the unit test.
+
+### Evidence
+
+- Guard suite: **16/16** (`npm run test:native-guard` or
+  `node --test .e2e-tauri/tests/test-launch-guard.test.mjs`) — absent variable, blank/relative/
+  malformed path, production data root, production DB, production profile, ancestor of production,
+  inherited-production stripping, shared-temp legacy shape, marker rule, cleanup refusal.
+- Native (same changed-source binary as §30): Parts 6, 9, 11, 14 and 16 pass on a genuinely isolated
+  root; every run's `data_root_status` reported the isolated root after the fix.
+- No production application launch is needed to verify the guard; the refusal tests start no
+  process.
+
+### Remaining limitations
+
+- Harnesses that deliberately pass a **non-temp, non-marker** root now refuse. That includes the
+  legacy `PROD_SALT_ROOT` (`%APPDATA%\gunnars-notebook`) used by the JARVIS/DeepSeek acceptance
+  harnesses to reuse a legacy encryption salt; migrating those to a copied salt under a temp root is
+  a separate change. They fail closed rather than touching production.
+- A process spawned by hand outside `spawnIsolatedApp` / `openTauriSession` is not covered. The
+  guard cannot prevent a deliberate direct `spawn`; it makes the shared path and the documented
+  diagnostic path safe.
+- No pre-launch production hash exists, so the incident's database preservation remains unproven
+  byte-for-byte.
