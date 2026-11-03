@@ -2888,3 +2888,81 @@ task read but is not currently returned; **one prioritised responsibility** is n
 (only counts), and the Mission objective would need the scheduled-intents read. Recommended later:
 add `nextMeeting` and `nextDeadline` as deterministic fields and show a single pending proposal
 label. No model ranking and no new read.
+
+---
+
+## 38. Cloud conversation consent & outcome accuracy (2026-11-03; Phase B builder acceptance)
+
+**Status: builder acceptance; the acceptance record and its evidence are committed, and any later
+consent-UI polish stays uncommitted for review. No production source changed. Not an independent
+review, not a release, not an installer. Installed production remains v3.79.38-rc.1 and was not
+launched.** Evidence:
+[`one-atlas-cloud-consent-modes.mjs`](../.e2e-tauri/one-atlas-cloud-consent-modes.mjs) **35/35**,
+[`one-atlas-mission-duplicate-truth.mjs`](../.e2e-tauri/one-atlas-mission-duplicate-truth.mjs)
+**19/19**, and `docs/acceptance-evidence/2026-11-03-cloud-conversation-consent/` — all on binary
+SHA-256 `1094B416F03E3CF9D7C14D0077F3592B0EB2E1F595B6BB0FB893A7B49B4E8E21` against a disposable
+synthetic database and the deterministic fake model (no external request).
+
+### The recorded consent modes, measured
+
+The same four-provider-request turn (`list_tasks` → `list_projects` → `list_rfis` → answer):
+
+| Mode | Prompts | Provider requests |
+|---|---|---|
+| Per request | **4** (`cloud_route` + 3 × `follow_up`) | 4 |
+| `Allow for this conversation (30 min)` | **1** | 4 |
+| Related turn, same conversation/project | **0** | 1 |
+
+**A one-request grant is bound to the exact content and prepared payload, so a tool follow-up — a
+new provider request carrying the tool results — needs its own decision.** A conversation grant is
+bound to provider + cloud provider + model + **the full recipient list** + conversation + project for
+30 minutes; content is deliberately not part of that binding, which is what the user is choosing.
+
+### The 10 workday prompts were per-request mode, not a defect
+
+One prompt per provider request: Stage B 4, Stage C 1, Stage D 2+1+1, Stage E 1 = **10**. The same
+four-call turn costs **one** prompt under the conversation grant. No consent defect was reproduced,
+so the security contract was **not** modified.
+
+### Invalidation and failure boundaries (native, through the real Settings form)
+
+- **Another project** → fresh prompt, naming the other project; denial sends nothing; returning to the
+  first project is still covered (a scoped denial does not revoke another project's grant).
+- **Another model** and **another endpoint** (changed in Settings, no page reload, grants still in
+  memory) → each raises a fresh prompt naming the new destination; denial sends nothing.
+- **Clear Chat** withdraws the grant; the next turn asks again.
+- **No provider request occurred while any prompt was open** — dispatch counts at each prompt were
+  [0,1,2,3], i.e. only previously approved legs had been sent.
+- **30-minute expiry** and **fallback-recipient authorisation** are **unit-verified**
+  (`cloudConsent` clock seam; `cloudFallback.test.ts`) — the fixture has one destination, and a
+  fixed-host provider cannot be redirected to it.
+
+### Duplicate Mission — the application outcome is truthful
+
+An authorised Mission creates one durable row with `✓ Mission created`; the identical request again
+creates **no second row** and the turn's final text is the HANDLER's
+`Already monitoring RFI-313 — … — no second responsibility was created.`, with no created-confirmation
+and no applied-write record. `list_reminders` now hands the follow-up provider request the Mission's
+`MISSION [active]` status, objective and canonical target. After a real restart the Mission survives
+and the duplicate is refused again. The earlier "no Mission is on record" sentence came from a turn in
+which the model did not call the tool; no denial-of-existence checker was added (that would be a
+second claim checker).
+
+### AI-audit visibility (assessed, not redesigned)
+
+Chat-created rows are **already durably logged** (`ai_operations_log` from
+`agentController.logToolOperation`, plus `appliedWrites`/`verifiedConfirmations` on the assistant
+metadata). The header **Actions** panel reads `useAiAuditStore`, whose stated scope is items the AI
+created **autonomously**; `ExecutionContext.aiSource` is set by the autonomous loop, Workflow Rules,
+JARVIS, Playbooks, the Telegram bridge and scaffold services — not by chat. Adding it to chat would
+duplicate a UI record of an action that is already logged, and would put user-requested writes into an
+"autonomous actions" panel. **No change made**; a future integration is one line plus an explicit
+product decision about what that panel is for.
+
+### Explicitly unchanged / not verified
+
+Not changed: cloud-first DeepSeek routing, explicit Gemini/alternative selection, local Qwen, tool
+registry, executor architecture, task/Mission/watch authority, event-watch notification, JARVIS
+policy, Playbook quarantine, HTTP/Telegram authority, P-10/P-11 identity, briefing layout.
+Not verified live in this pass: OpenRouter / DeepSeek Direct / Gemini consent UX against the fixture
+(fixed hosts); 30-minute expiry and fallback recipients at native level.

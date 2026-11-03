@@ -1,0 +1,176 @@
+{
+  "kind": "one-atlas-mission-duplicate-truth",
+  "startedAt": "2026-11-03T19:15:09.002Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "appExeSha256": "1094B416F03E3CF9D7C14D0077F3592B0EB2E1F595B6BB0FB893A7B49B4E8E21",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_mission_dupe_26116_1793733309002",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint → deterministic local fixture",
+    "model": "fixture-cloud-model",
+    "endpoint": "http://127.0.0.1:18097/v1"
+  },
+  "turns": [
+    {
+      "id": "create",
+      "text": "Fylgdu RFI-313 eftir þar til henni er svarað.",
+      "consents": 1,
+      "dispatch": 1,
+      "missionRows": 1
+    },
+    {
+      "id": "duplicate",
+      "text": "Fylgdu RFI-313 eftir þar til henni er svarað.",
+      "consents": 0,
+      "dispatch": 1,
+      "missionRows": 1
+    },
+    {
+      "id": "explain",
+      "text": "Hvaða ábyrgð ertu með í þessu verkefni?",
+      "consents": 0,
+      "dispatch": 2
+    },
+    {
+      "id": "duplicate-after-restart",
+      "text": "Fylgdu RFI-313 eftir þar til henni er svarað.",
+      "consents": 0,
+      "dispatch": 0,
+      "missionRows": 1
+    }
+  ],
+  "checks": [
+    {
+      "name": "create-one-row",
+      "ok": true,
+      "detail": "1 Mission row(s)"
+    },
+    {
+      "name": "create-bound",
+      "ok": true,
+      "detail": "{\"project\":\"12ac5b4d-06ae-4e4a-88aa-87e316d354fe\",\"target\":\"rfi\"}"
+    },
+    {
+      "name": "create-active",
+      "ok": true,
+      "detail": "status=active"
+    },
+    {
+      "name": "create-answer-affirms",
+      "ok": true,
+      "detail": "\"Mission created — I'll keep on RFI-313 — Frágangur á klæðningu until it's resolved.\""
+    },
+    {
+      "name": "create-verified-confirmation",
+      "ok": true,
+      "detail": "[\"✓ Mission created\"]"
+    },
+    {
+      "name": "duplicate-no-second-row",
+      "ok": true,
+      "detail": "1 Mission row(s)"
+    },
+    {
+      "name": "duplicate-existing-row-unchanged",
+      "ok": true,
+      "detail": "id=si_1793733314979_a98205d5c4b54f78a4b8c0993599ca22"
+    },
+    {
+      "name": "duplicate-answer-is-handler-refusal",
+      "ok": true,
+      "detail": "\"Already monitoring RFI-313 — Frágangur á klæðningu — no second responsibility was created.\""
+    },
+    {
+      "name": "duplicate-answer-names-target",
+      "ok": true,
+      "detail": "\"Already monitoring RFI-313 — Frágangur á klæðningu — no second responsibility was created.\""
+    },
+    {
+      "name": "duplicate-does-not-deny-existence",
+      "ok": true,
+      "detail": "\"Already monitoring RFI-313 — Frágangur á klæðningu — no second responsibility was created.\""
+    },
+    {
+      "name": "duplicate-no-created-confirmation",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "duplicate-not-recorded-as-applied",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "read-tool-saw-the-mission",
+      "ok": true,
+      "detail": "the follow-up provider request carried the Mission facts"
+    },
+    {
+      "name": "read-tool-states-target",
+      "ok": true,
+      "detail": "target id 712ad6c4-8b61-4d65-bfc5-c0d28c4f9346"
+    },
+    {
+      "name": "read-tool-states-objective",
+      "ok": true,
+      "detail": "objective stated to the model"
+    },
+    {
+      "name": "read-tool-states-status",
+      "ok": true,
+      "detail": "status stated to the model"
+    },
+    {
+      "name": "restart-mission-survives",
+      "ok": true,
+      "detail": "1 row(s), id=si_1793733314979_a98205d5c4b54f78a4b8c0993599ca22"
+    },
+    {
+      "name": "restart-duplicate-no-second-row",
+      "ok": true,
+      "detail": "1 Mission row(s)"
+    },
+    {
+      "name": "restart-duplicate-truthful",
+      "ok": true,
+      "detail": "\"Already monitoring RFI-313 — Frágangur á klæðningu — no second responsibility was created.\""
+    }
+  ],
+  "limitations": [
+    "Deterministic fake model only: proves the application contract, not model quality.",
+    "A model that answers a read question without calling any tool can still write a false sentence; this harness does not — and cannot — prove otherwise."
+  ],
+  "verdict": "MISSION DUPLICATE TRUTH ACCEPTED",
+  "seeded": {
+    "projectId": "12ac5b4d-06ae-4e4a-88aa-87e316d354fe",
+    "rfiNo": "RFI-313"
+  },
+  "missionsBeforeRestart": [
+    {
+      "id": "si_1793733314979_a98205d5c4b54f78a4b8c0993599ca22",
+      "project_id": "12ac5b4d-06ae-4e4a-88aa-87e316d354fe",
+      "commitment_kind": "mission",
+      "mission_kind": "rfi_resolution",
+      "mission_status": "active",
+      "mission_objective": "Fá svar við RFI-313",
+      "mission_target_type": "rfi",
+      "mission_target_id": "712ad6c4-8b61-4d65-bfc5-c0d28c4f9346",
+      "title": "Fá svar við RFI-313"
+    }
+  ],
+  "missionsAfterRestart": [
+    {
+      "id": "si_1793733314979_a98205d5c4b54f78a4b8c0993599ca22",
+      "project_id": "12ac5b4d-06ae-4e4a-88aa-87e316d354fe",
+      "commitment_kind": "mission",
+      "mission_kind": "rfi_resolution",
+      "mission_status": "active",
+      "mission_objective": "Fá svar við RFI-313",
+      "mission_target_type": "rfi",
+      "mission_target_id": "712ad6c4-8b61-4d65-bfc5-c0d28c4f9346",
+      "title": "Fá svar við RFI-313"
+    }
+  ],
+  "finishedAt": "2026-11-03T19:15:24.558Z",
+  "assertions": 19,
+  "failures": []
+}

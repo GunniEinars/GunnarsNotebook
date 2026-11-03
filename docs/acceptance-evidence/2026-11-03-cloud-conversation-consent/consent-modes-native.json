@@ -1,0 +1,485 @@
+{
+  "kind": "one-atlas-cloud-consent-modes",
+  "startedAt": "2026-11-03T19:13:06.977Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "appExeSha256": "1094B416F03E3CF9D7C14D0077F3592B0EB2E1F595B6BB0FB893A7B49B4E8E21",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_modes_25896_1793733186977",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint → deterministic local fixture",
+    "model": "fixture-cloud-model",
+    "endpoint": "http://127.0.0.1:18096/v1",
+    "externalRequests": 0,
+    "note": "Fake model only. Proves the consent/authorization contract, not model quality."
+  },
+  "turns": [
+    {
+      "id": "A-per-request",
+      "text": "Fyrir per-beiðni prófun: skoðaðu verkefnið. 1793733193254",
+      "consents": [
+        {
+          "id": "cloud-consent-1-c6wa40",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:15.111Z"
+        },
+        {
+          "id": "cloud-consent-3-vzijcv",
+          "trigger": "follow_up",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha · 1 tool result(s) added\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 1,
+          "answeredAt": "2026-11-03T19:13:16.039Z"
+        },
+        {
+          "id": "cloud-consent-5-exx15f",
+          "trigger": "follow_up",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha · 2 tool result(s) added\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 2,
+          "answeredAt": "2026-11-03T19:13:16.823Z"
+        },
+        {
+          "id": "cloud-consent-7-tn7s5p",
+          "trigger": "follow_up",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha · 3 tool result(s) added\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 3,
+          "answeredAt": "2026-11-03T19:13:17.942Z"
+        }
+      ],
+      "dispatchDelta": 4,
+      "modelPerRequest": [
+        "fixture-cloud-model",
+        "fixture-cloud-model",
+        "fixture-cloud-model",
+        "fixture-cloud-model"
+      ],
+      "preApprovalDispatchCounts": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "id": "B-conversation",
+      "text": "Fyrir samtalsleyfi prófun: skoðaðu verkefnið. 1793733200149",
+      "consents": [
+        {
+          "id": "cloud-consent-9-4i9aaz",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:21.523Z"
+        }
+      ],
+      "dispatchDelta": 4,
+      "modelPerRequest": [
+        "fixture-cloud-model",
+        "fixture-cloud-model",
+        "fixture-cloud-model",
+        "fixture-cloud-model"
+      ]
+    },
+    {
+      "id": "B2-related-turn",
+      "text": "Og hvað með næstu viku? 1793733202538",
+      "consents": [],
+      "dispatchDelta": 1
+    },
+    {
+      "id": "C1-other-project",
+      "text": "Skoðaðu þetta verkefni. 1793733204446",
+      "consents": [
+        {
+          "id": "cloud-consent-b-2gc4wq",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "f6252bca-070d-46a6-b0b1-f906ef1bfe04",
+          "scope": "project",
+          "project-name": "Consent Bravo",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Bravo\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:25.625Z"
+        }
+      ],
+      "dispatchDelta": 0
+    },
+    {
+      "id": "C1b-alpha-still-covered",
+      "text": "Aftur í fyrra verkefni. 1793733206646",
+      "consents": [],
+      "dispatchDelta": 1
+    },
+    {
+      "id": "C2-model-change",
+      "text": "Með öðru líkani. 1793733210486",
+      "consents": [
+        {
+          "id": "cloud-consent-c-trz21o",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model-alt",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model-alt · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:31.737Z"
+        }
+      ],
+      "dispatchDelta": 0
+    },
+    {
+      "id": "C3-endpoint-change",
+      "text": "Með öðrum endapunkti. 1793733216477",
+      "consents": [
+        {
+          "id": "cloud-consent-d-3wctc0",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/alt/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/alt/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:37.703Z"
+        }
+      ],
+      "dispatchDelta": 0
+    },
+    {
+      "id": "D-clear-chat",
+      "text": "Eftir hreinsun. 1793733224332",
+      "consents": [
+        {
+          "id": "cloud-consent-g-c7r23k",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:45.653Z"
+        }
+      ],
+      "dispatchDelta": 0
+    },
+    {
+      "id": "E-write-under-grant",
+      "text": "Búðu til verkþátt sem heitir CONSENT-MODES-TASK í þessu verkefni. 1793733226379",
+      "consents": [
+        {
+          "id": "cloud-consent-h-j9235n",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18096/v1",
+          "fallbacks": "",
+          "project": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+          "scope": "project",
+          "project-name": "Consent Alpha",
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18096/v1 · Project: Consent Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-03T19:13:47.721Z"
+        }
+      ],
+      "dispatchDelta": 1
+    }
+  ],
+  "checks": [
+    {
+      "name": "seed",
+      "ok": true,
+      "detail": "alpha=c98ae971-0d6b-4352-8c75-e807d624ccb3 bravo=f6252bca-070d-46a6-b0b1-f906ef1bfe04"
+    },
+    {
+      "name": "provider-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"url\":\"http://127.0.0.1:18096/v1\"}"
+    },
+    {
+      "name": "A-prompt-count",
+      "ok": true,
+      "detail": "4 prompt(s) for 4 provider request(s)"
+    },
+    {
+      "name": "A-triggers",
+      "ok": true,
+      "detail": "cloud_route,follow_up,follow_up,follow_up"
+    },
+    {
+      "name": "A-dispatch-count",
+      "ok": true,
+      "detail": "4 cloud request(s)"
+    },
+    {
+      "name": "A-each-request-authorised",
+      "ok": true,
+      "detail": "every prompt named the fixture model and was answered per-request"
+    },
+    {
+      "name": "A-no-prompt-reused",
+      "ok": true,
+      "detail": "each provider request raised its OWN prompt"
+    },
+    {
+      "name": "A-nothing-sent-before-approval",
+      "ok": true,
+      "detail": "preApproval counts [0,1,2,3]"
+    },
+    {
+      "name": "A-project-scope",
+      "ok": true,
+      "detail": "scope=project"
+    },
+    {
+      "name": "B-single-prompt",
+      "ok": true,
+      "detail": "1 prompt(s) for 4 provider request(s)"
+    },
+    {
+      "name": "B-grant-decision",
+      "ok": true,
+      "detail": "decision=conversation"
+    },
+    {
+      "name": "B-dispatch-count",
+      "ok": true,
+      "detail": "4 provider request(s) under the conversation grant"
+    },
+    {
+      "name": "B2-no-new-prompt",
+      "ok": true,
+      "detail": "0 prompt(s)"
+    },
+    {
+      "name": "B2-dispatched",
+      "ok": true,
+      "detail": "1 provider request(s)"
+    },
+    {
+      "name": "C1-project-change-prompts",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "C1-prompt-names-other-project",
+      "ok": true,
+      "detail": "project=f6252bca-070d-46a6-b0b1-f906ef1bfe04"
+    },
+    {
+      "name": "C1-denial-sends-nothing",
+      "ok": true,
+      "detail": "0 provider request(s)"
+    },
+    {
+      "name": "C1b-scoped-denial-keeps-alpha",
+      "ok": true,
+      "detail": "0 prompt(s) after returning to Alpha"
+    },
+    {
+      "name": "C2-model-change-prompts",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "C2-prompt-names-new-model",
+      "ok": true,
+      "detail": "model=fixture-cloud-model-alt"
+    },
+    {
+      "name": "C2-denial-sends-nothing",
+      "ok": true,
+      "detail": "0 provider request(s)"
+    },
+    {
+      "name": "C2-settings-persisted-model",
+      "ok": true,
+      "detail": "{\"model\":\"fixture-cloud-model-alt\",\"url\":\"http://127.0.0.1:18096/v1\"}"
+    },
+    {
+      "name": "C3-endpoint-change-prompts",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "C3-prompt-names-new-endpoint",
+      "ok": true,
+      "detail": "endpoint=http://127.0.0.1:18096/alt/v1"
+    },
+    {
+      "name": "C3-denial-sends-nothing",
+      "ok": true,
+      "detail": "0 provider request(s)"
+    },
+    {
+      "name": "D-grant-established",
+      "ok": true,
+      "detail": "consents=1 dispatch=1"
+    },
+    {
+      "name": "D-clear-requires-consent",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "D-clear-no-dispatch",
+      "ok": true,
+      "detail": "0 provider request(s)"
+    },
+    {
+      "name": "E-consent-raised",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "E-exactly-one-write",
+      "ok": true,
+      "detail": "1 row(s)"
+    },
+    {
+      "name": "E-write-in-alpha",
+      "ok": true,
+      "detail": "projectId=c98ae971-0d6b-4352-8c75-e807d624ccb3"
+    },
+    {
+      "name": "E-verified-confirmation",
+      "ok": true,
+      "detail": "[\"✓ Task created — CONSENT-MODES-TASK\"]"
+    },
+    {
+      "name": "E-applied-write-recorded",
+      "ok": true,
+      "detail": "[\"create_task\"]"
+    },
+    {
+      "name": "E-attribution-is-cloud",
+      "ok": true,
+      "detail": "{\"model\":\"fixture-cloud-model\",\"route\":\"cloud\"}"
+    },
+    {
+      "name": "E-answer-names-the-row",
+      "ok": true,
+      "detail": "\"Task \"CONSENT-MODES-TASK\" created. Task \"CONSENT-MODES-TASK\" created.\""
+    }
+  ],
+  "limitations": [
+    "Deterministic fake model only: no model-quality or live-provider claim.",
+    "OpenRouter / DeepSeek Direct / Gemini fixed hosts cannot be redirected to a fixture; their transport is contract-tested separately.",
+    "30-minute expiry and fallback-recipient authorisation are unit-tested (consent clock seam / cloudFallback.test.ts), not reproduced here."
+  ],
+  "verdict": "CONSENT MODES NATIVE ACCEPTED",
+  "seeded": {
+    "alphaId": "c98ae971-0d6b-4352-8c75-e807d624ccb3",
+    "bravoId": "f6252bca-070d-46a6-b0b1-f906ef1bfe04"
+  },
+  "finishedAt": "2026-11-03T19:13:48.782Z",
+  "assertions": 35,
+  "failures": []
+}

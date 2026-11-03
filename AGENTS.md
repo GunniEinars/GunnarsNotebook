@@ -6343,3 +6343,43 @@ passed.** Full record: `docs/acceptance-evidence/2026-11-03-jarvis-workday/REPOR
 No new agent, executor, router, Mission engine, briefing engine, schema migration, autonomous write,
 installer, installation, push or tag. Production data, credentials and the installed application were
 untouched.
+
+---
+
+## 2026-11-03 — cloud conversation consent & outcome accuracy (Phase B acceptance)
+
+**Status: builder acceptance. No production source changed, no installer, no installation, no push.
+Installed production remains v3.79.38-rc.1.** Phase A is committed locally at `dc4b756` (tree
+`230d00c`); the acceptance record and its evidence are committed in this increment, and any later
+consent-UI polish stays uncommitted for review.
+
+- **Consent modes, measured in the real app** (`.e2e-tauri/one-atlas-cloud-consent-modes.mjs`,
+  **35/35**, deterministic fake provider): a four-provider-request turn costs **4 prompts** under
+  per-request approval (`cloud_route` + 3 × `follow_up`) and **1 prompt** under
+  `Allow for this conversation (30 min)`; a related turn in the same conversation/project costs
+  **0**. A one-request grant is content-bound by design; the conversation grant is bound to
+  provider + cloud provider + model + recipient list + conversation + project for 30 minutes.
+- **The workday's 10 prompts were per-request mode, not a defect** (one per provider request:
+  4+1+2+1+1+1). **No consent defect was reproduced, so the security contract was not modified.**
+- **Invalidation, native:** another project, another model and another endpoint (changed through the
+  real Settings form, no reload) each raise a fresh prompt naming the new destination; Clear Chat
+  withdraws the grant; a denial sends nothing; a scoped denial leaves another project's grant alive.
+  No provider request occurs while a prompt is open (dispatch counts [0,1,2,3]). Expiry and
+  fallback-recipient behaviour remain unit-verified.
+- **Duplicate Mission is application-truthful** (`.e2e-tauri/one-atlas-mission-duplicate-truth.mjs`,
+  **19/19** across a restart): one row, the second request returns the handler's
+  `Already monitoring …` refusal with no created-confirmation and no applied-write record, and
+  `list_reminders` now gives the model the Mission's status, objective and canonical target. The
+  earlier "no Mission is on record" wording came from a turn with no tool call; no denial-of-existence
+  checker was added.
+- **AI audit:** chat-created rows are already durably logged (`ai_operations_log` +
+  `appliedWrites`/`verifiedConfirmations`). `ExecutionContext.aiSource` is not set by chat, so the
+  header Actions panel (`useAiAuditStore`, autonomous-only by its own docstring) omits them. No store
+  redesign; a future integration is one field plus a product decision.
+- **Unchanged:** cloud-first DeepSeek routing, explicit Gemini/alternative selection, local Qwen,
+  tool registry/executor, Mission/watch/task authority, event-watch notifications, JARVIS policy,
+  Playbook quarantine, HTTP/Telegram authority, P-10/P-11 identity, briefing layout.
+- **Not verified live in this pass:** fixed-host provider consent UX (OpenRouter / DeepSeek Direct /
+  Gemini cannot be redirected to the fixture), and 30-minute expiry at native level.
+
+Full evidence: `docs/acceptance-evidence/2026-11-03-cloud-conversation-consent/REPORT.md`.
