@@ -2320,18 +2320,22 @@ monitoring stays OFF by default and was not enabled by this change.
   process restart. Report:
   `docs/acceptance-evidence/2026-11-02-mission-chat-authority/native-mission-chat-authority-report.json`.
 - Legacy Mission E2E: creation assertions pass in all four parts - Part 19 **5/5**, Part 20 **1/1**,
-  Part 21 **4/4**, Part 22 **1/1**. Their later lifecycle steps still fail because the scripts ask
-  for `update_rfi`/`update_deliverable` through a state-report message and/or a status value the chat
-  authority does not settle; that is a separate update-authority gap, not Mission creation. This
-  release does **not** claim Parts 19-22 pass.
+  Part 21 **4/4**, Part 22 **1/1**. The later lifecycle steps that previously failed now pass (see
+  §33): an explicit status command closes/answers the RFI or moves the deliverable, and the existing
+  evaluator completes the Mission. Those parts must be run with `GNN_E2E_AUTONOMY=1`, because
+  proactive monitoring is OFF by default (v3.79.33) and the Mission evaluator is owned by that
+  runtime. Focused runs: Part 19 **12/12**, Part 20 **16/16**, Part 21 **16/16**, Part 22
+  **17/17**. This does **not** claim the full suite is green: Part 18 (`watch_for_event`) still has
+  no chat grant family.
 
 ### Remaining limitations (explicit)
 
-- `watch_for_event` still has no chat grant family, so Parts 18 and the watch half remain blocked.
+- `watch_for_event` still has no chat grant family, so Part 18 and the watch half remain blocked.
 - The HTTP bridge still fails writes closed; Telegram chat-turn generation still resolves the local
   backend and does not run the renderer claim check. Neither is changed here.
-- A deliverable Mission named only by title has no preflight source; its target is resolved by the
-  handler, not bound before inference. A reference-coded deliverable is bound.
+- A deliverable Mission named only by title still relies on the handler's title lookup for its
+  target; a reference-coded deliverable (`AF-…`) is preflight-resolved and bound before inference
+  (§33 added that source).
 - Mission **execution** is not enabled or authorised by this increment. The parent-only executor,
   approval gate, JARVIS worker boundary, Playbook quarantine and autonomy defaults are unchanged.
 - A grant is per turn; a later duplicate request is refused by the durable active-Mission guard,
@@ -2339,3 +2343,147 @@ monitoring stays OFF by default and was not enabled by this change.
 - No live-model Mission-quality run was performed; the native provider is a localhost scripted
   stand-in. DeepSeek V4.1 Flash 1017 remains the intended production primary; Gemini/DeepSeek Direct
   selection, consent and attribution are unchanged and were not re-run live.
+
+---
+
+## 33. Canonical RFI / deliverable status-update authority (development tree, 2026-11-02)
+
+**Status: implemented, unit-tested and natively accepted on the changed-source unbundled binary.
+Committed locally in this closeout as `fix(atlas): authorize canonical rfi and deliverable status
+updates`; not installed, not pushed, no installer.** Production remains **v3.79.38-rc.1**. The
+preceding Mission-creation increment is committed locally as
+`5bb4d353ef75bc8d789b16caa98ae113d2b4064e`
+(`fix(atlas): authorize project-bound mission creation from chat`, tree
+`e6ab881e5c6cc7c1f902147c7c618eb76d609319`).
+
+| Capability | State after this closeout |
+|---|---|
+| Mission creation (`create_mission`) | implemented and native-tested; committed as `5bb4d353…` |
+| RFI / deliverable status authority | implemented, unit-tested and natively tested; committed in this closeout |
+| Mission evaluation | the existing conditional/read-only engine; unchanged |
+| Mission autonomous execution | **NOT enabled** by this work |
+| `watch_for_event` chat creation | **NOT authorised yet**; still pending the separate event-watch increment, so legacy Part 18 remains blocked |
+| Undo for status updates | **unavailable** — no status-update operation-log entry is written |
+| Live-model quality | **not verified** in this increment; the native provider is a scripted localhost stand-in |
+
+### The question this closes
+
+"The user asked to close RFI-004 / mark AF-102 delivered. Atlas must be able to do exactly that,
+through the ONE authority system, and nothing else." It could not, for five separate reasons, all
+reproduced against the REAL resolver and the REAL executor:
+
+1. **`STATUS_CONSTRAINTS.rfi` only knew `closed`, `answered` and `rejected`.** An ordinary
+   "Settu RFI-777 í drög" (`draft`) settled NO value, so the update branch issued no grant.
+2. **There was no `deliverable` entry in `STATUS_CONSTRAINTS` at all**, and `statusVocabulary` could
+   not name `DELIVERABLE_STATUSES`. Every `update_deliverable` turn therefore failed structurally —
+   the branch required a status constraint it could never produce.
+3. **`AF-102` named no register and no preflight source.** `/af-\d+/` was not a deliverable pattern,
+   and the deliverable reference was absent from `REFERENCE_SOURCES`, so the app could not resolve
+   the row the user had named and could not bind its canonical id before inference.
+4. **A grant could only be satisfied by `id`/`targetName`.** A model addressing the row with the
+   register's OWN lookup key (`rfiNo`, `code`, `subject`, `title`) did not match, even though the
+   handler resolves exactly those keys.
+5. **The legacy Mission scripts asked for the update with a state report** ("AF-102 er í vinnslu"),
+   which is not an instruction. Under the bounded rule below it grants nothing — deliberately.
+
+### What is authorised, exactly
+
+**One explicit instruction, one app-resolved row, one `status` field, one canonical value the user's
+own words settle.**
+
+- **Target:** resolved by `entityPreflight` before inference (RFI reference/title; deliverable
+  reference `AF-…` or the register noun). The grant binds `exactTargetId` plus the app-resolved
+  `reference` and `label` as `targetAliases`. The model may address the row by id, reference or
+  exact label/subject; any OTHER id or name fails `grantMatches`. A non-UUID `id` is treated as a
+  name (the codebase convention), but only when it equals a bound alias.
+- **Field:** `allowedFields: ['status']`. A call carrying ANY other writable field
+  (`response`, `priority`, `costImpact`, `responseDue`, `plannedDue`, …) is refused whole, so a
+  correctly authorised status cannot launder a sibling write.
+- **Value:** `allowedValues: { status: [the settled value] }`, asserted against the register's own
+  vocabulary (`RFI_STATUSES`, `DELIVERABLE_STATUSES`). A model-chosen different value is refused.
+- **Scope:** the turn's app-established project and conversation. A model-named different
+  `projectId` is refused, and a chat authority presented under a different turn project is refused
+  before any handler runs.
+- **Use:** single-cardinality, single-use. A replay or a second update under one grant fails
+  `REPLAY`; the second write is never executed.
+- **Instruction boundary:** read-only questions, state reports, quoted instructions and negated
+  instructions grant nothing. The shared instruction gate (`instructionWriteGate`) removes any grant
+  it denies, and the write envelope still applies.
+- **Create is not an escape hatch.** `skrá` is an unsettled create/update verb; when a create-shaped
+  clause names a reference the app has ALREADY resolved in that register, no create grant is issued
+  (the v3.50.0 duplicate-row shape). `Skráðu AF-102 sem afhenta` is therefore refused, and the user
+  is asked to restate it as an update — it never reaches `create_deliverable`/`create_rfi`.
+- **Read-back before success.** `rfi_update` / `deliverable_update` already re-read the persisted row
+  inside the same command and return it; the handler now additionally refuses when the returned
+  `status` is not the requested one, instead of composing a confirmation from the request.
+
+### What is NOT authorised
+
+- Any non-status field (`response`, priority, cost impact, dates). The RFI response text is not
+  written by this path; it requires its own explicit, quoted change and is out of scope.
+- A status the register cannot hold (`in_progress` on an RFI, `answered` on a deliverable, or the
+  invented `issued` deliverable status).
+- A transition the user did not name. **There is no status-transition matrix in the application** —
+  the RFI and deliverable editors both allow any vocabulary value — so authority is value-level, and
+  no stricter state machine was invented for chat only. This is a documented limitation, not a claim
+  that any transition is "supported".
+- Mission evaluation, execution, workers, Playbooks, proposals, notifications, task creation or any
+  other register write. A status change may cause the EXISTING Mission evaluator to observe the new
+  state later; the Mission acquires no write authority from it.
+
+### Contracts reused (not reimplemented)
+
+`RFI_STATUSES` (`rfiStatus.ts`), `DELIVERABLE_STATUSES` (`shared/types`), `resolveRegisterTarget` +
+`pickUpdateReference` (`toolExecutor`/`targetResolution`), `resolveChatMutationAuthority` +
+`authorizeMutation` (`atlasRuntime`), `diffUpdate` (no-op refusal), `instructionWriteGate`,
+`wasApplied`, the project lifecycle gate, and the human-approval policy. No new executor, tool,
+status vocabulary or second authority system.
+
+### Files
+
+- `src/renderer/lib/atlasRuntime/chatAuthority.ts` — RFI `draft`/`submitted`/`under_review`; the full
+  deliverable constraint table; `statusVocabulary('deliverable')`; app-resolved target aliases;
+  create-with-existing-reference fail-closed.
+- `src/renderer/lib/atlasRuntime/entityPreflight.ts` — deliverable `AF` reference source.
+- `src/renderer/lib/atlasRuntime/intent.ts` — `AF-\d+` names the deliverable register.
+- `src/renderer/lib/atlasRuntime/mutationAuthority.ts` — register lookup keys as target names when
+  no id is present; non-UUID id as a name only when it matches an alias; `code` selector for
+  deliverables; `title` tolerated only as the lookup; cross-conversation project refusal for chat.
+- `src/renderer/lib/atlasRuntime/mutationProvenance.ts` — inflected Icelandic synonyms for the
+  canonical values (so the provenance gate agrees with the authority that already bound them).
+- `src/renderer/lib/toolExecutor.ts` — status read-back verification on both handlers.
+- `src/renderer/tests/missionStatusAuthority.test.ts` — 34 focused cases.
+- `.e2e-tauri/mission-status-authority.mjs` — native acceptance on the guarded isolated root.
+
+### Evidence
+
+- Unit: `missionStatusAuthority` **34/34**; full suite **8,967 passed / 25 skipped / 0 failed**
+  (541 files). `chatGrantFieldEnforcement`, `chatAuthority`, `mutationAuthority`,
+  `registerTargeting`, `missionChatAuthority`, `atlasRuntime`, `atlasCapability`,
+  `registerStatusParity` all green.
+- Native (built bundle, isolated guarded root, scripted localhost provider):
+  `.e2e-tauri/mission-status-authority.mjs` **28/28**, including restart persistence and the Mission
+  completion through the EXISTING evaluator. Report:
+  `docs/acceptance-evidence/2026-11-02-mission-status-authority/`.
+- Legacy Mission lifecycle, run with `GNN_E2E_AUTONOMY=1` (the existing runtime owns the evaluator):
+  Part 19 **12/12**, Part 20 **16/16**, Part 21 **16/16**, Part 22 **17/17**. The scenario fixtures
+  now ask with an explicit command (`Settu/Merktu …`) and the queued action carries only `status`;
+  a state report is covered as a NEGATIVE in the unit and native suites.
+- Cloud/local regressions: `one-atlas-cloud-fixture-acceptance` **34/34**;
+  `cloud-seam-regression` passed; `one-atlas-meeting-handoff-acceptance` **48/48**;
+  `mission-chat-authority` **18/18**. Fixture results are not model-quality measurements.
+- Rust: mission-tagged tests **9/9**; no Rust source changed.
+
+### Remaining limitations (explicit)
+
+- `watch_for_event` still has no `REGISTER_GRANTS` family, so Part 18 remains blocked (unchanged).
+- The HTTP bridge still fails writes closed; the Telegram chat turn still resolves the local backend
+  and does not run the renderer claim check (pre-existing, deferred).
+- No update operation-log/Undo entry exists or is claimed. The AI audit/Undo store records CREATED
+  rows only; this path changes a field on an existing row and adds nothing to it.
+- An update grant is per turn; a later repeated request is a new turn with a new grant, and the
+  no-op check (`diffUpdate`) refuses an identical re-assertion.
+- Live provider quality was not measured. DeepSeek V4.1 Flash 1017 remains the intended primary;
+  Gemini, DeepSeek Direct, OpenRouter alternatives and local Qwen are unchanged.
+- Native Mission evaluation requires proactive monitoring to be ON (the evaluator's existing gate);
+  the status authority itself does not depend on it.

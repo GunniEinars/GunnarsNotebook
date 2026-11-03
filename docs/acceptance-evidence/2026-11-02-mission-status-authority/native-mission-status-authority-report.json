@@ -1,0 +1,148 @@
+{
+  "at": "2026-11-03T00:35:11.319Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_mission_status_18900_1793665950891",
+  "checks": [
+    {
+      "step": "isolated-root",
+      "ok": true,
+      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_mission_status_18900_1793665950891\"}"
+    },
+    {
+      "step": "rfi-explicit-close",
+      "ok": true,
+      "message": "RFI-701 status=closed"
+    },
+    {
+      "step": "rfi-sibling-untouched",
+      "ok": true,
+      "message": "the other RFI in the project is untouched"
+    },
+    {
+      "step": "deliverable-explicit-start",
+      "ok": true,
+      "message": "AF-101 status=in_progress"
+    },
+    {
+      "step": "read-only-refused",
+      "ok": true,
+      "message": "a question left RFI-701 at closed"
+    },
+    {
+      "step": "state-report-refused",
+      "ok": true,
+      "message": "a report left AF-101 at in_progress"
+    },
+    {
+      "step": "negated-refused",
+      "ok": true,
+      "message": "a negated request left RFI-702 submitted"
+    },
+    {
+      "step": "wrong-id-refused",
+      "ok": true,
+      "message": "the model could not close RFI-701 while the user named RFI-702"
+    },
+    {
+      "step": "unrelated-field-refused",
+      "ok": true,
+      "message": "unrelated priority was refused (status=in_progress, priority=medium)"
+    },
+    {
+      "step": "wrong-status-refused",
+      "ok": true,
+      "message": "a different status was refused (in_progress)"
+    },
+    {
+      "step": "wrong-project-refused",
+      "ok": true,
+      "message": "the bound project row was not re-written by a call naming another project"
+    },
+    {
+      "step": "wrong-project-not-created",
+      "ok": true,
+      "message": "no RFI-701 was written into the other project"
+    },
+    {
+      "step": "same-ref-correct-project",
+      "ok": true,
+      "message": "this project's RFI-703=closed"
+    },
+    {
+      "step": "same-ref-other-untouched",
+      "ok": true,
+      "message": "the other project's RFI-703=submitted"
+    },
+    {
+      "step": "status-phase-no-task",
+      "ok": true,
+      "message": "no status write created a task"
+    },
+    {
+      "step": "status-phase-no-proposal",
+      "ok": true,
+      "message": "no status write raised a proposal"
+    },
+    {
+      "step": "mission-created",
+      "ok": true,
+      "message": "Mission si_1793666092813_09e8955c059148f3923bf5bbcfe2cbc2"
+    },
+    {
+      "step": "mission-canonical-target",
+      "ok": true,
+      "message": "missionTargetId=901e5301-fe33-4b33-99e7-4a7cab91fae9"
+    },
+    {
+      "step": "mission-target-answered",
+      "ok": true,
+      "message": "the user-authorised answer landed on the canonical RFI"
+    },
+    {
+      "step": "mission-completed-read-only",
+      "ok": true,
+      "message": "Mission status=completed"
+    },
+    {
+      "step": "mission-completed-activity",
+      "ok": true,
+      "message": "the existing evaluator recorded mission.completed"
+    },
+    {
+      "step": "no-proposal-auto-applied",
+      "ok": true,
+      "message": "no proposal was applied without approval (0 proposal row(s))"
+    },
+    {
+      "step": "no-task-side-effect",
+      "ok": true,
+      "message": "no task was created by any status change"
+    },
+    {
+      "step": "no-proposal-side-effect",
+      "ok": true,
+      "message": "proposal count unchanged (0)"
+    },
+    {
+      "step": "restart-rfi-persisted",
+      "ok": true,
+      "message": "RFI-701=closed, RFI-704=answered"
+    },
+    {
+      "step": "restart-deliverable-persisted",
+      "ok": true,
+      "message": "AF-101=in_progress"
+    },
+    {
+      "step": "restart-mission-terminal",
+      "ok": true,
+      "message": "Mission=completed"
+    },
+    {
+      "step": "restart-no-auto-apply",
+      "ok": true,
+      "message": "no proposal was applied across the restart"
+    }
+  ],
+  "failures": []
+}

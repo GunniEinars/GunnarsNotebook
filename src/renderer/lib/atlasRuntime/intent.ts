@@ -286,7 +286,12 @@ export const REGISTERS: RegisterSpec[] = [
   R('procurement', ['procurement_package', 'bidder', 'procurement'], [/(?<!\p{L})útboð/iu, /tilboðsgjaf/iu, /bjóðend/iu, /\bprocurement\b/i, /\btenders?\b/i, /\bbidders?\b/i]),
   R('coordination', ['coordination_milestone', 'interface', 'coordination', 'coordination_readiness', 'upsert_coordination_readiness'], [/samræming/iu, /snertiflet/iu, /\bcoordination\b/i, /\binterfaces?\b/i, /\bhandoffs?\b/i, /readiness/iu, /(?<!\p{L})viðbúnað/iu, /(?<!\p{L})viðbún/iu]),
   R('contact', ['contact'], [/tengilið/iu, /\bcontacts?\b/i]),
-  R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i]),
+  // Delivery 8's register, and its reference (`AF-102`) is how a PM names one.
+  // Without the prefix a turn like "Settu AF-102 í vinnslu" named NO register:
+  // the write-basis candidate had no register, no preflight source was queried,
+  // and the update authority could not be issued. The prefix requires AF + a
+  // dash + digits, so the Icelandic preposition "af" can never match.
+  R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i, /\baf-\d+/i]),
   R('meeting', ['meeting_minute', 'read_meeting_minute', 'read_communication'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
   // `communication` is the Live Communications Intelligence ledger: what Atlas has
   // already read from the mailbox and calendar, with what it understood. It is the

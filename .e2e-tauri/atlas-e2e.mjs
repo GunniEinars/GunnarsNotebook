@@ -1731,13 +1731,20 @@ async function scenarioMissionLifecycle(driver) {
   );
 
   // 3. Resolve it → deterministic completion, one notification.
+  //
+  // The message is an EXPLICIT command ("Merktu … sem svaraða"). A state report
+  // ("RFI-777 hefur verið svarað") deliberately authorises no write: the chat
+  // authority requires the user's own words to settle the status, and a report
+  // about the world is not an instruction to change it. The queued action also
+  // carries ONLY `status` — the grant permits exactly that field, so a
+  // model-invented `response` would (correctly) refuse the whole call.
   await fakeReset();
   await fakeQueue(
     'Closing it.\n```action\n' +
-      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'answered', response: 'Samþykkt af hönnuði.' } }) +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'answered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'RFI-777 hefur verið svarað');
+  await sendChatMessage(driver, 'Merktu RFI-777 sem svaraða');
 
   let completed = false;
   let notified = false;
@@ -1783,7 +1790,7 @@ async function scenarioActivityInbox(driver) {
   const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Activity', status: 'active' } });
   const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Activity Sibling', status: 'active' } });
   const rfi = await invoke(driver, 'rfi_create', {
-    data: { projectId: project.id, rfiNo: 'RFI-ASH', subject: 'Hurðir í varðveisluhúsi', status: 'under_review' },
+    data: { projectId: project.id, rfiNo: 'RFI-778', subject: 'Hurðir í varðveisluhúsi', status: 'under_review' },
   });
 
   // An attention item in the SIBLING project — proves project filtering is by
@@ -1812,14 +1819,14 @@ async function scenarioActivityInbox(driver) {
         name: 'create_mission',
         args: {
           missionType: 'rfi_resolution',
-          entityName: 'RFI-ASH',
-          objective: 'RFI-ASH leyst',
+          entityName: 'RFI-778',
+          objective: 'RFI-778 leyst',
           deadlineAt: Date.now() + 2 * 86_400_000,
         },
       }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'Fylgdu RFI-ASH eftir');
+  await sendChatMessage(driver, 'Fylgdu RFI-778 eftir');
   const missionRows = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
   const mission = missionRows.find((r) => r.missionKind === 'rfi_resolution');
   check(scenario, !!mission, 'the Mission was created for this project');
@@ -1835,10 +1842,10 @@ async function scenarioActivityInbox(driver) {
   await fakeReset();
   await fakeQueue(
     'Noted.\n```action\n' +
-      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'draft' } }) +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-778', projectId: project.id, status: 'draft' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'RFI-ASH er enn í vinnslu');
+  await sendChatMessage(driver, 'Settu RFI-778 í drög');
 
   // 2. An attention Activity row appears, exactly once, scoped to this project.
   let attention = [];
@@ -1863,8 +1870,8 @@ async function scenarioActivityInbox(driver) {
 
   // A second evaluation must not duplicate it.
   await fakeReset();
-  await fakeQueue('Noted.\n```action\n' + JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'under_review' } }) + '\n```');
-  await sendChatMessage(driver, 'RFI-ASH í vinnslu');
+  await fakeQueue('Noted.\n```action\n' + JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-778', projectId: project.id, status: 'under_review' } }) + '\n```');
+  await sendChatMessage(driver, 'Settu RFI-778 í yfirferð');
   await sleep(4000);
   const stillOne = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false })) || [];
   check(scenario, stillOne.length === 1, 'a reevaluation does not record a second attention item');
@@ -1903,16 +1910,18 @@ async function scenarioActivityInbox(driver) {
   check(scenario, !!ackedRow && ackedRow.resolvedAt === null, 'acknowledgement is NOT resolution — the issue is still open');
 
   // 5. Resolve the RFI → the Mission completes, and the attention item
-  //    auto-resolves while BOTH transitions stay in history.
+  //    auto-resolves while BOTH transitions stay in history. The message is an
+  //    explicit command and the queued action carries only the authorised
+  //    `status` field; a model-invented `response` would refuse the call.
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver);
   await fakeReset();
   await fakeQueue(
     'Closing it.\n```action\n' +
-      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'answered', response: 'Samþykkt.' } }) +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-778', projectId: project.id, status: 'answered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'RFI-ASH er svarað');
+  await sendChatMessage(driver, 'Merktu RFI-778 sem svaraða');
 
   let resolvedItem = null;
   let completion = null;
@@ -1983,7 +1992,7 @@ async function scenarioDeliverableMission(driver) {
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'in_progress' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-102 er í vinnslu');
+  await sendChatMessage(driver, 'Settu AF-102 í vinnslu');
 
   // The first evaluation of a freshly created Mission may come from the fallback
   // sweep rather than the event (its fireAt is "now"), so poll for either.
@@ -2001,18 +2010,18 @@ async function scenarioDeliverableMission(driver) {
     `the reason names the deliverable and its deadline (got "${item?.summary}")`);
   check(scenario, !!item && item.entityId === target.id, 'carries the canonical deliverable id');
 
-  // 3. Completion from the CANONICAL status, through a real mutation. The user
-  //    must NAME the `delivered` state the model writes ("afhent"): phrasing it
-  //    as "gefin út" (issued) names a status this register does not have, so the
-  //    app's `dropModelInferredFields` guard would drop the model's `delivered`
-  //    and the write would be a no-op (product behaviour, not a defect).
+  // 3. Completion from the CANONICAL status, through a real mutation. This is an
+  //    EXPLICIT command ("Settu … sem afhenta") that settles the canonical value
+  //    `delivered`. A state report ("AF-102 hefur verið afhent") authorises no
+  //    write, and phrasing it as "gefin út" (issued) names a status this register
+  //    does not have — the authority binds only a canonical value.
   await fakeReset();
   await fakeQueue(
     'Marking it delivered.\n```action\n' +
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-102 hefur verið afhent');
+  await sendChatMessage(driver, 'Settu AF-102 sem afhenta');
 
   let completed = false;
   let resolved = false;
@@ -2040,7 +2049,7 @@ async function scenarioDeliverableMission(driver) {
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'approved' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-102 samþykkt');
+  await sendChatMessage(driver, 'Settu AF-102 sem samþykkta');
   await sleep(5000);
   const after = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
     (r) => r.missionKind === 'deliverable_issuance',
@@ -2090,7 +2099,7 @@ async function scenarioMissionActionProposal(driver) {
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'in_progress' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-202 er í vinnslu');
+  await sendChatMessage(driver, 'Settu AF-202 í vinnslu');
 
   let pending = [];
   for (let i = 0; i < 40 && pending.length === 0; i++) {
@@ -2163,10 +2172,10 @@ async function scenarioMissionActionProposal(driver) {
   const tasksAfterRetry = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
   check(scenario, tasksAfterRetry.length === tasksAfterApproval.length, 'a retried approval created no second task');
 
-  // 5. The real outcome still has to happen: deliver the deliverable. The user
-  //    must name the `delivered` state ("afhent") the model writes; "gefin út"
-  //    (issued) names no status this register has, so the app would drop the
-  //    model's `delivered` and the write would be a no-op.
+  // 5. The real outcome still has to happen: deliver the deliverable. This is an
+  //    EXPLICIT command ("Settu … sem afhenta") settling the canonical `delivered`
+  //    value; a state report authorises no write, and "gefin út" (issued) names
+  //    no status this register has.
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver);
   await fakeReset();
@@ -2175,7 +2184,7 @@ async function scenarioMissionActionProposal(driver) {
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-202 hefur verið afhent');
+  await sendChatMessage(driver, 'Settu AF-202 sem afhenta');
 
   let completed = false;
   for (let i = 0; i < 40 && !completed; i++) {
@@ -3131,6 +3140,51 @@ async function main() {
       } catch { return false; }
     }, 60000, 'app UI did not mount within 60s');
     console.log('[atlas-e2e] UI mounted \u2713\n');
+
+    // OPT-IN prerequisite for the Mission parts (18–22). Proactive monitoring
+    // is OFF by default since v3.79.33 (fail closed), and the semantic-event
+    // triggers + the Mission evaluator only start inside
+    // `AutonomousAgent.start()`. On a fresh isolated root that means Part 19/20/
+    // 21/22 can never observe a completion — the status write lands, but the
+    // evaluator that would see it is not running. This writes the SAME durable
+    // permission record the Settings toggle writes (and the localStorage cache
+    // the store reads), then reloads, so the EXISTING runtime starts. Without
+    // `GNN_E2E_AUTONOMY=1` nothing changes. It adds no trigger and no evaluator.
+    if (process.env.GNN_E2E_AUTONOMY === '1') {
+      const permissionRecord = {
+        aiTrustLevel: 'supervised',
+        autonomousAgentEnabled: true,
+        inboxWatchEnabled: false,
+        inboxWatchMinutes: 30,
+        calendarWatchEnabled: false,
+        calendarWatchMinutes: 30,
+        autonomousActionsPerHour: 20,
+        autonomousActionsPerDay: 100,
+        autonomousAutoResumeMinutes: 30,
+        autonomousAgentEngine: 'local',
+        autonomousCloudUrgencyThreshold: 10,
+      };
+      await invoke(driver, 'app_state_set', {
+        key: 'gunnars_notebook_autonomy_permissions',
+        value: JSON.stringify(permissionRecord),
+      });
+      await driver.executeScript(`
+        const raw = localStorage.getItem('gunnars-ai-settings');
+        const parsed = raw ? JSON.parse(raw) : { state: {}, version: 34 };
+        parsed.state.autonomousAgentEnabled = true;
+        localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
+        window.location.reload();
+      `);
+      await driver.wait(async () => {
+        try {
+          return await driver.executeScript(
+            "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
+          );
+        } catch { return false; }
+      }, 60000, 'app UI did not remount after enabling proactive monitoring');
+      console.log('[atlas-e2e] proactive monitoring ENABLED for Mission evaluation (existing runtime, opt-in)\n');
+    }
+
     // Boot-time diagnostic capture: the autonomous agent initializes ~12 s after
     // mount and owns both the periodic sweep and the semantic-event triggers.
     // Installed BEFORE any scenario so its own startup lines are captured.

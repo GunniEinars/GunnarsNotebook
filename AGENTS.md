@@ -2255,6 +2255,8 @@ so a stale hint degrades to "look it up yourself", never to a wrong write.
 
 **A task named by its title can be UPDATED.** A task has no reference number, so `entityPreflight` scans task titles on an UPDATE turn (full title containment, project-scoped, ambiguity dropped) and `resolveChatMutationAuthority` derives ONE update grant when the user's own instruction also settles a status value. The grant binds the canonical id AND the app-resolved name (`allowedFields: ['status']`), so `update_task` may address that one row by id or by the resolved name, but cannot be re-aimed, given a sibling field, or replayed. A model-supplied id, a duplicate title, a cross-project portfolio title, and "update X" with no settled change all yield NO grant. The project binding carries the app-established project NAME as well as its id, so a model repeating "… in Project X" agrees with the binding instead of being compared to a UUID; a different name or id still refuses. Guard: `taskChatAuthority.test.ts`. The conversation-scope contract is unchanged: a request about another project must be asked in that project's conversation.
 
+**A status the user names is the ONE field an RFI or deliverable update may change.** `STATUS_CONSTRAINTS` covers the full canonical RFI vocabulary (`draft`, `submitted`, `under_review`, `answered`, `closed`, `rejected`) and the full deliverable vocabulary (`planned`, `in_progress`, `internal_review`, `external_review`, `revision_required`, `approved`, `delivered`, `cancelled`), with `statusVocabulary('deliverable')` naming `DELIVERABLE_STATUSES`. `AF-\d+` names the deliverable register and `REFERENCE_SOURCES` resolves it, so an explicit "Settu AF-102 í vinnslu" is bound to the canonical row before inference. The grant permits `allowedFields: ['status']` and exactly the value the user's words settle; a call carrying `response`, `priority`, a date or any other field is refused whole, a different value is refused, and a model-selected different id or project is refused. The app binds its own reference and label as aliases, so a call may address the row by `rfiNo`/`code`/`subject`/`title` (the keys the handler resolves) or by id — a non-UUID `id` counts only when it equals an alias. A create-shaped clause naming an existing reference (`Skráðu AF-102 sem afhenta`) fails closed instead of creating a duplicate, and a chat authority presented under another turn project is refused. Both handlers verify the persisted status before claiming success. There is **no status-transition matrix** in the app (the editors allow any vocabulary value), so authority is value-level and no chat-only state machine was invented. No response text, non-status field or other register write is authorised, and a Mission gains no write authority from a status change. Guard: `missionStatusAuthority.test.ts` + `.e2e-tauri/mission-status-authority.mjs`.
+
 - **Icelandic boundaries, again.** Every classifier written before this one was
   English-only (`detectTaskType`, `ragService.detectRAGQuery`), and while
   writing this one I made the documented mistake myself: `\b` is defined on
@@ -6126,11 +6128,13 @@ Direct **unverified**; no source, setting or credential was changed.
   (the chat is project-scoped), and Part 16 names `deadline_review` so it does not collide with the
   deterministic `get_project_overview` route. The remaining failures are **application/authority
   coverage gaps, not stale ids**: the HTTP bridge deliberately fails writes closed (Parts 12/13),
-  and `watch_for_event` still has no `REGISTER_GRANTS` family (Part 18). `create_mission` now HAS a
+  and `watch_for_event` still has no `REGISTER_GRANTS` family (Part 18). `create_mission` has a
   bounded CREATE-ONLY grant (Mission chat-creation authority,
-  `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §32): Parts 19-22 creation assertions pass (5/5, 1/1, 4/4,
-  1/1) but their later lifecycle steps still need a separate RFI/deliverable update authority, so
-  **Parts 19-22 are not claimed to pass**. **Task
+  `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §32), and the companion status-update authority (§33) closes
+  the RFI/deliverable lifecycle steps: Parts 19-22 pass in full when run with
+  `GNN_E2E_AUTONOMY=1` (12/12, 16/16, 16/16, 17/17), because proactive monitoring is OFF by default
+  and owns the semantic-event triggers and the Mission evaluator. Part 18 remains blocked; the full
+  suite is **not** claimed green. **Task
   update by title (Parts 6/9/11) is corrected**: `entityPreflight` resolves the one task row on an
   update turn (project-scoped, full title), the resolver binds both its canonical id and its
   app-resolved name with a status-only field set, and all three native cases pass. Part 11's

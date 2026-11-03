@@ -491,15 +491,33 @@ function callTargetId(args: Record<string, any> | undefined): string | undefined
  * A Mission addresses its TARGET RECORD through `entityName` — the Mission row
  * itself does not exist yet, so the name the grant binds is the row being
  * monitored. Reading it here is what lets the same name check cover both.
+ *
+ * A register update may name its row by the register's own lookups
+ * (`update_rfi` reads `rfiNo`/`rfiNumber`/`subject`; `update_deliverable` reads
+ * `code`, and treats `title` as the lookup only when no id was supplied). These
+ * are the SAME keys the handler resolves with, so the gate judges exactly the
+ * name the write will use — and only against app-resolved aliases.
  */
 function callTargetName(
   args: Record<string, any> | undefined,
   family?: string
 ): string | undefined {
-  const raw =
-    family === 'mission'
-      ? args?.entityName ?? args?.targetName ?? args?.artifactName
-      : args?.targetName ?? args?.artifactName;
+  // A register's lookup keys are SELECTORS: they name the row only when the call
+  // has no id. With an id present the handler resolves by the id, so a lookup
+  // value beside it is ignored (and a differing `subject` must not turn an
+  // otherwise-authorised write into a refusal — the pre-2.6 contract).
+  const hasId =
+    (typeof args?.id === 'string' && args.id.trim().length > 0) ||
+    (typeof args?.targetId === 'string' && args.targetId.trim().length > 0);
+  let raw: unknown;
+  if (family === 'mission') raw = args?.entityName ?? args?.targetName ?? args?.artifactName;
+  else if (family === 'rfi') {
+    raw = args?.targetName ?? (hasId ? undefined : args?.rfiNo ?? args?.rfiNumber ?? args?.subject);
+  } else if (family === 'deliverable') {
+    // `title` is a RENAME when an id is present and the lookup when it is not —
+    // the same rule `pickUpdateReference` applies.
+    raw = args?.targetName ?? (hasId ? undefined : args?.code ?? args?.title);
+  } else raw = args?.targetName ?? args?.artifactName;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
 
@@ -535,10 +553,14 @@ function grantNameMatches(
     (n): n is string => typeof n === 'string' && n.trim().length > 0
   );
   if (bound.length === 0) return false;
+  // A register reference and its row label share one comparison: `RFI-4` and
+  // `RFI-004` are the same reference to the app, and a deliverable's `AF-102`
+  // is typed exactly. `normalizeRef` is the ONE reference normaliser.
+  const byReference = family === 'mission' || family === 'rfi' || family === 'deliverable';
   return bound.some(
     (name) =>
       normaliseGrantName(name) === normaliseGrantName(callName) ||
-      (family === 'mission' && normalizeRef(name) === normalizeRef(callName))
+      (byReference && normalizeRef(name) === normalizeRef(callName))
   );
 }
 
@@ -685,6 +707,10 @@ const GRANT_SELECTOR_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
   task: ['_needsTaskLookup', '_needsProjectLookup'],
   // `update_risk`'s accepted id aliases.
   risk: ['risk_id', 'riskId'],
+  // `update_deliverable`'s reference lookup. `title` is deliberately NOT here:
+  // it is a rename when an id is present, and is tolerated separately below only
+  // when it is provably the lookup.
+  deliverable: ['code'],
 };
 
 function isGrantSelectorKey(family: string, key: string): boolean {
@@ -729,7 +755,14 @@ function grantMatches(
     const callId = callTargetId(args);
     const callName = callTargetName(args, family);
     if (callId) {
-      if (callId !== grant.exactTargetId) return false;
+      if (callId !== grant.exactTargetId) {
+        // A NON-UUID value in an `id` field is a NAME in this codebase — the
+        // register handlers resolve it that way (`RFI-004`, `AF-102`, the exact
+        // subject). Accept it only when it matches an app-resolved alias; a
+        // different UUID is never a name and is still refused outright.
+        const asName = !looksLikeUuid(callId) && grantNameMatches(callId, grant, family);
+        if (!asName) return false;
+      }
     } else {
       // No id: the ONLY name that can stand in is the app-resolved row's own
       // reference/title (and its aliases), bound on the grant. A name-only call
@@ -767,6 +800,21 @@ function grantMatches(
     for (const key of Object.keys(args ?? {})) {
       if (args?.[key] === undefined) continue;
       if (isGrantSelectorKey(family, key)) continue;
+      // `update_deliverable` treats `title` as its LOOKUP when the call carries
+      // no id/targetName/code (`pickUpdateReference`). Tolerate it in exactly
+      // that case, and only when it repeats an app-resolved alias — otherwise a
+      // rename could ride along beside the authorised status.
+      if (
+        family === 'deliverable' &&
+        key === 'title' &&
+        !callTargetId(args) &&
+        !args?.targetName &&
+        !args?.code &&
+        typeof args.title === 'string' &&
+        grantNameMatches(args.title, grant, family)
+      ) {
+        continue;
+      }
       if (!allowed.has(key)) return false;
     }
   }
@@ -852,7 +900,7 @@ function refuse(rule: MutationAuthRule, reason: string): MutationAuthorizationRe
  */
 export function authorizeMutation(
   toolCall: { name?: string; args?: Record<string, any> } | undefined,
-  context: { mutationAuthority?: unknown } | undefined
+  context: { mutationAuthority?: unknown; projectId?: string } | undefined
 ): MutationAuthorizationResult {
   const tool = toolCall?.name;
   // Reads are never judged.
@@ -869,6 +917,21 @@ export function authorizeMutation(
   const state = stateOf(raw);
   if (!state) {
     return refuse('INVALID_AUTHORITY', 'the presented execution authority is not valid');
+  }
+
+  // A CHAT authority is minted for ONE conversation, in the project the app
+  // established for that turn. Presenting it under a different turn project is
+  // a cross-conversation reuse: the grant would write the authority's project
+  // while the user is looking at another. The project ARGUMENT is checked below;
+  // this is the context the turn actually runs in, so it fails closed.
+  if (state.origin === 'chat' && state.projectBinding) {
+    const turnProject = typeof context?.projectId === 'string' ? context.projectId.trim() : '';
+    if (turnProject && turnProject !== state.projectBinding) {
+      return refuse(
+        'PROJECT_MISMATCH',
+        `this execution is authorised only in project ${state.projectBinding}`
+      );
+    }
   }
 
   // Project binding applies to every origin: a call naming a different project

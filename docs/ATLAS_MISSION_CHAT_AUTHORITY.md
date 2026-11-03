@@ -107,7 +107,7 @@ quarantine are unchanged.
 
 | Layer | Result |
 |---|---|
-| Full unit suite | 8,933 passed / 25 skipped / 0 failed (540 files) |
+| Full unit suite | 8,967 passed / 25 skipped / 0 failed (541 files) |
 | Focused mission suite | 21/21 (`missionChatAuthority.test.ts`) |
 | Related authority batch | 42/42; guards 193/193 |
 | Rust mission-tagged tests | 9/9 (`cargo test mission -- --test-threads=1 --skip export_bindings`) |
@@ -116,14 +116,18 @@ quarantine are unchanged.
 Native report:
 `docs/acceptance-evidence/2026-11-02-mission-chat-authority/native-mission-chat-authority-report.json`.
 
-Native binary: `gunnars-notebook.exe`, 28,319,132 bytes, SHA-256
+Native binary used for the Phase A acceptance: `gunnars-notebook.exe`, 28,319,132 bytes, SHA-256
 `DE11F95AE48A3996423AC8804CFCFA7B9E0351EB06CF616B862CA562C0678288` (unbundled, not installed).
+The status-authority (§7) rebuild is 28,320,156 bytes, SHA-256
+`2B5E930961F9353F99AEFCA4E4FB9CB8F6AD82AC719E6747B2D845F312ABF8E7`; the 18/18 harness was re-run
+on it unchanged.
 
 Legacy Mission E2E creation assertions pass in all four parts: Part 19 5/5, Part 20 1/1, Part 21
-4/4, Part 22 1/1. Their later lifecycle steps still fail because the scripts ask for
-`update_rfi`/`update_deliverable` through a state-report message and/or a status value the chat
-authority does not settle. That is a separate update-authority gap; this increment does not claim
-Parts 19-22 pass.
+4/4, Part 22 1/1. The later lifecycle steps are now covered by the companion status-update authority
+(§7) and pass when the parts run with `GNN_E2E_AUTONOMY=1`: Part 19 12/12, Part 20 16/16, Part 21
+16/16, Part 22 17/17. The opt-in flag exists because proactive monitoring is OFF by default and owns
+the semantic-event triggers and the Mission evaluator. Part 18 remains blocked by the separate
+`watch_for_event` gap.
 
 ## 6. Remaining gaps
 
@@ -131,9 +135,47 @@ Parts 19-22 pass.
 - The HTTP bridge still fails writes closed; the Telegram chat turn still resolves the local backend
   and does not run the renderer claim check.
 - Mission **execution** is not enabled or authorised here.
-- Deliverable-by-title missions are resolved only by the handler.
+- Deliverable missions named ONLY by title are resolved by the handler; a reference-coded
+  deliverable (`AF-…`) is preflight-resolved and bound (§7).
 - No operation-log/undo entry was invented for Missions; they are commitments, not canonical
   register rows.
 - Live-model Mission quality was not run; the native provider is a localhost scripted stand-in.
   DeepSeek V4.1 Flash 1017 remains the intended production primary; provider selection, consent and
   attribution are unchanged.
+
+## 7. Companion increment — canonical RFI / deliverable status updates (committed in this closeout)
+
+Mission **creation** is closed. The legacy lifecycle steps needed a separate, bounded capability:
+a genuinely user-authorised `update_rfi` / `update_deliverable` status change. That is now
+implemented and native-tested; full contract and evidence live in
+[`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §33.
+
+- **Creation, evaluation, execution and Undo are four different things.** Mission creation persists
+  one commitment row (this document). Mission evaluation is the existing read-only engine. Mission
+  execution is **not enabled**. Mission Undo is **not implemented** — no operation-log entry is
+  written for a commitment, and none is claimed.
+- A user-authorised register update may cause the evaluator to observe a new state and complete,
+  defer, or escalate the Mission later. The Mission gains **no** write authority from that: there is
+  no new Mission grant, tool, executor, worker, Playbook, proposal application or background
+  dispatch.
+- The status authority is ONE row, ONE `status` field, ONE canonical value the user's words settle,
+  project/conversation scoped, single-use, with the persisted row read back. Non-status fields are
+  refused whole; a create-shaped clause naming an existing reference is refused rather than
+  converted into a duplicate row.
+- Legacy fixtures now ask with an explicit command (`Settu/Merktu …`) and send only `status`; a state
+  report is a negative case. The authority does not interpret a description of the world as an
+  instruction to change it.
+
+### Git and installed state
+
+- Phase A (this document's creation authority): committed locally as
+  `5bb4d353ef75bc8d789b16caa98ae113d2b4064e`, tree `e6ab881e5c6cc7c1f902147c7c618eb76d609319`.
+- Status authority (this companion increment): committed locally in this closeout as
+  `fix(atlas): authorize canonical rfi and deliverable status updates`; its evidence is
+  [`acceptance-evidence/2026-11-02-mission-status-authority/`](acceptance-evidence/2026-11-02-mission-status-authority/).
+- `watch_for_event` chat creation: **still NOT authorised** — a separate, bounded increment remains
+  pending, so legacy Part 18 is still blocked.
+- Mission evaluation remains the existing conditional/read-only engine; Mission **execution** is
+  not enabled. No Undo entry is written for a status update. Live-model quality was not verified
+  (the native provider is a scripted localhost stand-in).
+- Installed production: **v3.79.38-rc.1**, untouched. No installer, installation, push or tag.

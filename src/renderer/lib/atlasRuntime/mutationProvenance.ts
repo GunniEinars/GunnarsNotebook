@@ -219,18 +219,18 @@ export function userSuppliedAmount(message: string | undefined, value: unknown):
 const STATUS_SYNONYMS: Record<string, readonly string[]> = {
   done: ['lokið', 'loki', 'lokað', 'lokaðu', 'klárað', 'kláraðu', 'búið', 'afgreitt', 'done', 'complete', 'completed', 'finished', 'closed out'],
   completed: ['lokið', 'loki', 'lokaðu', 'klárað', 'kláraðu', 'búið', 'completed', 'done', 'finished'],
-  in_progress: ['í vinnslu', 'vinnslu', 'byrjað', 'hafið', 'in progress', 'started', 'begun', 'working on'],
+  in_progress: ['í vinnslu', 'vinnslu', 'byrjað', 'byrjaða', 'hafið', 'in progress', 'started', 'begun', 'working on'],
   blocked: ['blokkerað', 'blokkuð', 'hindrað', 'blocked', 'on hold'],
   archived: ['arkíverað', 'arkívera', 'í geymslu', 'archived', 'shelved'],
   todo: ['að gera', 'óbyrjað', 'todo', 'to do', 'not started'],
-  submitted: ['sent', 'skilað', 'lagður fram', 'submitted', 'issued'],
+  submitted: ['sent', 'skilað', 'skilaðu', 'sendu', 'lagður fram', 'submitted', 'issued'],
   under_review: ['í yfirferð', 'yfirferð', 'í skoðun', 'under review', 'in review'],
-  answered: ['svarað', 'svar', 'answered', 'replied'],
-  closed: ['lokað', 'lokaðu', 'loka', 'closed', 'close'],
-  rejected: ['hafnað', 'hafna', 'synjað', 'rejected', 'declined'],
-  cancelled: ['afboðað', 'afboða', 'kallað af', 'cancelled', 'canceled'],
+  answered: ['svarað', 'svaraða', 'svar', 'answered', 'replied'],
+  closed: ['lokað', 'lokaða', 'lokaðu', 'loka', 'closed', 'close'],
+  rejected: ['hafnað', 'hafnaða', 'hafna', 'hafnaðu', 'synjað', 'rejected', 'declined'],
+  cancelled: ['afboðað', 'afboðaðu', 'afboðaða', 'afboða', 'afturkallað', 'kallað af', 'cancelled', 'canceled'],
   withdrawn: ['dregið til baka', 'withdrawn'],
-  draft: ['drög', 'frumdrög', 'draft'],
+  draft: ['drög', 'drögum', 'frumdrög', 'draft'],
   open: ['opið', 'opinn', 'open'],
   occurred: ['orðið', 'gerst', 'occurred', 'happened'],
   mitigating: ['í mótvægisaðgerð', 'mótvægisaðgerð', 'mitigating'],
@@ -244,8 +244,15 @@ const STATUS_SYNONYMS: Record<string, readonly string[]> = {
   sent: ['sent', 'skilað', 'sent'],
   superseded: ['leyst af hólmi', 'superseded'],
   not_started: ['ekki byrjað', 'not started', 'óbyrjað'],
-  delivered: ['afhent', 'afhent', 'delivered'],
-  approved: ['samþykkt', 'approved'],
+  delivered: ['afhent', 'afhenta', 'afhentu', 'afhenda', 'afhentri', 'delivered', 'deliver'],
+  approved: ['samþykkt', 'samþykktu', 'samþykkta', 'approved', 'approve'],
+  // The remaining deliverable vocabulary (`DELIVERABLE_STATUSES`). These words
+  // are only ever read AFTER the chat authority has already bound exactly this
+  // value, so they widen the provenance agreement, never the authority.
+  planned: ['planned', 'áætluð', 'áætlað', 'áætlaða', 'í áætlun'],
+  internal_review: ['í innri yfirferð', 'innri yfirferð', 'internal review'],
+  external_review: ['í ytri yfirferð', 'ytri yfirferð', 'external review'],
+  revision_required: ['þarf lagfæringu', 'lagfæringu', 'revision required', 'revise'],
 };
 
 /** Priority synonyms a PM actually types. */

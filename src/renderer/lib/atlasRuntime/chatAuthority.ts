@@ -48,6 +48,7 @@ import { MISSION_REGISTRY } from '../autonomousAgent/missions';
 import { RFI_STATUSES } from '../rfiStatus';
 import { RISK_STATUSES } from '../riskStatus';
 import { TASK_STATUSES } from '../taskStatus';
+import { DELIVERABLE_STATUSES } from '@/shared/types';
 
 export interface ChatAuthorityResolutionInput {
   /** The user's OWN current message (already cleaned of UI preambles). */
@@ -149,9 +150,32 @@ function boundedAlternation(forms: string): RegExp {
 
 const STATUS_CONSTRAINTS: Partial<Record<RegisterId, readonly StatusConstraintRule[]>> = {
   rfi: [
-    { pattern: boundedAlternation('loka|lokaðu|lokið|close|closed|closing'), value: 'closed' },
-    { pattern: boundedAlternation('svara|svaraðu|svarað|answer|answered'), value: 'answered' },
-    { pattern: boundedAlternation('hafna|hafnaðu|reject|rejected'), value: 'rejected' },
+    // The full canonical vocabulary (RFI_STATUSES). `draft` was the value that
+    // blocked the legacy Mission lifecycle: "Settu RFI-777 í drög" is an
+    // ordinary update, and without a rule here the resolver issued NO grant at
+    // all. `submitted` / `under_review` are the same gap for the two live
+    // states in between. Each value is asserted against the register's own
+    // vocabulary below, so a rule can never name a status the RFI cannot hold.
+    { pattern: boundedAlternation('drög|drögum|frumdrög|draft'), value: 'draft' },
+    { pattern: boundedAlternation('sent|sendu|sendið|skilað|skilaðu|submitted'), value: 'submitted' },
+    { pattern: boundedAlternation('í yfirferð|yfirferð|í skoðun|under review|in review'), value: 'under_review' },
+    { pattern: boundedAlternation('loka|lokaðu|lokaða|lokið|close|closed|closing'), value: 'closed' },
+    { pattern: boundedAlternation('svara|svaraðu|svaraða|svarað|answer|answered'), value: 'answered' },
+    { pattern: boundedAlternation('hafna|hafnaðu|hafnaða|reject|rejected'), value: 'rejected' },
+  ],
+  // Deliverables had NO entry, and `statusVocabulary` could not name their
+  // vocabulary either, so `update_deliverable` was structurally unreachable from
+  // chat: the resolver's update branch always demanded a status constraint.
+  // Every value below is a member of `DELIVERABLE_STATUSES`.
+  deliverable: [
+    { pattern: boundedAlternation('planned|áætluð|áætlað|áætlaða|í áætlun'), value: 'planned' },
+    { pattern: boundedAlternation('í vinnslu|vinnslu|in progress|byrjað|byrjaða'), value: 'in_progress' },
+    { pattern: boundedAlternation('í innri yfirferð|innri yfirferð|internal review'), value: 'internal_review' },
+    { pattern: boundedAlternation('í ytri yfirferð|ytri yfirferð|external review'), value: 'external_review' },
+    { pattern: boundedAlternation('þarf lagfæringu|lagfæringu|revision required|revise'), value: 'revision_required' },
+    { pattern: boundedAlternation('samþykkt|samþykktu|samþykkta|approved|approve'), value: 'approved' },
+    { pattern: boundedAlternation('afhent|afhenta|afhentu|afhenda|afhentri|delivered|deliver'), value: 'delivered' },
+    { pattern: boundedAlternation('afboðað|afboðaðu|afboðaða|afturkallað|cancelled|canceled'), value: 'cancelled' },
   ],
   task: [
     { pattern: boundedAlternation('loka|lokaðu|lokið|klára|kláraðu|ljúk|close|closed|complete|completed|done'), value: 'done' },
@@ -176,6 +200,8 @@ function statusVocabulary(register: RegisterId): readonly string[] | null {
       return TASK_STATUSES;
     case 'risk':
       return RISK_STATUSES;
+    case 'deliverable':
+      return DELIVERABLE_STATUSES;
     default:
       return null;
   }
@@ -435,7 +461,6 @@ function resolveMissionTargetBinding(params: {
   return refs.length === 1 ? { ambiguous: false, targetName: refs[0] } : { ambiguous: false };
 }
 
-// ── The resolver ─────────────────────────────────────────────────────────────
 /**
  * Resolve the user's explicit instructions into enforceable grants.
  *
@@ -529,6 +554,24 @@ export function resolveChatMutationAuthority(
     // is settled as the sync, never as sync + `create_event` (D1 case F).
     if (syncCandidate === candidate && register === 'calendar' && operation === 'create') continue;
 
+    // An EXISTING reference can never be CREATED. `skrá` is an unsettled
+    // create/update verb ("Skráðu AF-102 sem afhenta"), and a create grant needs
+    // no target at all — which is the v3.50.0 duplicate-row shape. When the
+    // clause names exactly one reference the app has ALREADY resolved in this
+    // register, fail closed rather than offer `create_*`.
+    if (operation === 'create') {
+      const refs = extractReferences(candidate.provenance.instruction);
+      if (refs.length === 1) {
+        const existing = entities.find(
+          (e) =>
+            e.register === register &&
+            !!e.reference &&
+            normalizeRef(e.reference) === normalizeRef(refs[0])
+        );
+        if (existing) continue;
+      }
+    }
+
     if (operation === 'create') {
       // A create needs no existing row. Content is the model's ordinary tool
       // arguments; operation, register, project and cardinality are fixed here.
@@ -593,6 +636,15 @@ export function resolveChatMutationAuthority(
       cardinality: 'single',
       clauseProvenance,
     };
+    // The app resolved this row, so it knows its reference AND its label. Bind
+    // both as accepted aliases: a call may address the row the way a PM does
+    // ("RFI-777", "AF-102", the subject) rather than by UUID, while any OTHER
+    // name or id still fails `grantMatches`. These are APP-resolved values, not
+    // model output — the model cannot introduce an alias.
+    const aliases = [entity.reference, entity.label]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .filter((v, i, all) => all.indexOf(v) === i);
+    if (aliases.length > 0) grant.targetAliases = Object.freeze(aliases);
     if (operation === 'update') {
       // PART E (2b-2) — an UPDATE grant is issued only for a change the user's
       // own words SETTLE. The one deterministic field/value contract the

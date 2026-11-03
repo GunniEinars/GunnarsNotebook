@@ -130,6 +130,19 @@ export const REFERENCE_SOURCES: ReferenceSource[] = [
     refOf: (r) => String(r.submittalNumber ?? ''),
     labelOf: (r) => String(r.title ?? ''),
   },
+  // Deliverables (afurðir) are reference-coded (`AF-102`) and Atlas's own
+  // handler has always resolved that code. Without this source the APP could
+  // not, so an explicit "Settu AF-102 í vinnslu" left the resolver with no row
+  // to bind and the update authority could never be issued. The prefix gate in
+  // `preflightEntities` means this is queried only when the message names AF-…
+  // (or the deliverable register), never on an unrelated turn.
+  {
+    register: 'deliverable',
+    channel: 'deliverable_list',
+    prefixes: ['AF'],
+    refOf: (r) => String(r.code ?? ''),
+    labelOf: (r) => String(r.title ?? ''),
+  },
   // 3.79.30 — meeting minutes. Nobody types a minutes reference number, so this
   // is title-only: the exact title the user typed IS the identifier, and the
   // register is scanned only on a WRITE turn that names the meeting register.
@@ -278,6 +291,7 @@ const TITLE_ONLY_UPDATE_SOURCES: ReferenceSource[] = [
     labelOf: (r) => String(r.title ?? ''),
   },
 ];
+
 export async function preflightEntities(
   message: string,
   intent: TurnIntent,

@@ -10531,6 +10531,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (Object.keys(patch).length === 0)
             return { content: 'Nothing to change on that deliverable. Nothing was changed.', metadata: { notApplied: true } };
           const written = await tauriAdapter.invoke<any>('deliverable_update', { id: target.id, data: patch });
+          // Read-back before any success claim. `deliverable_update` returns the
+          // row it re-read from SQLite after the UPDATE, so a status that did
+          // not land is visible HERE — and becomes a refusal, not a confirmation
+          // built from the request.
+          if (patch.status && written?.status !== patch.status) {
+            return {
+              content: `Error: the deliverable was saved but reported status "${written?.status ?? 'unknown'}" instead of "${patch.status}". Refresh before relying on it.`,
+              metadata: { notApplied: true },
+            };
+          }
             emitDataChanged(
               { type: 'deliverable', action: 'update', id: target.id, projectId: (written?.projectId as string) ?? (target.row?.projectId as string) },
               { origin: 'atlas', previous: { status: target.row?.status }, current: { status: written?.status } }
@@ -10977,6 +10987,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true, ...targetResolutionMeta(rfiTarget.resolution) },
             };
           const rfiRes = await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
+          // Read-back before any success claim. `rfi_update` re-reads the row
+          // after the UPDATE and returns it, so a status the write did not
+          // persist is refused here instead of being narrated as applied.
+          if (updates.status && rfiRes?.status !== updates.status) {
+            return {
+              content: `Error: the RFI was saved but reported status "${rfiRes?.status ?? 'unknown'}" instead of "${updates.status}". Refresh before relying on it.`,
+              metadata: { notApplied: true, ...targetResolutionMeta(rfiTarget.resolution) },
+            };
+          }
           emitDataChanged(
             { type: 'rfi', action: 'update', id: rfiId, projectId: (rfiRes?.projectId as string) ?? (rfiTarget.row?.projectId as string) },
             {
