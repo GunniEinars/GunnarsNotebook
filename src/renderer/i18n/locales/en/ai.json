@@ -73,6 +73,7 @@
   "cloudConsentMessages": "{{n}} message(s) included",
   "cloudConsentToolResults": "{{n}} tool result(s) added",
   "cloudConsentFollowUpTitle": "Send the tool results to the cloud model?",
+  "cloudConsentFollowUpHint": "Allow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.",
   "cloudConsentCommunicationsTitle": "Send these messages to the cloud model for analysis?",
   "cloudConsentMeetingExtractionTitle": "Send this meeting's minutes to the cloud model to extract tasks?",
   "cloudConsentProject": "Project: {{project}}",

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The ONE consent prompt must disclose the ACTUAL destination for every cloud
  * provider the app can select.
  *
@@ -20,7 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createElement } from 'react';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-import '../i18n';
+import i18n from '../i18n';
 
 import { CloudConsentBar } from '../components/ai/CloudConsentBar';
 import {
@@ -128,8 +128,12 @@ describe('CloudConsentBar discloses the actual destination for every provider', 
       if (route.endpointLabel) expect(text).toContain(`Endpoint: ${route.endpointLabel}`);
       expect(text).toContain('Project: Fixture Project');
       expect(text).toContain('Nothing has been sent to the cloud yet');
+      // The explanation belongs to a FOLLOW-UP only; a first route prompt is
+      // not repeated, so it must not add copy there.
+      expect(bar.getAttribute('data-cloud-consent-scope-hint')).toBeNull();
+      expect(bar.querySelector('[data-testid="cloud-consent-followup-hint"]')).toBeNull();
 
-      const ids = [...bar.querySelectorAll('[data-testid^="cloud-consent-"]')].map((el) =>
+      const ids = [...bar.querySelectorAll('button[data-testid^="cloud-consent-"]')].map((el) =>
         el.getAttribute('data-testid')
       );
       expect(ids).toEqual([
@@ -202,5 +206,96 @@ describe('CloudConsentBar discloses the actual destination for every provider', 
 
     expect(getPendingCloudConsent(conversationId)).toBeNull();
     expect(getCloudConsentDiagnostics().grants).toEqual([]);
+  });
+
+  it('a follow-up explains both choices and the grant boundary, without reordering the buttons', async () => {
+    const conversationId = 'consent-followup-hint';
+    const request = buildCloudDispatchRequest({
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'deepseek/deepseek-v4.1-flash-1017',
+      conversationId,
+      projectId: 'project-1',
+      projectName: 'Fixture Project',
+      trigger: 'follow_up',
+      surface: 'interactive',
+      content: 'tool results',
+      payload: [{ role: 'user', content: 'tool results' }],
+      toolResultCount: 1,
+    });
+    openCloudConsent(request);
+
+    await act(async () => {
+      root.render(createElement(CloudConsentBar, { conversationId }));
+    });
+    await flush();
+
+    const bar = container.querySelector('[data-testid="cloud-consent-bar"]') as HTMLElement;
+    expect(bar.getAttribute('data-cloud-consent-scope-hint')).toBe('true');
+    const hint = bar.querySelector('[data-testid="cloud-consent-followup-hint"]') as HTMLElement;
+    expect(hint).toBeTruthy();
+    expect(hint.textContent).toContain('Allow this request only');
+    expect(hint.textContent).toContain('cloud requests in this conversation for 30 minutes');
+    expect(hint.textContent).toContain('to avoid repeated prompts');
+    expect(hint.textContent).toContain(
+      'limited to this provider, model, endpoint and project'
+    );
+
+    // Both approval choices remain available; per-request is not demoted.
+    const requestButton = bar.querySelector(
+      '[data-testid="cloud-consent-allow-request"]'
+    ) as HTMLElement;
+    const conversationButton = bar.querySelector(
+      '[data-testid="cloud-consent-allow-conversation"]'
+    ) as HTMLElement;
+    expect(requestButton).toBeTruthy();
+    expect(conversationButton).toBeTruthy();
+    expect(requestButton.textContent).toContain('Use cloud for this request');
+    expect(conversationButton.textContent).toContain('Allow for this conversation (30 min)');
+    // Rendering the explanation creates no grant and dispatches nothing.
+    expect(getCloudConsentDiagnostics().grants).toEqual([]);
+  });
+
+  it('the follow-up explanation is localized in Icelandic', async () => {
+    const conversationId = 'consent-followup-hint-is';
+    const request = buildCloudDispatchRequest({
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'deepseek/deepseek-v4.1-flash-1017',
+      conversationId,
+      projectId: 'project-1',
+      projectName: 'Fixture Project',
+      trigger: 'follow_up',
+      surface: 'interactive',
+      content: 'tool results',
+      payload: [{ role: 'user', content: 'tool results' }],
+      toolResultCount: 1,
+    });
+    openCloudConsent(request);
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage('is');
+      });
+      await act(async () => {
+        root.render(createElement(CloudConsentBar, { conversationId }));
+      });
+      await flush();
+
+      const bar = container.querySelector('[data-testid="cloud-consent-bar"]') as HTMLElement;
+      expect(bar.getAttribute('data-cloud-consent-scope-hint')).toBe('true');
+      const hint = bar.querySelector('[data-testid="cloud-consent-followup-hint"]') as HTMLElement;
+      expect(hint).toBeTruthy();
+      expect(hint.textContent).toContain('Leyfa aðeins þessa beiðni');
+      expect(hint.textContent).toContain('í 30 mínútur');
+      expect(hint.textContent).toContain('endurteknum leyfisbeiðnum');
+      expect(hint.textContent).toContain(
+        'þennan veitanda, þetta líkan, þennan endapunkt og þetta verkefnasvið'
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });

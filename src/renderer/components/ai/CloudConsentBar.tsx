@@ -61,6 +61,7 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
       data-cloud-consent-project={req.projectId ?? ''}
       data-cloud-consent-scope={req.projectId ? 'project' : 'portfolio'}
       data-cloud-consent-project-name={req.projectName ?? ''}
+      data-cloud-consent-scope-hint={req.trigger === 'follow_up' ? 'true' : undefined}
     >
       <div className="flex items-start gap-2">
         <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-700" />
@@ -100,6 +101,14 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
           ) : null}
         </div>
       </div>
+      {req.trigger === 'follow_up' ? (
+        <div
+          className="mt-1.5 text-[10px] leading-relaxed text-amber-900/90"
+          data-testid="cloud-consent-followup-hint"
+        >
+          {t('ai:cloudConsentFollowUpHint')}
+        </div>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         <Button
           size="sm"

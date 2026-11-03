@@ -72,11 +72,12 @@ export async function readConsentBar(driver) {
     'data-cloud-consent-project',
     'data-cloud-consent-scope',
     'data-cloud-consent-project-name',
+    'data-cloud-consent-scope-hint',
   ]) {
     meta[attr.replace('data-cloud-consent-', '')] = await bar.getAttribute(attr);
   }
   meta.text = await bar.getText();
-  const buttons = await bar.findElements(By.css('[data-testid^="cloud-consent-"]'));
+  const buttons = await bar.findElements(By.css('button[data-testid^="cloud-consent-"]'));
   meta.buttonIds = [];
   for (const button of buttons) {
     meta.buttonIds.push(await button.getAttribute('data-testid'));

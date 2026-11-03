@@ -6403,7 +6403,7 @@ untouched.
 **Status: builder acceptance. No production source changed, no installer, no installation, no push.
 Installed production remains v3.79.38-rc.1.** Phase A is committed locally at `dc4b756` (tree
 `230d00c`); the acceptance record and its evidence are committed in this increment, and any later
-consent-UI polish stays uncommitted for review.
+consent-UI polish is committed separately in the following increment.
 
 - **Consent modes, measured in the real app** (`.e2e-tauri/one-atlas-cloud-consent-modes.mjs`,
   **35/35**, deterministic fake provider): a four-provider-request turn costs **4 prompts** under
@@ -6435,3 +6435,41 @@ consent-UI polish stays uncommitted for review.
   Gemini cannot be redirected to the fixture), and 30-minute expiry at native level.
 
 Full evidence: `docs/acceptance-evidence/2026-11-03-cloud-conversation-consent/REPORT.md`.
+
+---
+
+## 2026-11-03 — cloud consent UI clarity (committed locally)
+
+The consent contract and its behaviour are unchanged; only the copy now explains the
+choice. On a **follow-up** provider request (`trigger === 'follow_up'`) `CloudConsentBar`
+renders one compact explanatory paragraph above the buttons; the first route prompt does
+not, because nothing has repeated yet.
+
+- **EN:** "Allow this request only, or allow cloud requests in this conversation for 30 minutes
+  to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint
+  and project."
+- **IS:** "Leyfa aðeins þessa beiðni, eða leyfa beiðnir til skýsins í þessu samtali í 30 mínútur
+  til að sleppa endurteknum leyfisbeiðnum. Leyfið gildir aðeins fyrir þennan veitanda, þetta
+  líkan, þennan endapunkt og þetta verkefnasvið."
+
+Both choices remain present and per-request approval remains the primary button. The wording
+does not imply the conversation grant covers another provider, model, endpoint or project,
+authorises database writes, or survives revocation or expiry. No grant storage, duration,
+binding, payload rule, revocation, expiry, fallback, approval gate, executor or routing
+behaviour changed; no new consent component or consent logic was added.
+
+**Verified on the changed-source native build** (unbundled; binary SHA-256
+`F811EE97D62539B0015416754859B42AD8740A544714DEA70EF83CC35A7A4B5E`), isolated synthetic data and
+a deterministic fixture provider: `.e2e-tauri/one-atlas-cloud-consent-modes.mjs` **45/45**, with
+8 screenshots at 960/1280 px in EN and IS. Per-request (4 prompts / 4 requests), conversation
+grant (1 prompt / 4 requests), related follow-up (0 prompts), project/model/endpoint
+invalidation, Clear Chat revocation, denied requests dispatching nothing, the hint on follow-ups
+only, no register row created by the consent sequence, and exactly one approved write. Unit:
+`cloudConsent` 23, `cloudConsentProviders` 8 (2 new), `cloudFallback` 21, `aiRouting` 10,
+`defaultCloudRoute` 9, `oneAssistant` 17, `turnAttribution` 9, `toolInvariant` 9,
+`loopInvariants` 21, `i18nDiscipline` 6, `sourceEncoding` 4; `tsc` 0; ESLint 0 errors.
+
+**Fixture-native only:** this proves the consent UX and contract, not live model quality.
+Committed locally as `feat(atlas): clarify cloud conversation consent choices`; not pushed,
+tagged, installed or deployed. Installed production remains v3.79.38-rc.1. Evidence:
+`docs/acceptance-evidence/2026-11-03-cloud-consent-ux/REPORT.md`.

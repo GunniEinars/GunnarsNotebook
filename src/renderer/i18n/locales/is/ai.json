@@ -73,6 +73,7 @@
   "cloudConsentMessages": "{{n}} skilaboð fylgja",
   "cloudConsentToolResults": "{{n}} niðurstöður tóla bættust við",
   "cloudConsentFollowUpTitle": "Senda niðurstöður tóla til skýjalíkansins?",
+  "cloudConsentFollowUpHint": "Leyfa aðeins þessa beiðni, eða leyfa beiðnir til skýsins í þessu samtali í 30 mínútur til að sleppa endurteknum leyfisbeiðnum. Leyfið gildir aðeins fyrir þennan veitanda, þetta líkan, þennan endapunkt og þetta verkefnasvið.",
   "cloudConsentCommunicationsTitle": "Senda þessi skilaboð til skýjalíkansins til greiningar?",
   "cloudConsentMeetingExtractionTitle": "Senda fundargerðina til skýjalíkansins til að finna verkþætti?",
   "cloudConsentProject": "Verkefni: {{project}}",

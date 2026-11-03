@@ -75,8 +75,11 @@ const LOCAL_MODEL = 'qwen3.5:4b';
 const ALPHA = 'Consent Alpha';
 const BRAVO = 'Consent Bravo';
 const TASK_TITLE = 'CONSENT-MODES-TASK';
-const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-03-cloud-conversation-consent');
+// The 2026-11-03 acceptance record is historical evidence; a re-run must not
+// overwrite it. This run writes its own report and screenshots beside it.
+const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-03-cloud-consent-ux');
 const REPORT_PATH = join(EVIDENCE_DIR, 'consent-modes-native.json');
+const SCREENSHOT_DIR = join(EVIDENCE_DIR, 'screenshots');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let assertionCount = 0;
@@ -187,6 +190,17 @@ async function waitForMount(driver) {
   }, 60000, 'app UI did not mount');
 }
 
+async function setUiLocale(driver, language) {
+  await driver.executeScript(
+    `localStorage.setItem('gunnars-ui-locale', JSON.stringify({ state: { uiLanguage: ${JSON.stringify(
+      language,
+    )} }, version: 1 }));`,
+  );
+  await driver.navigate().refresh();
+  await waitForMount(driver);
+  return driver.executeScript('return document.documentElement.lang || "";');
+}
+
 async function openAtlas(driver) {
   const btn = await driver.wait(
     until.elementLocated(By.xpath("//button[contains(., 'Atlas')]")),
@@ -211,15 +225,52 @@ async function currentRouteProjectId(driver) {
   return match ? match[1] : null;
 }
 
+const screenshots = [];
+
 /**
- * Send one turn and answer every DISTINCT prompt it raises with `consent`.
- * `maxPrompts` is the number the scenario EXPECTS; extra prompts are recorded
- * and answered (so the turn still settles) but the caller's assertion fails.
+ * Capture the OPEN prompt at the widths the app must stay readable at. The
+ * prompt is not answered until both captures are taken, so the screenshots show
+ * the real bar, not a reconstruction.
+ */
+async function captureConsentScreenshots(driver, bar, prefix) {
+  await driver.executeScript('arguments[0].scrollIntoView({block:"center"});', bar).catch(() => {});
+  for (const [width, height] of [[960, 840], [1280, 900]]) {
+    try {
+      await driver.manage().window().setRect({ width, height, x: 40, y: 40 });
+    } catch {
+      /* the driver may not support resizing; the capture still proves the copy */
+    }
+    await sleep(400);
+    const file = join(SCREENSHOT_DIR, `${prefix}-${width}.png`);
+    try {
+      writeFileSync(file, await driver.takeScreenshot(), 'base64');
+      screenshots.push({ file, width });
+      console.log(`${TAG}   screenshot ${prefix} ${width}px`);
+    } catch (error) {
+      console.log(`${TAG}   screenshot ${prefix} ${width}px failed: ${error?.message ?? error}`);
+    }
+  }
+}
+
+/**
+ * Send one turn and answer every DISTINCT prompt it raises.
+ *
+ * `consent` answers the FIRST prompt; `restConsent` (or `consent` when omitted)
+ * answers the rest, so a scenario can approve the route and deny a follow-up.
+ * `capturePrefix` captures the first route prompt and the first follow-up prompt
+ * (where the conversation-scope explanation belongs) BEFORE answering either.
  */
 async function sendTurn(
   driver,
   text,
-  { consent = 'request', timeoutMs = 120000, model = CLOUD_MODEL, endpoint = CLOUD_ENDPOINT } = {},
+  {
+    consent = 'request',
+    restConsent = null,
+    capturePrefix = null,
+    timeoutMs = 120000,
+    model = CLOUD_MODEL,
+    endpoint = CLOUD_ENDPOINT,
+  } = {},
 ) {
   const ta = await driver.findElement(By.css('textarea'));
   await driver.wait(until.elementIsVisible(ta), 10000, 'chat input not visible');
@@ -251,9 +302,18 @@ async function sendTurn(
     const prompt = await readConsentBar(driver);
     if (prompt && !seen.has(prompt.meta.id)) {
       seen.add(prompt.meta.id);
+      if (
+        capturePrefix &&
+        (prompt.meta.trigger === 'cloud_route' || prompt.meta.trigger === 'follow_up') &&
+        !seen.has(`captured:${prompt.meta.trigger}`)
+      ) {
+        seen.add(`captured:${prompt.meta.trigger}`);
+        await captureConsentScreenshots(driver, prompt.bar, `${capturePrefix}-${prompt.meta.trigger}`);
+      }
+      const decision = consents.length === 0 ? consent : (restConsent ?? consent);
       const answered = await resolveConsentThroughUi(driver, {
         expected,
-        decision: consent,
+        decision,
         countDispatches: () => countCloudDispatches(text),
       });
       consents.push(answered);
@@ -397,6 +457,7 @@ async function main() {
   preflight();
   mkdirSync(ROOT, { recursive: true });
   mkdirSync(EVIDENCE_DIR, { recursive: true });
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
   rmSync(REPORT_PATH, { force: true });
 
   const fakeServer = spawn(process.execPath, [join(HERE, 'fake-model-server.mjs'), String(FAKE_PORT)], {
@@ -427,7 +488,7 @@ async function main() {
     await fakeReset();
     const aText = `Fyrir per-beiðni prófun: skoðaðu verkefnið. ${Date.now()}`;
     await fakeQueue(...READ_CHAIN(aText, alpha.id));
-    const a = await sendTurn(driver, aText, { consent: 'request' });
+    const a = await sendTurn(driver, aText, { consent: 'request', capturePrefix: 'en' });
     report.turns.push({
       id: 'A-per-request',
       text: aText,
@@ -454,6 +515,29 @@ async function main() {
     check('A-project-scope',
       a.consents.every((c) => c.scope === 'project' && c.project === alpha.id),
       `scope=${a.consents[0]?.scope}`);
+    // The explanation is present on FOLLOW-UP prompts only.
+    check('A-scope-hint-only-on-follow-up',
+      a.consents[0]?.['scope-hint'] !== 'true' &&
+        a.consents.slice(1).every((c) => c['scope-hint'] === 'true'),
+      JSON.stringify(a.consents.map((c) => [c.trigger, c['scope-hint'] ?? null])));
+    check('A-scope-hint-offers-both-choices',
+      a.consents.slice(1).every(
+        (c) =>
+          String(c.text).includes('Allow this request only') &&
+          String(c.text).includes('cloud requests in this conversation for 30 minutes') &&
+          String(c.text).includes('to avoid repeated prompts'),
+      ),
+      'the follow-up explanation names both options');
+    check('A-scope-hint-states-the-boundary',
+      a.consents.slice(1).every((c) =>
+        String(c.text).includes('limited to this provider, model, endpoint and project'),
+      ),
+      'the follow-up explanation states what the 30-minute grant does NOT widen');
+    // Rendering the prompt and answering it must not create a register row.
+    const afterA = await invoke(driver, 'task_list', { projectId: alpha.id });
+    check('A-no-register-write',
+      (afterA || []).length === 1 && (afterA || []).every((t) => t.title !== TASK_TITLE),
+      `${(afterA || []).length} task(s) after the read-only consent sequence`);
 
     // ── SCENARIO B — one conversation grant covers the SAME 4-call turn ─────
     await clearChat(driver);
@@ -607,6 +691,58 @@ async function main() {
     check('E-answer-names-the-row', String(durable?.content ?? '').includes(TASK_TITLE),
       `"${String(durable?.content ?? '').slice(0, 120)}"`);
 
+    // ── F — the same explanation in ICELANDIC, through the real UI ──────────
+    // A full reload applies the persisted interface language before first
+    // render; consent grants are memory-only, so this also re-proves that a
+    // reload inherits no consent.
+    await driver.manage().window().setRect({ width: 1280, height: 900, x: 40, y: 40 }).catch(() => {});
+    await setUiLocale(driver, 'is');
+    await navigateToProject(driver, alpha.id, ALPHA);
+    await openAtlas(driver);
+    await fakeReset();
+    const isText = `Fyrir íslenska leyfistexta: skoðaðu verkefnið. ${Date.now()}`;
+    await fakeQueue(...READ_CHAIN(isText, alpha.id));
+    const isRun = await sendTurn(driver, isText, {
+      consent: 'request',
+      restConsent: 'deny',
+      capturePrefix: 'is',
+    });
+    report.turns.push({
+      id: 'F-icelandic-copy',
+      text: isText,
+      consents: isRun.consents,
+      dispatchDelta: isRun.dispatchDelta,
+    });
+    check('F-is-route-then-follow-ups',
+      isRun.consents.length >= 2 &&
+        isRun.consents[0]?.trigger === 'cloud_route' &&
+        isRun.consents.slice(1).every((c) => c.trigger === 'follow_up'),
+      isRun.consents.map((c) => c.trigger).join(','));
+    check('F-is-deny-answers-the-follow-up',
+      isRun.consents[1]?.decision === 'deny',
+      `second decision=${isRun.consents[1]?.decision}`);
+    check('F-is-hint-only-on-follow-up',
+      isRun.consents[0]?.['scope-hint'] !== 'true' &&
+        isRun.consents.slice(1).every((c) => c['scope-hint'] === 'true'),
+      JSON.stringify(isRun.consents.map((c) => [c.trigger, c['scope-hint'] ?? null])));
+    check('F-is-copy',
+      isRun.consents.slice(1).every(
+        (c) =>
+          String(c.text).includes('Leyfa aðeins þessa beiðni') &&
+          String(c.text).includes('í 30 mínútur') &&
+          String(c.text).includes('endurteknum leyfisbeiðnum') &&
+          String(c.text).includes(
+            'þennan veitanda, þetta líkan, þennan endapunkt og þetta verkefnasvið',
+          ),
+      ),
+      'the Icelandic follow-up explanation names both choices and the boundary');
+    check('F-is-denial-sends-nothing',
+      isRun.dispatchDelta === 1,
+      `${isRun.dispatchDelta} provider request(s): only the approved route leg`);
+    check('F-screenshots-captured',
+      screenshots.length >= 8,
+      `${screenshots.length} screenshot(s) at 960 and 1280 px (EN route + follow-up, IS route + follow-up)`);
+
     if (failures.length > 0) {
       throw new Error(`${failures.length} assertion(s) failed:\n  - ${failures.join('\n  - ')}`);
     }
@@ -620,6 +756,7 @@ async function main() {
     report.finishedAt = new Date().toISOString();
     report.assertions = assertionCount;
     report.failures = failures;
+    report.screenshots = screenshots;
     try {
       const crypto = await import('node:crypto');
       const { readFileSync } = await import('node:fs');
