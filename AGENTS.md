@@ -1229,8 +1229,45 @@ target/event binding.
 - **Verification.** Legacy Part 18 **10/10** and `.e2e-tauri/event-watch-authority.mjs` **38/38**
   (including a process restart) on the built binary with a scripted localhost provider. **Live-model
   quality is NOT verified.** The full legacy suite is **not** green: Parts 12/13 remain the
-  HTTP-bridge "writes fail closed" gap, and Part 23 is a stale state-report fixture. The HTTP bridge
-  and the Telegram chat turn still do not run the renderer's claim check.
+  HTTP-bridge "writes fail closed" gap, and Part 23 is a stale state-report fixture. Telegram's
+  chat-turn generation stays local and has no write authority; its reply text **is** claim-verified
+  by the one verifier (§35).
+
+### External chat authority — HTTP / Telegram (2026-11-03 assessment)
+
+There is **one executor and one claim verifier, but not one chat runtime**. Global and Notebook
+Atlas, and the authenticated operator endpoint `POST /atlas/turn`, run the real
+`agentController.processMessageStream` (same classification, grants, envelope, lifecycle, approval,
+`wasApplied` and claim check). Telegram and `POST /v1/notebook/chat/completions` run a **Rust
+`NOTEBOOK_SYSTEM_PROMPT` + local backend**, and only their tool calls reach the renderer executor.
+
+- **Telegram writes fail closed on purpose.** `rendererToolBridge.handleRequest` supplies **no**
+  `mutationAuthority`; every write is refused with `NO_MATCHING_GRANT`, reads work. Telegram's reply
+  text **is** claim-verified by the ONE verifier with a fail-closed rebuild, but the chat turn uses
+  the local backend only and never `routedChat`/`chat_via_renderer` (dormant).
+- **Telegram has no project/conversation identity and no app-user mapping.** The allowlist
+  (`telegram_bot.rs:is_sender_allowed`) denies by default and matches an `@username` or chat id; a
+  group id admits the whole group. It is an access gate, not identity. The inline approval keyboard
+  belongs to the autonomous loop, not chat writes.
+- **The operator endpoint is the one existing external surface with full authority** — mandatory
+  `GUNNARS_OPERATOR_TOKEN`, loopback `Host`, constant-time compare, and the operator's `message` is
+  passed as `userMessage`. It is still a **single shared machine credential**, and a high-impact
+  tool's `ApprovalCard` renders in the app window, so a purely headless caller cannot approve it.
+- **Direct integration routes** (`/v1/tasks`, `/v1/notes`, `/v1/transmittals`, `/v1/email-register`)
+  write through Rust commands with **no** Atlas authority, approval or claim check; the API key is
+  optional and has no UI setter, so they are loopback/CORS/JSON-protected, not authenticated by
+  default.
+- **Legacy Parts 12/13 are not regressions.** Their positive cases expect a model action block on
+  the Notebook API to write, which the bridge has deliberately refused since the one-executor
+  change; their negative cases pass. Part 23 is a stale state-report fixture (`AF-303 er í vinnslu`)
+  that the accepted status authority correctly refuses.
+- **Do not give the bridge a mutation authority derived from message text.** That path has no
+  conversation/project binding, no proof of the originating user and no approval channel. The
+  minimum safe contract — per-client identity, validated binding, one-shot grants, a headless
+  approval channel or refusal of high-impact tools, idempotency, claim verification and read-only
+  fallback — is proposed in
+  [`docs/architecture-decisions/ADR-04-external-chat-authority-boundary.md`](docs/architecture-decisions/ADR-04-external-chat-authority-boundary.md)
+  and is **not implemented**. External chat stays read-only for writes until it is.
 
 ### The graph needs edges — `entity_links` (v25)
 
@@ -2454,10 +2491,12 @@ an action block Rust will execute. One implementation, imported — two copies o
 safety rule drift, which is the failure being fixed. **But `routedChat`'s only
 production caller was the retired ZeroClaw/AOG endpoint.**
 `handle_notebook_chat_completions`, the route Telegram actually uses, resolves the
-local backend directly and never runs `checkTurnClaim`. So a pure textual
-execution claim on Telegram is currently not independently claim-verified — a
-**pre-existing** gap, not a regression, deferred to Stage 4 (see "ZeroClaw / AOG
-removed").
+local backend directly and never runs `checkTurnClaim`. At that time a pure
+textual execution claim on Telegram was not independently claim-verified — a
+**pre-existing** gap, not a regression, deferred to Stage 4. **Stage 4 closed
+it:** `renderer_bridge::verify_execution_claim` now runs the ONE renderer verifier
+on the Telegram reply (see "External chat authority" below and 3.79.16). Generation
+remains local.
 
 **Telegram's TOOL execution is intact** across the v3.46/3.47 model-mode work:
 the tool bridge still routes every Telegram write through `toolExecutor` with its
@@ -4857,21 +4896,24 @@ v3.79.14, before Stage 4.
   `atlasMessenger` presence routing, and every loopback/Host/CORS/Bearer
   middleware in the same order. The renderer chat bridge (`chat_via_renderer` /
   `routedChat`) is retained but dormant — see the limitation below.
-- **KNOWN PRE-EXISTING TELEGRAM CLAIM-BOUNDARY GAP**: Telegram's *tool*
-  execution is deterministic and guarded (`execute_via_renderer` →
+- **TELEGRAM CLAIM-BOUNDARY GAP AS IT STOOD IN v3.79.15** (superseded): Telegram's
+  *tool* execution is deterministic and guarded (`execute_via_renderer` →
   `toolExecutor`, `wasApplied`); Telegram's *chat-turn generation* runs on the
   Notebook API's local inference backend and does NOT pass through the renderer's
-  `routedChat` / `checkTurnClaim`. A pure textual execution claim in a Telegram
-  reply, with no action block, is therefore not independently claim-verified.
-  This gap predates the ZeroClaw/AOG removal — the renderer chat bridge was only
-  ever wired to the AOG endpoint, never to Telegram — and is **not** a regression
-  introduced here.
+  `routedChat` / `checkTurnClaim`. At that time a pure textual execution claim in
+  a Telegram reply, with no action block, was not independently claim-verified.
+  This gap predated the ZeroClaw/AOG removal — the renderer chat bridge was only
+  ever wired to the AOG endpoint, never to Telegram — and was **not** a regression
+  introduced there. **Stage 4 closed the reply-text half** with
+  `renderer_bridge::verify_execution_claim`; generation remains local and write
+  authority remains absent by design.
 - **Release decision (v3.79.15)**: Telegram runtime behaviour is intentionally
   UNCHANGED. Wiring Telegram's chat turn through `chat_via_renderer` / `routedChat`
   would be an architecture change to a PM-critical surface and is out of scope
   for a focused removal. The current behaviour is not claimed to be ideal; it is
   unchanged and now documented truthfully. Runtime claim-verification alignment
-  is deferred to Atlas Runtime Stage 4 / a dedicated change.
+  was deferred to Atlas Runtime Stage 4 (now implemented — see the two bullets
+  immediately above and "External chat authority").
 - **Deferred technical debt**: `chat_via_renderer`, `ChatRequest`,
   `CHAT_TIMEOUT`, `tool_catalog`, `is_ready` and the dormant `routedChat` chat
   bridge are left in place rather than deleted for dead-code-warning cleanliness.
@@ -4883,8 +4925,8 @@ v3.79.14, before Stage 4.
   retired integration cannot quietly return; `api_server::security_tests` asserts
   the removed route 404s while `/v1/notebook/chat/completions` stays routed; and
   `telegramChatPath.test.ts` pins the real Telegram path (local-backend turn →
-  `parse_action_blocks_rust` → `execute_via_renderer("telegram")`) and its
-  documented absence of a renderer claim check.
+  `parse_action_blocks_rust` → `execute_via_renderer("telegram")` →
+  `verify_execution_claim`).
 
 ---
 

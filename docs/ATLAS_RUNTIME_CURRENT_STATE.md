@@ -693,10 +693,11 @@ Guards: `workProductQuality.test.ts`, `artifactQualityGate.test.ts`. Native: ope
 ### 14.2 Local/cloud pipeline safety boundary
 
 Both interactive chat and the Telegram tool path run the **same** executor and the same
-guards. The Telegram chat *generation* turn uses the local backend directly (a known,
-pre-existing claim-verification boundary recorded in
-[`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) and the Stage-6 certification); its
-**tool execution** is fully guarded.
+guards. The Telegram chat *generation* turn uses the local backend directly — a boundary
+recorded in [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) and the Stage-6
+certification — while its **tool execution** is fully guarded. **The reply text is now
+claim-verified** by the ONE renderer verifier (Stage 4; §35), so the earlier
+“unverified claim” limitation no longer applies to Telegram replies.
 
 ### 14.3 Local 4B capability limitation (honest)
 
@@ -797,7 +798,7 @@ Scratch copy of the real database (db + wal + shm), never production writes:
 
 | # | Item | Class | Status |
 |---|---|---|---|
-| Telegram chat-turn | Telegram chat **generation** is local-backend routed and does not pass the renderer claim check (its **tool execution** is fully guarded). Pre-existing since v3.79.15; deferred to Stage 4 / a dedicated change. | known boundary | **carry-forward** |
+| Telegram chat-turn | Telegram chat **generation** is local-backend routed (its **tool execution** is fully guarded; writes fail closed). The reply-text claim gap was closed by Stage 4 — see **§35**. | known boundary | **superseded by §35** |
 | `USE_CREATED_PROJECT` | Fail-closed across unsupported cross-execute-call cases: with no same-turn created-project record it REFUSES (no historical fallback). | accepted behaviour | **carry-forward** |
 | Local 4B | Weak tool selection; safe failure mode (§14.3). | capability limitation | **carry-forward** |
 | `project_memory_assertions` | Empty in the real database, so that one assertion-chain restore proof is **informational only** (`assertion chain NOT PROVEN — this database holds no assertions`). | informational | **carry-forward** |
@@ -1116,9 +1117,9 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
   passed its first launch (schema v42 unchanged, record counts unchanged, monitoring OFF per the
   persisted choice). It has since been superseded by the installed v3.79.34 (§0a, §25). Neither is
   claimed as an independently certified release.
-- **Telegram chat turn.** Generation still resolves the local backend and does not pass the renderer
-  claim check; its tool execution is fully guarded through the renderer bridge. Pre-existing,
-  deferred to Stage 4 / a dedicated change.
+- **Telegram chat turn.** Generation still resolves the local backend; its tool execution is fully
+  guarded through the renderer bridge and writes fail closed. **Superseded by §35** for the reply-text
+  claim gap: Stage 4 verifies the model's reply through the ONE renderer verifier (fail-closed).
 - **Auto-pause scope.** Pauses are triggered by Atlas chat turns. Mere mouse/keyboard activity only
   extends the inactivity window; it does not pause monitoring.
 - **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
@@ -1149,11 +1150,13 @@ The controlled v3.79.33 installation verification and first launch are **histori
 2. **JARVIS Multi-Worker** — implemented and installed in v3.79.34 (§25), gated behind the
    v3.79.33 safety foundation.
 3. **Playbook scheduler redesign** before any automatic execution is re-enabled.
-4. **Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).
+4. ~~**Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).~~
+   **Closed by Stage 4 / §35**: generation remains local; the reply is now claim-verified by
+   the ONE renderer verifier.
 5. Re-run artifact compatibility and cloud-model benchmark arms when provider credentials and time
    permit; the benchmark report refuses to fabricate numbers in their absence.
 
-Items 3–5 remain open after v3.79.35; Phase C remains unimplemented (§26).
+Item 3 and item 5 remain open after v3.79.35; Phase C remains unimplemented (§26).
 
 ---
 
@@ -2093,8 +2096,10 @@ The legacy suite recorded this precisely: `.e2e-tauri/atlas-e2e.mjs` Parts 6, 9 
   by §34** (event-watch chat authority).
 - Task-update grants are status-only; owner/due-date/title updates by name are not yet authorised
   deterministically.
-- The Telegram/HTTP chat-turn path still does not execute through the renderer's claim check (the
-  documented pre-existing gap), and no authority was propagated there in this increment.
+- The Telegram/HTTP chat-turn path still does not execute through the renderer's write authority
+  (the documented pre-existing gap), and no authority was propagated there in this increment.
+  **Superseded by §35** for the reply-text claim gap (Stage 4 verifies it); write authority remains
+  absent by design.
 
 **Implemented:** task-title preflight on update, task grant derivation, id+name binding, project-name
 agreement, controller scoping. **Tested:** the 20-case unit matrix, the 470-test targeted batch, the
@@ -2335,7 +2340,8 @@ monitoring stays OFF by default and was not enabled by this change.
 - `watch_for_event` had no chat grant family at the time of this increment; **§34 later added it**
   (CREATE-ONLY, target/event-bound). The full legacy suite nevertheless remains not green.
 - The HTTP bridge still fails writes closed; Telegram chat-turn generation still resolves the local
-  backend and does not run the renderer claim check. Neither is changed here.
+  backend. **Superseded by §35** on the reply-text half: Stage 4 verifies the reply through the ONE
+  renderer verifier. Write authority and cloud routing are unchanged.
 - A deliverable Mission named only by title still relies on the handler's title lookup for its
   target; a reference-coded deliverable (`AF-…`) is preflight-resolved and bound before inference
   (§33 added that source).
@@ -2481,8 +2487,9 @@ status vocabulary or second authority system.
 
 - `watch_for_event` had no `REGISTER_GRANTS` family at the time of this increment; **§34 later
   added it**. The full legacy suite is still not green (Parts 12/13 and Part 23).
-- The HTTP bridge still fails writes closed; the Telegram chat turn still resolves the local backend
-  and does not run the renderer claim check (pre-existing, deferred).
+- The HTTP bridge still fails writes closed. **Superseded by §35** on the Telegram reply-text half:
+  Stage 4 claim-verifies it through the ONE renderer verifier. Generation remains local and external
+  writes remain unauthorised.
 - No update operation-log/Undo entry exists or is claimed. The AI audit/Undo store records CREATED
   rows only; this path changes a field on an existing row and adds nothing to it.
 - An update grant is per turn; a later repeated request is a new turn with a new grant, and the
@@ -2497,9 +2504,11 @@ status vocabulary or second authority system.
 ## 34. Event-watch chat authority (`watch_for_event`) (development tree, 2026-11-03)
 
 **Status: implemented, unit-tested and natively accepted on the changed-source unbundled binary.
-Uncommitted for review; not installed, not pushed, no installer.** Production remains
-**v3.79.38-rc.1**. Baseline: HEAD `7d4d7901a3b5b8e5bbd5a9373b489c1a63214c24` (the Phase A
-status-authority closeout), tree `6e458ecc40d927039f1329a77eb145b370422dc0`.
+Committed locally as `fix(atlas): authorize notification-only event watches from chat` (HEAD
+`4a01a02ff9c994edb29fd9094159715ce55965b4`, tree `ee5ae911c3f857d75cdcd7ade704c555075a7cf7`);
+not installed, not pushed, no installer.** Production remains **v3.79.38-rc.1**. Baseline of the
+increment: HEAD `7d4d7901a3b5b8e5bbd5a9373b489c1a63214c24` (the Phase A status-authority closeout),
+tree `6e458ecc40d927039f1329a77eb145b370422dc0`.
 
 ### The question this closes
 
@@ -2595,5 +2604,77 @@ the watched task and the isolation sibling are unchanged; no assertion was weake
 - **Live-model quality was not verified** — the native provider is a scripted localhost stand-in.
 - A task title containing a register noun (`event`, `watch`, `task`, …) can still be misclassified
   by the legacy classifier. The app refuses rather than guessing; the user restates the request.
-- The HTTP bridge and Telegram chat-turn claim-check limitations are unchanged.
+- The HTTP bridge still fails writes closed. Telegram chat-turn **generation remains local**, its
+  **write authority is absent by design**, and its **reply text is claim-verified** by the ONE
+  renderer verifier (Stage 4; see §35). No external authority was added by this increment.
 - No new autonomy was enabled: proactive monitoring remains opt-in and OFF by default.
+
+---
+
+## 35. External chat authority boundary — HTTP / Telegram assessment (2026-11-03)
+
+**Status: SOURCE-EVIDENCED ASSESSMENT. No production bridge write-authority change was made,
+committed, pushed or installed. The proposed contract in
+[`architecture-decisions/ADR-04-external-chat-authority-boundary.md`](architecture-decisions/ADR-04-external-chat-authority-boundary.md)
+is NOT implemented.** This section exists to keep current-state claims honest and to correct
+statements in earlier sections that Stage 4 superseded.
+
+### What the four external surfaces actually do (PROVEN)
+
+| Surface | Entry | Atlas runtime? | Tool executor? | Write authority today |
+|---|---|---|---|---|
+| Global / Notebook Atlas | `ChatInterface.tsx:1844`, `EnhancedChatPanel.tsx:1278` → `processMessageStream` | **Yes** | Yes, with the turn's grants/envelope/policy | Full renderer contracts |
+| Operator `/atlas/turn` | `api_server.rs:2719` → `run_turn_via_renderer` (`renderer_bridge.rs:563`) → `handleTurnRequest` (`rendererToolBridge.ts:333`) | **Yes** | Same contracts | Full renderer authority, but **headless** (no interactive consent; high-impact approval lives in the app window) |
+| Notebook API / Telegram | `telegram_bot.rs:1361` → `POST /v1/notebook/chat/completions` (`api_server.rs:366`) | **No** — Rust `NOTEBOOK_SYSTEM_PROMPT` + local backend | `execute_via_renderer` with **no** `mutationAuthority` | **None**: every write fails closed |
+| Direct integration routes | `/v1/tasks`, `/v1/notes`, `/v1/transmittals`, `/v1/email-register` (`api_server.rs:1599-1837`) | No model | Direct Rust commands | **No Atlas authority**; project reference validated only |
+
+- **One assistant means one EXECUTOR, not one prompt.** Telegram and the operator endpoint share
+  `toolExecutor`; only the operator endpoint shares the Atlas identity, conversation and grants.
+- **Telegram reply claims ARE verified.** Stage 4 added `verify_execution_claim`
+  (`renderer_bridge.rs:417`; caller `api_server.rs:842`) and the fail-closed rebuild from
+  application truth. Earlier sections in this file that say the Telegram reply is unverified are
+  superseded here. Generation remains local and does **not** use `routedChat`/`chat_via_renderer`
+  (both dormant).
+- **Telegram is local-only.** `handle_notebook_chat_completions` resolves
+  `inference_backend::get_backend_router()` and ignores cloud settings. Vision is Ollama.
+- **Telegram allowlist** (`telegram_bot.rs:2190`) denies by default and matches `@username` or a
+  chat id. A numeric group id admits every member of that group; it is an access gate, not a user
+  identity. The inline approval keyboard exists only for the **autonomous loop**
+  (`executionLayer.ts:194`), not for chat-turn writes.
+
+### Legacy Parts 12/13 — reproduced root cause
+
+Both positive cases fail; every negative case passes. The endpoints execute model action blocks
+through `execute_via_renderer`, `rendererToolBridge.handleRequest` supplies **no**
+`mutationAuthority`, and `toolExecutor` therefore refuses every write with `NO_MATCHING_GRANT`.
+The positive assertions assume authority the external interface intentionally does not possess.
+They describe a capability, not a regression. Do not grant bridge authority to make them green.
+
+### Legacy Part 23 — stale positive-control fixture
+
+`scenarioApprovalScopeAuthority` sends `AF-303 er í vinnslu` (and two equivalent state reports) and
+expects a write. The accepted status authority explicitly refuses a state report
+(`missionStatusAuthority.test.ts` negative case), so no Mission proposal is raised and the suite
+stops waiting for an Approve button. Reproduced: `pending.length === 0`, then “Approve button not
+found”. The proposed fixture correction (explicit `Settu … í vinnslu` / `Settu … sem afhenta`, plus
+a separate negative state-report assertion) is recorded in ADR-04 §7 and is **not implemented** in
+this phase.
+
+### Minimum safe integration (PROPOSED, not implemented)
+
+The one existing external surface that already runs the full Atlas pipeline is the authenticated
+operator turn. The smallest safe path is to formalise and harden **that** contract — per-client
+identity, validated project/conversation binding, trusted `userMessage`, existing one-shot grants,
+a headless approval channel or refusal of high-impact tools, cloud consent fail-closed, an
+idempotency key, `wasApplied`/outcome read-back, the ONE claim verifier, audit logging,
+cancellation, and read-only fallback — then adopt Telegram onto it. Until then, external chat
+stays **read-only** for writes, which is what it is today. Full matrix and rationale:
+ADR-04 §8.
+
+### Verified / not verified
+
+- **Verified now:** source paths above; full unit suite 8,993 passed / 25 skipped; legacy Part 18
+  10/10; event-watch native 38/38; Mission status native 28/28; cloud fixture 34/34; Parts 12/13
+  and 23 reproduced on the built binary.
+- **NOT verified:** any live Telegram message; any live cloud provider call; the operator
+  acceptance harness on this binary; Telegram `update_id` redelivery behaviour.
