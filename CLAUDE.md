@@ -6343,3 +6343,55 @@ Direct **unverified**; no source, setting or credential was changed.
 This is builder verification, not an independent review or a release. See
 `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §29 and
 `docs/acceptance-evidence/2026-11-02-one-atlas-cloud-agent/ALTERNATIVE-CLOUD-ACCEPTANCE-2026-11-02.md`.
+
+---
+
+## 2026-11-03 — ONE ATLAS real JARVIS workday acceptance (builder acceptance)
+
+A two-project Icelandic scenario (overdue task, upcoming deadline, meeting with decisions and
+assignments, unresolved RFI, deliverable status, one active Mission, one notification-only event
+watch, one pending proposal, and a same-name/same-reference isolation trap) ran as ONE workday on
+the changed-source native binary against an isolated synthetic database. **76/76 native assertions
+passed.** Full record: `docs/acceptance-evidence/2026-11-03-jarvis-workday/REPORT.md` and its
+`workday-acceptance-report.json`.
+
+- **Live intelligence:** DeepSeek V4.1 Flash via **DeepSeek Direct** (`deepseek-flash`), through the
+  supported isolated test-provider override (`GUNNARS_TEST_PROVIDER*`; the key stayed in memory).
+  The OpenRouter snapshot `deepseek/deepseek-v4.1-flash-1017` was **not** run (that would require
+  copying production credential ciphertext + salt into the isolated root); it remains
+  `LIVE CLOUD AUTHORIZATION REQUIRED`. This is a provider-route boundary, not a model-quality claim.
+- **Stages:** Dashboard 17/17 (one briefing, correct counts, monitoring OFF, no writes); live
+  workday plan 14/14 (8 read tools, no write, grounded Icelandic plan, trap not confused); task
+  creation 14/14 (exact title/owner/due, exactly once, durable `appliedWrites` + verified
+  confirmation); Mission/Watch 15/15 (explained read-only, one bound Mission, duplicate refused, no
+  worker/Playbook); restart 12/12 (conversations, task, Mission/Watch, attribution and follow-up
+  survive).
+- **Defect fixed — project-page task creation was refused.** `classifyTurn` saw both `verkþátt`
+  (task) and `verkefni` (project); `intent.registers` is built in `REGISTERS` order, so `firstOf`
+  returned `project`, no `task` grant was issued, and the ONE executor refused `create_task` with
+  `NO_MATCHING_GRANT`. `atlasRuntime/writeBasis.ts` now picks the register by the **earliest
+  canonical noun the user wrote** (`earliestRegisterOf`), mirroring the positional rule already used
+  for calendar sync. Guard: `workdayTaskCreateAuthority.test.ts`.
+- **Defect fixed — Atlas could not explain its own Mission / event watch.** `list_reminders` printed
+  only title/date/status, so a live model correctly refused to guess the objective, target or
+  trigger. The existing read tool now states the commitment kind, Mission status/objective/canonical
+  target, watch event trigger + bound entity + action, and the proactive-monitoring state. Read-only;
+  no authority change. Guard: `workdayCommitmentsReadTool.test.ts`.
+- **Recorded, not fixed:** the renderer AI-audit store still receives no chat-created rows
+  (`ExecutionContext.aiSource` is set by no caller; the durable chat record is
+  `metadata.appliedWrites` + `metadata.verifiedConfirmations`); the model is not pinned to Icelandic
+  for non-Stage-B turns; duplicate-request wording is model-variable (the executor refuses either
+  way). The exact OpenRouter 1017 snapshot is not live-verified in isolation.
+- **Consent friction observed:** the six-turn workday made **10 provider requests**, each under its own
+  per-request cloud consent (4 of them in the multi-tool Stage B turn). That was the harness choosing
+  per-request approval; every prompt named `deepseek`/`deepseek-flash` and no other provider was
+  contacted. The existing 30-minute conversation grant was not exercised in this acceptance.
+- **Next-best-action feasibility:** `buildMorningBriefing()` can already identify the next meeting
+  (`todayMeetings`) and can compute the nearest upcoming deadline from the same task read; one
+  prioritised responsibility is not in the snapshot (counts only). Recommended later: add
+  `nextMeeting` / `nextDeadline` and show a single pending proposal label — no model ranking, no new
+  read.
+
+No new agent, executor, router, Mission engine, briefing engine, schema migration, autonomous write,
+installer, installation, push or tag. Production data, credentials and the installed application were
+untouched.

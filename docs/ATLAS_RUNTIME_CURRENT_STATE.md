@@ -2805,3 +2805,86 @@ grows naturally; no urgent item was removed to shrink it.
   the briefing's; consolidating those into one shared store is a larger refactor and was not done.
   `aiMonitor.getAlerts()` now has no UI caller (the background monitor still emits alerts and OS
   notifications); the accessor was left in place rather than widening this change.
+
+---
+
+## 37. ONE ATLAS — real JARVIS workday acceptance (2026-11-03; builder acceptance)
+
+**Status: accepted for the DeepSeek V4.1 Flash intelligence on the changed-source binary. Not an
+independent review, not a release, not an installer. Installed production remains v3.79.38-rc.1 and
+was not launched.** Evidence: [`docs/acceptance-evidence/2026-11-03-jarvis-workday/REPORT.md`](acceptance-evidence/2026-11-03-jarvis-workday/REPORT.md)
+and `workday-acceptance-report.json` (76/76 on binary SHA-256
+`1094B416F03E3CF9D7C14D0077F3592B0EB2E1F595B6BB0FB893A7B49B4E8E21`).
+
+### What was proved, end to end
+
+A two-project Icelandic scenario (overdue task, upcoming deadline, meeting with decisions and
+assignments, unresolved RFI, deliverable status, one active Mission, one notification-only event
+watch, one pending proposal, and a same-name/same-reference isolation trap) was seeded through real
+IPC in a disposable isolated root. The single JARVIS workday journey then ran:
+
+| Stage | Result |
+|---|---|
+| A — Dashboard briefing | 17/17. One card, correct counts (2 active projects, 5 open, 1 overdue, 1 in progress, 1 meeting, 1 Mission, 1 proposal), monitoring OFF, KPI equal by construction, zero writes and no optional synthesis. |
+| B — live workday plan | 14/14. `deepseek/deepseek-flash`, 20.2 s, **8 read tools**, no write, grounded Icelandic plan naming the overdue/upcoming tasks, RFI-312, the meeting decision and the responsibility; the trap project's same-named task was never called overdue. |
+| C — authorised task creation | 14/14. `create_task` applied once: exact title, owner and due date in project A; durable `appliedWrites` + `verification: persisted`, app-generated `✓ Task created`; no other row changed. |
+| D — Mission / event watch | Explain 5/5 (read-only, including “proactive monitoring is OFF so nothing is evaluated”); create 6/6 (one Mission bound to RFI-313, active); duplicate refused with `Already monitoring …`; no approval/worker or Playbook row. |
+| E — restart | 12/12. Conversations, task, Mission and Watch survive a process restart; attribution `deepseek-flash`; the follow-up recalled the exact created task; Dashboard read 6 open tasks, 1 overdue, 1 Mission, 1 proposal; no duplicates. |
+
+The live route was **DeepSeek V4.1 Flash via DeepSeek Direct (`deepseek-flash`)**, supplied through
+the supported isolated test-provider override (`GUNNARS_TEST_PROVIDER*`; the key stayed in memory and
+never reached the DB, settings or a log). The exact OpenRouter snapshot
+`deepseek/deepseek-v4.1-flash-1017` was **not** run: that would require copying the production
+credential ciphertext and `.encryption_salt` into an isolated root, a credential/salt operation this
+task did not authorise. That snapshot remains `LIVE CLOUD AUTHORIZATION REQUIRED`; it is a
+provider-route boundary, not a claim about model quality.
+
+### Two defects reproduced, two narrow corrections
+
+1. **A task created on a project page was refused.** `classifyTurn` saw both `verkþátt` (task) and
+   `verkefni` (project); `intent.registers` is built in `REGISTERS` order, so `firstOf` returned
+   `project`, the write basis reported a PROJECT create, no `task` grant was issued, and the ONE
+   executor refused `create_task` with `NO_MATCHING_GRANT`. The natural request
+   “Búðu til verkþátt í þessu verkefni …” therefore created nothing.
+   **Fix:** `atlasRuntime/writeBasis.ts` chooses the register by the **earliest canonical noun the
+   user wrote** (`earliestRegisterOf`), mirroring the positional rule already used for calendar sync.
+   Guard: `workdayTaskCreateAuthority.test.ts`.
+2. **Atlas could not explain its own Mission / event watch.** `list_reminders` printed only
+   title/date/status; a live model correctly refused to guess the objective, target or trigger.
+   **Fix:** the existing read tool now states the commitment kind, Mission status/objective/canonical
+   target, watch event trigger + bound entity + action, and the proactive-monitoring state. It
+   remains read-only and grants no authority. Guard: `workdayCommitmentsReadTool.test.ts`.
+
+Both are additive to existing contracts: no new agent, executor, router, Mission engine, briefing
+engine, schema migration or autonomous write was introduced.
+
+### Model-quality findings (not application defects)
+
+- The claim guard corrected a completed-change sentence in the Stage B draft; the final answer is
+  honest. That is the guard working.
+- The Stage D creation prose switched to English in one run; the final run was Icelandic. The model
+  is not pinned to Icelandic for non-Stage-B turns.
+- One earlier duplicate-request run produced a misleading “no Mission is on record” denial while the
+  row existed; the final run produced the handler's correct `Already monitoring …` refusal. The
+  executor refused in both cases and never created a duplicate.
+- The renderer AI-audit store still receives no chat-created rows (`ExecutionContext.aiSource` is set
+  by no caller). The durable chat record is `metadata.appliedWrites` plus
+  `metadata.verifiedConfirmations`; the audit panel gap is pre-existing and separate.
+
+### Consent friction observed (a fact of this run, not a defect finding)
+
+The six-turn workday made **10 provider requests**, each under its own per-request cloud consent — 4
+of them in the multi-tool Stage B turn. The harness selected per-request approval; every prompt named
+`deepseek`/`deepseek-flash` and no other provider was contacted. The existing
+`Allow for this conversation (30 min)` grant was **not** exercised in this acceptance, so this run
+says nothing about how many prompts that mode produces. Consent is examined on its own in the
+following increment.
+
+### Next-best-action (feasibility only; not implemented)
+
+`buildMorningBriefing()` already loads `todayMeetings` and all tasks. **Next meeting** is
+deterministic from `todayMeetings` today; **nearest upcoming deadline** is computable from the same
+task read but is not currently returned; **one prioritised responsibility** is not in the snapshot
+(only counts), and the Mission objective would need the scheduled-intents read. Recommended later:
+add `nextMeeting` and `nextDeadline` as deterministic fields and show a single pending proposal
+label. No model ranking and no new read.

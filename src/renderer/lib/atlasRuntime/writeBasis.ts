@@ -40,6 +40,7 @@
  */
 
 import {
+  REGISTERS,
   classifyTurn,
   extractReferences,
   hasExplicitWriteRequest,
@@ -213,6 +214,42 @@ function firstOf<T>(values: Iterable<T>): T | undefined {
 }
 
 /**
+ * The register the clause is actually about, by the EARLIEST canonical noun the
+ * user wrote — not by `intent.registers` order.
+ *
+ * `intent.registers` is a Set built in `REGISTERS` order, so `firstOf` always
+ * returns `project` when the sentence mentions a project at all, even when the
+ * object of the write is a task. The natural project-page request
+ * "Búðu til verkþátt í þessu verkefni …" therefore classified as a PROJECT
+ * create, earned no task grant, and the ONE executor refused `create_task`
+ * with NO_MATCHING_GRANT — the task the user asked for was never created.
+ *
+ * Position settles it deterministically and reuses the canonical vocabulary:
+ * the write object is the noun the user put first. This mirrors the positional
+ * rule `chatAuthority.firstWriteObjectRegister` already applies to calendar
+ * synchronisation, and introduces no new nouns.
+ */
+function earliestRegisterOf(registers: Set<RegisterId>, text: string): RegisterId | undefined {
+  let best: { id: RegisterId; index: number } | null = null;
+  for (const spec of REGISTERS) {
+    if (!registers.has(spec.id)) continue;
+    let index = Number.POSITIVE_INFINITY;
+    for (const pattern of spec.patterns) {
+      // `RegExp.prototype.exec` on a /g/ pattern keeps `lastIndex` between
+      // calls; a fresh copy makes this a pure positional scan.
+      const re = pattern.global
+        ? new RegExp(pattern.source, pattern.flags.replace(/g/g, ''))
+        : pattern;
+      const match = re.exec(text);
+      if (match && (match.index ?? 0) < index) index = match.index ?? 0;
+    }
+    if (!Number.isFinite(index)) continue;
+    if (!best || index < best.index) best = { id: spec.id, index };
+  }
+  return best?.id;
+}
+
+/**
  * The user's own words within a clause: the clause text with every message-level
  * quoted span overlapping it blanked. Message-level (absolute) ranges are used,
  * not a clause-local re-scan, because a sentence/clause split can cut a quoted
@@ -291,7 +328,7 @@ function explicitCandidate(
       ? 'mission'
       : reminderCommand
         ? 'reminder'
-        : firstOf(intent.registers);
+        : earliestRegisterOf(intent.registers, ownText);
   const reference = reminderCommand || missionCommand || watchCommand ? undefined : extractReferences(ownText)[0];
   const candidate: ExplicitWriteBasisCandidate = {
     kind: 'explicit_candidate',

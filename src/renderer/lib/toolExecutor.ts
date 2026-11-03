@@ -12538,6 +12538,36 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const lrRows =
             (await ipc.scheduledIntent.list(lrProject ?? undefined, lrArgs.status ?? 'pending')) || [];
           if (lrRows.length === 0) return { content: 'No reminders scheduled.' };
+          // A commitment's TRIGGER and TARGET are what "explain this Mission /
+          // Watch" asks about. The old line printed only title/date/status, so a
+          // live model correctly refused to guess the event or the objective and
+          // the user was told the app could not say. These fields are stored on
+          // the same row and are safe to read; nothing here mutates.
+          let monitoring: string;
+          try {
+            // Dynamic import: `useAutonomousAgentStore` statically imports the
+            // loop, which imports this module (DATA_CHANGED_EVENT). A static
+            // import here would be a cycle.
+            const { useAutonomousAgentStore } = await import('../store/useAutonomousAgentStore');
+            const s = useAutonomousAgentStore.getState();
+            monitoring = !s.isEnabled
+              ? 'OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI'
+              : s.loopState === 'paused'
+                ? `enabled but PAUSED (${s.pauseReason ?? 'paused'}) — nothing is evaluated while it is paused`
+                : 'enabled';
+          } catch {
+            monitoring = 'unknown (the runtime status could not be read)';
+          }
+          const eventTarget = (filter: string): string => {
+            try {
+              const f = JSON.parse(filter || '{}');
+              if (f?.entityType && f?.entityId) return ` ${f.entityType} ${f.entityId}`;
+              if (f?.entityId) return ` ${f.entityId}`;
+            } catch {
+              /* an unreadable filter is reported as absent, never guessed */
+            }
+            return '';
+          };
           return {
             content:
               `${lrRows.length} reminder(s):\n` +
@@ -12554,9 +12584,26 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                     const cadence = rule ? describeRecurrence(rule) : 'recurring';
                     return `• ROUTINE — ${cadence} — "${r.title}" [${r.status}], next ${formatDate(r.fireAt)}${condition}`;
                   }
+                  if (r.commitmentKind === 'mission') {
+                    const target =
+                      r.missionTargetType && r.missionTargetId
+                        ? `${r.missionTargetType} ${r.missionTargetId}`
+                        : 'no canonical target';
+                    const trigger =
+                      r.triggerKind === 'mission'
+                        ? 'evaluated by the Mission sweep'
+                        : r.triggerKind === 'event'
+                          ? `event trigger ${r.eventType || '(no event type)'}${eventTarget(r.eventFilter)}`
+                          : `scheduled ${formatDate(r.fireAt)}`;
+                    return `• MISSION [${r.missionStatus || 'active'}] — "${r.title}" — objective: ${r.missionObjective || '(not recorded)'} — target: ${target} — ${trigger}${condition}`;
+                  }
+                  if (r.triggerKind === 'event') {
+                    return `• WATCH — "${r.title}" [${r.status}] — event trigger ${r.eventType || '(no event type)'}${eventTarget(r.eventFilter)} — action ${r.action || 'notify'}${condition}`;
+                  }
                   return `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]${condition}`;
                 })
-                .join('\n'),
+                .join('\n') +
+              `\n\nProactive monitoring: ${monitoring}.`,
           };
         }
 
