@@ -517,6 +517,11 @@ function callTargetName(
     // `title` is a RENAME when an id is present and the lookup when it is not —
     // the same rule `pickUpdateReference` applies.
     raw = args?.targetName ?? (hasId ? undefined : args?.code ?? args?.title);
+  } else if (family === 'watch_for_event') {
+    // A watch names its target through `entityName`; the handler resolves that
+    // exact key inside the project. The grant binds the app-resolved reference
+    // and label, so the model may echo either but cannot substitute another row.
+    raw = args?.entityName ?? args?.targetName;
   } else raw = args?.targetName ?? args?.artifactName;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
@@ -556,7 +561,7 @@ function grantNameMatches(
   // A register reference and its row label share one comparison: `RFI-4` and
   // `RFI-004` are the same reference to the app, and a deliverable's `AF-102`
   // is typed exactly. `normalizeRef` is the ONE reference normaliser.
-  const byReference = family === 'mission' || family === 'rfi' || family === 'deliverable';
+  const byReference = family === 'mission' || family === 'rfi' || family === 'deliverable' || family === 'watch_for_event';
   return bound.some(
     (name) =>
       normaliseGrantName(name) === normaliseGrantName(callName) ||
@@ -678,6 +683,12 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // this membership the Mission create grant could never match, so a legitimate
   // "Fylgdu X eftir" was refused as unauthorised.
   'create_mission',
+  // Delivery 5 — an EVENT WATCH. `watch_for_event` persists exactly ONE
+  // event-triggered commitment row (the duplicate guard refuses an equivalent
+  // observer) and fans out into nothing at creation time. Its grant is
+  // CREATE-ONLY and target/event-bound; without this membership the watch
+  // grant could never match, so the native Part 18 was refused.
+  'watch_for_event',
 ]);
 
 /**
@@ -711,6 +722,9 @@ const GRANT_SELECTOR_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
   // it is a rename when an id is present, and is tolerated separately below only
   // when it is provably the lookup.
   deliverable: ['code'],
+  // `watch_for_event`'s target selector. The handler resolves exactly this key,
+  // and it is not persisted as a field of the commitment row.
+  watch_for_event: ['entityName'],
 };
 
 function isGrantSelectorKey(family: string, key: string): boolean {
@@ -816,6 +830,17 @@ function grantMatches(
         continue;
       }
       if (!allowed.has(key)) return false;
+    }
+  }
+  // A chat-created watch is a NOTIFICATION watch. The user asked to be told;
+  // `run_skill` runs a different consequence when the event fires, and is
+  // outside that request. An OMITTED action is the handler's own `notify`
+  // default, so only an explicitly different value is refused. This is bound to
+  // the family, not to a stored row: a grant for anything else is unaffected.
+  if (family === 'watch_for_event') {
+    const action = args?.action;
+    if (action !== undefined && action !== null && normaliseGrantValue(action) !== 'notify') {
+      return false;
     }
   }
   // A field/value constraint ("close" ⇒ status = closed) must be honoured by the

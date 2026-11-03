@@ -1587,10 +1587,10 @@ async function scenarioEventTriggerWatch(driver) {
   const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Event Watch', status: 'active' } });
   const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Event Watch Sibling', status: 'active' } });
   const task = await invoke(driver, 'task_create', {
-    data: { title: 'E2E-EVENT — Ljúka steypu', projectId: project.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
+    data: { title: 'E2E-STEYPA — Ljúka steypu', projectId: project.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
   });
   const sibling = await invoke(driver, 'task_create', {
-    data: { title: 'E2E-EVENT — Ljúka steypu', projectId: other.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
+    data: { title: 'E2E-STEYPA — Ljúka steypu', projectId: other.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
   });
 
   await navigateToProject(driver, project.id, project.name);
@@ -1606,13 +1606,13 @@ async function scenarioEventTriggerWatch(driver) {
         args: {
           title: 'Senda mér þegar steypunni er lokið',
           eventType: 'task.completed',
-          entityName: 'E2E-EVENT — Ljúka steypu',
+          entityName: 'E2E-STEYPA — Ljúka steypu',
           action: 'notify',
         },
       }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'Segðu mér þegar E2E-EVENT — Ljúka steypu er lokið');
+  await sendChatMessage(driver, 'Segðu mér þegar E2E-STEYPA — Ljúka steypu er lokið');
   const watchReply = await lastAssistantMessageText(driver);
   check(scenario, /watching/i.test(watchReply), `the watch was created through the real tool path ("${watchReply.trim().slice(0, 80)}")`);
 
@@ -1628,11 +1628,11 @@ async function scenarioEventTriggerWatch(driver) {
   await fakeReset();
   await fakeQueue(
     'Closing it.\n```action\n' +
-      JSON.stringify({ name: 'update_task', args: { title: 'E2E-EVENT — Ljúka steypu', projectId: project.id, status: 'done' } }) +
+      JSON.stringify({ name: 'update_task', args: { targetName: 'E2E-STEYPA — Ljúka steypu', projectId: project.id, status: 'done' } }) +
       '\n```',
     'Done.',
   );
-  await sendChatMessage(driver, 'Lokaðu E2E-EVENT — Ljúka steypu');
+  await sendChatMessage(driver, 'Lokaðu E2E-STEYPA — Ljúka steypu');
 
   // 3. The watch must deliver a notification naming the event. The dispatch is
   //    asynchronous, so poll the chat rather than assume one render.

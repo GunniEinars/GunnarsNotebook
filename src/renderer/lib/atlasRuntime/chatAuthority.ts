@@ -37,7 +37,7 @@
  */
 
 import type { RegisterId } from './intent';
-import { REGISTERS, extractReferences, isMissionCommand, isNoWriteRequest, isReminderCommand } from './intent';
+import { REGISTERS, extractReferences, isMissionCommand, isNoWriteRequest, isReminderCommand, isWatchCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { MIN_LABEL_CHARS, normalizeRef } from './entityPreflight';
 import { findQuotedSpans, withoutQuotedSpans } from './quotedSpans';
@@ -45,6 +45,11 @@ import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
 import { MISSION_REGISTRY } from '../autonomousAgent/missions';
+import {
+  domainEventsForEntity,
+  type DomainEntityType,
+  type DomainEventType,
+} from '../autonomousAgent/domainEvents';
 import { RFI_STATUSES } from '../rfiStatus';
 import { RISK_STATUSES } from '../riskStatus';
 import { TASK_STATUSES } from '../taskStatus';
@@ -128,6 +133,14 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   // that names no project context earns NO grant — a Mission is project
   // management, and "which project?" is not the model's decision to make.
   mission: { family: 'mission', operations: CREATE_ONLY },
+  // Delivery 5 — an EVENT WATCH. `watch_for_event` persists exactly ONE
+  // event-triggered commitment row and fans out into nothing at creation time;
+  // when the named event later fires, the EXISTING intent runner delivers a
+  // notification (or runs a read-only Skill). The grant is CREATE-ONLY, and the
+  // resolver binds the target row and the supported event set. A watch is
+  // project management, so a command with no app-established project earns NO
+  // grant.
+  watch: { family: 'watch_for_event', operations: CREATE_ONLY },
 };
 
 // ── Status field/value constraints ───────────────────────────────────────────
@@ -461,6 +474,167 @@ function resolveMissionTargetBinding(params: {
   return refs.length === 1 ? { ambiguous: false, targetName: refs[0] } : { ambiguous: false };
 }
 
+// ── Event-watch target and condition binding (Delivery 5) ───────────────────
+
+/** The four registers the domain-event vocabulary can watch. */
+const WATCH_ENTITY_TYPES: ReadonlySet<RegisterId> = new Set<RegisterId>([
+  'task',
+  'rfi',
+  'risk',
+  'deliverable',
+]);
+
+function isWatchEntityType(register: RegisterId): register is DomainEntityType {
+  return WATCH_ENTITY_TYPES.has(register);
+}
+
+/**
+ * The event CONCEPT the user's own words name, if any.
+ *
+ * A concept is entity-independent: "completed", "created", a due-date change,
+ * or a status change. The per-entity map below decides whether that concept is
+ * SUPPORTED. A named concept the entity cannot emit is a REFUSAL, never a
+ * silent widening to "any change" — "watch this risk until it is completed"
+ * must not become "tell me on any risk status change".
+ */
+type WatchEventConcept = 'completed' | 'created' | 'due_date' | 'status';
+
+const WATCH_EVENT_CONCEPTS: ReadonlyArray<{ concept: WatchEventConcept; pattern: RegExp }> = [
+  {
+    concept: 'completed',
+    pattern: boundedAlternation('lokið|loki|klárað|klára|done|completed|complete|finished'),
+  },
+  {
+    concept: 'created',
+    pattern: boundedAlternation('búið til|búinn til|búin til|stofnað|stofnuð|created|new task|new rfi'),
+  },
+  {
+    concept: 'due_date',
+    pattern: /(?<!\p{L})(?:skiladegi|skiladagur|tímafresti|tímafrest|deadline|due date)(?!\p{L})/iu,
+  },
+  {
+    concept: 'status',
+    pattern:
+      /(?<!\p{L})(?:status|stöðu|stöðu|svarað|svara|svarast|lokað|loka|closed|answered|answer|samþykkt|samþykktu|samþykkta|approved|afhent|afhenta|afhentu|delivered|í vinnslu|in progress|planned|áætluð|áætlað)(?!\p{L})/iu,
+  },
+];
+
+/**
+ * Which events a supported concept maps to for one entity type. A missing
+ * entry means the entity cannot emit that concept — the request is refused.
+ */
+const WATCH_EVENT_MAP: Readonly<
+  Record<DomainEntityType, Partial<Record<WatchEventConcept, readonly DomainEventType[]>>>
+> = {
+  task: {
+    completed: ['task.completed'],
+    created: ['task.created'],
+    due_date: ['task.due_date_changed'],
+    status: ['task.completed', 'task.updated'],
+  },
+  rfi: {
+    created: ['rfi.created'],
+    status: ['rfi.status_changed'],
+  },
+  risk: {
+    created: ['risk.created'],
+    status: ['risk.status_changed'],
+  },
+  deliverable: {
+    status: ['deliverable.status_changed'],
+  },
+};
+
+/** The sentence containing `index`; event words in ANOTHER sentence are a
+ * different instruction and must not narrow this watch. */
+function sentenceAround(text: string, index: number): string {
+  const source = String(text ?? '');
+  const at = Math.max(0, Math.min(index, source.length));
+  const startMatch = /[.!?\n]/gu;
+  let start = 0;
+  let m: RegExpExecArray | null;
+  while ((m = startMatch.exec(source)) !== null) {
+    if (m.index >= at) break;
+    start = m.index + 1;
+  }
+  const endMatch = /[.!?\n]/gu;
+  endMatch.lastIndex = at;
+  const end = endMatch.exec(source);
+  return source.slice(start, end ? end.index : source.length).trim();
+}
+
+/**
+ * Bind a watch create to the ONE row and the supported event set the user's
+ * own words establish.
+ *
+ * `entities` are the rows `entityPreflight` resolved BEFORE inference. A watch
+ * REQUIRES exactly one of them: unlike a Mission (which may own an outcome
+ * without naming a row), a watch is on a specific row, and an unbound watch
+ * would let the model choose the target. Two matches, no match, or a row in
+ * another project all yield NO grant (fail closed).
+ */
+function resolveWatchTargetBinding(params: {
+  entities: readonly ResolvedEntity[];
+  userMessage: string;
+  sentence: string;
+  projectBinding: string;
+}): {
+  targetId?: string;
+  targetName?: string;
+  targetAliases?: string[];
+  eventTypes?: readonly DomainEventType[];
+} {
+  const { entities, userMessage, sentence, projectBinding } = params;
+  const message = normaliseText(userMessage);
+  const named = entities.filter(
+    (e) =>
+      isWatchEntityType(e.register) &&
+      (!e.projectId || e.projectId === projectBinding) &&
+      ((!!e.reference && message.includes(normaliseText(e.reference))) ||
+        (!!e.label && !!normaliseText(e.label) && message.includes(normaliseText(e.label))))
+  );
+  if (named.length !== 1) return {};
+  const target = named[0];
+  const entityType = target.register as DomainEntityType;
+
+  // A named event concept narrows the supported set. A concept the entity
+  // cannot emit refuses the grant rather than silently broadening it.
+  const concepts = WATCH_EVENT_CONCEPTS.filter((c) => c.pattern.test(sentence)).map(
+    (c) => c.concept
+  );
+  let eventTypes: DomainEventType[];
+  if (concepts.length === 0) {
+    // "When it changes" — every event this entity can emit is a faithful
+    // reading, and the model may pick the specific one.
+    eventTypes = domainEventsForEntity(entityType).map((e) => e.type);
+  } else {
+    const mapped = new Set<DomainEventType>();
+    let unsupported = false;
+    for (const concept of concepts) {
+      const events = WATCH_EVENT_MAP[entityType][concept];
+      if (!events || events.length === 0) {
+        unsupported = true;
+        break;
+      }
+      for (const event of events) mapped.add(event);
+    }
+    if (unsupported || mapped.size === 0) return {};
+    eventTypes = [...mapped];
+  }
+  if (eventTypes.length === 0) return {};
+
+  const aliases = [target.reference, target.label]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .filter((v, i, all) => all.indexOf(v) === i);
+  return {
+    targetId: target.id,
+    targetName: target.reference,
+    targetAliases: aliases.length > 0 ? aliases : undefined,
+    eventTypes,
+  };
+}
+
+
 /**
  * Resolve the user's explicit instructions into enforceable grants.
  *
@@ -617,6 +791,43 @@ export function resolveChatMutationAuthority(
             ['missionType', [binding.missionKind]],
           ]);
         }
+      }
+      if (register === 'watch') {
+        // Delivery 5 — an EVENT WATCH. Bounded on every axis the app can
+        // establish before inference:
+        //   • the clause must actually be a WATCH COMMAND (the register pattern
+        //     alone is not a request);
+        //   • a project must be established — a watch is project management,
+        //     and the model may not choose the project;
+        //   • exactly ONE app-resolved row must be the target (no row, two rows
+        //     or a row in another project is a refusal, never a guess);
+        //   • the EVENT the user's words name must be one the entity can emit;
+        //     a named concept the entity cannot emit is refused rather than
+        //     broadened to "any change";
+        //   • `action` is bound to `notify` — the user asked to be told, and
+        //     `run_skill` is a different consequence. Omitted action means the
+        //     handler's own notify default and is accepted by the gate.
+        // Creating a watch does NOT start a worker, task, Playbook or model
+        // call; it persists ONE event-triggered commitment the existing runner
+        // evaluates.
+        const watchMessage = candidate.provenance.instruction || input.userMessage;
+        if (!isWatchCommand(watchMessage) && !isWatchCommand(input.userMessage)) continue;
+        if (!projectBinding) continue;
+        const sentence = sentenceAround(input.userMessage, candidate.provenance.start ?? 0);
+        const binding = resolveWatchTargetBinding({
+          entities,
+          userMessage: input.userMessage,
+          sentence: sentence || candidate.provenance.instruction,
+          projectBinding,
+        });
+        if (!binding.targetId || !binding.eventTypes?.length) continue;
+        grant.exactTargetId = binding.targetId;
+        grant.targetName = binding.targetName;
+        if (binding.targetAliases) grant.targetAliases = binding.targetAliases;
+        grant.allowedFields = Object.freeze(['title', 'eventType', 'action']);
+        grant.allowedValues = new Map<string, readonly string[]>([
+          ['eventType', binding.eventTypes],
+        ]);
       }
       grants.push(grant);
       continue;

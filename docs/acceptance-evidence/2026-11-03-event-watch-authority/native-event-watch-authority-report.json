@@ -1,0 +1,198 @@
+{
+  "at": "2026-11-03T01:57:34.948Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_event_watch_3980_1793670871879",
+  "checks": [
+    {
+      "step": "isolated-root",
+      "ok": true,
+      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_event_watch_3980_1793670871879\"}"
+    },
+    {
+      "step": "question-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "negated-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "quoted-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "missing-target-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "ambiguous-target-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "unsupported-event-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "wrong-target-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "wrong-event-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "wrong-project-refused",
+      "ok": true,
+      "message": "no watch row was created (0)"
+    },
+    {
+      "step": "explicit-watch-created",
+      "ok": true,
+      "message": "event watch rows=1"
+    },
+    {
+      "step": "watch-target-canonical",
+      "ok": true,
+      "message": "eventFilter={\"entityId\":\"153b7a19-92af-45cf-907d-bf5f354da2e3\",\"entityType\":\"task\"}"
+    },
+    {
+      "step": "watch-event-bound",
+      "ok": true,
+      "message": "eventType=task.completed"
+    },
+    {
+      "step": "watch-action-notify",
+      "ok": true,
+      "message": "action=notify"
+    },
+    {
+      "step": "watch-project-bound",
+      "ok": true,
+      "message": "projectId=060c4322-c7d3-4992-86b6-feff72ed9a75"
+    },
+    {
+      "step": "watch-stored-event-trigger",
+      "ok": true,
+      "message": "triggerKind=event"
+    },
+    {
+      "step": "watch-chat-confirmation",
+      "ok": true,
+      "message": "the user was told what is being watched"
+    },
+    {
+      "step": "watch-no-task-created",
+      "ok": true,
+      "message": "task count unchanged (4)"
+    },
+    {
+      "step": "duplicate-refused",
+      "ok": true,
+      "message": "still one watch row (1)"
+    },
+    {
+      "step": "duplicate-chat-truthful",
+      "ok": true,
+      "message": "the duplicate was reported, not silently created"
+    },
+    {
+      "step": "cancel-persisted",
+      "ok": true,
+      "message": "status=cancelled"
+    },
+    {
+      "step": "rearm-after-cancel",
+      "ok": true,
+      "message": "rows=2 (one cancelled + one pending)"
+    },
+    {
+      "step": "rearm-exactly-one-pending",
+      "ok": true,
+      "message": "pending=1"
+    },
+    {
+      "step": "cancelled-row-preserved",
+      "ok": true,
+      "message": "cancelled=1"
+    },
+    {
+      "step": "restart-pending-persisted",
+      "ok": true,
+      "message": "the armed watch survived the process restart"
+    },
+    {
+      "step": "restart-cancelled-persisted",
+      "ok": true,
+      "message": "the cancelled watch survived the process restart"
+    },
+    {
+      "step": "restart-no-extra-observer",
+      "ok": true,
+      "message": "rows=2"
+    },
+    {
+      "step": "trigger-task-completed",
+      "ok": true,
+      "message": "task=done"
+    },
+    {
+      "step": "trigger-sibling-untouched",
+      "ok": true,
+      "message": "the identically-titled sibling task in the other project was untouched"
+    },
+    {
+      "step": "watch-fired-once",
+      "ok": true,
+      "message": "firedAt=1793671051272"
+    },
+    {
+      "step": "watch-fired-still-armed",
+      "ok": true,
+      "message": "status=pending"
+    },
+    {
+      "step": "watch-result-recorded",
+      "ok": true,
+      "message": "result=🔔 Task completed — Fylgjast með steypu"
+    },
+    {
+      "step": "cancelled-never-fired",
+      "ok": true,
+      "message": "cancelled status=cancelled, firedAt=null"
+    },
+    {
+      "step": "still-one-pending-observer",
+      "ok": true,
+      "message": "firing did not clone the observer"
+    },
+    {
+      "step": "no-mission-row",
+      "ok": true,
+      "message": "no Mission row was created"
+    },
+    {
+      "step": "no-time-intent",
+      "ok": true,
+      "message": "no scheduled/Playbook commitment was created"
+    },
+    {
+      "step": "no-proposal",
+      "ok": true,
+      "message": "no action proposal was raised"
+    },
+    {
+      "step": "no-task-side-effect",
+      "ok": true,
+      "message": "no task was created by the watch flow"
+    }
+  ],
+  "failures": []
+}

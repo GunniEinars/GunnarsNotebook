@@ -1189,6 +1189,49 @@ and the database must not grow a second opinion about it.
   double-promises nor acts now on something it deliberately deferred.
 - Tools: `schedule_reminder`, `list_reminders`. Guard: `intentRunner.test.ts`.
 
+### Event watches from chat — notification-only authority (2026-11-03)
+
+`watch_for_event` has always been advertised and implemented; the chat authority could not issue a
+grant for it, so the ONE executor refused a legitimate "Segðu mér þegar …" with
+`NO_MATCHING_GRANT`. It now has a bounded `watch` register, a CREATE-ONLY grant family and a
+target/event binding.
+
+- **What can be watched, and for what.** The four event-backed entities are `task`, `rfi`, `risk`
+  and `deliverable`. The canonical event vocabulary is exactly
+  `task.created|completed|due_date_changed|updated`, `rfi.created|status_changed|updated`,
+  `risk.created|status_changed`, `deliverable.status_changed`. A chat request names the CONCEPT
+  ("completed", "created", a due-date change, a status change) and the concept→event map narrows the
+  grant to the events that entity can emit. A concept the entity cannot emit (a risk "completed") is
+  refused, never widened to "any change".
+- **Target binding.** Exactly ONE app-resolved row in the turn's project must be named (by a
+  register reference or a full stored title). No row, two matches, or a row in another project
+  yields NO grant. The model can echo the reference or its label; a different row is refused.
+- **CREATE-ONLY and notify-only.** The grant allows `title`, `eventType` and `action`; `action` must
+  be `notify` (omitted is the handler default). `run_skill` is refused from chat — a watch is a
+  notification commitment, not an execution grant. The grant is single-use; replay is refused.
+- **Duplicate definitions are prevented, not duplicate deliveries.** The handler lists pending
+  watches and refuses an equivalent `(eventType, canonical entityId, action)` as
+  "Already watching …". The durable row is the identity; a duplicate request creates no second
+  observer.
+- **A watch stays armed and can fire again.** `trigger_kind='event'` has no cadence. On a matching
+  domain event the existing runner delivers a notification, stamps `fired_at`/`result_summary` and
+  **leaves the row pending with `fire_at` unchanged**, so a later distinct event fires again (for
+  example, a task completed, reopened and completed again). Event-DELIVERY idempotency is separate:
+  the dispatcher collapses one event id per session and the Activity occurrence key is the event id,
+  so a duplicate delivery of the SAME event produces one notification, not two.
+- **Lifecycle.** Cancel/pause use the existing `scheduled_intents` status (`pending|paused|
+  cancelled`); the event runner lists pending rows only. A cancelled watch never fires. Re-arm is a
+  fresh explicit request, which creates exactly one new pending observer. Both rows survive a
+  restart; the pending one is still armed.
+- **Autonomy is unchanged.** The watch only fires while the EXISTING proactive-monitoring runtime is
+  enabled (opt-in, OFF by default). Creating a watch starts no model, worker, task, Playbook,
+  Mission or proposal. No autonomy was enabled by this increment.
+- **Verification.** Legacy Part 18 **10/10** and `.e2e-tauri/event-watch-authority.mjs` **38/38**
+  (including a process restart) on the built binary with a scripted localhost provider. **Live-model
+  quality is NOT verified.** The full legacy suite is **not** green: Parts 12/13 remain the
+  HTTP-bridge "writes fail closed" gap, and Part 23 is a stale state-report fixture. The HTTP bridge
+  and the Telegram chat turn still do not run the renderer's claim check.
+
 ### The graph needs edges — `entity_links` (v25)
 
 The only cross-register links in the schema were `change_orders.linked_rfi_id` and
@@ -5662,19 +5705,22 @@ Direct **unverified**; no source, setting or credential was changed.
   existing isolated `GUNNARS_TEST_PROVIDER=gemini` / `GUNNARS_TEST_PROVIDER_KEY` override
   (memory-only, production root refused); the production credential and encryption salt are never
   read, copied or moved.
-- **Legacy suite status (2026-11-02 closeout):** the consent path passes (Part 4, Part 10, new
-  Part 30). The suite still aborts at Part 22. Two genuinely stale fixtures were corrected
-  (uncommitted for review): Part 14's self-consistent create is asked from the named project's page
-  (the chat is project-scoped), and Part 16 names `deadline_review` so it does not collide with the
-  deterministic `get_project_overview` route. The remaining failures are **application/authority
-  coverage gaps, not stale ids**: the HTTP bridge deliberately fails writes closed (Parts 12/13),
-  and `watch_for_event` still has no `REGISTER_GRANTS` family (Part 18). `create_mission` has a
-  bounded CREATE-ONLY grant (Mission chat-creation authority,
-  `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §32), and the companion status-update authority (§33) closes
-  the RFI/deliverable lifecycle steps: Parts 19-22 pass in full when run with
-  `GNN_E2E_AUTONOMY=1` (12/12, 16/16, 16/16, 17/17), because proactive monitoring is OFF by default
-  and owns the semantic-event triggers and the Mission evaluator. Part 18 remains blocked; the full
-  suite is **not** claimed green. **Task
+- **Legacy suite status (2026-11-02 closeout, updated 2026-11-03):** the consent path passes (Part 4,
+  Part 10, new Part 30). The suite now reaches Part 23 and stops there on a stale state-report
+  fixture (its `AF-303 er í vinnslu` message still expects a write; the accepted status authority
+  correctly refuses it). Three genuinely stale fixtures were corrected across the increments:
+  Part 14's self-consistent create is asked from the named project's page (the chat is
+  project-scoped), Part 16 names `deadline_review` so it does not collide with the deterministic
+  `get_project_overview` route, and Part 18's watched task uses a register-neutral title and the
+  established `targetName` selector. The remaining failures are **application/authority coverage
+  gaps and one stale fixture, not stale ids**: the HTTP bridge deliberately fails writes closed
+  (Parts 12/13), and `watch_for_event` now has a target/event-bound chat grant (Part 18 passes 10/10;
+  `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §34). `create_mission` has a bounded CREATE-ONLY grant
+  (Mission chat-creation authority, §32), and the companion status-update authority (§33) closes the
+  RFI/deliverable lifecycle steps: Parts 19-22 pass in full when run with `GNN_E2E_AUTONOMY=1`
+  (12/12, 16/16, 16/16, 17/17), because proactive monitoring is OFF by default and owns the
+  semantic-event triggers and the Mission evaluator. The full suite is **not** claimed green: Parts
+  12/13 remain the HTTP-bridge gap and Part 23 is the stale state-report fixture. **Task
   update by title (Parts 6/9/11) is corrected**: `entityPreflight` resolves the one task row on an
   update turn (project-scoped, full title), the resolver binds both its canonical id and its
   app-resolved name with a status-only field set, and all three native cases pass. Part 11's

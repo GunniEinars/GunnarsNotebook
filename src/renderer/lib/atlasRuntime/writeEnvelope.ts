@@ -41,6 +41,7 @@ import {
   extractReferences,
   groupKeysFor,
   isMissionCommand,
+  isWatchCommand,
   scanPersistenceProhibitions,
   type RegisterId,
   type TurnIntent,
@@ -289,6 +290,19 @@ function deriveWriteEnvelopeCore(
     if (candidates.length > 0 && candidates.every((c) => c.register === 'mission')) {
       registers.clear();
       registers.add('mission');
+    }
+  }
+  // Delivery 5 — the register a WATCH command names as its target (an RFI, a
+  // task, a deliverable) is the SUBJECT of the watch, not a second request.
+  // "Segðu mér þegar RFI-777 er svarað" adds `rfi` beside `watch`, which reads
+  // as a compound ask and widened the envelope to unrestricted — the one shape
+  // that could authorise an RFI write on a notification request. When the watch
+  // command is the WHOLE write request, the envelope is the watch family only.
+  if (isWatchCommand(text)) {
+    const candidates = findExplicitWriteCandidates(text);
+    if (candidates.length > 0 && candidates.every((c) => c.register === 'watch')) {
+      registers.clear();
+      registers.add('watch');
     }
   }
   const forbidden = prohibitedRegisters(text);

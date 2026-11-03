@@ -2798,7 +2798,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           action: {
             type: 'string',
             enum: ['notify', 'run_skill'],
-            description: 'What to do when the change happens. Omit or set "notify" to tell the user. Set "run_skill" to run a Skill instead — REQUIRES skillId, and you are only told anything if the Skill finds something worth reporting.',
+            description: 'What to do when the change happens. Omit or set "notify" to tell the user. Set "run_skill" to run a Skill instead — REQUIRES skillId, and you are only told anything if the Skill finds something worth reporting. A watch created from a chat turn is a NOTIFICATION watch: only "notify" is authorised there.',
           },
           skillId: {
             type: 'string',

@@ -45,7 +45,7 @@ import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './au
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
-import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from './autonomousAgent/domainEvents';
+import { emitDomainEventForMutation, isDomainEventType, domainEventEntry, parseEventFilter } from './autonomousAgent/domainEvents';
 import { isMissionKind, missionEntry } from './autonomousAgent/missions';
 import { findActiveMission } from './autonomousAgent/missionMonitoring';
 import { runSkill, getSkill, renderSkillResult } from './skills';
@@ -12759,6 +12759,32 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             wPayload = JSON.stringify({ skillId: wSkill.id, skillVersion: wSkill.version, input: wParsed.data });
           }
 
+          // Duplicate observers are not harmless: a second identical watch
+          // fires a second notification for every future occurrence. The
+          // durable row IS the identity (event + canonical target + action), so
+          // an equivalent pending watch is reported and NOT created twice.
+          const isSameWatch = (row: any): boolean =>
+            row?.triggerKind === 'event' &&
+            row?.eventType === eventType &&
+            (row?.action || 'notify') === wAction &&
+            parseEventFilter(row?.eventFilter).entityId === watched.id;
+          let existingWatches: any[] = [];
+          try {
+            existingWatches = (await ipc.scheduledIntent.list(wProjRes.id, 'pending')) || [];
+          } catch {
+            return {
+              content: 'Error: could not check the project’s existing watches. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const alreadyWatching = existingWatches.find(isSameWatch);
+          if (alreadyWatching) {
+            return {
+              content: `Already watching "${watched.label}" for ${entry.label.toLowerCase()} — nothing new was created.`,
+              metadata: { notApplied: true },
+            };
+          }
+
           const intent = await ipc.scheduledIntent.create({
             projectId: wProjRes.id,
             kind: 'reminder',
@@ -12776,6 +12802,29 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             eventType,
             eventFilter: JSON.stringify({ entityId: watched.id, entityType: entry.entityType }),
           });
+          // Read the persisted row back before claiming success. `create`
+          // returning a value is the IPC reply, not proof the row is on disk;
+          // a listed row with the same identity is. A missing or unreadable row
+          // is a refusal, never a fabricated "Watching …".
+          if (!intent?.id) {
+            return { content: 'Error: the watch could not be saved. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          let persistedWatches: any[] = [];
+          try {
+            persistedWatches = (await ipc.scheduledIntent.list(wProjRes.id, 'pending')) || [];
+          } catch {
+            return {
+              content: 'Error: the watch was not verified after saving. Refresh the project before relying on it.',
+              metadata: { notApplied: true },
+            };
+          }
+          const storedWatch = persistedWatches.find((row) => row?.id === intent.id && isSameWatch(row));
+          if (!storedWatch) {
+            return {
+              content: 'Error: the watch was not verified after saving. Refresh the project before relying on it.',
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'event', action: 'create', id: intent.id, projectId: wProjRes.id });
           return {
             content: `Watching "${watched.label}". I'll ${

@@ -292,6 +292,52 @@ const TITLE_ONLY_UPDATE_SOURCES: ReferenceSource[] = [
   },
 ];
 
+/**
+ * Title-only sources used ONLY on an EVENT-WATCH turn (Delivery 5).
+ *
+ * A watch is on ONE named row, and a PM names a task by its title ("Segðu mér
+ * þegar Steypa í kjallara er lokið") exactly as they name an RFI by its number.
+ * The domain event vocabulary covers these four entity types, so these are the
+ * only registers an app-resolved watch target can live in. Without this source
+ * the app could not bind the row before inference, so the chat authority issued
+ * no watch grant and the native Part 18 was refused.
+ *
+ * Bounded and CERTAIN, exactly like the update source above: only a WRITE turn
+ * that carries a watch command, only the four events-backed registers, only the
+ * project the caller established, only a FULL stored title (or a typed
+ * reference), and an ambiguous match is still dropped. A name the app cannot
+ * resolve produces NO grant — the user restates it or lists the row.
+ */
+const WATCH_TITLE_SOURCES: ReferenceSource[] = [
+  {
+    register: 'task',
+    channel: 'task:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+  {
+    register: 'rfi',
+    channel: 'rfi:list',
+    prefixes: [],
+    refOf: (r) => String(r.rfiNo ?? ''),
+    labelOf: (r) => String(r.subject ?? ''),
+  },
+  {
+    register: 'deliverable',
+    channel: 'deliverable_list',
+    prefixes: [],
+    refOf: (r) => String(r.code ?? ''),
+    labelOf: (r) => String(r.title ?? ''),
+  },
+  {
+    register: 'risk',
+    channel: 'risk:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+];
 export async function preflightEntities(
   message: string,
   intent: TurnIntent,
@@ -335,8 +381,14 @@ export async function preflightEntities(
   // number the user would type.
   const updateSources =
     intent.verb === 'write' && intent.writeKind === 'update' ? TITLE_ONLY_UPDATE_SOURCES : [];
-  const allSources = [...REFERENCE_SOURCES, ...deleteSources, ...updateSources];
-  const titleSources = [...deleteSources, ...updateSources];
+  // Delivery 5 — a WATCH command binds the ONE row its condition names, on the
+  // same certainty rule. Its target can be any of the four event-backed
+  // registers, so all four are scanned (a task by title, an RFI/deliverable/risk
+  // by title or reference). This is still a WRITE-turn-only cost.
+  const watchSources =
+    intent.verb === 'write' && intent.registers.has('watch') ? WATCH_TITLE_SOURCES : [];
+  const allSources = [...REFERENCE_SOURCES, ...deleteSources, ...updateSources, ...watchSources];
+  const titleSources = [...deleteSources, ...updateSources, ...watchSources];
   const titleRegisters =
     intent.verb === 'write'
       ? [...intent.registers].filter((r) => allSources.some((s) => s.register === r))
@@ -344,14 +396,17 @@ export async function preflightEntities(
 
   // Task-first on an update turn: every other register here was already
   // reachable by its own reference prefix, while this is the only source that
-  // makes a title-only task update authorisable at all.
+  // makes a title-only task update authorisable at all. A watch turn needs all
+  // four of its title sources, so its cap is raised by exactly that many.
+  const registerCap = Math.max(maxLookups, watchSources.length > 0 ? watchSources.length : 0);
   const registers = [
     ...new Set<RegisterId>([
       ...updateSources.map((s) => s.register),
+      ...watchSources.map((s) => s.register),
       ...wanted.keys(),
       ...titleRegisters,
     ]),
-  ].slice(0, maxLookups);
+  ].slice(0, registerCap);
   if (registers.length === 0) return [];
 
   const resolved: ResolvedEntity[] = [];

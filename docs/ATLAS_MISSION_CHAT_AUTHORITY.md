@@ -126,12 +126,16 @@ Legacy Mission E2E creation assertions pass in all four parts: Part 19 5/5, Part
 4/4, Part 22 1/1. The later lifecycle steps are now covered by the companion status-update authority
 (§7) and pass when the parts run with `GNN_E2E_AUTONOMY=1`: Part 19 12/12, Part 20 16/16, Part 21
 16/16, Part 22 17/17. The opt-in flag exists because proactive monitoring is OFF by default and owns
-the semantic-event triggers and the Mission evaluator. Part 18 remains blocked by the separate
-`watch_for_event` gap.
+the semantic-event triggers and the Mission evaluator. Part 18 now passes in the separate,
+uncommitted event-watch increment (§6; current-state §34); the full legacy suite is still partial.
 
 ## 6. Remaining gaps
 
-- `watch_for_event` still has no chat grant family (Part 18).
+- `watch_for_event` chat authority is **implemented in a separate, uncommitted increment**:
+  CREATE-ONLY, target/event-bound, notification-only, with duplicate and restart coverage. Part 18
+  passes 10/10 and `.e2e-tauri/event-watch-authority.mjs` passes 38/38. The full legacy suite is
+  **not** green (Parts 12/13 and the stale Part 23 fixture); see
+  [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §34.
 - The HTTP bridge still fails writes closed; the Telegram chat turn still resolves the local backend
   and does not run the renderer claim check.
 - Mission **execution** is not enabled or authorised here.
@@ -173,8 +177,10 @@ implemented and native-tested; full contract and evidence live in
 - Status authority (this companion increment): committed locally in this closeout as
   `fix(atlas): authorize canonical rfi and deliverable status updates`; its evidence is
   [`acceptance-evidence/2026-11-02-mission-status-authority/`](acceptance-evidence/2026-11-02-mission-status-authority/).
-- `watch_for_event` chat creation: **still NOT authorised** — a separate, bounded increment remains
-  pending, so legacy Part 18 is still blocked.
+- `watch_for_event` chat creation: **implemented in a separate, uncommitted increment** (CREATE-ONLY,
+  target/event-bound, notify-only). Legacy Part 18 passes 10/10; the dedicated watch harness passes
+  38/38. The **full legacy suite is not green** (Parts 12/13 remain the documented HTTP-bridge gap;
+  Part 23 stops on a stale state-report fixture). See current-state §34.
 - Mission evaluation remains the existing conditional/read-only engine; Mission **execution** is
   not enabled. No Undo entry is written for a status update. Live-model quality was not verified
   (the native provider is a scripted localhost stand-in).

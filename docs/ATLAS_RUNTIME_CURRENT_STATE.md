@@ -1926,8 +1926,9 @@ carried the turn until a real button was clicked. The harness waited only for th
     `/v1/notebook/analyze` execute through `renderer_bridge`, which deliberately supplies NO
     `mutationAuthority` (2b-1). Their project-resolution positives cannot pass until the bridge
     carries the originating user message (2b-3).
-  - **Part 18 — `watch_for_event` has no chat grant family.** It is advertised and gated but has no
-    `REGISTER_GRANTS` entry, so the grant resolver cannot authorise it; the watch is never created.
+  - **Part 18 — `watch_for_event` had no chat grant family.** It is advertised and gated but had no
+    `REGISTER_GRANTS` entry, so the grant resolver could not authorise it; the watch was never
+    created. **Superseded by §34.**
   - **Parts 19–22 — `create_mission` had no chat grant family.** At the time of that closeout the
     same gap prevented Mission creation, so the Mission lifecycle/activity/proposal scenarios could
     not run. **Superseded for Mission CREATION by §32** (CREATE-ONLY, project- and target-bound
@@ -2086,9 +2087,10 @@ The legacy suite recorded this precisely: `.e2e-tauri/atlas-e2e.mjs` Parts 6, 9 
 ### Still unresolved (separate increments)
 
 - Parts 12/13: the HTTP bridge deliberately supplies no chat authority (writes fail closed).
-- Parts 18–22: `watch_for_event` still has no `REGISTER_GRANTS` family. `create_mission` now HAS a
-  bounded CREATE-ONLY grant (§32), so Mission creation is authorised; the later Mission lifecycle
-  steps in those scripts still need a separate update authority.
+- Parts 18–22: `watch_for_event` had no `REGISTER_GRANTS` family at that closeout. `create_mission`
+  now HAS a bounded CREATE-ONLY grant (§32), so Mission creation is authorised; the later Mission
+  lifecycle steps in those scripts still need a separate update authority. **Part 18 is superseded
+  by §34** (event-watch chat authority).
 - Task-update grants are status-only; owner/due-date/title updates by name are not yet authorised
   deterministically.
 - The Telegram/HTTP chat-turn path still does not execute through the renderer's claim check (the
@@ -2325,12 +2327,13 @@ monitoring stays OFF by default and was not enabled by this change.
   evaluator completes the Mission. Those parts must be run with `GNN_E2E_AUTONOMY=1`, because
   proactive monitoring is OFF by default (v3.79.33) and the Mission evaluator is owned by that
   runtime. Focused runs: Part 19 **12/12**, Part 20 **16/16**, Part 21 **16/16**, Part 22
-  **17/17**. This does **not** claim the full suite is green: Part 18 (`watch_for_event`) still has
-  no chat grant family.
+  **17/17**. This did **not** claim the full suite was green: Part 18 (`watch_for_event`) had no
+  chat grant family at that time. **Superseded for watch creation by §34.**
 
 ### Remaining limitations (explicit)
 
-- `watch_for_event` still has no chat grant family, so Part 18 and the watch half remain blocked.
+- `watch_for_event` had no chat grant family at the time of this increment; **§34 later added it**
+  (CREATE-ONLY, target/event-bound). The full legacy suite nevertheless remains not green.
 - The HTTP bridge still fails writes closed; Telegram chat-turn generation still resolves the local
   backend and does not run the renderer claim check. Neither is changed here.
 - A deliverable Mission named only by title still relies on the handler's title lookup for its
@@ -2362,7 +2365,7 @@ preceding Mission-creation increment is committed locally as
 | RFI / deliverable status authority | implemented, unit-tested and natively tested; committed in this closeout |
 | Mission evaluation | the existing conditional/read-only engine; unchanged |
 | Mission autonomous execution | **NOT enabled** by this work |
-| `watch_for_event` chat creation | **NOT authorised yet**; still pending the separate event-watch increment, so legacy Part 18 remains blocked |
+| `watch_for_event` chat creation | **Implemented, unit-tested and natively tested** — see §34; the full legacy suite is still not claimed green |
 | Undo for status updates | **unavailable** — no status-update operation-log entry is written |
 | Live-model quality | **not verified** in this increment; the native provider is a scripted localhost stand-in |
 
@@ -2476,7 +2479,8 @@ status vocabulary or second authority system.
 
 ### Remaining limitations (explicit)
 
-- `watch_for_event` still has no `REGISTER_GRANTS` family, so Part 18 remains blocked (unchanged).
+- `watch_for_event` had no `REGISTER_GRANTS` family at the time of this increment; **§34 later
+  added it**. The full legacy suite is still not green (Parts 12/13 and Part 23).
 - The HTTP bridge still fails writes closed; the Telegram chat turn still resolves the local backend
   and does not run the renderer claim check (pre-existing, deferred).
 - No update operation-log/Undo entry exists or is claimed. The AI audit/Undo store records CREATED
@@ -2487,3 +2491,109 @@ status vocabulary or second authority system.
   Gemini, DeepSeek Direct, OpenRouter alternatives and local Qwen are unchanged.
 - Native Mission evaluation requires proactive monitoring to be ON (the evaluator's existing gate);
   the status authority itself does not depend on it.
+
+---
+
+## 34. Event-watch chat authority (`watch_for_event`) (development tree, 2026-11-03)
+
+**Status: implemented, unit-tested and natively accepted on the changed-source unbundled binary.
+Uncommitted for review; not installed, not pushed, no installer.** Production remains
+**v3.79.38-rc.1**. Baseline: HEAD `7d4d7901a3b5b8e5bbd5a9373b489c1a63214c24` (the Phase A
+status-authority closeout), tree `6e458ecc40d927039f1329a77eb145b370422dc0`.
+
+### The question this closes
+
+The legacy Part 18 asks `Segðu mér þegar … er lokið` and queues `watch_for_event`. The chat
+authority issued no grant for that tool: there was no `watch` register, no watch write language and
+no `REGISTER_GRANTS` family, so the ONE executor refused the call with `NO_MATCHING_GRANT`.
+
+### Creation versus execution — the safety decision
+
+- **Creation is a DEFINITION write.** `watch_for_event` persists exactly ONE `scheduled_intents`
+  row with `triggerKind='event'`, `eventType`, `eventFilter {entityId, entityType}` and `action`.
+  It calls no model, starts no worker, creates no task/Playbook/Mission and fires no tool at
+  creation time.
+- **It arms the EXISTING event-trigger runtime** when proactive monitoring is enabled. On a
+  matching domain event the existing runner delivers a notification (`notify`) or runs a read-only
+  Skill (`run_skill`). A chat-created grant binds `action: notify` only, so `run_skill` is refused:
+  the watch is a notification commitment, never an execution grant.
+- **Cancellation is the existing lifecycle** (`scheduled_intent_set_status`,
+  `pending|paused|cancelled`); the event runner lists only pending rows.
+- **No new watcher, scheduler, agent, executor, Playbook architecture or database table** was
+  added. A CREATE-ONLY, target/event-bound grant is therefore safe.
+
+### Authority contract
+
+- An **explicit watch command** in the user's own words (`Segðu mér þegar …`,
+  `Láttu mig vita þegar …`, `Tilkynntu mér þegar …`, `tell me when …`, and the postposed
+  `Þegar …, láttu mig vita` / `when …, let me know`). A question, a state report, a negated
+  instruction, a quoted/pasted instruction or a fully quoted message creates **no grant**.
+- A **project must be established by the app**; the model may not choose it. Presenting the grant
+  under another project, or a call naming another project, fails closed.
+- Exactly **ONE app-resolved row** must be the target (task, RFI, risk or deliverable).
+  `entityPreflight` resolves a full title or a register reference before inference. No row, two
+  matches, or a row in another project is a refusal — never a guess.
+- The **event concept must be supported by that entity**: `completed`, `created`, `due_date` and
+  `status` map to the canonical domain event(s) for the entity. A named concept the entity cannot
+  emit (for example "watch this risk until it is completed") is refused rather than broadened to
+  "any change". The canonical vocabulary is exactly
+  `task.created|completed|due_date_changed|updated`, `rfi.created|status_changed|updated`,
+  `risk.created|status_changed`, `deliverable.status_changed`; the four watchable entities are
+  `task`, `rfi`, `risk` and `deliverable`.
+- The grant binds `eventType` (allowed set), `entityName` (the canonical reference plus its label
+  aliases) and `action: notify`; only `title`, `eventType` and `action` may be written, and
+  `entityName` is a selector. A model-supplied different target, event, project or `run_skill`
+  is refused.
+- **Single-use and project-bound**; a replay is refused. **Duplicate requests do not clone the
+  observer**: the handler lists pending watches and refuses an equivalent
+  `(event, canonical entity, action)` as `Already watching …`. After a cancellation a fresh request
+  creates exactly one new observer.
+- **Duplicate DEFINITIONS are prevented; repeated DELIVERIES are not.** A watch stays armed after it
+  fires (`fired_at`/`result_summary` stamped, `fire_at` unchanged, status `pending`), so a later
+  distinct event on the same row fires again — a task completed, reopened and completed again is two
+  notifications from ONE watch. Event-delivery idempotency is a separate rule: the dispatcher
+  collapses one event id per session and the Activity occurrence key is the event id, so a
+  duplicate delivery of the SAME event produces one notification, not two.
+- **Success is claimed only after a read-back** from `scheduled_intents`; an unreadable or missing
+  row is a refusal.
+
+### Verified evidence
+
+- **Legacy Part 18 — 10/10** on the built binary: creation through the real tool path, canonical
+  entity id, an event trigger (not a schedule), the real mutation firing ONE notification, still
+  armed after firing, `firedAt` stamped once, exactly one row, and the identically-titled sibling
+  task in another project untouched.
+- **`.e2e-tauri/event-watch-authority.mjs` — 38/38** on the isolated guarded root, across a process
+  restart: read-only/negated/quoted/missing-target/ambiguous/unsupported-event/wrong-target/
+  wrong-event/wrong-project refusals; explicit creation with canonical target, bound event and
+  project; duplicate refusal; cancellation; re-arm; restart persistence of both the cancelled and
+  the pending row; activation notification; exactly one notification for that ONE occurrence (the
+  row stayed armed); the cancelled row never fires; no
+  Mission/Playbook/proposal/task side effects. Machine report:
+  `docs/acceptance-evidence/2026-11-03-event-watch-authority/native-event-watch-authority-report.json`.
+- **Full unit suite: 8993 passed / 25 skipped / 0 failed (525 files).**
+- **Full legacy suite: NOT green.** Part 18 passes. Parts 12/13 remain the documented HTTP-bridge
+  "writes fail closed" gap. Part 23 stops on a **stale fixture**: its state-report message
+  (`AF-303 er í vinnslu`) still queues an `update_deliverable` write, which the accepted status
+  authority correctly refuses, so the Mission proposal it waits for is never raised. This is not
+  claimed as full legacy acceptance.
+
+### Part 18 fixture correction (test-only)
+
+The synthetic task title was `E2E-EVENT — Ljúka steypu`. The noun `EVENT` is the calendar
+register's own pattern, so the activation turn (`Lokaðu …`) classified as a calendar request and
+the task update — which used `title` — was refused. The fixture now uses a neutral title
+`E2E-STEYPA — Ljúka steypu` and the established `targetName` selector. The command's intent,
+the watched task and the isolation sibling are unchanged; no assertion was weakened.
+
+### Not done / remaining limitations
+
+- Chat-created watches are **notification-only**; `run_skill` watches are refused there.
+- **No Undo or operation-log entry** is written for a watch.
+- **Approval and consent are unchanged**: watch creation is not in the high-impact approval set;
+  any cloud chat turn still passes the existing consent gate.
+- **Live-model quality was not verified** — the native provider is a scripted localhost stand-in.
+- A task title containing a register noun (`event`, `watch`, `task`, …) can still be misclassified
+  by the legacy classifier. The app refuses rather than guessing; the user restates the request.
+- The HTTP bridge and Telegram chat-turn claim-check limitations are unchanged.
+- No new autonomy was enabled: proactive monitoring remains opt-in and OFF by default.

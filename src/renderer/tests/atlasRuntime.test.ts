@@ -603,9 +603,11 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // tasks/RFIs/deliverables; rfi_impact_review: RFIs/tasks) — the tool itself
     // belongs to none of them specifically. ATLAS_EVOLUTION_PLAN.md Delivery 3.
     'run_skill',
-    // A watch can be on a task, an RFI, a risk or a deliverable, so it belongs
-    // to no single register. ATLAS_EVOLUTION_PLAN.md Delivery 5.
-    'watch_for_event',
+    // A watch can be on a task, an RFI, a risk or a deliverable. Delivery 5's
+    // `watch_for_event` USED to be cross-cutting here; it now has its own
+    // `watch` register in `atlasRuntime/intent.ts`, which keeps it in a
+    // watch-request subset and lets the write envelope bind the turn to the
+    // watch family. It deliberately left this list.
     // (Delivery 6's `create_mission` USED to be cross-cutting here. It now has
     // its own `mission` register in `atlasRuntime/intent.ts`, which is what lets
     // a mission request keep it in a narrowed subset and lets the write envelope

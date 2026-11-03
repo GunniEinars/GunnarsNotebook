@@ -45,6 +45,7 @@ import {
   hasExplicitWriteRequest,
   isMissionCommand,
   isReminderCommand,
+  isWatchCommand,
   type RegisterId,
   type TurnVerb,
   type WriteKind,
@@ -275,14 +276,23 @@ function explicitCandidate(
   // classifies its write kind as `unknown`, earns NO mission grant, and fails
   // closed rather than guessing which half was meant.
   const missionCommand = intent.writeKind === 'create' && isMissionCommand(ownText);
+  // Delivery 5 — a WATCH command owns its clause for the same reason: the
+  // record it names ("RFI-701") is the SUBJECT of the watch, not a row to
+  // update, and the subordinate phrase ("… er lokið") reports the condition it
+  // watches for. Without this the clause resolver's `firstOf` picks `rfi`/`task`
+  // and would authorise a register write the user never asked for. A Mission
+  // command wins when both match (a stronger, existing commitment).
+  const watchCommand = intent.writeKind === 'create' && !missionCommand && isWatchCommand(ownText);
   const actionFamily: WriteBasisActionFamily =
-    reminderCommand || missionCommand ? 'create' : familyOf(intent.writeKind);
-  const register: RegisterId | undefined = missionCommand
-    ? 'mission'
-    : reminderCommand
-      ? 'reminder'
-      : firstOf(intent.registers);
-  const reference = reminderCommand || missionCommand ? undefined : extractReferences(ownText)[0];
+    reminderCommand || missionCommand || watchCommand ? 'create' : familyOf(intent.writeKind);
+  const register: RegisterId | undefined = watchCommand
+    ? 'watch'
+    : missionCommand
+      ? 'mission'
+      : reminderCommand
+        ? 'reminder'
+        : firstOf(intent.registers);
+  const reference = reminderCommand || missionCommand || watchCommand ? undefined : extractReferences(ownText)[0];
   const candidate: ExplicitWriteBasisCandidate = {
     kind: 'explicit_candidate',
     provenance: {
@@ -425,12 +435,23 @@ export function analyzeWriteBasisClauses(message: string): WriteBasisClause[] {
 export function findExplicitWriteCandidates(message: string): ExplicitWriteBasisCandidate[] {
   const source = String(message ?? '');
   const quoted = quotedRanges(source);
+  // A WATCH command owns its whole SENTENCE, not just one clause. The clause
+  // splitter breaks on an em dash, and a PM's watched title routinely contains
+  // one ("E2E-EVENT — Ljúka steypu"), so the second fragment ("Ljúka … er
+  // lokið") would otherwise be read as an UPDATE instruction and grant a task
+  // write the user never asked for. Only the watch itself may authorise a write
+  // from that sentence; a genuinely separate sentence keeps its own candidate.
+  const watchSentences = segments(source, SENTENCE_SPLIT).filter((s) => isWatchCommand(s.text));
+  const insideWatchSentence = (start: number): boolean =>
+    watchSentences.some((s) => start >= s.start && start < s.end);
   const out: ExplicitWriteBasisCandidate[] = [];
   for (const clause of segments(source, CLAUSE_SPLIT)) {
     // A clause entirely inside a quoted span is CONTENT, never a command.
     if (insideRange(quoted, clause.start, clause.end)) continue;
     const candidate = explicitCandidate(source, clause, quoted);
-    if (candidate) out.push(candidate);
+    if (!candidate) continue;
+    if (candidate.register !== 'watch' && insideWatchSentence(clause.start)) continue;
+    out.push(candidate);
   }
   return out;
 }

@@ -88,6 +88,11 @@ const PROJECT_SCOPED_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
   // project-bound authority injects/re-checks the binding and a review turn
   // cannot arm one.
   'mission',
+  // Delivery 5 — an event watch reports a change on one row in ONE project.
+  // Project-scoping makes `watch_for_event` refuse on a review-only turn and
+  // re-checks the project the app established; a watch can never be armed
+  // against another project by the model.
+  'watch',
 ]);
 
 /** Every group key that belongs to a project-scoped register. */

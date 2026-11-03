@@ -69,7 +69,13 @@ export type RegisterId =
   // Delivery 6 — a Mission is persistent outcome ownership (`create_mission`).
   // Its own register so a mission request keeps the tool in the subset AND the
   // write envelope binds the turn to the mission family only.
-  | 'mission';
+  | 'mission'
+  // Delivery 5 — an EVENT WATCH (`watch_for_event`). Its own register for the
+  // same reason `mission` has one: a watch request must keep the tool in a
+  // narrowed subset, and the write envelope must bind the turn to the watch
+  // family only. The watch's target belongs to whichever register it watches
+  // (task/rfi/risk/deliverable), so the two must never be conflated.
+  | 'watch';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -229,7 +235,7 @@ const MISSION_REQUEST_FRAME =
  * "Hvernig fylgi ég X eftir?" (how do I follow X up?) from authorising a
  * Mission. A quoted/paraphrased statement is not a command.
  */
-function inMissionCommandPosition(before: string): boolean {
+function inWriteCommandPosition(before: string): boolean {
   const trimmed = String(before ?? '').trim();
   if (!trimmed) return true;
   if (/[.!?;:\n]\s*$/.test(before)) return true;
@@ -250,10 +256,77 @@ export function isMissionCommand(message: string): boolean {
   if (!text) return false;
   for (const occurrence of findWriteOccurrences(text, MISSION_COMMAND_PATTERNS)) {
     if (occurrence.negated) continue;
-    if (!inMissionCommandPosition(text.slice(0, occurrence.start))) continue;
+    if (!inWriteCommandPosition(text.slice(0, occurrence.start))) continue;
     return true;
   }
   return false;
+}
+
+// ── Event watches — a standing, event-triggered notification (Delivery 5) ───
+//
+// A watch is NOT a Mission. A Mission owns an OUTCOME until it is achieved; a
+// watch reports a CHANGE on ONE named row. The tool has always existed and is
+// advertised, but the chat authority could never issue a grant for it — there
+// was no register, no write language and no `REGISTER_GRANTS` family — so the
+// native Part 18 request ("Segðu mér þegar …") was refused with
+// NO_MATCHING_GRANT.
+//
+// Deliberately notification-shaped, never the bare noun alone: "what watches
+// exist?" is a read, and the register existing is what keeps `watch_for_event`
+// in a narrowed subset. `isWatchCommand` applies the command-position /
+// request-frame rule to the user's OWN words.
+const WATCH_NOUN_PATTERNS: RegExp[] = [
+  /\bwatch(?:es)?\b/i,
+  /(?<!\p{L})vakt(?:a|anir|un)?(?!\p{L})/iu,
+];
+
+const WATCH_COMMAND_PATTERNS: RegExp[] = [
+  // Icelandic: "Segðu mér þegar …", "Sagðu mér þegar …" (the imperative; the
+  // infinitive is absent so "Hvað segir þú mér?" is never a command). "Sagt" is
+  // admitted only under a polite request frame by the command-position check.
+  /(?<!\p{L})(?:segðu|segdu|sagðu|sagdu|sagt)\s+mér\s+(?:þegar|begar)(?!\p{L})/iu,
+  // "Láttu mig vita þegar …" / "Látið mig vita þegar …".
+  /(?<!\p{L})(?:láttu|lattu|látið|latid|leyfðu|leyfdu)\s+mig\s+vita\s+(?:þegar|begar)(?!\p{L})/iu,
+  // "Tilkynntu mér þegar …" / "Hafðu samband þegar …".
+  /(?<!\p{L})(?:tilkynntu|tilkynna|hafðu\s+samband|hafdu\s+samband)\s+(?:mér|mer\s+)?(?:þegar|begar)(?!\p{L})/iu,
+  // Postposed Icelandic: "Þegar RFI-031 er svarað, láttu mig vita."
+  /(?<!\p{L})(?:þegar|begar)(?!\p{L})[^.?!\n]{3,200}(?:láttu\s+mig\s+vita|láttu\s+mér\s+vita|segðu\s+mér|tilkynntu)/iu,
+  // English: "tell me when …", "let me know when …", "notify me when …".
+  /\b(?:tell|let|notify|inform|alert|message)\s+(?:me|us)\s+(?:when|if|once)\b/i,
+  // "send me a message/note when …", "drop me a line when …".
+  /\b(?:send|drop)\s+(?:me|us)\s+(?:a\s+)?(?:message|note|line)\s+(?:when|if|once)\b/i,
+  // Postposed English: "when RFI-031 changes, let me know."
+  /\bwhen\b[^.?!\n]{3,200}\b(?:let\s+me\s+know|tell\s+me|notify\s+me)\b/i,
+];
+
+/**
+ * Does this message ask Atlas to CREATE an event watch?
+ *
+ * The ONE answer for every consumer (`classifyTurn`, `hasExplicitWriteRequest`,
+ * `writeBasis`, the chat authority). Reads the user's own words, skips a negated
+ * frame, and requires a command position or request frame — except for the
+ * postposed "when X happens, tell me" form, whose own match IS the command.
+ */
+export function isWatchCommand(message: string): boolean {
+  const text = ownWords(String(message ?? '')).trim();
+  if (!text) return false;
+  for (const occurrence of findWriteOccurrences(text, WATCH_COMMAND_PATTERNS)) {
+    if (occurrence.negated) continue;
+    // A postposed match starts at "when/þegar", so its `before` is usually
+    // empty and `inWriteCommandPosition` is true. A match that follows a
+    // question word ("Hvenær segðu mér…") is not a command.
+    if (!inWriteCommandPosition(text.slice(0, occurrence.start))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** The message with every sentence that carries a watch command removed. */
+function withoutWatchSentences(message: string): string {
+  return String(message ?? '')
+    .split(/[.!?\n]+/u)
+    .filter((s) => s.trim() && !isWatchCommand(s))
+    .join('. ');
 }
 
 /**
@@ -367,6 +440,11 @@ export const REGISTERS: RegisterSpec[] = [
   // makes `create_mission` droppable on unrelated narrow turns, which is the
   // point of subsetting.
   R('mission', ['mission'], [...MISSION_NOUN_PATTERNS, ...MISSION_COMMAND_PATTERNS]),
+  // Delivery 5 — event watches. The command patterns are the USER's request;
+  // the noun keeps "hvaða watches eru virkar?" a watch READ. Being claimed also
+  // makes `watch_for_event` droppable on unrelated narrow turns, which is the
+  // point of subsetting.
+  R('watch', ['watch_for_event'], [...WATCH_NOUN_PATTERNS, ...WATCH_COMMAND_PATTERNS]),
   R(
     'folder',
     ['folder_list', 'folder_read_file', 'folder_write_file', 'folder_create_directory', 'folder_delete', 'folder_file_exist'],
@@ -1090,6 +1168,10 @@ export function hasExplicitWriteRequest(message: string): boolean {
   // create request. The same predicate `classifyTurn` reads keeps the two
   // verdicts from disagreeing.
   if (isMissionCommand(text)) return true;
+  // Delivery 5 — a watch command ("Segðu mér þegar …", "tell me when …") is a
+  // create request. The SAME predicate `classifyTurn` reads keeps the two
+  // verdicts from disagreeing.
+  if (isWatchCommand(text)) return true;
   // The positive Icelandic recognizer is the same one `classifyTurn` uses, so
   // the review-turn permission and the turn's verb cannot disagree about a
   // homograph ("Sýndu mér skrána." is no longer an explicit write request).
@@ -1289,8 +1371,12 @@ export function classifyTurn(message: string): TurnIntent {
   // Without it the imperative "Fylgdu X eftir" carried no write language at all,
   // so no candidate, no grant and a NO_MATCHING_GRANT refusal.
   const missionCommand = !noWrite && isMissionCommand(writeText);
+  // Delivery 5 — an EVENT WATCH command ("Segðu mér þegar …", "tell me when …").
+  // A Mission command wins when both match: "fylgstu með X" is the stronger,
+  // existing responsibility, and one clause must never mint two commitments.
+  const watchCommand = !noWrite && !missionCommand && isWatchCommand(writeText);
   const isWrite =
-    !noWrite && (missionCommand || reminderCommand || hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
+    !noWrite && (missionCommand || watchCommand || reminderCommand || hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 
@@ -1304,9 +1390,16 @@ export function classifyTurn(message: string): TurnIntent {
   // must NOT be narrowed — that is the safety valve on this whole idea. The
   // kind is read through the SAME negation window as the verb, so a negated
   // half does not make an otherwise single-kind request look compound.
-  const wantsCreate = missionCommand || reminderCommand || anyPositiveMatch(CREATE_PATTERNS, writeText);
-  const wantsUpdate = anyPositiveMatch(UPDATE_PATTERNS, writeText);
-  const wantsDelete = anyPositiveMatch(DELETE_PATTERNS, writeText);
+  const wantsCreate = missionCommand || watchCommand || reminderCommand || anyPositiveMatch(CREATE_PATTERNS, writeText);
+  // A watch command owns its SENTENCE. Its subordinate condition ("… er lokið",
+  // "… when it is completed") contains update-shaped words that describe the
+  // EVENT, not a second instruction — without this, "Segðu mér þegar X er
+  // lokið" classified as create+update and `writeKind` became `unknown`. A
+  // genuinely separate sentence keeps its own verbs, so a real compound
+  // watch+update turn is still `unknown` and is never narrowed.
+  const kindText = watchCommand ? withoutWatchSentences(writeText) : writeText;
+  const wantsUpdate = anyPositiveMatch(UPDATE_PATTERNS, kindText);
+  const wantsDelete = anyPositiveMatch(DELETE_PATTERNS, kindText);
   let writeKind: WriteKind = 'unknown';
   if (verb === 'write') {
     const named = [wantsCreate, wantsUpdate, wantsDelete].filter(Boolean).length;
