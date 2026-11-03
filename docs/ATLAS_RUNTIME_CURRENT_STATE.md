@@ -2678,3 +2678,130 @@ ADR-04 §8.
   and 23 reproduced on the built binary.
 - **NOT verified:** any live Telegram message; any live cloud provider call; the operator
   acceptance harness on this binary; Telegram `update_id` redelivery behaviour.
+
+---
+
+## 36. Unified JARVIS morning briefing (development tree, 2026-11-03)
+
+**Status: implemented, unit-tested, visually polished and natively accepted on the changed-source
+unbundled binary. Committed locally by the 2026-11-03 closeout; no installer, no push.**
+Production remains **v3.79.38-rc.1**.
+
+### What was wrong
+
+The Dashboard rendered **two overlapping briefings**:
+
+- `components/ai/MorningBriefBanner.tsx` ("Morning Brief") rendered the AI-Monitor's
+  `aiMonitor.generateMorningBrief()` string with `whitespace-pre-line`. That string is Markdown
+  (`## Morning Brief — …`, `**Active Projects:** …`), so the user saw literal Markdown. Its own read
+  was a second portfolio query (`project:list`, `task:list`, `event:list`) with a second state.
+- `components/dashboard/MorningBriefingCard.tsx` ("Good morning") counted real rows from
+  `buildMorningBriefing()` but had none of the banner's portfolio counts.
+
+### What replaced it
+
+`MorningBriefingCard` is now the ONE primary daily briefing. `MorningBriefBanner.tsx` and
+`aiMonitor.generateMorningBrief()` are deleted. `buildMorningBriefing()` gained:
+
+- `portfolio` — `activeProjects` (`manageableProjects`), `openTasks` (`isOpenTask`), `overdueTasks`
+  + titles, `inProgressTasks` (status `in-progress`) — from the same `task:list` read;
+- `degraded` — the source names whose read failed (`projects | tasks | communications | missions |
+  meetings | risks`).
+
+Data sources are unchanged in kind and read-only: `project:list`, `task:list`,
+`communication_list` + pending proposals, `scheduled_intent_list`, `event:list`, `risk:list` per
+project, and `latestProjectPulse` from `app_state`. Frozen/Closed projects are set aside with
+`rowsOnLiveProjects`/`manageableProjects`. Rendering writes nothing and makes no model call unless
+the user opted into `morningBriefAiSynthesis`, whose paragraph now comes from the local model via
+`aiMonitor.generateBriefingFocus()` and is rendered as **plain text**.
+
+### Metric definitions (verified, not equalised)
+
+- **Dashboard "Active Tasks"** = `isOpenTask` over visible tasks. **Briefing "open tasks"** uses the
+  same predicate, so the numbers agree by construction; the native harness asserts equality.
+- **Briefing "in progress"** = `status === 'in-progress'` only. It is a different, narrower count and
+  is labelled "in progress"; it is not renamed to hide the difference.
+- **Briefing "active projects"** = `manageableProjects` (lifecycle Active + non-terminal status),
+  which is narrower than the Dashboard "Projects" KPI (visible projects). Both labels state what they
+  count.
+
+### Density, localization and interaction
+
+- Quiet day: greeting, localized date, one compact line of **non-zero** facts (an empty portfolio
+  prints "No open projects or tasks" once), a single emerald status row ("Nothing needs your
+  attention right now." + hint) with **no section heading and no bordered empty box**, then one
+  collapsed secondary line when today and correspondence are both genuinely empty. A real meeting
+  or correspondence keeps the full labelled Today / Since-yesterday block.
+- Busy day: overdue tasks → Atlas responsibilities (Missions) → proposed updates → messages to
+  classify, followed by today's meetings, the portfolio line, stored Pulse headlines, and the
+  opt-in Atlas note. Zero-valued chips are omitted.
+
+- Greeting: `greetingSlotForHour` (05–11 morning, 12–17 afternoon, else evening); date/time through
+  `formatDate`/`formatTime`. EN and IS keys exist for every string; the native harness renders both.
+- Plurals follow the repo's ICU rule: explicit `…One` / `…Other` keys with `{{n}}`, branched in
+  plain JS (`n === 1`). **No `{{count}}` and no i18next auto-plural resolution** — trimmed WebView2
+  ICU is why `dateFormat`/`currencyFormat` are ICU-free, and the same rule is enforced by
+  `i18nDiscipline.test.ts`. The native run caught "1 project emails processed", which this fixed. The "since yesterday" lines say **on record**, never "processed"/"reviewed": the counts are trusted rows in the communications ledger, and a zero is not a claim that the mailbox or calendar was freshly checked.
+- Monitoring is read from `useAutonomousAgentStore` (`isEnabled`, `loopState`, `pauseReason`) and is
+  never claimed live when disabled; a paused loop says whether it is auto- or manually paused.
+- Dismiss is **session-local**, matching the deleted banner: the card returns when the Dashboard is
+  reopened. `morningBriefEnabled` still governs whether it renders. `morningBriefAiSynthesis`
+  retains its meaning.
+- A failed read is never an all-clear: `degraded` suppresses the quiet/all-clear copy and offers
+  Retry; a failed refresh keeps the last briefing but says it is stale.
+
+#### Visual polish (2026-11-03 closeout)
+
+The first acceptance report labelled its **busy** measurements as the general card metrics, which
+made the quiet day look 566–574 px tall. The actual measured values were quiet **336 px at 960 and
+344 px at 1280/1600**; busy was 566/574 px. The quiet card was still carrying a section heading plus
+a 60 px bordered empty box and two empty labelled columns, so it was compacted:
+
+- quiet attention is now one inline status row (no heading, no empty box);
+- two genuinely empty secondary sections collapse into one line (with the calendar link);
+- quiet vertical rhythm is `space-y-3.5`; busy keeps `space-y-5`;
+- busy rows use `py-2` and `space-y-1.5`, and "Open calendar" sits next to the Today label instead of
+  floating at the column edge. Nothing is hidden.
+
+Final measured card heights on the built changed-source binary:
+
+| scenario | 960 px | 1280 px | 1600 px |
+|---|---|---|---|
+| quiet (empty portfolio) | **237 px** | **245 px** | **245 px** |
+| busy | **542 px** | **550 px** | **550 px** |
+
+The quiet card is now above the KPI row on a 960 × 820 viewport. The busy card is content-driven and
+grows naturally; no urgent item was removed to shrink it.
+
+### Acceptance
+
+- Unit/guard suites: `morningBriefingCard.test.tsx` (16 cases: greeting boundaries, quiet, empty
+  portfolio with an honest empty-state hint, compact quiet status, collapsed empty secondary
+  sections, meetings kept visible on a quiet day, singular/plural copy, degraded ≠ all-clear, busy
+  ranking, monitoring off/live, dismissal, IS/EN, disabled setting, Pulse retention), the extended
+  `communicationIntelligence.e2e.test.ts` (portfolio counts, frozen exclusion, no writes),
+  `i18nDiscipline`, `sourceEncoding`, `projectVisibility` SHAPE, `uiDiscipline`,
+  `settingsCoverage`, `aiStackAudit`, `atlasIdentityCoverage`, `atlasAutoPause`, `jarvisPhaseB`;
+  `tsc` 0; ESLint 0 errors.
+- Native, on the changed-source unbundled release binary: `.e2e-tauri/morning-briefing-acceptance.mjs`
+  passed **42/42** against an isolated disposable root (SHA-256
+  `291CBBB0FCF0868828F1537BDF1065EDC52F4B82E877C8E07F39F4E8B1826959`). Evidence, measurements and
+  PNGs: `docs/acceptance-evidence/2026-11-03-unified-morning-briefing/`, with the pre-polish set
+  preserved under `before-visual-polish/`.
+
+### Implemented / tested / partial / unverified
+
+- **Implemented + native-tested:** one briefing, no raw Markdown, greeting/date, quiet/busy/empty,
+  meetings, Missions, proposals, classification, frozen exclusion, metric equality, monitoring
+  truthfulness, dismissal round-trip, navigation, IS/EN, loading skeleton, zero writes and zero
+  model calls while rendering.
+- **Implemented + unit-tested, not captured natively:** the degraded/unavailable-source banner and
+  the failed-refresh stale notice. Forcing an IPC read failure in the built app would require a
+  production test hook, which was deliberately not added; the component test drives the real
+  `degraded` contract.
+- **Unchanged:** the autonomous loop, watch/Mission engines, provider routing, consent, approvals
+  and every other Dashboard KPI/panel.
+- **Limitations:** the Dashboard still performs its own `project:list`/`task:list` reads alongside
+  the briefing's; consolidating those into one shared store is a larger refactor and was not done.
+  `aiMonitor.getAlerts()` now has no UI caller (the background monitor still emits alerts and OS
+  notifications); the accessor was left in place rather than widening this change.

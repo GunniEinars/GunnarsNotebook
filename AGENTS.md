@@ -1731,6 +1731,54 @@ down to the true 10. Recurring meetings expanded onto their real occurrence date
 series master. `scripts/outlook_calendar.ps1`'s header now records this as verified rather than
 "not yet proven" — do not remove the re-check on the theory that `Restrict()` can be trusted here.
 
+### The Dashboard shows ONE JARVIS morning briefing (development tree, 2026-11-03)
+
+The Dashboard used to render **two overlapping briefings**: `MorningBriefBanner`, which
+printed the AI-Monitor's Markdown (`## Morning Brief`, `**Active Projects:**`) as
+`whitespace-pre-line` text, and `MorningBriefingCard` ("Good morning"), which counted real
+rows. They are now one card — `components/dashboard/MorningBriefingCard`.
+
+- **One owner, one read.** `MorningBriefBanner.tsx` and `aiMonitor.generateMorningBrief()`
+  are deleted. `buildMorningBriefing()` (`lib/communications/briefing.ts`) also returns a
+  `portfolio` snapshot — active projects (`manageableProjects`), open tasks (`isOpenTask`),
+  overdue tasks and in-progress tasks (status `in-progress`) — from the SAME `task:list`
+  read, plus a `degraded[]` list naming any source whose read failed. A failed read is
+  never rendered as a zero or an all-clear.
+- **Metric honesty.** "Open tasks" uses `isOpenTask`, the Dashboard KPI's predicate, so the
+  two numbers agree by construction; "In progress" is a separate status count and is
+  labelled as such. The old banner's *In Progress: 0* next to *Active Tasks: 5* was two
+  different definitions, not a defect — the unified card makes the distinction visible.
+- **Density (measured on the built app).** Quiet day: greeting, date, one non-zero status
+  line, one compact emerald status row ("Nothing needs your attention right now." + hint)
+  with **no section heading and no bordered empty box**, then one collapsed secondary line
+  when today and correspondence are both genuinely empty. Measured **237 px at 960, 245 px
+  at 1280/1600** (336/344 px before the 2026-11-03 polish). A meeting or correspondence keeps
+  the full labelled Today / Since-yesterday block. Busy day keeps the full hierarchy — overdue
+  tasks, Atlas responsibilities (Missions), proposed updates, messages to classify — above
+  today's meetings and the portfolio line, measured **542 px at 960, 550 px at 1280/1600**
+  (566/574 px before; rows tightened, nothing hidden). Zero-valued chips are omitted; an
+  empty portfolio says so in one line.
+- **Greeting/date.** `greetingSlotForHour` (05–11 morning, 12–17 afternoon, else evening)
+  and `formatDate`/`formatTime` — never `toLocale*`, never English-only copy. Greeting keys
+  exist in both `briefing.json` locales.
+- **Monitoring is stated, never implied.** The pill reads `useAutonomousAgentStore`
+  (`isEnabled`, `loopState`, `pauseReason`): "Proactive monitoring is off" when disabled,
+  auto/manual pause wording when paused. The watch/Mission engine is unchanged.
+- **Dismissal is session-local**, like the deleted banner: the card returns on reload.
+  `morningBriefEnabled` still governs whether it renders; `morningBriefAiSynthesis` still
+  feeds the opt-in local `aiMonitor.generateBriefingFocus()` paragraph, now rendered as
+  plain text (no Markdown).
+- **Preserved:** stored Pulse headlines ("Latest project reviews") still render; links to
+  Tasks (overdue filter), Calendar, Projects and Activity work; no data is written and no
+  model is called merely to render the dashboard. Frozen/Closed projects are set aside
+  through `rowsOnLiveProjects`.
+- **Evidence:** `docs/acceptance-evidence/2026-11-03-unified-morning-briefing/` and
+  `src/renderer/tests/morningBriefingCard.test.tsx` (16 cases). Native 42/42 on the built
+  changed-source binary (SHA-256
+  `291CBBB0FCF0868828F1537BDF1065EDC52F4B82E877C8E07F39F4E8B1826959`): quiet EN 960/1280/1600,
+  quiet IS 1280, busy EN 960/1280/1600, busy IS 1280, and the loading skeleton. Pre-polish
+  screenshots and measurements are preserved under `before-visual-polish/`.
+
 ### Atlas talks back — presence-aware delivery (v3.39.0)
 
 Atlas's only proactive channel was Telegram, built for "away from the desk." Sitting at the

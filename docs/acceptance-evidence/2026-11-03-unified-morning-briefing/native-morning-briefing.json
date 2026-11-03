@@ -1,0 +1,413 @@
+{
+  "startedAt": "2026-11-03T17:42:54.474Z",
+  "finishedAt": "2026-11-03T17:43:15.964Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "exeSha256": "291cbbb0fcf0868828f1537bdf1065edc52f4b82e877c8e07f39f4e8b1826959",
+  "database": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_morning_brief_4V0DlV\\database\\gunnars.db",
+  "profile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_morning_brief_4V0DlV\\webview2",
+  "fakeModelBase": "http://127.0.0.1:18093",
+  "screenshots": {
+    "quiet": [
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\01-quiet-en-960.png",
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\01-quiet-en-1280.png",
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\01-quiet-en-1600.png"
+    ],
+    "quietIcelandic": "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\02-quiet-is-1280.png",
+    "busy": [
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\03-busy-en-960.png",
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\03-busy-en-1280.png",
+      "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\03-busy-en-1600.png"
+    ],
+    "busyIcelandic": "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\04-busy-is-1280.png",
+    "loading": "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-unified-morning-briefing\\05-loading-1280.png"
+  },
+  "quietMetrics": [
+    {
+      "outerWidth": 960,
+      "height": 237,
+      "overflowsX": false,
+      "scrollWidth": 960,
+      "viewport": 960,
+      "width": 904
+    },
+    {
+      "outerWidth": 1280,
+      "height": 245,
+      "overflowsX": false,
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "width": 1224
+    },
+    {
+      "outerWidth": 1600,
+      "height": 245,
+      "overflowsX": false,
+      "scrollWidth": 1600,
+      "viewport": 1600,
+      "width": 1544
+    }
+  ],
+  "busyMetrics": [
+    {
+      "outerWidth": 960,
+      "height": 542,
+      "overflowsX": false,
+      "scrollWidth": 960,
+      "viewport": 960,
+      "width": 904
+    },
+    {
+      "outerWidth": 1280,
+      "height": 550,
+      "overflowsX": false,
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "width": 1224
+    },
+    {
+      "outerWidth": 1600,
+      "height": 550,
+      "overflowsX": false,
+      "scrollWidth": 1600,
+      "viewport": 1600,
+      "width": 1544
+    }
+  ],
+  "cardMetrics": [
+    {
+      "outerWidth": 960,
+      "height": 542,
+      "overflowsX": false,
+      "scrollWidth": 960,
+      "viewport": 960,
+      "width": 904
+    },
+    {
+      "outerWidth": 1280,
+      "height": 550,
+      "overflowsX": false,
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "width": 1224
+    },
+    {
+      "outerWidth": 1600,
+      "height": 550,
+      "overflowsX": false,
+      "scrollWidth": 1600,
+      "viewport": 1600,
+      "width": 1544
+    }
+  ],
+  "busyModelRequests": [],
+  "checks": [
+    {
+      "step": "1-one-briefing",
+      "ok": true,
+      "message": "exactly one briefing card (found 1)",
+      "evidence": null
+    },
+    {
+      "step": "1-no-banner-markdown",
+      "ok": true,
+      "message": "the legacy Markdown banner is gone from the page",
+      "evidence": null
+    },
+    {
+      "step": "1-no-raw-markdown",
+      "ok": true,
+      "message": "no unintended raw Markdown syntax is rendered",
+      "evidence": null
+    },
+    {
+      "step": "1-quiet-copy",
+      "ok": true,
+      "message": "a quiet day says nothing needs attention",
+      "evidence": "Good afternoon\n03.11.2026\nProactive monitoring is off\nNo open projects or tasks.\nNothing needs your attention right now. No projects yet — create one, or ask At"
+    },
+    {
+      "step": "1-no-zero-row",
+      "ok": true,
+      "message": "an empty portfolio shows one honest line, not zero-count statistics",
+      "evidence": null
+    },
+    {
+      "step": "1-monitoring-off",
+      "ok": true,
+      "message": "monitoring is not claimed live when it is disabled",
+      "evidence": null
+    },
+    {
+      "step": "1-greeting",
+      "ok": true,
+      "message": "the greeting follows the local clock",
+      "evidence": null
+    },
+    {
+      "step": "1-date",
+      "ok": true,
+      "message": "the date is rendered day-first",
+      "evidence": null
+    },
+    {
+      "step": "1-no-model-call",
+      "ok": true,
+      "message": "rendering the quiet dashboard made no model request",
+      "evidence": null
+    },
+    {
+      "step": "1-layout-960",
+      "ok": true,
+      "message": "no horizontal overflow at 960px (scrollWidth 960 / viewport 960)",
+      "evidence": {
+        "height": 237,
+        "overflowsX": false,
+        "scrollWidth": 960,
+        "viewport": 960,
+        "width": 904
+      }
+    },
+    {
+      "step": "1-layout-1280",
+      "ok": true,
+      "message": "no horizontal overflow at 1280px (scrollWidth 1280 / viewport 1280)",
+      "evidence": {
+        "height": 245,
+        "overflowsX": false,
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "width": 1224
+      }
+    },
+    {
+      "step": "1-layout-1600",
+      "ok": true,
+      "message": "no horizontal overflow at 1600px (scrollWidth 1600 / viewport 1600)",
+      "evidence": {
+        "height": 245,
+        "overflowsX": false,
+        "scrollWidth": 1600,
+        "viewport": 1600,
+        "width": 1544
+      }
+    },
+    {
+      "step": "1-quiet-compact-shape",
+      "ok": true,
+      "message": "the quiet card is one compact status line plus one collapsed secondary line (no empty section heading/box)",
+      "evidence": {
+        "hasHeading": false,
+        "hasStatus": true,
+        "hasSummary": true,
+        "quiet": "true"
+      }
+    },
+    {
+      "step": "1-quiet-meaningfully-compact",
+      "ok": true,
+      "message": "the quiet card is meaningfully compact at 1280px (245px, previously 344px)",
+      "evidence": {
+        "outerWidth": 1280,
+        "height": 245,
+        "overflowsX": false,
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "width": 1224
+      }
+    },
+    {
+      "step": "1-is-greeting",
+      "ok": true,
+      "message": "Icelandic greeting",
+      "evidence": null
+    },
+    {
+      "step": "1-is-empty",
+      "ok": true,
+      "message": "Icelandic empty-portfolio line",
+      "evidence": null
+    },
+    {
+      "step": "1-is-no-english",
+      "ok": true,
+      "message": "no English fragment in the Icelandic quiet card",
+      "evidence": null
+    },
+    {
+      "step": "2-busy-full-hierarchy",
+      "ok": true,
+      "message": "a busy day keeps the full attention hierarchy (quiet compaction does not hide it)",
+      "evidence": {
+        "hasStatus": false,
+        "heading": "What needs you today",
+        "quiet": "false"
+      }
+    },
+    {
+      "step": "2-overdue",
+      "ok": true,
+      "message": "both active overdue tasks are named",
+      "evidence": "Overdue tasks\n2\nE2E-BRIEFING — Steypa · E2E-BRIEFING — Málun"
+    },
+    {
+      "step": "2-overdue-count",
+      "ok": true,
+      "message": "the overdue count is 2 (one row per task, not one per project)",
+      "evidence": "Overdue tasks\n2\nE2E-BRIEFING — Steypa · E2E-BRIEFING — Málun"
+    },
+    {
+      "step": "2-frozen-excluded",
+      "ok": true,
+      "message": "the Frozen project’s overdue task is set aside from the proactive briefing",
+      "evidence": null
+    },
+    {
+      "step": "2-responsibilities",
+      "ok": true,
+      "message": "the Mission needing attention is surfaced, and the ongoing one is context",
+      "evidence": "Atlas responsibilities\n1\n1 ongoing"
+    },
+    {
+      "step": "2-proposed",
+      "ok": true,
+      "message": "the pending communication proposal is surfaced",
+      "evidence": "Proposed updates\n1\nRFI-101 · E2E-BRIEFING — Menningarhús"
+    },
+    {
+      "step": "2-classification",
+      "ok": true,
+      "message": "the ambiguous message is surfaced as the PM’s queue",
+      "evidence": "Messages to classify\n1\nErindi sem vantar verkefni"
+    },
+    {
+      "step": "2-meetings",
+      "ok": true,
+      "message": "both of today’s meetings are shown",
+      "evidence": null
+    },
+    {
+      "step": "2-stats",
+      "ok": true,
+      "message": "portfolio snapshot: 2 active projects, 4 open tasks, 2 in progress",
+      "evidence": "Good afternoon\n03.11.2026\nProactive monitoring is off\n2 active projects\n·\n4 open tasks\n·\n2 in progress\nWHAT NEEDS YOU TODAY\nOverdue tasks\n2\nE2E-BRIEFING — Steypa · E2E-BRIEFING — Málun\nAtlas responsibilities\n1\n1 ongoing\nProposed updates\n1\nRFI-101 · E2E-BRIEFIN"
+    },
+    {
+      "step": "2-no-markdown",
+      "ok": true,
+      "message": "no raw Markdown in the busy card",
+      "evidence": null
+    },
+    {
+      "step": "2-metric-consistency",
+      "ok": true,
+      "message": "Dashboard \"Active Tasks\" (4) equals briefing \"open tasks\" (4); \"in progress\" is a separate status count",
+      "evidence": null
+    },
+    {
+      "step": "2-layout-960",
+      "ok": true,
+      "message": "no horizontal overflow at 960px (scrollWidth 960 / viewport 960)",
+      "evidence": {
+        "height": 542,
+        "overflowsX": false,
+        "scrollWidth": 960,
+        "viewport": 960,
+        "width": 904
+      }
+    },
+    {
+      "step": "2-layout-1280",
+      "ok": true,
+      "message": "no horizontal overflow at 1280px (scrollWidth 1280 / viewport 1280)",
+      "evidence": {
+        "height": 550,
+        "overflowsX": false,
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "width": 1224
+      }
+    },
+    {
+      "step": "2-layout-1600",
+      "ok": true,
+      "message": "no horizontal overflow at 1600px (scrollWidth 1600 / viewport 1600)",
+      "evidence": {
+        "height": 550,
+        "overflowsX": false,
+        "scrollWidth": 1600,
+        "viewport": 1600,
+        "width": 1544
+      }
+    },
+    {
+      "step": "2-nav-tasks",
+      "ok": true,
+      "message": "the overdue row navigates to the Tasks page",
+      "evidence": null
+    },
+    {
+      "step": "2-nav-calendar",
+      "ok": true,
+      "message": "the calendar link opens the Calendar page",
+      "evidence": null
+    },
+    {
+      "step": "2-nav-projects",
+      "ok": true,
+      "message": "the active-projects chip opens Projects",
+      "evidence": null
+    },
+    {
+      "step": "2-dismiss",
+      "ok": true,
+      "message": "dismiss removes the briefing for this mount",
+      "evidence": null
+    },
+    {
+      "step": "2-dismiss-not-persisted",
+      "ok": true,
+      "message": "reopening the Dashboard restores the briefing (session-local, like the legacy banner)",
+      "evidence": null
+    },
+    {
+      "step": "2-is-labels",
+      "ok": true,
+      "message": "Icelandic busy labels render",
+      "evidence": "Góðan dag\n03.11.2026\nSjálfvirkt eftirlit er slökkt\n2 virk verkefni\n·\n4 opin verkefni\n·\n2 í vinnslu\nÞAÐ SEM ÞARF ATHYGLI ÞÍNA Í DAG\nVerkefni á eftir tíma\n2\nE2E-BRIEFING — Steypa · E2E-BRIEFING — Málun\nÁbyrgð Atlas\n1\n1 í gangi\nTillögur að upp"
+    },
+    {
+      "step": "2-is-no-english",
+      "ok": true,
+      "message": "no English fragments in the Icelandic busy card",
+      "evidence": null
+    },
+    {
+      "step": "2-no-writes",
+      "ok": true,
+      "message": "rendering the Dashboard wrote no rows (tasks 7->7, projects 3->3)",
+      "evidence": null
+    },
+    {
+      "step": "2-no-model-call",
+      "ok": true,
+      "message": "rendering the busy Dashboard made no model request (0 chat requests, 6 engine warmups excluded)",
+      "evidence": []
+    },
+    {
+      "step": "3-loading-state",
+      "ok": true,
+      "message": "the loading skeleton is shown before the counted data is ready (observed after 67ms)",
+      "evidence": {
+        "ms": 67,
+        "seen": true
+      }
+    },
+    {
+      "step": "3-loading-not-all-clear",
+      "ok": true,
+      "message": "the loading state never reads as an all-clear",
+      "evidence": "Good afternoon\n03.11.2026\nProactive monitoring is off\nPutting together your briefing…"
+    }
+  ],
+  "failures": []
+}

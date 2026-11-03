@@ -1092,6 +1092,18 @@ describe('Live Communications Intelligence — end to end', () => {
       { id: 'e2', projectId: PROJECT_B.id, title: 'Samráðsfundur', startDate: today.getTime() + 7_200_000, endDate: today.getTime() + 10_800_000 },
     ];
 
+    // The portfolio snapshot is part of the SAME briefing read. Counts use
+    // `isOpenTask` for "open" and a narrower status count for "in progress", so
+    // the card can show both without either pretending to be the other.
+    const portfolioNow = Date.now();
+    backend.state.tasks = [
+      { id: 'task-overdue-a', projectId: PROJECT_A.id, title: 'Steypa', status: 'in-progress', dueDate: portfolioNow - 86_400_000 },
+      { id: 'task-overdue-b', projectId: PROJECT_B.id, title: 'Málun', status: 'todo', dueDate: portfolioNow - 2 * 86_400_000 },
+      { id: 'task-upcoming', projectId: PROJECT_A.id, title: 'Frágangur', status: 'todo', dueDate: portfolioNow + 86_400_000 },
+      { id: 'task-done', projectId: PROJECT_A.id, title: 'Lokið', status: 'done', dueDate: portfolioNow - 5 * 86_400_000 },
+      { id: 'task-archived', projectId: PROJECT_B.id, title: 'Geymt', status: 'archived', dueDate: portfolioNow - 5 * 86_400_000 },
+    ];
+
     const writesBefore = backend.state.writes;
     const briefing = await buildMorningBriefing(Date.now());
 
@@ -1100,6 +1112,12 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(briefing.communicationsProcessed).toBe(1); // the old one is out of window
     expect(briefing.todayMeetings.map((m) => m.title)).toEqual(['Hönnunarfundur', 'Samráðsfundur']);
     expect(briefing.responsibilities).toEqual({ needsAttention: 1, monitoring: 1 });
+    expect(briefing.portfolio.activeProjects).toBe(2);
+    expect(briefing.portfolio.openTasks).toBe(3); // done + archived are not open
+    expect(briefing.portfolio.overdueTasks).toBe(2);
+    expect(briefing.portfolio.overdueTaskTitles).toEqual(['Steypa', 'Málun']);
+    expect(briefing.portfolio.inProgressTasks).toBe(1);
+    expect(briefing.degraded).toEqual([]);
     expect(backend.state.writes).toBe(writesBefore);
   });
 
@@ -1433,6 +1451,16 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(whileFrozen.deferred).toBe(0);
     expect(backend.state.proposals).toHaveLength(0);
     expect(cloud.chatCalls).toBe(0);
+
+    // The unified briefing's portfolio half follows the same proactive rule:
+    // a frozen project contributes no active project, open task or overdue task.
+    backend.state.tasks = [
+      { id: 'frozen-task', projectId: PROJECT_A.id, title: 'Frosið verk', status: 'in-progress', dueDate: Date.now() - 86_400_000 },
+    ];
+    const frozenBriefing = await buildMorningBriefing(Date.now());
+    expect(frozenBriefing.portfolio.activeProjects).toBe(0);
+    expect(frozenBriefing.portfolio.openTasks).toBe(0);
+    expect(frozenBriefing.portfolio.overdueTasks).toBe(0);
 
     // Reactivated: the backlog drains through the SAME path.
     backend.state.projects = [{ ...PROJECT_A, lifecycle: 'active' }];

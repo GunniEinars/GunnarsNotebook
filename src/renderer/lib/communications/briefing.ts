@@ -19,11 +19,33 @@ import { tauriAdapter } from '../tauriAdapter';
 import { ipc } from '../ipc';
 import { appWarn } from '../../store/useLogStore';
 import { isOpenRisk } from '../riskStatus';
+import { isOpenTask } from '../taskStatus';
+import { rowsOnLiveProjects } from '../projectVisibility';
 import { loadCommunicationProposals } from './proposals';
 import { parseStoredAnalysis } from './types';
 import { loadLatestProjectPulse } from '../pulseStore';
 import { manageableProjects } from '../projectLifecycle';
 import type { Communication, StoredFinding } from './types';
+
+/**
+ * A read that could not be completed. The card must never turn one of these into
+ * a zero, because "0 overdue tasks" and "I could not read the tasks" are
+ * different facts and only one of them is an all-clear.
+ */
+export type BriefingSource = 'projects' | 'tasks' | 'communications' | 'missions' | 'meetings' | 'risks';
+
+/** The compact portfolio snapshot the unified briefing shows under the greeting. */
+export interface BriefingPortfolio {
+  /** Projects Atlas may manage — lifecycle Active and a non-terminal status. */
+  activeProjects: number;
+  activeProjectNames: string[];
+  /** Still owed, through `isOpenTask` (the same predicate the KPI card uses). */
+  openTasks: number;
+  overdueTasks: number;
+  overdueTaskTitles: string[];
+  /** A task status count, deliberately narrower than `openTasks`. */
+  inProgressTasks: number;
+}
 
 export interface BriefingChange {
   /** The proposal id, when this change awaits a decision. */
@@ -64,6 +86,10 @@ export interface MorningBriefing {
   pulseHeadlines: Array<{ projectId: string; projectName: string; headline: string; generatedAt: number }>;
   /** Open risks across the portfolio — a count, not a judgement. */
   openRisks: number;
+  /** The compact "where the work stands" summary. */
+  portfolio: BriefingPortfolio;
+  /** Reads that failed this build. Empty means every source answered. */
+  degraded: BriefingSource[];
 }
 
 /** Yesterday at local midnight. */
@@ -86,21 +112,47 @@ function todayWindow(now: number): { start: number; end: number } {
 export async function buildMorningBriefing(now: number = Date.now()): Promise<MorningBriefing> {
   const since = startOfYesterday(now);
   const { start, end } = todayWindow(now);
+  const degraded: BriefingSource[] = [];
 
-  const projects = await safeList<any>('project:list', undefined);
+  const projects = await trackedList<any>('projects', 'project:list', undefined, degraded);
   const nameOf = new Map(projects.map((p) => [String(p.id), String(p.name ?? '')]));
   // Which projects the briefing may speak about as live work. A Frozen or
   // Closed project's name is still in `nameOf` (so an already-pending proposal
   // for one can be rendered truthfully rather than as a blank), but it does not
   // get new attention items raised about it — see the `manageable` filter on
   // the proposal list below.
-  const manageable = new Set(manageableProjects(projects).map((p) => String(p.id)));
+  const liveProjects = manageableProjects(projects);
+  const manageable = new Set(liveProjects.map((p) => String(p.id)));
+
+  // ── Portfolio snapshot ───────────────────────────────────────────────────
+  // One `task:list` read feeds the whole briefing. Proactive surfaces never
+  // count a Frozen/Closed project's work (`rowsOnLiveProjects`), and "open"
+  // is `isOpenTask` — the same predicate the KPI card uses — so the two
+  // numbers on the Dashboard cannot silently disagree about what open means.
+  const taskRows = rowsOnLiveProjects(
+    await trackedList<any>('tasks', 'task:list', {}, degraded),
+    (t: any) => t.projectId,
+    projects,
+  );
+  const openTaskRows = taskRows.filter((t: any) => isOpenTask(t));
+  const overdueTaskRows = openTaskRows.filter(
+    (t: any) => typeof t.dueDate === 'number' && t.dueDate < now,
+  );
+  const portfolio: BriefingPortfolio = {
+    activeProjects: liveProjects.length,
+    activeProjectNames: liveProjects.map((p: any) => String(p.name ?? '')),
+    openTasks: openTaskRows.length,
+    overdueTasks: overdueTaskRows.length,
+    overdueTaskTitles: overdueTaskRows.map((t: any) => String(t.title ?? '')),
+    inProgressTasks: openTaskRows.filter((t: any) => t.status === 'in-progress').length,
+  };
 
   // ── Communications in the window ─────────────────────────────────────────
   let recent: Communication[] = [];
   try {
     recent = (await ipc.communication.list(undefined, undefined, undefined, undefined, 200)) ?? [];
   } catch (e) {
+    degraded.push('communications');
     appWarn('[Briefing]', 'Could not load communications', { error: String(e) });
   }
   const inWindow = recent.filter((c) => c.timestamp >= since && c.associationState === 'trusted');
@@ -155,11 +207,12 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
       monitoring: missions.filter((m) => m.missionStatus === 'active').length,
     };
   } catch (e) {
+    degraded.push('missions');
     appWarn('[Briefing]', 'Could not count Mission responsibilities', { error: String(e) });
   }
 
   // ── Today's meetings ─────────────────────────────────────────────────────
-  const events = await safeList<any>('event:list', { startDate: start, endDate: end });
+  const events = await trackedList<any>('meetings', 'event:list', { startDate: start, endDate: end }, degraded);
   const todayMeetings: BriefingMeeting[] = events
     .filter((e) => typeof e.startDate === 'number' && e.startDate >= start && e.startDate <= end)
     .sort((a, b) => a.startDate - b.startDate)
@@ -173,14 +226,12 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
     }));
 
   // ── Open risks (a count, portfolio-wide) ─────────────────────────────────
+  // Through `trackedList`, not `safeList`: a failed per-project read must mark
+  // `risks` degraded rather than contribute a silent zero to the total.
   let openRisks = 0;
-  try {
-    for (const project of projects) {
-      const risks = await safeList<any>('risk:list', { projectId: project.id });
-      openRisks += risks.filter((r) => isOpenRisk(r)).length;
-    }
-  } catch {
-    openRisks = 0;
+  for (const project of projects) {
+    const risks = await trackedList<any>('risks', 'risk:list', { projectId: project.id }, degraded);
+    openRisks += risks.filter((r) => isOpenRisk(r)).length;
   }
 
   // ── Stored Pulse headlines (no recomputation) ────────────────────────────
@@ -213,13 +264,27 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
     todayMeetings,
     pulseHeadlines,
     openRisks,
+    portfolio,
+    degraded,
   };
 }
 
-async function safeList<T>(channel: string, args: unknown): Promise<T[]> {
+/**
+ * A read that records its own failure instead of returning a bare empty list.
+ * `safeList` alone cannot tell "no rows" from "the read failed", and that is the
+ * difference between an all-clear and a lie.
+ */
+async function trackedList<T>(
+  source: BriefingSource,
+  channel: string,
+  args: unknown,
+  degraded: BriefingSource[],
+): Promise<T[]> {
   try {
     return ((await tauriAdapter.invoke<T[]>(channel, args)) || []) as T[];
-  } catch {
+  } catch (e) {
+    degraded.push(source);
+    appWarn('[Briefing]', `Could not load ${source}`, { error: String(e) });
     return [];
   }
 }

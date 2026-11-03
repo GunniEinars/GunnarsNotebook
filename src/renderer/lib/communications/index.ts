@@ -104,4 +104,10 @@ export {
 export type { CommunicationIntelligenceResult } from './pipeline';
 
 export { buildMorningBriefing } from './briefing';
-export type { BriefingChange, BriefingMeeting, MorningBriefing } from './briefing';
+export type {
+  BriefingChange,
+  BriefingMeeting,
+  BriefingPortfolio,
+  BriefingSource,
+  MorningBriefing,
+} from './briefing';

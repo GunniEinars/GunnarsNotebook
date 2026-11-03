@@ -24,11 +24,10 @@
 import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { ollamaService } from './ollamaService';
-import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDate } from './dateFormat';
 import { isOpenTask } from './taskStatus';
-import { isManageableProject, manageableProjects } from './projectLifecycle';
+import { isManageableProject } from './projectLifecycle';
 import { rowsOnLiveProjects } from './projectVisibility';
 
 export interface MonitorAlert {
@@ -134,80 +133,21 @@ class AiMonitor {
   }
 
   /**
-   * Generate a morning brief — Phase 8C + Risk 2.
-   * Called on app startup when morning brief is enabled.
-   * Returns a summary of the workspace state suitable for AI context.
-   * Optionally includes an AI-synthesized paragraph with prioritized insights.
+   * Risk 2 — the opt-in "AI-Enhanced Brief" paragraph.
+   *
+   * The unified Dashboard briefing is structured UI (`MorningBriefingCard`), so
+   * this no longer composes a Markdown document: the caller passes the
+   * already-counted summary and receives one plain sentence block, or null when
+   * the local model is unavailable. Rendering it as text is what stops a literal
+   * `**Active Projects:**` reaching the screen.
    */
-  async generateMorningBrief(): Promise<string | null> {
-    try {
-      const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
-      // The brief already filtered PROJECTS by the lifecycle rule; its tasks and
-      // events came from every project, so a frozen job's overdue tasks were
-      // listed under a heading that named only the live ones (3.67.1 review).
-      const allTasks = rowsOnLiveProjects((await tauriAdapter.invoke<any[]>('task:list', {})) || [], (t: any) => t.projectId, projects);
-      const now = Date.now();
-
-      const overdueTasks = allTasks.filter(
-        (t) => isOpenTask(t) && t.dueDate && t.dueDate < now
-      );
-      const inProgressTasks = allTasks.filter((t) => t.status === 'in-progress');
-      // The morning brief is an Atlas-managed view: a Frozen or Closed project
-      // is not live work and does not belong in it.
-      const activeProjects = manageableProjects(projects);
-
-      // Build morning brief text
-      const lines: string[] = [
-        `## Morning Brief — ${formatDate(Date.now())}`,
-        '',
-        `**Active Projects:** ${activeProjects.length} (${activeProjects.map((p) => p.name).join(', ') || 'none'})`,
-        `**Overdue Tasks:** ${overdueTasks.length}${overdueTasks.length > 0 ? ' — ' + overdueTasks.map((t) => t.title).join(', ') : ''}`,
-        `**In Progress:** ${inProgressTasks.length}${inProgressTasks.length > 0 ? ' — ' + inProgressTasks.map((t) => t.title).join(', ') : ''}`,
-      ];
-
-      // Check for upcoming events
-      const start = new Date();
-      const end = new Date();
-      end.setDate(end.getDate() + 1); // Today's events
-      const events = rowsOnLiveProjects(
-        (await tauriAdapter.invoke<any[]>('event:list', {
-          startDate: start.getTime(),
-          endDate: end.getTime(),
-        })) || [],
-        (e: any) => e.projectId,
-        projects,
-      );
-
-      if (events.length > 0) {
-        lines.push(
-          `**Today's Events:** ${events.length} — ${events.map((e) => e.title).join(', ')}`
-        );
-      }
-
-      lines.push('');
-
-      // Risk 2: Optional AI synthesis
-      const { morningBriefAiSynthesis } = useAiSettingsStore.getState();
-      if (morningBriefAiSynthesis) {
-        const sqlBrief = lines.join('\n');
-        const aiParagraph = await this.generateAISynthesis(sqlBrief);
-        if (aiParagraph) {
-          lines.push(aiParagraph);
-          lines.push('');
-        }
-      }
-
-      lines.push('Ask me about any of these items for more details.');
-
-      return lines.join('\n');
-    } catch (e) {
-      console.warn('[AiMonitor] Morning brief generation failed:', e);
-      return null;
-    }
+  async generateBriefingFocus(summary: string): Promise<string | null> {
+    const text = await this.generateAISynthesis(summary);
+    return text && text.length > 10 ? text : null;
   }
 
   /**
-   * Risk 2: Generate an AI-synthesized paragraph from the raw SQL-based brief.
+   * Risk 2: Generate an AI-synthesized paragraph from the counted briefing.
    * Uses the local model (Ollama/llama-server) with a short timeout.
    * Returns null if synthesis fails or times out (non-blocking).
    */
@@ -234,7 +174,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
       if (result && typeof result === 'object' && 'content' in result) {
         const content = (result as any).content?.trim();
         if (content && content.length > 10) {
-          return `> 💡 ${content}`;
+          return content;
         }
       }
 

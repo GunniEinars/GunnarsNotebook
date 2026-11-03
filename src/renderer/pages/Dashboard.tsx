@@ -44,7 +44,6 @@ import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { useToast } from '../components/ui/toast';
 import { HandoverDialog } from '../components/project/HandoverDialog';
-import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
 import { MorningBriefingCard } from '../components/dashboard/MorningBriefingCard';
 import { ParkedProjectsNotice } from '../components/project/ParkedProjectsNotice';
 import { useProjectVisibilityStore } from '../store/useProjectVisibilityStore';
@@ -228,12 +227,10 @@ export function Dashboard() {
 
   return (
     <main aria-label="Dashboard page" className="space-y-8">
-      {/* Morning brief auto-generated on app startup */}
-      <MorningBriefBanner />
-
-      {/* Live Communications Intelligence: what arrived since yesterday, what it
-          changed, and what Atlas has already proposed. Counted from real rows —
-          no score, no synthesised judgement. */}
+      {/* ONE JARVIS morning briefing: greeting, what needs you, today, and what
+          arrived since yesterday. The former AI-Monitor Markdown banner was
+          merged into this card — its portfolio counts are part of the same
+          `buildMorningBriefing` read. */}
       <MorningBriefingCard />
 
       <ParkedProjectsNotice hiddenCount={parkedHidden.count} hasParked={parkedHidden.hasParked} />
