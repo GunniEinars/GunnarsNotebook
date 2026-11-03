@@ -2715,7 +2715,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'list_reminders',
       description:
-        'List follow-ups AND recurring Routines already scheduled. Check before promising to chase something (or setting up a recurring check), so the same commitment is not made twice.',
+        'List Missions, event Watches, follow-ups AND recurring Routines already on record. Use it for "do I have any Missions / watches / reminders?" and BEFORE saying there are none — an empty answer is a real empty result, a failed read is not. Also check before promising to chase something, so the same commitment is not made twice.',
       parameters: {
         type: 'object',
         properties: {

@@ -845,3 +845,35 @@ Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHOR
 Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
 Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
 live-provider acceptance **NOT RUN**.
+---
+
+## Grounded current-state claims (local commit, 2026-11-03)
+
+**Installed production remains v3.79.38-rc.1. Not installed, launched, live-provider accepted or
+pushed.**
+
+A JARVIS/Atlas turn must not state that a Mission, Watch, task or pending approval does not exist
+without the application's own current read. This is a **read-side** claim rule, separate from the
+completed-change verifier (`wasApplied()` / `fabricated` / `announcedOnly` / `unattempted`), which is
+unchanged.
+
+- `atlasRuntime/stateQuestion.ts` recognises a current-state existence question, the commitment
+  family the user named, and an absence claim (hedges and past-tense actions excluded).
+- `assistant/stateEvidence.ts` reads the **existing** sources — `scheduled_intent_list` for
+  Missions/Watches/reminders, `task:list` for tasks, `atlas_proposal_list` for PENDING approvals —
+  under the conversation's own project binding. A different project's records are never evidence.
+  “This project” with no binding returns `ok:false, scope:'unknown'`; an UNVERIFIED project scope
+  fails closed the same way; a failed read is `ok:false`, never an empty list.
+- The verified block enters the ONE ContextBundle as `canonical_state`, project-scoped on a project
+  turn and explicitly `global` on a portfolio turn (the dashboard defect fixed in this pass); the
+  ONE claim checker (`checkTurnClaim`) adds `stateAbsence` and appends a correction that names the
+  real records, or says absence was not proven. A successful empty read stands.
+- `list_reminders` is the read tool for Missions/Watches/reminders; it must be used before claiming
+  none exist. Its description now says so.
+- No JARVIS worker, parent action, approval path, write authority or Playbook behaviour changed. No
+  new autonomous behaviour was enabled.
+
+Evidence: fixture-native 51/51 (binary `7D193BAF…CB1BB`) including ambiguous “this project” (EN/IS),
+explicit project scope, a real failed read + recovery and portfolio prompt-time evidence; the
+existing cloud-consent harness 45/45 on the same binary. Full record:
+`docs/acceptance-evidence/2026-11-03-grounded-state-answers/REPORT.md`.

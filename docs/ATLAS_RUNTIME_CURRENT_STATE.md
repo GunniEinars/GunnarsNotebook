@@ -411,8 +411,8 @@ Budgets are a **character-based deterministic proxy**:
 | Local outside-bundle Stage-6 head | ≤ 350 chars (`OUTSIDE_BUNDLE_CAP`) |
 | Local Stage-6 combined envelope | ≤ 1,950 chars |
 | Cloud ContextBundle proxy | 4,000 chars (`CLOUD_CONTEXT_BUNDLE_CAP`) |
-| Local directive reserve | 23,000 chars (`LOCAL_DIRECTIVE_RESERVE_CHARS`, raised in v3.79.30) |
-| Local total context | 25,000 chars (`DEFAULT_LOCAL_CONTEXT_CHARS`) |
+| Local directive reserve | 24,000 chars (`LOCAL_DIRECTIVE_RESERVE_CHARS`, raised 2026-11-03) |
+| Local total context | 26,000 chars (`DEFAULT_LOCAL_CONTEXT_CHARS`) |
 
 The slack above the directive reserve (2,000 chars) is the RAG/summary budget. Raising the
 reserve requires raising the total in lockstep.
@@ -3007,3 +3007,103 @@ cloud-model or model-quality claim** is made from a fixture provider. Committed 
 `feat(atlas): clarify cloud conversation consent choices`; not pushed, tagged, installed or
 deployed. Installed production remains v3.79.38-rc.1. Full record:
 `docs/acceptance-evidence/2026-11-03-cloud-consent-ux/REPORT.md`.
+---
+
+## 40. Grounded current-state answers (2026-11-03; local commit)
+
+**Status: builder acceptance. Committed locally as
+`fix(atlas): ground current-state answers in authoritative records`. Installed production remains
+v3.79.38-rc.1; no push, tag, installer or installation.** Full record:
+`docs/acceptance-evidence/2026-11-03-grounded-state-answers/REPORT.md`.
+
+### The defect
+
+A live DeepSeek workday turn said no Mission was on record while an active Mission existed. No
+relevant tool ran, so `wasApplied()` had no result and the claim checker — which validates
+**completed-change** claims — had nothing to inspect. The live state block had no Missions/Watches,
+and nothing required absence to be established by a read.
+
+### Boundaries
+
+- **General conversation** ("What is a Mission?", "explain event monitoring") → no read, no correction.
+- **Current application state** ("Do I have any active Missions?", "which tasks are overdue?", "is
+  anything waiting for my approval?") → the application's read before a definitive claim.
+- **History** → may explain a question; never proof of the current database.
+- **Ambiguous / unavailable** → say what could not be read and ask; never present absence as confirmed.
+
+### Supported categories and scope
+
+- **Commitments** — Missions, Watches, reminders; the family the user NAMED is answered, and one
+  family's rows never answer another.
+- **Tasks**.
+- **Proposals** — PENDING approvals only. A completed/cancelled/overdue approval question is refused
+  with a reason, never answered "none".
+- Qualifiers: `any | active | pending | open | overdue | cancelled | completed`; definitions,
+  analysis, history and general conversation trigger no read.
+- Project conversation → that project only. Portfolio conversation (no binding) → all projects,
+  labelled. "This project" with no binding → `ok:false, scope:'unknown'`. An UNVERIFIED project scope
+  (`turnProjectScope.kind === 'invalid'`) also fails closed to `unknown` — never widened to the
+  portfolio. A different project's records are never evidence.
+
+### Existing versus newly enforced
+
+- The **authoritative reads already existed** (`scheduled_intent_list` behind `list_reminders`,
+  `task:list` behind `list_tasks`, `atlas_proposal_list` behind the proposal UI). They were
+  **optional model choices**.
+- Newly enforced: the ONE claim checker gains an orthogonal `stateAbsence` verdict, and a state
+  question's verified block is built by the app from the same trusted instruction. Completed-change
+  verification is unchanged; no second query engine or claim engine was added.
+
+### Prompt-time versus final verification
+
+The controller builds the block from the SAME trusted `authorityMessage` the verifier uses, before
+inference, and injects it through the ONE ContextBundle as high-priority `canonical_state`.
+Project turns are project-scoped; portfolio turns are explicitly `global`. A canonical candidate
+defaults to project scope, so a portfolio turn used to DROP the block (no project id ⇒ invisible) —
+that is the dashboard gap this pass fixed. The block is bounded (4 labels per family, 12 matches),
+and its FIRST body line carries the absence rule AND a compact state summary, because the local
+bundle admits one `canonical_state` line. The final `checkTurnClaim` `stateAbsence` verdict remains
+the last line of defence.
+
+### Files
+
+`lib/atlasRuntime/stateQuestion.ts` (pure classifier / verified block / absence predicate);
+`lib/assistant/stateEvidence.ts` (reads the existing commands, scoped, fails closed); `claimCheck.ts`
+(wrapper + verdict + correction); `claimVerification.ts` (correction note); `agentController.ts`
+(builds the block from `authorityMessage`, passes `stateQuestions` to the verifier, injects the block
+via `context/liveGather.ts`); `context/liveGather.ts` (explicit project/global scope for verified
+state); `atlas_behaviour.md` (the rule); `toolSchemas.ts` (`list_reminders` description).
+
+### Isolation and failure behaviour
+
+Project conversation → that project only. Portfolio → all projects, labelled. Explicit "this
+project" with no binding → `ok:false, scope:'unknown'`, never widened. A different project's
+Mission/Watch is never evidence. A failed read is `ok:false` with a reason, never `[]`; the
+correction says absence was not proven and names no unrelated record. A cancelled or paused Mission
+is rendered with its lifecycle status, never as active. Recovery after a failed read is proven
+natively (the next turn reads normally).
+
+### Evidence
+
+- Fixture-native **51/51** on the changed-source binary (SHA-256 `7D193BAF…CB1BB`): present Mission
+  corrected and named; truthful positive and empty answers left alone; Icelandic; project isolation;
+  portfolio prompt-time evidence; ambiguous "this project" in EN and IS (asks which project, names
+  no records); explicitly resolved project scope; a REAL failed read (the isolated DB's read table
+  renamed for one turn) with no false empty, no unrelated records, no write, and recovery; overdue
+  task; pending approval; cancelled status; general conversation pays no read; restart persistence;
+  exactly one provider request and consent per state turn.
+- Existing cloud-consent harness **45/45** on the same binary, including its verified write.
+- Unit: state classifier/evidence/absence, ContextBundle project + portfolio + local profiles, claim
+  verification, authority, isolation, settings and encoding guards; `tsc` 0; ESLint 0 errors.
+- Local directive reserve 23,000 → 24,000 with `DEFAULT_LOCAL_CONTEXT_CHARS` 25,000 → 26,000 in
+  lockstep (persist v35); measured assembled directive 23,520 chars; the 2,000-char RAG slack is
+  unchanged.
+
+### Limitations
+
+- No live-model state-question run; the native evidence proves the application contract around a
+  controlled output, not model quality.
+- The model's own negative sentence is retained and immediately corrected (the established
+  correction contract); the correction carries the truthful state.
+- Cloud/provider quality and 30-minute consent expiry are not reproduced natively (unit-covered
+  where applicable).

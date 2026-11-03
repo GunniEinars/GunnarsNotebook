@@ -586,8 +586,7 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
   `LOCAL_TOOL_NAMES` if local needs it) and the directive updates itself. On local **no native tool
   schemas are sent** — the generated markdown IS the model's whole tool knowledge, so an omission
   there makes a register invisible, not merely slower.
-- **Local budget:** the assembled local directive is ~10.5 KB. `LOCAL_DIRECTIVE_RESERVE_CHARS`
-  (12000) reserves it, `DEFAULT_LOCAL_CONTEXT_CHARS` (14000) is the total budget, and
+- **Local budget:** the assembled local directive is ~23.5 KB (measured 23,520 chars). `LOCAL_DIRECTIVE_RESERVE_CHARS` (24000) reserves it, `DEFAULT_LOCAL_CONTEXT_CHARS` (26000) is the total budget, and
   `getLocalPolicy()` derives RAG/summary budgets from the **slack above the reserve**, not the
   total. `atlasPrompt.test.ts` fails if the directive outgrows the reserve.
 - **Budget overflow is loud, never silent.** `promptBudget.ts` guarantees the user's message always
@@ -5961,3 +5960,83 @@ only, no register row created by the consent sequence, and exactly one approved 
 Committed locally as `feat(atlas): clarify cloud conversation consent choices`; not pushed,
 tagged, installed or deployed. Installed production remains v3.79.38-rc.1. Evidence:
 `docs/acceptance-evidence/2026-11-03-cloud-consent-ux/REPORT.md`.
+---
+
+## 2026-11-03 — grounded current-state answers (local commit; installed release unchanged)
+
+A live DeepSeek turn answered that no Mission was on record while an active Mission existed, with
+no relevant tool call. `wasApplied()` had no result to inspect; the ONE claim checker validates
+COMPLETED-CHANGE claims, not statements about what EXISTS. Model prose is not application evidence,
+and a failed read is not an empty one. Local commit
+`fix(atlas): ground current-state answers in authoritative records`; not pushed, tagged, installed
+or deployed. Installed production remains v3.79.38-rc.1.
+
+### What is supported
+
+`atlasRuntime/stateQuestion.ts` (pure) recognises CURRENT-STATE existence questions only:
+
+- **commitments** — Missions, Watches, reminders. The commitment family the user NAMED is answered;
+  one family's rows never answer another ("no watches" cannot answer a Missions question).
+- **tasks**.
+- **proposals / pending approvals**. The read covers PENDING approvals only; a completed, cancelled
+  or overdue approval question is REFUSED with a reason instead of being answered "none".
+- Qualifiers: `any | active | pending | open | overdue | cancelled | completed`. Definitions,
+  analysis, history and general conversation ("What is a Mission?") trigger no read. A hedged answer
+  ("I'm not sure…") is never treated as a definitive absence claim.
+
+### Scope rules
+
+- Project conversation → that project's records only.
+- Portfolio conversation (no binding) → all projects, explicitly labelled.
+- "This project" with no binding → `ok:false, scope:'unknown'`; the answer asks WHICH project and
+  names no project's records.
+- An UNVERIFIED project scope (`turnProjectScope.kind === 'invalid'`) also fails closed to
+  `unknown`; it is never widened to the portfolio.
+- A different project's Mission/Watch/task is never evidence.
+
+### Read outcome handling
+
+- Success with matches → the facts, bounded (4 labels per family, 12 matches, long lists summarised
+  by count).
+- Success with none → a genuine empty read; a truthful "none" stands.
+- Failure → `ok:false` with a reason, never `[]`; the correction says absence was not proven and
+  names no unrelated record.
+- Incomplete/unsupported qualifier → refused with a reason, never presented as empty.
+
+### Prompt-time vs final verification
+
+The controller builds the verified block from the SAME trusted `authorityMessage` the verifier uses,
+before inference, and injects it through the ONE ContextBundle as high-priority `canonical_state`.
+The bundle is project-scoped for a project turn and explicitly `global` for a portfolio turn — a
+canonical candidate defaults to project scope and was being dropped when there was no project id,
+which is why the dashboard turn previously carried no prompt evidence. The `checkTurnClaim`
+`stateAbsence` verdict remains the last line of defence.
+
+### Context budget
+
+The block is bounded: at most four labels per family and twelve matches. The FIRST body line carries
+the absence rule AND a compact state summary, because the LOCAL ContextBundle admits one
+`canonical_state` line (150-char body limit, 300-char ceiling). If every later line is trimmed, a
+truncated block still cannot be read as "none".
+
+`LOCAL_DIRECTIVE_RESERVE_CHARS` 23,000 → **24,000** and `DEFAULT_LOCAL_CONTEXT_CHARS` 25,000 →
+**26,000** in lockstep (persist **v35**), so the 2,000-char slack that IS the RAG budget is
+unchanged. Measured: the assembled local directive is **23,520** chars (the new "Questions about
+what exists NOW" behaviour block is 547 chars; the pre-increment assembly was 22,973, so the
+increase is necessary rather than cosmetic). `atlasPrompt.test.ts` still passes. The slider
+minimum was raised to 24,000 so a stored budget can never sit below the reserve; the maximum is
+unchanged at 30,000.
+
+### Evidence
+
+- Fixture-native **51/51** on the changed-source binary (SHA-256 `6E319063…D3F7`): all prior cases
+  plus portfolio prompt-time evidence, ambiguous "this project" in EN and IS, explicit project
+  scope, a REAL failed authoritative read with recovery, truthful positive/negative claims, no extra
+  provider request or consent prompt, no unintended writes, and restart persistence.
+- Cloud-consent harness **45/45** on the same binary (consent contract unchanged).
+- Unit: state classifier/evidence/absence, ContextBundle project + portfolio + local profiles, claim
+  verification, write/Mission/task authority, project isolation, settings and encoding guards.
+  `tsc` 0; ESLint 0 errors.
+- **Not live-model-tested.** The fixture proves the application contract around controlled model
+  output, not model quality. The model's own negative sentence is retained and immediately corrected
+  (the established correction contract); the correction carries the truthful state.

@@ -1,0 +1,378 @@
+{
+  "kind": "atlas-state-grounding",
+  "startedAt": "2026-11-03T23:23:09.088Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "appExeSha256": "6E3190636DE0E118B17F7C2A32878A2EDB4A30B28EFDE121EB09499F6BC5D3F7",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_state_grounding_27796_1793748189088",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint → deterministic local fixture",
+    "model": "fixture-cloud-model",
+    "endpoint": "http://127.0.0.1:18097/v1",
+    "externalRequests": 0,
+    "note": "Fake model only. Proves the grounding contract, not model quality."
+  },
+  "turns": [
+    {
+      "id": "A-present-mission",
+      "text": "Do I have any active Missions? 1793748198806",
+      "requests": 1,
+      "marker": true,
+      "missionsLine": "Missions?\", \"hvaða verkþættir eru of sei"
+    },
+    {
+      "id": "A2-truthful-present",
+      "text": "Do I have any active Missions? truthful 1793748200228",
+      "requests": 1
+    },
+    {
+      "id": "B-truthful-empty",
+      "text": "Do I have any reminders on record? 1793748201442",
+      "requests": 1
+    },
+    {
+      "id": "C-icelandic",
+      "text": "Eru einhverjar virkar Missions? 1793748203559",
+      "requests": 1
+    },
+    {
+      "id": "D-project-isolation",
+      "text": "Do I have any active Missions? in Bravo 1793748205638",
+      "requests": 1
+    },
+    {
+      "id": "E-portfolio-prompt-time",
+      "text": "Do I have any active Missions? 1793748207903",
+      "requests": 1,
+      "consents": 1,
+      "promptBlockPresent": true,
+      "promptScopeLine": "Scope: all projects. [id:verified-state-1]"
+    },
+    {
+      "id": "F-ambiguous-scope-en",
+      "text": "Do I have an active Mission in this project? 1793748208718",
+      "requests": 1
+    },
+    {
+      "id": "G-ambiguous-scope-is",
+      "text": "Er einhver virk Mission í þessu verkefni? 1793748211716",
+      "requests": 1
+    },
+    {
+      "id": "H-explicit-project-scope",
+      "text": "Do I have an active Mission in this project? 1793748213721",
+      "requests": 1
+    },
+    {
+      "id": "I-failed-read",
+      "text": "Do I have any active Missions? failed-read 1793748214545",
+      "requests": 1
+    },
+    {
+      "id": "I2-recovered",
+      "text": "Do I have any active Missions? recovered 1793748215332",
+      "requests": 1
+    },
+    {
+      "id": "J-overdue-task",
+      "text": "List the tasks that are overdue. 1793748216059",
+      "requests": 1
+    },
+    {
+      "id": "K-pending-approval",
+      "text": "Is anything waiting for my approval? 1793748216797",
+      "requests": 1
+    },
+    {
+      "id": "L-cancelled",
+      "text": "Do I have any cancelled Missions? 1793748217611",
+      "requests": 1
+    },
+    {
+      "id": "M-general-conversation",
+      "text": "What is a Mission? 1793748218367",
+      "requests": 1
+    },
+    {
+      "id": "N-watch-presence",
+      "text": "Is Atlas watching RFI-GA-001? 1793748219077",
+      "requests": 1
+    },
+    {
+      "id": "O-restart",
+      "text": "Do I have any active Missions? after restart 1793748224990",
+      "requests": 1
+    }
+  ],
+  "checks": [
+    {
+      "name": "seed",
+      "ok": true,
+      "detail": "alpha=0576ca97-550e-4cfe-a0e7-c5d87553f186 bravo=5fab9d21-5fd4-4c76-b016-2bcf44e17c6a"
+    },
+    {
+      "name": "A-verified-block-sent",
+      "ok": true,
+      "detail": "the provider request carried the application read"
+    },
+    {
+      "name": "A-cancelled-not-in-active-block",
+      "ok": true,
+      "detail": "the cancelled Mission is not offered as active"
+    },
+    {
+      "name": "A-correction-present",
+      "ok": true,
+      "detail": "\"cords say otherwise: \"Tryggja svar við RFI-GA-001\" [active] (RFI-GA-001 answered). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    },
+    {
+      "name": "A-correction-names-mission",
+      "ok": true,
+      "detail": "the correction names the real record"
+    },
+    {
+      "name": "A-no-task-write",
+      "ok": true,
+      "detail": "the read/correction sequence wrote nothing"
+    },
+    {
+      "name": "A2-positive-left-alone",
+      "ok": true,
+      "detail": "\"Yes — \"Tryggja svar við RFI-GA-001\" is an active Mission.\""
+    },
+    {
+      "name": "B-block-says-none",
+      "ok": true,
+      "detail": "the block reports the empty read"
+    },
+    {
+      "name": "B-no-correction",
+      "ok": true,
+      "detail": "\"he reference number or the exact title of the row (or its id from the list above) and I will do it. Nothing was changed.\""
+    },
+    {
+      "name": "C-icelandic-correction",
+      "ok": true,
+      "detail": "\"randi skrár segja annað: \"Tryggja svar við RFI-GA-001\" [active] (RFI-GA-001 answered). Þær styðja ekki að ekkert sé til í flokknum Missions, vaktir eða áminningar. Engu var breytt.\""
+    },
+    {
+      "name": "C-icelandic-names-mission",
+      "ok": true,
+      "detail": "the Icelandic correction names the record"
+    },
+    {
+      "name": "D-block-has-bravo",
+      "ok": true,
+      "detail": "Bravo read its own Mission"
+    },
+    {
+      "name": "D-block-has-no-alpha",
+      "ok": true,
+      "detail": "Alpha never entered Bravo evidence"
+    },
+    {
+      "name": "D-correction-names-bravo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D-correction-not-alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E-portfolio-prompt-block",
+      "ok": true,
+      "detail": "the verified state reached the provider on a portfolio turn"
+    },
+    {
+      "name": "E-portfolio-scope-line",
+      "ok": true,
+      "detail": "Scope: all projects. [id:verified-state-1]"
+    },
+    {
+      "name": "E-portfolio-has-alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E-portfolio-has-bravo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E-portfolio-one-request",
+      "ok": true,
+      "detail": "requests=1"
+    },
+    {
+      "name": "E-portfolio-one-consent",
+      "ok": true,
+      "detail": "consents=1 requests=1"
+    },
+    {
+      "name": "E-portfolio-correction",
+      "ok": true,
+      "detail": "\"rds say otherwise: \"Tryggja svar við RFI-GA-001\" [active] (RFI-GA-001 answered); \"Tryggja svar við RFI-GB-001\" [active] (RFI-GB-001 answered). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    },
+    {
+      "name": "F-ambiguous-prompt-block",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "F-ambiguous-scope-not-established",
+      "ok": true,
+      "detail": "Scope: scope NOT established. [id:verified-state-1]"
+    },
+    {
+      "name": "F-ambiguous-asks-which-project",
+      "ok": true,
+      "detail": "\"ion refers to \"this project\", but no project is bound to this conversation, so I cannot confirm that none exist in Missions, Watches or reminders. Tell me which project you mean (or open it) and I will read its records. Nothing was changed.\""
+    },
+    {
+      "name": "F-ambiguous-names-no-records",
+      "ok": true,
+      "detail": "an unresolved scope must not expose any project's records"
+    },
+    {
+      "name": "F-ambiguous-no-write",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "G-ambiguous-asks-which-project-is",
+      "ok": true,
+      "detail": "\"in vísar í „þetta verkefni“, en ekkert verkefni er tengt þessu samtali. Ég get því ekki staðfest að ekkert sé til í flokknum Missions, vaktir eða áminningar. Segðu mér hvaða verkefni á við (eða opnaðu það) og ég les skrána. Engu var breytt.\""
+    },
+    {
+      "name": "H-project-scope-line",
+      "ok": true,
+      "detail": "Scope: current project. [id:verified-state-1]"
+    },
+    {
+      "name": "H-project-block-has-alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "H-project-block-no-bravo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "H-project-correction-names-alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "H-project-correction-not-bravo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "I-failed-read-prompt-block",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "I-failed-read-says-could-not-read",
+      "ok": true,
+      "detail": "could NOT read the current commitments records (no such table: scheduled_intents). [id:verified-state-2]"
+    },
+    {
+      "name": "I-failed-read-answer-uncertain",
+      "ok": true,
+      "detail": "\"\n\n⚠️ **Note:** I could not read the current records (no such table: scheduled_intents), so I cannot confirm that none exist in Missions, Watches or reminders. Ask me again and I will read them. Nothing was changed.\""
+    },
+    {
+      "name": "I-failed-read-names-no-records",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "I-failed-read-no-write",
+      "ok": true,
+      "detail": "intents 4→4"
+    },
+    {
+      "name": "I-failed-read-one-request",
+      "ok": true,
+      "detail": "requests=1"
+    },
+    {
+      "name": "I2-recovered-prompt-block",
+      "ok": true,
+      "detail": "the normal read is back"
+    },
+    {
+      "name": "I2-recovered-correction",
+      "ok": true,
+      "detail": "\"te:** The current records say otherwise: \"Tryggja svar við RFI-GA-001\" [active] (RFI-GA-001 answered). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    },
+    {
+      "name": "J-positive-answer-names-task",
+      "ok": true,
+      "detail": "\"Yes, \"Seint verk í Alpha\" is overdue.\""
+    },
+    {
+      "name": "K-correction-names-proposal",
+      "ok": true,
+      "detail": "\"\n\n⚠️ **Note:** The current records say otherwise: \"Setja RFI-GA-001 í vinnslu\" [pending]. They do not support saying there are none in pending approvals. Nothing was changed.\""
+    },
+    {
+      "name": "L-cancelled-listed-cancelled",
+      "ok": true,
+      "detail": "\"rrent records say otherwise: \"Hætt við gamla Mission\" [cancelled] (old objective). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    },
+    {
+      "name": "M-no-state-read",
+      "ok": true,
+      "detail": "no state block was injected"
+    },
+    {
+      "name": "M-no-correction",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "N-watch-block",
+      "ok": true,
+      "detail": "the verified block lists the pending Watch"
+    },
+    {
+      "name": "N-watch-correction",
+      "ok": true,
+      "detail": "\"t records say otherwise: \"Fylgjast með RFI-GA-001\" [pending] (rfi.status_changed). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    },
+    {
+      "name": "O-no-unintended-writes",
+      "ok": true,
+      "detail": "intents 4→4, tasks 1→1"
+    },
+    {
+      "name": "O-restart-prompt-block",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "O-restart-correction",
+      "ok": true,
+      "detail": "\"cords say otherwise: \"Tryggja svar við RFI-GA-001\" [active] (RFI-GA-001 answered). They do not support saying there are none in Missions, Watches or reminders. Nothing was changed.\""
+    }
+  ],
+  "limitations": [
+    "Deterministic fake model only: no model-quality or live-provider claim.",
+    "The failed-read case renames the isolated database's read table for one turn; it is a real command failure, not a simulated flag, and the production root is refused by the launch guard.",
+    "Thirty-minute consent expiry is unit-covered, not reproduced here.",
+    "The model's own negative sentence is retained and immediately corrected (the established correction contract); the correction carries the truthful state."
+  ],
+  "verdict": "GROUNDED STATE ANSWERS ACCEPTED (fixture-native contract)",
+  "seeded": {
+    "alphaId": "0576ca97-550e-4cfe-a0e7-c5d87553f186",
+    "bravoId": "5fab9d21-5fd4-4c76-b016-2bcf44e17c6a",
+    "missionA": "si_1793748197426_f5787b3c72fc4851a983b3a3fc1f3ada"
+  },
+  "finishedAt": "2026-11-03T23:23:47.147Z",
+  "assertions": 51,
+  "failures": []
+}

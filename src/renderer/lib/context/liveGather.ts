@@ -220,6 +220,14 @@ export interface GatherChatLiveContextInput {
   liveData?: string;
   /** The visible rolling summary of earlier turns (conversation continuity). */
   historySummary?: string;
+  /**
+   * The application's own read for a CURRENT-STATE question, rendered by
+   * `assistant/stateEvidence.ts`. It enters as `canonical_state` candidates at
+   * high priority, so the bundle's profile and budget decide (including local),
+   * and the one renderer formats it — never a second injection path. Empty on
+   * every ordinary turn.
+   */
+  verifiedState?: string;
   seams?: LiveGatherSeams;
 }
 
@@ -238,6 +246,33 @@ export async function gatherChatLiveContext(input: GatherChatLiveContextInput): 
 
   if (input.liveData?.trim()) {
     sources.canonical = chunkCanonicalSnapshot(input.liveData, projectId);
+  }
+
+  // Verified current state (a state QUESTION only). High priority: the answer to
+  // the question the user actually asked outranks ambient project context, and
+  // on local it is the block most worth keeping.
+  if (input.verifiedState?.trim()) {
+    const lines = input.verifiedState
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('## '));
+    // SCOPE IS EXPLICIT. A canonical part defaults to `project`, and a
+    // project-scoped candidate with no project id is dropped by the bundle's
+    // structural scope filter — which is why a portfolio turn used to lose the
+    // very evidence it asked for. The read that produced this block already
+    // established the scope: a project binding is project-scoped, and NO binding
+    // is an explicitly portfolio-scoped read (never a widened project one).
+    const scope = projectId ? ('project' as const) : ('global' as const);
+    sources.canonical = [
+      ...(sources.canonical ?? []),
+      ...lines.map((body, index) => ({
+        id: `verified-state-${index}`,
+        body,
+        projectId,
+        scope,
+        priority: 120 - index,
+      })),
+    ];
   }
 
   try {

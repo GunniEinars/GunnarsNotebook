@@ -42,6 +42,7 @@ import { attachmentPreflightHint } from './attachments/read';
 // `context/liveGather.ts` through their exported structured loaders; the prompt
 // builder no longer renders their pre-joined text blocks.
 import { commitDeliveredBriefing, isBriefingRequest } from './assistantSituation';
+import { buildVerifiedStateBlock, loadStateQuestionEvidence } from './assistant/stateEvidence';
 import { commitCompletedProjectReview } from './projectIntelligence';
 // ONE ATLAS Increment 1C — the OPTIONAL, bounded interpretation of a review.
 // The deterministic review is produced by the ONE executor; this runs only on
@@ -3115,6 +3116,18 @@ export class AgentController {
     // Compute legacy variables for downstream code that references them
     const hybridHeavyToCloud = aiProvider === 'hybrid' && hasInlineDocContext && useCloudConfigured;
 
+    // A current-state question ("Do I have any active Missions?", "which tasks
+    // are overdue?") is answered from the application's own read, built HERE
+    // from the SAME trusted instruction the claim verifier uses below. Doing the
+    // certain work in software is the same recovery the app already applies to a
+    // named row; ordinary conversation detects nothing and pays nothing. A failed
+    // read is injected as a failure, never as an empty result.
+    const promptVerifiedState = await buildVerifiedStateBlock(
+      authorityMessage,
+      effectiveProjectId,
+      { scopeUnverified: projectScopeUnverified }
+    ).catch(() => '');
+
     // Build the full assistant prompt with live data context
     const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy, {
       // The ONE validated project scope for this turn. The prompt's live
@@ -3124,6 +3137,7 @@ export class AgentController {
       activeProjectId: effectiveProjectId,
       documentMode: hasInlineDocContext,
       userMessage: cleanMessage,
+      verifiedState: promptVerifiedState,
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
       nativeTools: nativeToolsEnabled,
@@ -6011,8 +6025,17 @@ User's original request: "${message}"`;
         source: 'turn' as const,
       };
     });
+    // Current-state questions are checked against the application's OWN records
+    // — the same read the prompt received. Only an absence CLAIM is corrected;
+    // a truthful "none" stands, and ordinary conversation supplies nothing.
+    const stateQuestions = await loadStateQuestionEvidence(
+      authorityMessage,
+      effectiveProjectId,
+      { scopeUnverified: projectScopeUnverified }
+    ).catch(() => []);
     const claim = checkTurnClaim({
       intent: turnIntent,
+      stateQuestions,
       modelText: modelOwnedText,
       trustedText: appOwnedText,
       appliedTools,
@@ -9010,6 +9033,14 @@ DO NOT respond in English or any other language under any circumstances.`;
        * bundle owns its budget.
        */
       historySummary?: string;
+      /**
+       * The application's VERIFIED current-state block for a state question,
+       * built by the CALLER from the same trusted instruction the claim verifier
+       * reads. One input, one read: the prompt and the correction cannot
+       * disagree about what was asked, and a composed prompt cannot introduce a
+       * state question the operator never typed.
+       */
+      verifiedState?: string;
     }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
@@ -9079,11 +9110,16 @@ DO NOT respond in English or any other language under any circumstances.`;
     // bundle decides scope/profile/dedupe/priority/budget/render. The profile is
     // the capability: notebook document turns, else local/cloud chat.
     const profile = opts?.documentMode ? 'notebook' : isLocalMode ? 'chat_local' : 'chat_cloud';
+    // The verified current-state block is supplied by the caller (the trusted
+    // instruction), never re-derived here from a composed prompt. A read failure
+    // is injected as a failure, never as an empty result.
+    const verifiedState = opts?.verifiedState ?? '';
     const gathered = await gatherChatLiveContext({
       projectId: activeProjectId,
       conversationId: opts?.conversationId,
       liveData,
       historySummary: opts?.historySummary,
+      verifiedState,
     });
     const turnSources = turnContextSources(opts?.turnContext, activeProjectId ?? null);
     const bundle = buildLiveContextBundle({

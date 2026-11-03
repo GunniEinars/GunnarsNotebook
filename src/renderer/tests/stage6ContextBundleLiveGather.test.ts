@@ -9,6 +9,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { gatherChatLiveContext, workingSetPartsFor, assistantContextSources } from '../lib/context/liveGather';
+import { buildLiveContextBundle } from '../lib/context/live';
+import { renderStateEvidenceForPrompt } from '../lib/atlasRuntime/stateQuestion';
 
 const P = 'aaaaaaaa-1111-4111-8111-111111111111';
 const Q = 'bbbbbbbb-2222-4222-8222-222222222222';
@@ -129,6 +131,94 @@ describe('Stage-6 Phase 7 — gatherer decomposes the assistant context', () => 
     const ids = (sources.workingSet ?? []).map((p) => p.id);
     expect(ids).toEqual(['t1']);
     expect(ids).not.toContain('r1');
+  });
+
+  it('a verified current-state read enters as high-priority canonical evidence', async () => {
+    const sources = await gatherChatLiveContext({
+      projectId: P,
+      conversationId: 'c1',
+      verifiedState:
+        '## Verified current state\nScope: current project.\nMissions (1): "Tryggja svar við RFI-031" [active].\n' +
+        'Never say a record does not exist unless this block says it does not.',
+      seams,
+    });
+    const verified = (sources.canonical ?? []).filter((p) => p.id.startsWith('verified-state-'));
+    expect(verified.length).toBeGreaterThan(0);
+    expect(verified.some((p) => p.body.includes('Tryggja svar við RFI-031'))).toBe(true);
+    // The heading is structural, never a candidate body.
+    expect(verified.some((p) => p.body.startsWith('## '))).toBe(false);
+    // Highest priority wins over ambient project context.
+    expect(Math.max(...verified.map((p) => p.priority ?? 0))).toBeGreaterThan(90);
+    // A project-scoped question is PROJECT-scoped evidence.
+    expect(verified.every((p) => p.scope === 'project')).toBe(true);
+  });
+
+  it('portfolio verified state is GLOBAL-scoped so the bundle does not drop it', async () => {
+    const verifiedState = renderStateEvidenceForPrompt({
+      domain: 'commitments',
+      kind: 'mission',
+      ok: true,
+      scope: 'portfolio',
+      readAt: 1,
+      matches: [
+        { kind: 'mission', label: 'Alpha Mission', status: 'active' },
+        { kind: 'mission', label: 'Bravo Mission', status: 'active' },
+      ],
+      total: 2,
+      qualifier: 'active',
+    });
+    const sources = await gatherChatLiveContext({
+      projectId: null,
+      conversationId: 'c1',
+      verifiedState,
+      seams,
+    });
+    const verified = (sources.canonical ?? []).filter((p) => p.id.startsWith('verified-state-'));
+    expect(verified.length).toBeGreaterThan(0);
+    // No project binding => explicitly portfolio (global) evidence, never a
+    // project-scoped candidate with a null id (which the scope filter drops).
+    expect(verified.every((p) => p.scope === 'global')).toBe(true);
+    expect(verified.every((p) => p.projectId == null)).toBe(true);
+
+    // Prove it survives the REAL bundle pipeline for a portfolio turn.
+    const bundle = buildLiveContextBundle({
+      profile: 'chat_cloud',
+      projectId: null,
+      conversationId: 'c1',
+      sources: { canonical: sources.canonical },
+    });
+    expect(bundle.text).toContain('APP STATE (read by the application NOW)');
+    expect(bundle.text).toContain('Alpha Mission');
+    expect(bundle.text).toContain('Bravo Mission');
+  });
+
+  it('the LOCAL profile also keeps the verified state rule AND the compact state', async () => {
+    const verifiedState = renderStateEvidenceForPrompt({
+      domain: 'commitments',
+      kind: 'mission',
+      ok: true,
+      scope: 'portfolio',
+      readAt: 1,
+      matches: [{ kind: 'mission', label: 'Alpha Mission', status: 'active' }],
+      total: 1,
+      qualifier: 'active',
+    });
+    const sources = await gatherChatLiveContext({
+      projectId: null,
+      conversationId: 'c1',
+      verifiedState,
+      seams,
+    });
+    const bundle = buildLiveContextBundle({
+      profile: 'chat_local',
+      projectId: null,
+      conversationId: 'c1',
+      sources: { canonical: sources.canonical },
+    });
+    // The rule AND the compact state survive the local ceiling; the answer can
+    // never become a definite "none" merely because later lines were trimmed.
+    expect(bundle.text).toContain('APP STATE (read by the application NOW)');
+    expect(bundle.text).toMatch(/Missions \(1\)|Alpha Mission/);
   });
 
   it('a failing producer omits its class instead of falling back', async () => {

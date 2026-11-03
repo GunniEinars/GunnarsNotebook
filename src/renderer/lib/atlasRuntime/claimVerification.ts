@@ -24,6 +24,7 @@ import {
   fabricationNotice,
   mismatchedClaimNotice,
   readStatusNotice,
+  stateAbsenceNotice,
   unattemptedWriteNotice,
   unfulfilledIntentNotice,
   unsupportedAffirmationNotice,
@@ -72,6 +73,13 @@ export function correctionNotesFor(
             ? mismatchedClaimNotice(language)
             : fabricationNotice(language, toolsRan, family)
     );
+  }
+  // Orthogonal to every write verdict: a false statement about what EXISTS.
+  // Nothing was claimed to have changed, so it is not a fabrication — it is the
+  // read-side counterpart, and the correction names the records that are really
+  // on file (or says the read failed and absence was never proven).
+  if (verdict.stateAbsence) {
+    notes.push(stateAbsenceNotice(language, verdict.stateAbsence));
   }
   return notes;
 }

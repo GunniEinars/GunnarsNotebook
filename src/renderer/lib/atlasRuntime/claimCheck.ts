@@ -94,6 +94,12 @@ import { toolGroupKey } from '../toolCatalog';
 import { targetKindOf, type ExecutionOutcome } from './executionOutcome';
 import type { ClaimOperationEffects } from './claimEvidence';
 import {
+  detectStateAbsence,
+  type StateAbsenceFinding,
+  type StateEvidence,
+  type StateQuestion,
+} from './stateQuestion';
+import {
   detectAffirmedQuestionClaims,
   detectChangeClaims,
   detectImminentIntent,
@@ -324,6 +330,17 @@ export interface ClaimCheckInput {
    * ("Did you create the task?" → "Yes.") claims the change the QUESTION names.
    */
   userMessage?: string;
+  /**
+   * CURRENT-APPLICATION-STATE questions detected in the user's message, each
+   * with the application's own read beside it.
+   *
+   * This is a different question from a completed-change claim: "Do I have any
+   * active Missions?" is not about a write at all. The read is application
+   * evidence (or `null` when it failed); model memory is never evidence. An
+   * absence claim that contradicts it — or is made with no usable read — earns
+   * the state correction below. Ordinary conversation supplies nothing here.
+   */
+  stateQuestions?: Array<{ question: StateQuestion; evidence: StateEvidence | null }>;
 }
 
 export interface ClaimVerdict {
@@ -369,6 +386,16 @@ export interface ClaimVerdict {
    * with no readable document behind it.
    */
   readMismatch?: 'partial' | 'unread';
+  /**
+   * A current-state ABSENCE claim the application's own read contradicts, or one
+   * made with no usable read. `null`/absent means either no state question was
+   * asked, or the records genuinely contain none.
+   *
+   * Kept separate from `fabricated`: nothing was claimed to have CHANGED. The
+   * failure is a false statement about what EXISTS, and the correction says what
+   * the records actually hold.
+   */
+  stateAbsence?: StateAbsenceFinding;
   /** What was detected, for diagnostics and tests. */
   claims: DetectedClaim[];
   /** The claim language that produced a verdict, when one fired. */
@@ -761,7 +788,7 @@ function readClaimStatus(
   return { supported: false, mismatch: 'partial' };
 }
 
-export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
+function checkTurnClaimCore(input: ClaimCheckInput): ClaimVerdict {
   const text = String(input.modelText ?? '');
   const trusted = String(input.trustedText ?? '');
   /**
@@ -993,6 +1020,26 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
 }
 
 /**
+ * THE one entry point.
+ *
+ * The completed-change verdict is unchanged — this wrapper only adds the
+ * orthogonal current-state judgement, so no early return inside the core can
+ * bypass it. A turn that asked "Do I have any active Missions?" and answered
+ * "none" is judged against the application's own read even when the answer
+ * claims no change at all; a turn that asked nothing pays nothing.
+ */
+export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
+  const verdict = checkTurnClaimCore(input);
+  const entries = input.stateQuestions ?? [];
+  if (entries.length === 0) return verdict;
+  for (const { question, evidence } of entries) {
+    const finding = detectStateAbsence(input.modelText, question, evidence ?? null);
+    if (finding) return { ...verdict, stateAbsence: finding };
+  }
+  return verdict;
+}
+
+/**
  * Which thing a failed write was about — a canonical register row, or a durable
  * document. The VERDICT is family-blind (a write that did not happen is a write
  * that did not happen); the NOTICE is not: register wording asks for "the
@@ -1111,6 +1158,70 @@ export function unattemptedWriteNotice(
     'The register is unchanged. Give me the reference number or the exact title of the row ' +
     '(or its id from the list above) and I will do it. ' +
     'Nothing was changed.'
+  );
+}
+
+/**
+ * For a false statement about what EXISTS — the counterpart to a fabricated
+ * completion claim, on the read side.
+ *
+ * The application read its own records after the answer. `present` means the
+ * records hold matching rows and the prose said there were none; `unread` means
+ * the read failed or could not be performed, so absence was never proven. Both
+ * end with the `wasApplied()` contract sentence, like every other correction, so
+ * the action log and every downstream reader already classify them correctly.
+ */
+export function stateAbsenceNotice(
+  language: TurnIntent['language'],
+  finding: StateAbsenceFinding,
+): string {
+  const domain =
+    finding.domain === 'commitments'
+      ? { en: 'Missions, Watches or reminders', is: 'Missions, vaktir eða áminningar' }
+      : finding.domain === 'tasks'
+        ? { en: 'tasks', is: 'verkefnaatriði' }
+        : { en: 'pending approvals', is: 'samþykktir í bið' };
+
+  if (finding.kind === 'present') {
+    if (language === 'is') {
+      return (
+        `\n\n⚠️ **Athugið:** Núverandi skrár segja annað: ${finding.facts}. ` +
+        `Þær styðja ekki að ekkert sé til í flokknum ${domain.is}. Engu var breytt.`
+      );
+    }
+    return (
+      `\n\n⚠️ **Note:** The current records say otherwise: ${finding.facts}. ` +
+      `They do not support saying there are none in ${domain.en}. Nothing was changed.`
+    );
+  }
+
+  const reason = finding.reason || (language === 'is' ? 'lestur tókst ekki' : 'the read failed');
+  if (finding.scope === 'unknown') {
+    // "in this project" with no project binding: the honest answer names the
+    // missing scope and asks for it. It must not pick a project, and it must not
+    // list any project's records.
+    if (language === 'is') {
+      return (
+        `\n\n⚠️ **Athugið:** Spurningin vísar í „þetta verkefni“, en ekkert verkefni er ` +
+        `tengt þessu samtali. Ég get því ekki staðfest að ekkert sé til í flokknum ${domain.is}. ` +
+        `Segðu mér hvaða verkefni á við (eða opnaðu það) og ég les skrána. Engu var breytt.`
+      );
+    }
+    return (
+      `\n\n⚠️ **Note:** The question refers to "this project", but no project is ` +
+      `bound to this conversation, so I cannot confirm that none exist in ${domain.en}. ` +
+      `Tell me which project you mean (or open it) and I will read its records. Nothing was changed.`
+    );
+  }
+  if (language === 'is') {
+    return (
+      `\n\n⚠️ **Athugið:** Ég gat ekki lesið núverandi skrár (${reason}), svo ég get ekki ` +
+      `staðfest að ekkert sé til í flokknum ${domain.is}. Biddu mig aftur og ég les þær. Engu var breytt.`
+    );
+  }
+  return (
+    `\n\n⚠️ **Note:** I could not read the current records (${reason}), so I cannot confirm ` +
+    `that none exist in ${domain.en}. Ask me again and I will read them. Nothing was changed.`
   );
 }
 

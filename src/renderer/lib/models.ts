@@ -297,8 +297,13 @@ export interface ModePolicy {
  * catalogue gained `update_meeting_minutes`, `list_coordination_readiness` and
  * `upsert_coordination_readiness`, and the assembled directive measured 22,669.
  * Lockstep again — the slack above the reserve is STILL exactly 2,000.
+ *
+ * Raised 23000 -> 24000 for grounded current-state answers (2026-11-03): the
+ * behaviour layer gained the rule that a record may not be reported absent
+ * without the application's read. The assembled directive measured 23,520.
+ * Lockstep again — the slack above the reserve is STILL exactly 2,000.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 23000;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 24000;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -309,10 +314,10 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 23000;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 25000;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 26000;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 23000;
+export const LOCAL_CONTEXT_CHARS_MIN = 24000;
 export const LOCAL_CONTEXT_CHARS_MAX = 30000;
 
 /**

@@ -406,7 +406,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 34, // v34 (3.79.33): autonomy permissions fail closed; durable mirror
+      version: 35, // v35 (2026-11-03): grounded state answers raised the local directive reserve
       /**
        * Runs on EVERY rehydrate (not only a version bump), so a corrupt or
        * hand-edited permission value can never be trusted merely because its
@@ -698,6 +698,22 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           console.log(
             '[AiSettings] Migrated to v34: autonomy permissions fail closed (explicit values preserved)',
           );
+        }
+
+        // v35 (2026-11-03): grounded current-state answers raised the local
+        // directive reserve to 24,000 (assembled directive measured 23,520), so
+        // a stored budget below the new default cannot fit the directive and
+        // every local turn would log DIRECTIVE TOO LARGE. Same one-time nudge as
+        // v24/v30/v32: raise a stale value, leave a deliberately larger one
+        // alone, and keep the 2,000-char slack above the reserve.
+        if (version < 35) {
+          if (!state.localContextChars || state.localContextChars < DEFAULT_LOCAL_CONTEXT_CHARS) {
+            const prev = state.localContextChars;
+            state.localContextChars = DEFAULT_LOCAL_CONTEXT_CHARS;
+            console.log(
+              `[AiSettings] Migrated to v35: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
+            );
+          }
         }
 
         return state;
