@@ -43,6 +43,7 @@ import {
   classifyTurn,
   extractReferences,
   hasExplicitWriteRequest,
+  isMissionCommand,
   isReminderCommand,
   type RegisterId,
   type TurnVerb,
@@ -266,9 +267,22 @@ function explicitCandidate(
   // A genuinely separate instruction is a separate clause ("… and create a
   // task for the inspection") and keeps its own candidate and grant.
   const reminderCommand = isReminderCommand(ownText);
-  const actionFamily: WriteBasisActionFamily = reminderCommand ? 'create' : familyOf(intent.writeKind);
-  const register: RegisterId | undefined = reminderCommand ? 'reminder' : firstOf(intent.registers);
-  const reference = reminderCommand ? undefined : extractReferences(ownText)[0];
+  // A MISSION command owns its clause for the same reason a reminder does: the
+  // record it names ("RFI-777") is the SUBJECT the responsibility is about, not
+  // a row to create. Without this the clause resolver's `firstOf` picks `rfi`
+  // and would grant `create_rfi` — the v3.50.0 duplicate-row shape. Only a
+  // settled CREATE is treated this way; a compound clause ("… og lokaðu henni")
+  // classifies its write kind as `unknown`, earns NO mission grant, and fails
+  // closed rather than guessing which half was meant.
+  const missionCommand = intent.writeKind === 'create' && isMissionCommand(ownText);
+  const actionFamily: WriteBasisActionFamily =
+    reminderCommand || missionCommand ? 'create' : familyOf(intent.writeKind);
+  const register: RegisterId | undefined = missionCommand
+    ? 'mission'
+    : reminderCommand
+      ? 'reminder'
+      : firstOf(intent.registers);
+  const reference = reminderCommand || missionCommand ? undefined : extractReferences(ownText)[0];
   const candidate: ExplicitWriteBasisCandidate = {
     kind: 'explicit_candidate',
     provenance: {

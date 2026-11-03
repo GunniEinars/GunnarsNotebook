@@ -37,13 +37,14 @@
  */
 
 import type { RegisterId } from './intent';
-import { REGISTERS, isNoWriteRequest, isReminderCommand } from './intent';
+import { REGISTERS, extractReferences, isMissionCommand, isNoWriteRequest, isReminderCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { MIN_LABEL_CHARS, normalizeRef } from './entityPreflight';
 import { findQuotedSpans, withoutQuotedSpans } from './quotedSpans';
 import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
+import { MISSION_REGISTRY } from '../autonomousAgent/missions';
 import { RFI_STATUSES } from '../rfiStatus';
 import { RISK_STATUSES } from '../riskStatus';
 import { TASK_STATUSES } from '../taskStatus';
@@ -81,6 +82,11 @@ interface RegisterGrantSpec {
 const CRUD: ReadonlySet<MutationOperation> = new Set(['create', 'update', 'delete']);
 const CREATE_ONLY: ReadonlySet<MutationOperation> = new Set(['create']);
 
+/** The register types a Mission's target may live in (`MISSION_REGISTRY` owns this). */
+const MISSION_TARGET_REGISTERS: ReadonlySet<RegisterId> = new Set(
+  MISSION_REGISTRY.map((m) => m.targetType as RegisterId)
+);
+
 const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   task: { family: 'task', operations: CRUD },
   rfi: { family: 'rfi', operations: CRUD },
@@ -113,6 +119,14 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   // produced here: their target is a document id the app resolves elsewhere, and
   // descriptor completeness is 2b-3's work. A missing mapping means refusal.
   artifact: { family: 'artifact', operations: CREATE_ONLY },
+  // Delivery 6 — a Mission. `create_mission` is a durable responsibility row, so
+  // the grant is CREATE-ONLY: the resolver never authorises an update, a delete
+  // or an execution. The handler still validates the Mission kind, resolves the
+  // target to exactly one canonical row in the PROJECT-BOUND scope, refuses an
+  // unsupported or ambiguous target, and reads the row back. A Mission command
+  // that names no project context earns NO grant — a Mission is project
+  // management, and "which project?" is not the model's decision to make.
+  mission: { family: 'mission', operations: CREATE_ONLY },
 };
 
 // ── Status field/value constraints ───────────────────────────────────────────
@@ -358,8 +372,70 @@ function taskUpdateGrantFromResolvedTitle(params: {
   return grant;
 }
 
-// ── The resolver ─────────────────────────────────────────────────────────────
+/**
+ * Bind a Mission create to the ONE target the user's own clause names.
+ *
+ * A Mission is about ONE outcome. The application can be CERTAIN of the target
+ * in two ways, and uses both:
+ *
+ *   • `entityPreflight` already resolved a row of a Mission-target type (an RFI
+ *     today; the registry owns the set) and its reference/label appears in the
+ *     SAME clause — bind the canonical id, the app-resolved reference and (when
+ *     it differs) the row's own label as an accepted alias. The handler still
+ *     re-resolves and refuses a stale or ambiguous name.
+ *   • no row was resolved, but the clause contains exactly ONE reference
+ *     ("Fylgdu AF-102 eftir"). Bind that reference: the model must echo the
+ *     target the user typed, and the handler resolves it strictly inside the
+ *     project. A reference cannot redirect to another project — the project is
+ *     the authority binding.
+ *
+ * TWO targets, or two references, is ambiguous and produces NO grant. No
+ * target at all is still a legitimate mission request ("fylgdu eftir að
+ * framkvæmdinni klárist"): the grant is unbound and the handler's own
+ * exactly-one-row resolution is the authority.
+ */
+function resolveMissionTargetBinding(params: {
+  candidate: ExplicitWriteBasisCandidate;
+  entities: readonly ResolvedEntity[];
+  projectBinding: string;
+}): {
+  ambiguous: boolean;
+  targetId?: string;
+  targetName?: string;
+  targetAliases?: string[];
+  missionKind?: string;
+} {
+  const { candidate, entities, projectBinding } = params;
+  const instruction = normaliseText(candidate.provenance.instruction);
+  const named = entities.filter(
+    (e) =>
+      MISSION_TARGET_REGISTERS.has(e.register) &&
+      (!projectBinding || !e.projectId || e.projectId === projectBinding) &&
+      ((!!e.reference && instruction.includes(normaliseText(e.reference))) ||
+        (!!e.label && !!normaliseText(e.label) && instruction.includes(normaliseText(e.label))))
+  );
+  if (named.length > 1) return { ambiguous: true };
+  if (named.length === 1) {
+    const target = named[0];
+    const missionKind = MISSION_REGISTRY.find((m) => m.targetType === target.register)?.kind;
+    return {
+      ambiguous: false,
+      targetId: target.id,
+      targetName: target.reference,
+      targetAliases:
+        target.label && target.label !== target.reference ? [target.label] : undefined,
+      missionKind,
+    };
+  }
+  // No resolved row. The typed reference still binds the model's `entityName`;
+  // a title-only deliverable has no preflight source yet, so the handler owns
+  // the resolution there (and still refuses ambiguity).
+  const refs = extractReferences(candidate.provenance.instruction);
+  if (refs.length > 1) return { ambiguous: true };
+  return refs.length === 1 ? { ambiguous: false, targetName: refs[0] } : { ambiguous: false };
+}
 
+// ── The resolver ─────────────────────────────────────────────────────────────
 /**
  * Resolve the user's explicit instructions into enforceable grants.
  *
@@ -463,6 +539,42 @@ export function resolveChatMutationAuthority(
         cardinality: 'single',
         clauseProvenance,
       };
+      if (register === 'mission') {
+        // Delivery 6 — the Mission create grant is the ONE missing piece of the
+        // chat-authority contract. It is bounded on every axis the application
+        // can establish before inference:
+        //   • the clause must actually be a MISSION COMMAND (the register
+        //     pattern alone is not a request);
+        //   • a project must be established — a Mission is project management,
+        //     and the model may not choose the project;
+        //   • the target, when the app can resolve or read one, is bound so the
+        //     model cannot retarget the mission at a different row;
+        //   • the Mission kind follows the target's register (RFI → resolution,
+        //     deliverable → issuance), so a model-supplied sibling kind is
+        //     refused by the field/value constraint;
+        //   • `cardinality: 'single'` means ONE creation per turn, and
+        //     `CREATE_ONLY` means the grant can never authorise anything else.
+        // Execution is NOT part of this grant: creating a Mission arms a
+        // read-only evaluator, never a worker, Playbook or tool call.
+        if (!isMissionCommand(candidate.provenance.instruction)) continue;
+        if (!projectBinding) continue;
+        const binding = resolveMissionTargetBinding({
+          candidate,
+          entities,
+          projectBinding,
+        });
+        // Two rows or two references named in one clause is ambiguity — the
+        // app cannot tell which outcome the user owns, so it grants nothing.
+        if (binding.ambiguous) continue;
+        if (binding.targetId) grant.exactTargetId = binding.targetId;
+        if (binding.targetName) grant.targetName = binding.targetName;
+        if (binding.targetAliases) grant.targetAliases = binding.targetAliases;
+        if (binding.missionKind) {
+          grant.allowedValues = new Map<string, readonly string[]>([
+            ['missionType', [binding.missionKind]],
+          ]);
+        }
+      }
       grants.push(grant);
       continue;
     }

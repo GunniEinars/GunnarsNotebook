@@ -1928,8 +1928,11 @@ carried the turn until a real button was clicked. The harness waited only for th
     carries the originating user message (2b-3).
   - **Part 18 — `watch_for_event` has no chat grant family.** It is advertised and gated but has no
     `REGISTER_GRANTS` entry, so the grant resolver cannot authorise it; the watch is never created.
-  - **Parts 19–22 — `create_mission` has no chat grant family.** The same gap prevents Mission
-    creation, so the Mission lifecycle/activity/proposal scenarios cannot run.
+  - **Parts 19–22 — `create_mission` had no chat grant family.** At the time of that closeout the
+    same gap prevented Mission creation, so the Mission lifecycle/activity/proposal scenarios could
+    not run. **Superseded for Mission CREATION by §32** (CREATE-ONLY, project- and target-bound
+    grant, persisted read-back). The later lifecycle steps in those scripts still need a separate
+    RFI/deliverable update authority and are not claimed to pass.
   Verdict for the legacy suite: **PARTIAL — consent and provider routing pass; the remaining
   failures are application/authority coverage gaps recorded for a separate remediation, not
   provider-routing failures.**
@@ -2083,7 +2086,9 @@ The legacy suite recorded this precisely: `.e2e-tauri/atlas-e2e.mjs` Parts 6, 9 
 ### Still unresolved (separate increments)
 
 - Parts 12/13: the HTTP bridge deliberately supplies no chat authority (writes fail closed).
-- Parts 18–22: `watch_for_event` / `create_mission` have no `REGISTER_GRANTS` family.
+- Parts 18–22: `watch_for_event` still has no `REGISTER_GRANTS` family. `create_mission` now HAS a
+  bounded CREATE-ONLY grant (§32), so Mission creation is authorised; the later Mission lifecycle
+  steps in those scripts still need a separate update authority.
 - Task-update grants are status-only; owner/due-date/title updates by name are not yet authorised
   deterministically.
 - The Telegram/HTTP chat-turn path still does not execute through the renderer's claim check (the
@@ -2213,3 +2218,124 @@ evidence, not just the unit test.
   diagnostic path safe.
 - No pre-launch production hash exists, so the incident's database preservation remains unproven
   byte-for-byte.
+
+---
+
+## 32. Mission chat-creation authority (development tree, 2026-11-02)
+
+**Status: implemented, unit-tested and natively accepted on the changed-source unbundled binary.
+Committed locally as `fix(atlas): authorize project-bound mission creation from chat`; not installed,
+not pushed, no installer.** Production remains **v3.79.38-rc.1**.
+Baseline: branch `feat/atlas-b2-project-intelligence`, HEAD `dca44bc4c771b5ad0c33effc7a3ba232134d06ee`,
+tree `99ec6471d059e4a1de956987ddd23bbaace84e53`. The accepted binary is
+`src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` (28,319,132 bytes, SHA-256
+`DE11F95AE48A3996423AC8804CFCFA7B9E0351EB06CF616B862CA562C0678288`), built with
+`tauri build --no-bundle`; it is **not installed**.
+
+### The exact missing contract
+
+`create_mission` was advertised, gated, implemented and exercised by the legacy native Mission
+scenarios, but the ONE chat authority returned **zero** grants for it:
+
+- there was no `mission` register in `atlasRuntime/intent.ts`, so no tool group and no mission turn;
+- no mission command phrase was recognised as a write, so `findExplicitWriteCandidates` produced no
+  candidate ("Fylgdu RFI-777 eftir" classified as `converse`/`read`, not `write`);
+- `REGISTER_GRANTS` had no `mission` family;
+- `CHAT_SINGLE_RECORD_TOOLS` did not admit `create_mission`.
+
+The handler therefore never ran: `authorizeMutation` refused with `NO_MATCHING_GRANT`. That is the
+whole root cause. It is an **authorization advertisement gap**, not a Mission-engine defect.
+
+### The contract now
+
+- **A register exists** (`mission`, group key `mission`) so a Mission command is classified, keeps
+  `create_mission` in a narrowed local subset, and binds the write envelope to the mission family.
+- **Command language, not a noun.** `isMissionCommand()` recognises `fylgdu/fylgstu/fylgist ...
+  eftir|með`, `hafðu eftirlit með`, `keep on / keep an eye on / keep monitoring`,
+  `follow/monitor/track/watch ... until`, `take responsibility for` and `create a mission`. It uses
+  the user's own words, requires command position or a polite request frame, and skips a negated
+  frame. Questions (`Hvernig fylgi ég ...?`, `Hvaða Missions eru virkar?`) and statements of intent
+  (`Ég ætla að fylgja ...`) earn nothing.
+- **`REGISTER_GRANTS.mission` is CREATE-ONLY.** No update, delete, execution or second Mission can
+  be authorised by this grant.
+- **Single cardinality.** One grant authorises exactly one applied `create_mission`; a replay is
+  refused, while a failed write releases the grant for a genuine retry.
+- **Project-bound.** A Mission command with no app-established project earns **no** grant. A
+  model-supplied different `projectId` is refused with `PROJECT_MISMATCH`; the handler also checks
+  the resolved project's lifecycle.
+- **Target-bound where the app can be certain.** `entityPreflight` already resolves an RFI by
+  reference or title; that canonical id, its reference and its label are bound on the grant. When no
+  row was resolved, exactly one reference in the clause (`AF-102`) is bound by name. Two rows or two
+  references in one clause = ambiguity = no grant. The handler still resolves the name strictly
+  inside the project and refuses an unknown or ambiguous row.
+- **Kind-bound where the target is known.** An RFI target binds `missionType` to
+  `rfi_resolution`; a deliverable target binds `deliverable_issuance`. The model cannot substitute
+  a sibling kind.
+- **Read-back before success.** `create_mission` re-lists the project's commitments and requires the
+  created row to exist with the same id, project, `commitmentKind='mission'`, mission kind, target id
+  and `missionStatus='active'`. A missing or unreadable row returns `notApplied` and no confirmation.
+- **Existing approval policy unchanged.** `create_mission` is not in the high-impact approval set
+  and no new card was invented; destructive tools still require their existing approval. The
+  mutation-authority grant is the authorization boundary for creation.
+- **No operation-log/undo entry was invented.** Missions are commitments, not canonical register
+  rows, and the AI operation log has no Mission undo path. Adding one would require a delete-mission
+  contract; that is deliberately outside this increment. The durable evidence is the
+  `scheduled_intents` row plus the read-back.
+
+### Creation is not execution
+
+A `create_mission` grant authorises **persisting one commitment row**. It cannot start:
+workers, JARVIS runs, shell commands, emails/messages, Playbooks, tasks, register writes, recurring
+actions, or another project's records. Mission evaluation remains the existing read-only engine:
+a semantic event or the autonomous sweep observes the target, records Activity, may raise a
+**proposal** that needs human approval, and never executes a write from Mission content. Proactive
+monitoring stays OFF by default and was not enabled by this change.
+
+### Production changes
+
+- `src/renderer/lib/atlasRuntime/intent.ts` - `mission` register, command predicate and write
+  classification.
+- `src/renderer/lib/atlasRuntime/writeBasis.ts` - a Mission command owns its clause, so the named
+  RFI is the SUBJECT, not a `create_rfi` request.
+- `src/renderer/lib/atlasRuntime/chatAuthority.ts` - CREATE-ONLY mission grant, project requirement,
+  target/kind binding, ambiguity refusal.
+- `src/renderer/lib/atlasRuntime/mutationAuthority.ts` - `create_mission` admitted as a single-record
+  chat tool; `entityName` is the mission target name; bound-name aliases and reference normalisation.
+- `src/renderer/lib/atlasRuntime/writeEnvelope.ts` - a Mission command narrows to the mission family
+  instead of widening to unrestricted because the target register was mentioned.
+- `src/renderer/lib/atlasRuntime/turnPolicy.ts` - Mission is project-scoped.
+- `src/renderer/lib/toolExecutor.ts` - persisted-row read-back before reporting success.
+- `src/renderer/tests/missionChatAuthority.test.ts` - 21 focused cases.
+- `src/renderer/tests/atlasRuntime.test.ts` - `create_mission` is no longer cross-cutting; the
+  register claims it.
+- `.e2e-tauri/mission-chat-authority.mjs` - focused native acceptance.
+
+### Evidence
+
+- Unit: full suite **8,933 passed / 25 skipped / 0 failed** (540 files); focused mission suite
+  **21/21**; related authority batch **42/42** and **193/193** guards.
+- Rust: mission-tagged tests **9/9** (`cargo test mission -- --test-threads=1 --skip export_bindings`);
+  no Rust source changed.
+- Native: `.e2e-tauri/mission-chat-authority.mjs` **18/18** on the isolated guarded root, across a
+  process restart. Report:
+  `docs/acceptance-evidence/2026-11-02-mission-chat-authority/native-mission-chat-authority-report.json`.
+- Legacy Mission E2E: creation assertions pass in all four parts - Part 19 **5/5**, Part 20 **1/1**,
+  Part 21 **4/4**, Part 22 **1/1**. Their later lifecycle steps still fail because the scripts ask
+  for `update_rfi`/`update_deliverable` through a state-report message and/or a status value the chat
+  authority does not settle; that is a separate update-authority gap, not Mission creation. This
+  release does **not** claim Parts 19-22 pass.
+
+### Remaining limitations (explicit)
+
+- `watch_for_event` still has no chat grant family, so Parts 18 and the watch half remain blocked.
+- The HTTP bridge still fails writes closed; Telegram chat-turn generation still resolves the local
+  backend and does not run the renderer claim check. Neither is changed here.
+- A deliverable Mission named only by title has no preflight source; its target is resolved by the
+  handler, not bound before inference. A reference-coded deliverable is bound.
+- Mission **execution** is not enabled or authorised by this increment. The parent-only executor,
+  approval gate, JARVIS worker boundary, Playbook quarantine and autonomy defaults are unchanged.
+- A grant is per turn; a later duplicate request is refused by the durable active-Mission guard,
+  not by carrying a grant across turns.
+- No live-model Mission-quality run was performed; the native provider is a localhost scripted
+  stand-in. DeepSeek V4.1 Flash 1017 remains the intended production primary; Gemini/DeepSeek Direct
+  selection, consent and attribution are unchanged and were not re-run live.

@@ -348,3 +348,18 @@ truth are implemented and pass every gate listed above. Native WebView2 acceptan
 turn are **NOT VERIFIED** in this pass, and no independent review has been performed.
 
 `ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION — CONDITIONAL`
+
+---
+
+## 11. Mission chat-creation authority (2026-11-02, adjacent increment)
+
+B2's project-intelligence surface is read-only. The next bounded increment reused the same
+project-scoped authority model to authorise **creation** of one Mission through chat - the missing
+piece that made `create_mission` advertised but unreachable. It is committed locally as
+`fix(atlas): authorize project-bound mission creation from chat`, and documented in
+[`ATLAS_MISSION_CHAT_AUTHORITY.md`](ATLAS_MISSION_CHAT_AUTHORITY.md) and
+[`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §32.
+
+The boundary relevant to B2: a Mission creation grant is CREATE-ONLY, project-bound, single-use and
+target-bound where the app can resolve the target. It cannot read, update or execute anything, and
+it does not change the B2 read-only `get_project_overview` path.

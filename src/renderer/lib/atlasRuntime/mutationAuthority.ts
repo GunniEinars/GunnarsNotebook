@@ -63,6 +63,7 @@
 import { toolGroupKey } from '../toolCatalog';
 import { isWriteOperationName } from '../writePredicate';
 import { looksLikeUuid } from '../targetResolution';
+import { normalizeRef } from './entityPreflight';
 import { isProjectContainerWrite, isProjectScopedTool } from './turnPolicy';
 import type { RegisterId } from './intent';
 
@@ -113,8 +114,19 @@ export interface ResolvedWriteGrant {
    * app-resolved artifact edit/publish grant this is the document's OWN canonical
    * title, copied from the artifact the application read — so a name-addressed
    * call is accepted only when it names exactly the document the app resolved.
+   *
+   * On a Mission create grant it is the TARGET RECORD the mission monitors (an
+   * existing RFI/deliverable), not the Mission row being created: the model's
+   * `entityName` must repeat it.
    */
   targetName?: string;
+  /**
+   * Additional app-resolved aliases for the bound target. The application may
+   * know a row by its reference AND its label ("RFI-777" / "Steypa í
+   * varðveisluhúsi"); a name-addressed call may use either. Never model-supplied,
+   * and an alias outside this list is refused exactly like any other name.
+   */
+  targetAliases?: readonly string[];
   /** Field-level restriction (2c). Absent = the register's normal field set. */
   allowedFields?: readonly string[];
   /** field -> the ONLY permitted values (2c status reports). */
@@ -215,6 +227,7 @@ function freezeGrant(grant: ResolvedWriteGrant): ResolvedWriteGrant {
     Object.freeze(copy);
   }
   if (grant.allowedFields) (grant as any).allowedFields = Object.freeze([...grant.allowedFields]);
+  if (grant.targetAliases) (grant as any).targetAliases = Object.freeze([...grant.targetAliases]);
   return Object.freeze(grant);
 }
 
@@ -474,9 +487,19 @@ function callTargetId(args: Record<string, any> | undefined): string | undefined
  * The NAME a call addresses its target by, when it carries no id. The aliases
  * and their order match `resolveArtifactForTool` (`id`, then `targetName`, then
  * `artifactName`), so the gate and the handler agree on what the call named.
+ *
+ * A Mission addresses its TARGET RECORD through `entityName` — the Mission row
+ * itself does not exist yet, so the name the grant binds is the row being
+ * monitored. Reading it here is what lets the same name check cover both.
  */
-function callTargetName(args: Record<string, any> | undefined): string | undefined {
-  const raw = args?.targetName ?? args?.artifactName;
+function callTargetName(
+  args: Record<string, any> | undefined,
+  family?: string
+): string | undefined {
+  const raw =
+    family === 'mission'
+      ? args?.entityName ?? args?.targetName ?? args?.artifactName
+      : args?.targetName ?? args?.artifactName;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
 
@@ -492,6 +515,31 @@ function normaliseGrantName(value: string): string {
     .toLowerCase()
     .replace(/[\u2010-\u2015\u2212-]+/gu, '-')
     .replace(/\s+/gu, ' ');
+}
+
+/**
+ * Does a name-addressed call repeat a name the grant binds?
+ *
+ * Titles compare on case/whitespace/dash only (the rule above). A Mission may
+ * also bind a REFERENCE, and `RFI-4` and `RFI-004` are the same reference to the
+ * app — `normalizeRef` is the ONE reference normaliser, so the mission family
+ * gets that second comparison. Everything else is unchanged: an alias outside
+ * the grant's own list is refused.
+ */
+function grantNameMatches(
+  callName: string,
+  grant: ResolvedWriteGrant,
+  family: string
+): boolean {
+  const bound = [grant.targetName, ...(grant.targetAliases ?? [])].filter(
+    (n): n is string => typeof n === 'string' && n.trim().length > 0
+  );
+  if (bound.length === 0) return false;
+  return bound.some(
+    (name) =>
+      normaliseGrantName(name) === normaliseGrantName(callName) ||
+      (family === 'mission' && normalizeRef(name) === normalizeRef(callName))
+  );
 }
 
 /**
@@ -602,6 +650,12 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   'create_artifact',
   'edit_artifact',
   'publish_artifact',
+  // Delivery 6 — a Mission. `create_mission` persists exactly ONE commitment row
+  // (the duplicate guard refuses a second responsibility for the same target),
+  // and it fans out into nothing: no worker, no tool call, no execution. Without
+  // this membership the Mission create grant could never match, so a legitimate
+  // "Fylgdu X eftir" was refused as unauthorised.
+  'create_mission',
 ]);
 
 /**
@@ -673,26 +727,34 @@ function grantMatches(
   // authorised change — the model may not substitute another entity.
   if (grant.exactTargetId) {
     const callId = callTargetId(args);
-    const callName = callTargetName(args);
+    const callName = callTargetName(args, family);
     if (callId) {
       if (callId !== grant.exactTargetId) return false;
     } else {
-      // No id: the ONLY name that can stand in is the app-resolved document's own
-      // title, bound on the grant. A name-only call with no bound name (every
-      // register grant) is refused exactly as before.
-      if (!callName || !grant.targetName) return false;
-      if (normaliseGrantName(callName) !== normaliseGrantName(grant.targetName)) return false;
+      // No id: the ONLY name that can stand in is the app-resolved row's own
+      // reference/title (and its aliases), bound on the grant. A name-only call
+      // with no bound name (every register grant) is refused exactly as before.
+      if (!callName || !grantNameMatches(callName, grant, family)) return false;
     }
     // A call that supplies BOTH must have them agree: a contradictory id/name
-    // pair is refused, never resolved in the model's favour.
+    // pair is refused, never resolved in the model's favour. Only a grant that
+    // actually BINDS a name can judge the name — an id-bound register grant has
+    // no app-resolved alias, and a `targetName` the model adds beside the
+    // correct id is a selector, not a second target (unchanged behaviour).
     if (
       callId &&
       callName &&
-      grant.targetName &&
-      normaliseGrantName(callName) !== normaliseGrantName(grant.targetName)
+      ((grant.targetName && grant.targetName.trim()) || (grant.targetAliases?.length ?? 0) > 0) &&
+      !grantNameMatches(callName, grant, family)
     ) {
       return false;
     }
+  } else if (family === 'mission' && grant.targetName) {
+    // A Mission grant resolved from a REFERENCE has no canonical id yet (the
+    // handler resolves it strictly inside the project). The model must still
+    // echo the target the user typed — it may not substitute another row.
+    const callName = callTargetName(args, family);
+    if (!callName || !grantNameMatches(callName, grant, family)) return false;
   }
   // Field-level authority: a grant that names the permitted fields may not be
   // satisfied by a call that ALSO writes a field outside them. Every effective

@@ -40,10 +40,12 @@ import {
   classifyTurn,
   extractReferences,
   groupKeysFor,
+  isMissionCommand,
   scanPersistenceProhibitions,
   type RegisterId,
   type TurnIntent,
 } from './intent';
+import { findExplicitWriteCandidates } from './writeBasis';
 import { ownWords } from './quotedSpans';
 import { ICELANDIC_ENVELOPE_WRITE_STEMS, findWriteOccurrences } from './writeLanguage';
 
@@ -274,6 +276,20 @@ function deriveWriteEnvelopeCore(
     // "verkefni" is both "project" and "tasks"; the router decided it meant
     // tasks drawn from the document, so it must not authorise a PROJECT create.
     registers.delete('project');
+  }
+  // Delivery 6 — the register a Mission command NAMES as its target is the
+  // SUBJECT of the responsibility, not a second request. "Fylgdu RFI-777 eftir"
+  // adds `rfi` (the reference) beside `mission`, which reads as a compound ask
+  // and widened the envelope to unrestricted. When the mission command is the
+  // WHOLE write request, the envelope is the mission family only. A genuine
+  // compound ("… og lokaðu henni") yields a second, non-mission candidate and
+  // is deliberately left alone.
+  if (isMissionCommand(text)) {
+    const candidates = findExplicitWriteCandidates(text);
+    if (candidates.length > 0 && candidates.every((c) => c.register === 'mission')) {
+      registers.clear();
+      registers.add('mission');
+    }
   }
   const forbidden = prohibitedRegisters(text);
   const forbiddenDocOps = prohibitedDocumentOps(text);

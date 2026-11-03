@@ -1,0 +1,103 @@
+{
+  "at": "2026-11-02T23:26:20.132Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_mission_chat_34908_1793661916288",
+  "checks": [
+    {
+      "step": "isolated-root",
+      "ok": true,
+      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_mission_chat_34908_1793661916288\"}"
+    },
+    {
+      "step": "created-through-atlas",
+      "ok": true,
+      "message": "ONE ATLAS created the Mission (si_1793661925298_09eb688249034255870ce1a4b88c01df)"
+    },
+    {
+      "step": "persisted-project",
+      "ok": true,
+      "message": "projectId=da1f3ad8-e641-487a-a21b-6ab81bfd0ce2"
+    },
+    {
+      "step": "canonical-target",
+      "ok": true,
+      "message": "missionTargetId=c99bf9ee-1d85-4a61-8ec8-62cfc4ddeb16"
+    },
+    {
+      "step": "monitoring-state",
+      "ok": true,
+      "message": "missionStatus=active"
+    },
+    {
+      "step": "mission-substrate",
+      "ok": true,
+      "message": "commitmentKind=mission triggerKind=mission"
+    },
+    {
+      "step": "no-rfi-write",
+      "ok": true,
+      "message": "the Mission created no RFI"
+    },
+    {
+      "step": "no-task-write",
+      "ok": true,
+      "message": "the Mission created no task"
+    },
+    {
+      "step": "no-proposal",
+      "ok": true,
+      "message": "no proposal was raised"
+    },
+    {
+      "step": "no-activity",
+      "ok": true,
+      "message": "no Activity was written by creation"
+    },
+    {
+      "step": "project-other-untouched",
+      "ok": true,
+      "message": "the other project has no Mission"
+    },
+    {
+      "step": "read-question-refused",
+      "ok": true,
+      "message": "a read-only Mission question created no second row"
+    },
+    {
+      "step": "wrong-target-refused",
+      "ok": true,
+      "message": "the model could not retarget the Mission at RFI-888"
+    },
+    {
+      "step": "wrong-project-refused",
+      "ok": true,
+      "message": "the model could not create the Mission in another project"
+    },
+    {
+      "step": "survives-restart",
+      "ok": true,
+      "message": "after restart missionTargetId=c99bf9ee-1d85-4a61-8ec8-62cfc4ddeb16 status=active"
+    },
+    {
+      "step": "duplicate-after-restart-refused",
+      "ok": true,
+      "message": "exactly one Mission remains after a repeat request (count=1)"
+    },
+    {
+      "step": "still-canonical-after-restart",
+      "ok": true,
+      "message": "the surviving Mission still targets the original canonical RFI"
+    },
+    {
+      "step": "proactive-off",
+      "ok": true,
+      "message": "autonomousAgentEnabled=false"
+    }
+  ],
+  "failures": [],
+  "mission": {
+    "id": "si_1793661925298_09eb688249034255870ce1a4b88c01df",
+    "targetId": "c99bf9ee-1d85-4a61-8ec8-62cfc4ddeb16",
+    "projectId": "da1f3ad8-e641-487a-a21b-6ab81bfd0ce2"
+  }
+}

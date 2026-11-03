@@ -1592,6 +1592,15 @@ prompt, no tool allowlist, no worker.
 - **No writes.** Missions monitor, evaluate, notify and analyse; they inherit approval policy for any
   future action rather than proving themselves with powerful writes. No Mission-specific approval
   bypass, ever.
+- **Chat creation authority is ONE bounded grant.** `create_mission` is a write with family `mission`;
+  a `mission` register and `isMissionCommand()` recognise the user's own command ("Fylgdu X eftir",
+  "keep on X until …") and `REGISTER_GRANTS.mission` is **CREATE-ONLY**, single-cardinality and
+  project-bound. The target row the app can resolve (RFI by reference/title) is bound by canonical id
+  plus reference/label aliases, and the mission kind follows that target; a reference-coded
+  deliverable is bound by name. Two targets or references is ambiguity and yields no grant. A
+  read-only Mission question yields none. The handler resolves the target strictly inside the bound
+  project and **reads the persisted row back** before reporting success. The grant authorises the
+  commitment row only - never a worker, Playbook, message, task, register write or execution.
 - **Commitments UI:** a **Missions** group showing the OUTCOME word (Monitoring / Needs your
   attention / Completed / Blocked), not the lifecycle "Watching". Terminal Missions land under
   Resolved. Objective/target editing is deliberately out of scope.
@@ -6194,7 +6203,11 @@ Direct **unverified**; no source, setting or credential was changed.
   (the chat is project-scoped), and Part 16 names `deadline_review` so it does not collide with the
   deterministic `get_project_overview` route. The remaining failures are **application/authority
   coverage gaps, not stale ids**: the HTTP bridge deliberately fails writes closed (Parts 12/13),
-  and `watch_for_event` / `create_mission` have no `REGISTER_GRANTS` family (Parts 18–22). **Task
+  and `watch_for_event` still has no `REGISTER_GRANTS` family (Part 18). `create_mission` now HAS a
+  bounded CREATE-ONLY grant (Mission chat-creation authority, `docs/ATLAS_RUNTIME_CURRENT_STATE.md`
+  §32): Parts 19-22 creation assertions pass (5/5, 1/1, 4/4, 1/1) but their later lifecycle steps
+  still need a separate RFI/deliverable update authority, so **Parts 19-22 are not claimed to pass**.
+  **Task
   update by title (Parts 6/9/11) is corrected**: `entityPreflight` resolves the one task row on an
   update turn (project-scoped, full title), the resolver binds both its canonical id and its
   app-resolved name with a status-only field set, and all three native cases pass. Part 11's

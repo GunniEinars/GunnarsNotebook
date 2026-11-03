@@ -606,8 +606,10 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // A watch can be on a task, an RFI, a risk or a deliverable, so it belongs
     // to no single register. ATLAS_EVOLUTION_PLAN.md Delivery 5.
     'watch_for_event',
-    // A Mission targets whichever entity its registry entry names. Delivery 6.
-    'create_mission',
+    // (Delivery 6's `create_mission` USED to be cross-cutting here. It now has
+    // its own `mission` register in `atlasRuntime/intent.ts`, which is what lets
+    // a mission request keep it in a narrowed subset and lets the write envelope
+    // bind the turn to the mission family. It deliberately left this list.)
     // A shorthand is confirmed in whatever conversation the user happens to be
     // having ("já, m-húsið er Menningarhús") — it belongs to no register, and
     // `selectTools` treats an unclaimed key as undroppable, which is exactly

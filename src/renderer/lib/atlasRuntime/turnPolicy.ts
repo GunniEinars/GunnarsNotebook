@@ -83,6 +83,11 @@ const PROJECT_SCOPED_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
   // editing or publishing one is a project-scoped write, so a review turn is
   // refused it exactly like `create_rfi`.
   'artifact',
+  // Delivery 6 — a Mission is project management: it monitors one canonical row
+  // in ONE project. The register makes `create_mission` project-scoped, so a
+  // project-bound authority injects/re-checks the binding and a review turn
+  // cannot arm one.
+  'mission',
 ]);
 
 /** Every group key that belongs to a project-scoped register. */

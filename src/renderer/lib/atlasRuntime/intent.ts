@@ -65,7 +65,11 @@ export type RegisterId =
   // Stage 6: durable user memory (`project_memory_assertions`, v41). Its own
   // register so "mundu þetta"/"remember this" keeps the memory tools in the
   // turn's subset rather than riding on an unrelated register.
-  | 'memory';
+  | 'memory'
+  // Delivery 6 — a Mission is persistent outcome ownership (`create_mission`).
+  // Its own register so a mission request keeps the tool in the subset AND the
+  // write envelope binds the turn to the mission family only.
+  | 'mission';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -177,6 +181,81 @@ const R = (id: RegisterId, groupKeys: string[], patterns: RegExp[]): RegisterSpe
   patterns,
 });
 
+// ── Missions — persistent outcome ownership (Delivery 6) ─────────────────────
+//
+// A Mission is NOT a register row the user edits: it is a durable commitment to
+// own one OUTCOME (an RFI until answered, a deliverable until issued). The tool
+// has always existed and is advertised, but the chat authority could never issue
+// a grant for it — there was no register, no write language and no
+// `REGISTER_GRANTS` family — so a legitimate "Fylgdu RFI-777 eftir" was refused
+// with NO_MATCHING_GRANT. These phrases are the USER's way of asking for one.
+//
+// Deliberately command-shaped, never the bare noun alone: "hvað eru Missions?"
+// is a read, and the register existing is what keeps `create_mission` in a
+// narrowed tool subset. `isMissionCommand` applies the command-position /
+// request-frame rule; the register patterns only decide WHICH register a turn
+// concerns.
+const MISSION_NOUN_PATTERNS: RegExp[] = [/\bmissions?\b/i];
+
+const MISSION_COMMAND_PATTERNS: RegExp[] = [
+  // Icelandic: "fylgdu X eftir", "fylgstu með X", "fylgist með X",
+  // "fylgjast með X". The imperative forms are listed explicitly — the
+  // infinitive `fylgja` is deliberately absent so "Ég ætla að fylgja X eftir"
+  // (a statement of intent) is not read as a command. `fylgt` is the past
+  // participle used under a polite request frame ("Geturðu fylgt X eftir?").
+  /(?<!\p{L})fylg(?:du|stu|ist|jast|t)(?!\p{L})[^.?!]{0,80}(?<!\p{L})(?:eftir|með)(?!\p{L})/iu,
+  // "Hafðu eftirlit með X" / "hafa eftirlit með X".
+  /(?<!\p{L})(?:hafðu|hafa|hafir|hafið)\s+(?:gott\s+)?eftirlit\s+(?:með|á)(?!\p{L})/iu,
+  // English: keep on / keep an eye on / keep monitoring|tracking|following.
+  /\bkeep\s+(?:on|an?\s+eye\s+on|monitoring|tracking|following)\b/i,
+  // follow (up on) / monitor / track / watch X … until …
+  /\b(?:follow(?:\s+up\s+on)?|monitor|track|watch)\b[^.?!]{0,80}\buntil\b/i,
+  // take (persistent) responsibility for X.
+  /\btake\s+(?:persistent\s+)?responsibility\s+for\b/i,
+  // "create a mission …" — the English name for the capability.
+  /\b(?:create|add|start|set\s+up|open)\b[^.?!]{0,60}\bmissions?\b/i,
+];
+
+/** A polite request frame, which turns a question form into a command. */
+const MISSION_REQUEST_FRAME =
+  /\b(?:can|could|would|will)\s+you\b|(?<!\p{L})(?:geturðu|getið\s+þið|gætirðu|myndirðu|viltu|viljið\s+þið|kanntu|vinsamlegast)(?!\p{L})|^\s*please\b/iu;
+
+/**
+ * Is the given match at the start of a command?
+ *
+ * The imperative must open the message or a clause, follow a clause conjunction,
+ * or sit under a polite request frame. This is the same command-position idea
+ * `writeForms.ts` uses for Icelandic verbs, and it is what stops
+ * "Hvernig fylgi ég X eftir?" (how do I follow X up?) from authorising a
+ * Mission. A quoted/paraphrased statement is not a command.
+ */
+function inMissionCommandPosition(before: string): boolean {
+  const trimmed = String(before ?? '').trim();
+  if (!trimmed) return true;
+  if (/[.!?;:\n]\s*$/.test(before)) return true;
+  if (/(?<!\p{L})(?:og|and|then|síðan|svo)(?!\p{L})[\s,]*$/iu.test(before)) return true;
+  return MISSION_REQUEST_FRAME.test(before.slice(-80));
+}
+
+/**
+ * Does this message ask Atlas to CREATE a Mission?
+ *
+ * The ONE answer for every consumer (`classifyTurn`, `hasExplicitWriteRequest`,
+ * `writeBasis`, the chat authority). Reads the user's OWN words, requires a
+ * command position or request frame, and skips a negated frame — the same
+ * contract `isReminderCommand` provides for reminders.
+ */
+export function isMissionCommand(message: string): boolean {
+  const text = ownWords(String(message ?? '')).trim();
+  if (!text) return false;
+  for (const occurrence of findWriteOccurrences(text, MISSION_COMMAND_PATTERNS)) {
+    if (occurrence.negated) continue;
+    if (!inMissionCommandPosition(text.slice(0, occurrence.start))) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
  * Group keys were MEASURED from `toolGroupKey`, not assumed. Tool names whose
  * verb is not in that function's VERBS list produce a compound key —
@@ -276,6 +355,13 @@ export const REGISTERS: RegisterSpec[] = [
     ]
   ),
   R('link', ['link', 'link_entity'], [/tengsl/iu, /tengdu/iu, /\blinks?\b/i, /\bdependenc(?:y|ies)\b/i]),
+  // Delivery 6 — Missions. The command patterns are the USER's request; the
+  // noun is included so "hvað eru Missions?" is still a mission READ (the
+  // subset keeps `list_*`/`create_mission` available) rather than falling
+  // through to a register that has nothing to do with it. Being claimed also
+  // makes `create_mission` droppable on unrelated narrow turns, which is the
+  // point of subsetting.
+  R('mission', ['mission'], [...MISSION_NOUN_PATTERNS, ...MISSION_COMMAND_PATTERNS]),
   R(
     'folder',
     ['folder_list', 'folder_read_file', 'folder_write_file', 'folder_create_directory', 'folder_delete', 'folder_file_exist'],
@@ -995,6 +1081,10 @@ export function hasExplicitWriteRequest(message: string): boolean {
   // The reminder COMMAND is the same one `classifyTurn` reads; an information
   // question with the same frame must not become a write request.
   if (isReminderCommand(text)) return true;
+  // Delivery 6 — a Mission command ("Fylgdu X eftir", "keep on X until …") is a
+  // create request. The same predicate `classifyTurn` reads keeps the two
+  // verdicts from disagreeing.
+  if (isMissionCommand(text)) return true;
   // The positive Icelandic recognizer is the same one `classifyTurn` uses, so
   // the review-turn permission and the turn's verb cannot disagree about a
   // homograph ("Sýndu mér skrána." is no longer an explicit write request).
@@ -1190,8 +1280,12 @@ export function classifyTurn(message: string): TurnIntent {
   // chat authority read. It is not a regex in `WRITE_PATTERNS` because the same
   // frame also introduces an information question, which must stay a read.
   const reminderCommand = !noWrite && isReminderCommand(writeText);
+  // A MISSION command is the same deterministic frame for `create_mission`.
+  // Without it the imperative "Fylgdu X eftir" carried no write language at all,
+  // so no candidate, no grant and a NO_MATCHING_GRANT refusal.
+  const missionCommand = !noWrite && isMissionCommand(writeText);
   const isWrite =
-    !noWrite && (reminderCommand || hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
+    !noWrite && (missionCommand || reminderCommand || hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 
@@ -1205,7 +1299,7 @@ export function classifyTurn(message: string): TurnIntent {
   // must NOT be narrowed — that is the safety valve on this whole idea. The
   // kind is read through the SAME negation window as the verb, so a negated
   // half does not make an otherwise single-kind request look compound.
-  const wantsCreate = reminderCommand || anyPositiveMatch(CREATE_PATTERNS, writeText);
+  const wantsCreate = missionCommand || reminderCommand || anyPositiveMatch(CREATE_PATTERNS, writeText);
   const wantsUpdate = anyPositiveMatch(UPDATE_PATTERNS, writeText);
   const wantsDelete = anyPositiveMatch(DELETE_PATTERNS, writeText);
   let writeKind: WriteKind = 'unknown';

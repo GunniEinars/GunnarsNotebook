@@ -12654,6 +12654,33 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             missionDeadlineAt: deadlineAt,
             missionMonitorImpact: monitorImpact,
           });
+          // Read the persisted row back before reporting anything. The create
+          // response is not the record: a write that the app cannot see again is
+          // not a confirmed Mission, and this is the one path whose whole purpose
+          // is a durable responsibility the user will trust later. A failed
+          // read-back (or a missing/mismatched row) fails CLOSED — no success
+          // sentence, no verified confirmation, no data-changed event.
+          const persisted = await ipc.scheduledIntent
+            .list(mProjRes.id)
+            .catch(() => null);
+          const verified = Array.isArray(persisted)
+            ? persisted.find(
+                (row) =>
+                  row.id === mission.id &&
+                  row.projectId === mProjRes.id &&
+                  row.commitmentKind === 'mission' &&
+                  row.missionKind === missionKind &&
+                  row.missionTargetId === missionTarget.id &&
+                  row.missionStatus === 'active'
+              )
+            : undefined;
+          if (!mission.id || !verified) {
+            return {
+              content:
+                'Error: the Mission could not be verified after saving. Refresh the project before relying on it.',
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'event', action: 'create', id: mission.id, projectId: mProjRes.id });
           return {
             content: `Mission created — I'll keep on ${missionTarget.label} until it's resolved${
