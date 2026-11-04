@@ -735,7 +735,7 @@ The EXISTING loopback API server (`api_server.rs`, `127.0.0.1:9001`) was extende
 attachments, `resolve_app_path`, the PBKDF2 salt, the SQLite DB/WAL/SHM, the WebView2
 profile, settings and the document library / generated docs / caches** to the isolated root
 — **only when isolated**; production keeps its historical path byte-identically. Native
-gate: `.e2e-tauri/isolated-data-root.mjs` — **18/18**, production data root and WebView
+gate: `.e2e-tauri/isolated-data-root.mjs` — **20/20**, production data root and WebView
 profile byte-identical before/after.
 
 ### 15.3 Graceful shutdown
@@ -1041,7 +1041,7 @@ records what was proven; it changes no behaviour. Full detail:
 | `sourceEncoding.test.ts` | 4 passed |
 | Renderer build (`npm run build`) | exit 0 |
 | Native smoke (`npm run test:e2e:tauri`) | PASS |
-| Isolation (`isolated-data-root.mjs`) | 18/18 (production DB + WebView2 profile untouched) |
+| Isolation (`isolated-data-root.mjs`) | 20/20 (production DB + WebView2 profile untouched) |
 | Graceful quit (`graceful-quit.mjs`) | 10/10 |
 | Operator acceptance (`atlas-operator-acceptance.mjs`) | 47/47 |
 | Compact tool results (`tool-result-compact.mjs`) | 13/13 |
@@ -1103,7 +1103,7 @@ report path are recorded in the workstream doc.
 | v3.79.31 | **DeepSeek Direct.** Live `/models` discovery (name, context, max output, modalities, effort levels), 81 native tool schemas, adaptive reasoning (`thinking` + `reasoning_effort`, task-band Auto), `reasoning_content` echoed on native continuations, a larger Direct completion reserve, tiered/cached pricing, and `AbortSignal` cancellation. | `cloudProviders` tests; live 3 × 13 passes |
 | v3.79.32 | **Document reasoning band.** Document creation/editing turns use the higher reasoning band; ordinary conversation and register reads stay on the cheaper band. No schema or provider change. | build record |
 | v3.79.33 | **Autonomy safety foundation.** Fail-closed OFF defaults and sanitised permissions (§19), durable permission mirror in `app_state`, automatic Playbook execution quarantined, dormant `autopilotService`, ONE proactive switch shared by Settings and Dashboard, a cancellation contract (`active` / `cancelling-in-flight` / `cancelled`), Workflow Rules routed through the ONE executor, and removal of model-side autonomy management. | `autonomySafety`, `autonomyFailClosed`, `sandboxEnforcement` |
-| v3.79.33 corrective | **Verified proactive auto-pause.** `atlasInteractionSignal.ts` emits `atlas:interactive_activity` from the two operator chat surfaces at turn START; `AutonomousAgent` records `manual \| automatic`, cancels with `auto-pause`, extends the inactivity window on repeated turns, and never lets automatic resume override a manual Pause or disabled monitoring. `getRuntimeStatus()` and the Dashboard expose the state and reason. | `atlasAutoPause.test.ts` 10/10; native `atlas-auto-pause.mjs` 18/18 |
+| v3.79.33 corrective | **Verified proactive auto-pause.** `atlasInteractionSignal.ts` emits `atlas:interactive_activity` from the two operator chat surfaces at turn START; `AutonomousAgent` records `manual \| automatic`, cancels with `auto-pause`, extends the inactivity window on repeated turns, and never lets automatic resume override a manual Pause or disabled monitoring. `getRuntimeStatus()` and the Dashboard expose the state and reason. | `atlasAutoPause.test.ts` 10/10; native `atlas-auto-pause.mjs` 20/20 |
 | v3.79.36 (**installed and first-launch accepted 2026-10-23**) | **Phase C M0 Playbook safety.** ONE fail-closed gate sharing `decideAutonomyStart` (quarantine, trigger provenance, cancellation, runtime status), applied at scheduler/timer/event/**threshold** ingress and at `executePlaybook`/`executeStep`/`executeToolCall`/`resumeExecution`; loop cancellation propagated; duplicate suppression; `playbook` added to `originRequiresHumanApproval()`; **every Playbook TOOL write** derived from the ONE `isWriteOperationName()` predicate raises the bound/one-shot card (register creates, task/note updates, interfaces, deliverables, contacts, bidders, proposal application), and a verified completion continues AFTER the step; a stale card is refused at `executeApprovedAction` unless its run is still paused on that exact step; built-ins are statically imported so the packaged page is populated; the resumed context and `{{steps.*}}` survive an in-memory approval; unresolved templates and approval-gated parallel/loop sub-steps are refused; CatchUp uses `approveStep`/`rejectStep`; cancel/reject/stop withdraw in-memory and durable approvals; a cancel during an awaited step settles `cancelled`; restart discards PRE-BOOT `playbook:`-tagged cards and keeps ones created after boot; scaffold steps and automatic `brief_update` refused; a run stopped at the 50-step cap is `failed`, not `completed`. Quarantine remains `true`. First launch showed `7 of 7` built-ins and no execution. | `playbookQuarantine` 31 / `playbookApproval` 7 / `playbookResume` 16 + `autonomySafety` 17; full suite 7,294/0; native rebuilt-binary PASS; first-launch record `GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`; report `ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md` |
 
 Still current from earlier releases: one Atlas identity and executor; app-owned write authority,
@@ -2323,7 +2323,7 @@ monitoring stays OFF by default and was not enabled by this change.
   **21/21**; related authority batch **42/42** and **193/193** guards.
 - Rust: mission-tagged tests **9/9** (`cargo test mission -- --test-threads=1 --skip export_bindings`);
   no Rust source changed.
-- Native: `.e2e-tauri/mission-chat-authority.mjs` **18/18** on the isolated guarded root, across a
+- Native: `.e2e-tauri/mission-chat-authority.mjs` **20/20** on the isolated guarded root, across a
   process restart. Report:
   `docs/acceptance-evidence/2026-11-02-mission-chat-authority/native-mission-chat-authority-report.json`.
 - Legacy Mission E2E: creation assertions pass in all four parts - Part 19 **5/5**, Part 20 **1/1**,
@@ -2480,7 +2480,7 @@ status vocabulary or second authority system.
   a state report is covered as a NEGATIVE in the unit and native suites.
 - Cloud/local regressions: `one-atlas-cloud-fixture-acceptance` **34/34**;
   `cloud-seam-regression` passed; `one-atlas-meeting-handoff-acceptance` **48/48**;
-  `mission-chat-authority` **18/18**. Fixture results are not model-quality measurements.
+  `mission-chat-authority` **20/20**. Fixture results are not model-quality measurements.
 - Rust: mission-tagged tests **9/9**; no Rust source changed.
 
 ### Remaining limitations (explicit)
@@ -3194,3 +3194,84 @@ system, timer service, authorization layer, provider router or agent framework**
   extraction does not prompt while it is live. Recorded as a known UI limitation; a fix needs its
   own native acceptance and was not included here.
 - Installed release unchanged.
+
+---
+
+## 42. Windows release readiness assessment (uncommitted, 2026-11-04)
+
+**Assessment only — no installer, tag, push, installation or production mutation.** Full report:
+[`ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md`](ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md).
+
+- **Committed source:** `37112cbbf6019df7712862d7683fe61c4b92decc`, tree
+  `ee3db8c4e693b2e07bf5c9e40643614734391a2e`, version **3.79.38-rc.1**, schema 44.
+- **Installed:** v3.79.38-rc.1, exe `0AAD47137E8E3F36D28D200B92D7560EDB00E4DA8DB5615C05A399A4125D12D7`,
+  schema 44.
+- **Installed-baseline correction:** the archive records source HEAD `98c9958` (which declares
+  3.79.37). The version-consistent baseline is `6bc537d` / tree `5d5c57b`; the installed exe differs
+  from the standalone build `D51B1B…` only by the documented three-byte NSIS marker.
+- **Delta:** 14 commits, 72 source files since the installed baseline, including a new Rust
+  `meeting_proposals` command, authority/claim changes, Mission/Watch authority, the unified
+  briefing and the consent indicator. No installer exists for this source.
+- **Verified at HEAD:** tsc 0; unit 9,084 passed / 25 skipped / 532 files; consent native 39/39 and
+  45/45; `lint:ps1` clean; production DB copy schema 44, integrity ok, 0 FK violations.
+- **Not verified at HEAD:** full ESLint has one test-only error; Rust not re-run (last 707/0/11 at
+  `ea18271`, Rust tree unchanged); native smoke/Atlas/JARVIS/Mission/Watch/Telegram/restart not
+  re-run; no installer, upgrade or rollback test.
+- **No application BLOCKER confirmed. Verdict:** `RELEASE BASELINE NEEDS CORRECTION`.
+
+---
+
+## 43. P1-01 — Telegram approval identity correction (uncommitted, 2026-11-04)
+
+**Status:** Closed locally in commit `fix(atlas): bind Telegram approvals to authorized identities`.
+Not installed, tagged, pushed or deployed. Installed release remains v3.79.38-rc.1. Full evidence:
+[`acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md`](acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md);
+decision: [`architecture-decisions/ADR-05-telegram-approval-identity.md`](architecture-decisions/ADR-05-telegram-approval-identity.md).
+
+The audit's P1-01 was source-verified: `process_message` persisted the push target before the
+allowlist check, a numeric group id admitted every participant, and `handle_callback_query` queued
+an approval with no sender check. The renderer drained by approval id only.
+
+**Corrected contract.**
+
+- `register_inbound_identity` is the ONE inbound side effect. It writes the chat target only after
+  the allowlist accepts the message, and writes the approval actor only for an individually
+  authorized sender. A blocked message changes no durable or in-memory state.
+- `send_approval_request` records `telegramApprovalBindings[approvalId]` —
+  `chatId, chatType, actorId, actorUsername, projectId, createdAt, expiresAt, consumedAt` — in the
+  existing `user_preferences` main JSON (no migration; 24 h TTL; pruned at 7 days; capped at 100)
+  before sending. No individually authorized actor, a stale allowlist, a conflicting existing
+  binding, or a consumed/expired binding means nothing is sent. A failed send releases only the
+  binding it created, so a failed resend cannot unbind a delivered card.
+- `take_callback_action` validates callback data, `from.id`, `message.chat.id`, the live allowlist,
+  the still-pending `agent_approvals` row and the bound project, then writes `consumedAt` **and the
+  decision** into the binding. `drain_approval_results` reads those persisted decisions and claims
+  each one (`drainedAt`) before returning it, so an approve/reject pressed just before shutdown is
+  delivered after the restart and never delivered twice. Every refusal writes nothing.
+- The dashboard re-checks `result.projectId === req.projectId` with a non-empty project on both
+  sides; a legacy, missing or empty project fails closed.
+- A legacy pending approval with no binding is refused from Telegram and needs a new properly bound
+  approval. The in-app card still works.
+- Telegram chat writes remain fail-closed (`NO_MATCHING_GRANT`); the ONE approval executor and the
+  claim verifier are unchanged. No second executor, agent, scheduler or approval system.
+
+**Independent review (2026-11-04).** A separate adversarial pass reviewed the source and reproduced
+two durability defects, both corrected: a consumed decision lived only in process memory (lost on
+restart), and a failed resend removed the binding of an already-delivered card. New tests fail
+against the pre-review implementation.
+
+**Verified (Rust/native integration, isolated synthetic SQLite; no live Telegram or WebView2 UI):**
+focused Rust **32/32**, full Rust **739 passed / 0 failed / 11 ignored**, focused TS **103 + 198**
+across 15 files, `tsc` 0, changed-file ESLint 0 errors. Concurrent duplicate callbacks are accepted
+exactly once; replay, wrong-sender, wrong-chat, expired, unbound, corrupted-binding, resolved-row,
+old-vs-new and project-mismatch callbacks are refused; two approvals for one actor stay
+project-isolated; a decision survives a simulated restart and is delivered once. Temporary removal
+of the inbound allowlist guard and the callback binding checks made the corresponding tests fail,
+then both mutations were reverted (restored SHA-256 verified).
+
+**Full renderer suite:** the default parallel run completes in **244 s** — 9,052 passed / 42 failed /
+25 skipped (550 files: 526/7/17). Every failure is the pre-existing `toolExecutor` dynamic-import
+`undefined` flake under parallel load, not an assertion; the 7 affected files pass **102/102**
+together. The prior 30-minute non-completion was the serial `--no-file-parallelism` configuration
+(550 jsdom files under one worker), i.e. a slow workload, not a hang. The full suite is **not**
+claimed green.

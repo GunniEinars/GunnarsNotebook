@@ -17,16 +17,16 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > primary closeout is builder-accepted on a changed-source unbundled build; this closeout built
 > and installed no installer.
 >
-> **Installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
-> (2026-10-23) — FIRST LAUNCH PASS.** ONE fail-closed automatic-execution gate, bound one-shot
-> Playbook approvals with verified continuation, cancellation propagation, refused stale cards,
-> static built-in imports and `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true`. Installed
-> executable 27,451,415 bytes, SHA-256
+> **Previous installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
+> (2026-10-23) — FIRST LAUNCH PASS.** Superseded by v3.79.38-rc.1 (2026-11-02). ONE fail-closed
+> automatic-execution gate, bound one-shot Playbook approvals with verified continuation,
+> cancellation propagation, refused stale cards, static built-in imports and
+> `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true`. Installed executable 27,451,415 bytes, SHA-256
 > `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`; NSIS installer 9,386,190
 > bytes, SHA-256 `4E17569D…`; FileVersion/ProductVersion 3.79.36; schema v42; built-ins `7 of 7`;
 > proactive monitoring OFF. The previous installed release, v3.79.35, is superseded.
 > Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
-> v3.79.23–v3.79.36 are untagged builds, and v3.79.20 remains the last full RC
+> v3.79.23–v3.79.38-rc.1 are untagged builds, and v3.79.20 remains the last full RC
 > certification milestone. See
 > [`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
@@ -146,9 +146,12 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant. The installed release is **v3.79.36** — the **Phase C M0 Playbook
-automatic-execution safety hotfix** over the v3.79.35 structured-output correction and the v3.79.34
-supervised multi-worker execution plane (first launch PASS, 2026-10-23). Read in this order:
+Atlas is the assistant. The installed release is **v3.79.38-rc.1** (2026-11-02, schema 44) — the
+**Phase C M0 Playbook safety hotfix** line over the v3.79.35 structured-output correction and the
+v3.79.34 supervised multi-worker execution plane. The current source is **14 commits past the
+installed baseline** and has no installer; its readiness assessment is
+[`docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md`](docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md).
+Read in this order:
 
 1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
    right now: architecture, memory, context, project isolation, delete integrity, project write
@@ -172,15 +175,26 @@ supervised multi-worker execution plane (first launch PASS, 2026-10-23). Read in
 
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
 chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 added
-JARVIS Phase B; v3.79.35 corrects its worker structured-output reliability; and v3.79.36 is the
-installed Phase C M0 Playbook safety hotfix, **installed and first-launch accepted** (2026-10-23).
-Its installer and standalone binary are archived in `release-archive/v3.79.36/`; the first-launch
-record is
+JARVIS Phase B; v3.79.35 corrects its worker structured-output reliability; v3.79.36 is the
+Phase C M0 Playbook safety hotfix; and **v3.79.38-rc.1 is the installed release** (2026-11-02).
+Its installer and standalone binary are archived in `release-archive/v3.79.38-rc.1/`; its
+installed acceptance is in `docs/acceptance-evidence/2026-11-02-v3.79.38-rc.1-installer/`. The
+v3.79.36 first-launch record is
 [`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 No workflow was started at first launch and no synthetic Work Product was created in production;
 the candidate's native/live acceptance is reused, and live provider performance was not
 re-benchmarked. Independent review still requires separate authorization. Phase C remains
 unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
+
+**P1-01 — Telegram approval identity (closed locally, 2026-11-04).** The full-system audit found that
+a blocked Telegram sender could redirect the push target and that an inline approval callback had no
+sender/chat/project binding. The correction binds delivery to an individually authorized operator
+and the project, persists the decision durably in that binding and claims it once at drain, refuses
+legacy unbound approvals, and leaves Telegram chat writes fail-closed. An independent adversarial
+review reproduced and corrected two durability defects (a memory-only decision and a failed resend
+unbinding a delivered card). **Committed locally, not installed or pushed.** Evidence:
+[`docs/acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md`](docs/acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md);
+decision: [`docs/architecture-decisions/ADR-05-telegram-approval-identity.md`](docs/architecture-decisions/ADR-05-telegram-approval-identity.md).
 
 ## Project Structure
 

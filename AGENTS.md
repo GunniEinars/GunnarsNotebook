@@ -1268,7 +1268,56 @@ Atlas, and the authenticated operator endpoint `POST /atlas/turn`, run the real
   [`docs/architecture-decisions/ADR-04-external-chat-authority-boundary.md`](docs/architecture-decisions/ADR-04-external-chat-authority-boundary.md)
   and is **not implemented**. External chat stays read-only for writes until it is.
 
+### Telegram approval identity — bound to the operator, not the chat (2026-11-04, P1-01)
+
+The 2026-11-04 full-system audit found the approval channel unbound: the push target was persisted
+**before** the allowlist check, a numeric group id admitted every participant, and
+`handle_callback_query` queued `(approval_id, approved)` with no sender check. **Closed locally; not installed or pushed.**
+
+- **Inbound is one allowlisted operation.** `register_inbound_identity` writes
+  `telegramChatId`/`telegramChatType` only after the allowlist accepts the message; a blocked
+  sender changes nothing. `telegramActorId`/`telegramActorUsername` are written only for an
+  individually authorized sender.
+- **Chat authorization is not individual approval authority.** An `@username` matches the sender; a
+  numeric entry matches the CHAT id for messages, but only `from.id` for approvals. A group id
+  admits the group and never its participants.
+- **Delivery binds approval + actor + chat + project.** `send_approval_request` records a binding
+  under `telegramApprovalBindings` in the existing `user_preferences` main JSON (no migration),
+  TTL 24 h, pruned at 7 days, capped at 100. No individually authorized actor, an actor removed
+  from the allowlist, an existing different binding, or a consumed/expired binding means nothing is
+  sent. A failed send releases only the binding **it created**, so a failed resend can never unbind
+  a card that was already delivered. The in-app card remains the authority.
+- **Callback persists a durable decision.** `take_callback_action` refuses unbound,
+  already-resolved, expired, wrong-sender, wrong-chat, de-authorized, missing-approval and
+  project-mismatch callbacks. Only a valid callback writes `consumedAt` **and the decision** into
+  the binding. A refusal changes no approval and consumes nothing.
+- **The drain is durable and claimed once.** `drain_approval_results` reads persisted decisions (not
+  a process-memory queue) and writes `drainedAt` before returning them, so an approve/reject pressed
+  just before shutdown is delivered after the restart and a decision is never delivered twice. A
+  decision older than the 24 h TTL is not applied; an unknown value in a corrupted binding is
+  dropped, never guessed.
+- **Renderer re-checks the project.** `telegramApprovalMatchesRequest` requires the id and a
+  non-empty exact project match; a legacy/malformed drain result fails closed.
+- **Legacy approvals fail closed.** A pending approval with no binding cannot be resolved from
+  Telegram; a new properly bound approval is required.
+- **No expansion of Telegram authority.** Chat writes still fail closed through the renderer bridge
+  (`NO_MATCHING_GRANT`); the ONE approval executor and claim verifier are unchanged.
+- **Independent review (2026-11-04).** A separate adversarial pass reproduced two durability defects
+  and corrected them: a consumed decision lived only in memory (lost on restart), and a failed
+  resend deleted the binding of an already-delivered card. Concurrent duplicate callbacks are
+  accepted exactly once; two approvals for one actor stay project-isolated; corrupted bindings fail
+  closed. Both regressions have tests that fail against the pre-review code.
+- **Evidence:** `docs/acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md`;
+  `docs/architecture-decisions/ADR-05-telegram-approval-identity.md`; Rust focused 32/32, full
+  **739 passed / 0 failed / 11 ignored**, focused TS **103 + 198** across 15 files, tsc 0,
+  changed-file lint 0 errors. The default full renderer run completes in 244 s (9,052 passed /
+  42 failed / 25 skipped) with the pre-existing `toolExecutor` dynamic-import flake under parallel
+  load; the 7 affected files pass 102/102 together, so the full suite is **not** claimed green. No
+  live Telegram run and no WebView2 UI claim: this is Rust/native integration through the real
+  handler functions.
+
 ### The graph needs edges — `entity_links` (v25)
+
 
 The only cross-register links in the schema were `change_orders.linked_rfi_id` and
 `transmittals.linked_rfi_id`. **There was no RFI→task link at all**, so "this RFI answer affects
@@ -5336,7 +5385,7 @@ Guards: `atlasAutoPause.test.ts` (A–I), `autonomySafety.test.ts`, `autonomyFai
 `autonomyStartFailClosed.test.ts`, `settingsCoverage.test.ts`, `i18nDiscipline.test.ts`,
 `sourceEncoding.test.ts`, and native `.e2e-tauri/atlas-auto-pause.mjs`.
 Corrective-build evidence: tsc 0; unit **7,195 passed / 22 skipped**; Rust **548 passed /
-10 ignored**; native auto-pause **18/18**, autonomy-safety **25/25**, smoke passed.
+10 ignored**; native auto-pause **20/20**, autonomy-safety **25/25**, smoke passed.
 
 ---
 
@@ -6559,3 +6608,34 @@ permission system, timer service, router or authority.
   Revoke or Clear Chat in the chat surface cannot withdraw it; it expires after 30 minutes, and a
   later extraction does not prompt while it is live. Recorded as a known UI limitation, not fixed
   here (that would need its own native acceptance).
+
+---
+
+## 2026-11-04 — Windows release readiness assessment (uncommitted)
+
+**Status: assessment only.** Committed source is `37112cbbf6019df7712862d7683fe61c4b92decc`
+(tree `ee3db8c4e693b2e07bf5c9e40643614734391a2e`); installed production remains
+**v3.79.38-rc.1** and was not launched or modified. No installer, tag, push, deployment or
+production mutation. Full report:
+[`docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md`](docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md).
+
+- **Installed-baseline correction required.** `release-archive/v3.79.38-rc.1/BUILD_METADATA.txt`
+  records source HEAD `98c9958`, but that commit declares **3.79.37**. The version-consistent
+  installed baseline is **`6bc537d` / tree `5d5c57b`** (declares 3.79.38-rc.1; corroborated by the
+  2026-11-02 cloud-agent acceptance). The installed exe `0AAD47…` vs standalone `D51B1B…` differs
+  only by the documented three-byte NSIS `NSS` marker.
+- **Source delta.** 14 commits / 72 source files (10,619 insertions, 532 deletions) since
+  `6bc537d`, including a new Rust `commands/meeting_proposals.rs`, authority/claim changes,
+  Mission/Watch authority, the unified briefing and the consent indicator. The current source still
+  declares **3.79.38-rc.1**, so a new build would be indistinguishable by version.
+- **Verified at current HEAD:** `tsc` 0; unit **9,084 passed / 25 skipped / 532 files**, 0 failed;
+  consent native **39/39** and consent modes **45/45**; `lint:ps1` 19 clean; changed-file ESLint 0
+  errors. Production-schema copy: schema 44, `integrity_check` ok, 0 FK violations, 82 tables.
+- **Not green / not re-run:** full ESLint has **1 test-only error**
+  (`meetingExtractionRealModel.benchmark.test.ts:147`, `prefer-const`); Rust last recorded
+  **707 passed / 0 failed / 11 ignored** at `ea18271` and the Rust tree is unchanged, but it was not
+  re-run; native smoke, Atlas E2E, JARVIS, Mission/Watch, Telegram/API and restart matrices were not
+  re-run at HEAD.
+- **No application BLOCKER confirmed. No next candidate exists.** Verdict:
+  `RELEASE BASELINE NEEDS CORRECTION`. Next action: add the corrected provenance addendum, bump all
+  five version owners, and build an unbundled audit baseline before any NSIS package.

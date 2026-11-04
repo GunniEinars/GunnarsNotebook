@@ -1,0 +1,429 @@
+# ONE ATLAS — Windows release readiness assessment
+
+**Date:** 2026-11-04
+**Status:** assessment only. **No installer, tag, deployment or production mutation was performed.**
+**Scope:** establish what is built, what is verified, what must still be tested, and how the
+subsequent full-system multi-agent audit should be executed.
+
+**Assessment verdict:** `RELEASE BASELINE NEEDS CORRECTION`
+**Readiness classification:** **NOT RELEASE-READY — AUDIT PLAN READY.** No application
+data-loss/authority BLOCKER was confirmed. The installed release's recorded source identity is
+contradictory, the current source still carries the installed version number, and the next release
+candidate has never been built or installed.
+
+---
+
+## 1. Phase A closeout (completed)
+
+| Item | Value |
+|---|---|
+| Branch | `feat/atlas-b2-project-intelligence` |
+| Phase A commit | `37112cbbf6019df7712862d7683fe61c4b92decc` |
+| Phase A tree | `ee3db8c4e693b2e07bf5c9e40643614734391a2e` |
+| Commit subject | `feat(atlas): show active cloud consent and enable direct revocation` |
+| Parent baseline | `69bbdca666cbc3e405d22ba20abf90563cf3f97c`, tree `ccf460e06168a1269d56482d2b50649411b86d34` |
+| Pushed / tagged / installed | **No** |
+| Stashes | both preserved (`gn3796-prior-session-diagnostics`, `Teleport auto-stash`) |
+| Unrelated modified docs | preserved (`docs/ATLAS_B2_PROJECT_INTELLIGENCE.md`, `release-archive/v3.79.37-rc/RELEASE_CANDIDATE_MANIFEST.md`) |
+
+Committed scope: `cloudConsent.ts` (read-only selector), `useActiveCloudConsent.ts`,
+`CloudConsentStatus.tsx`, mounts in `ChatInterface` and `EnhancedChatPanel`, EN/IS keys, 20 unit
+tests, the native harness and its evidence, plus the canonical documentation.
+
+One documentation claim was corrected during closeout: the meeting-proposal review dialog's grant is
+bound to the distinct `meeting-extraction:<meetingId>` conversation identity, so it is **not**
+revocable from the chat surface or by chat Clear Chat. It expires after 30 minutes. This is recorded
+as a known UI limitation rather than widened into this increment.
+
+### Phase A validation (executed on the current tree)
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | **0 errors** |
+| Full renderer unit suite | **9,084 passed / 25 skipped / 532 files**, 0 failed |
+| Changed-file ESLint | **0 errors** (35 standing warnings) |
+| `npm run lint:ps1` | **19 scripts clean** |
+| Native indicator | **39/39** on binary `C183CA5F…DBEAA` |
+| Native consent modes | **45/45** on the same binary |
+| Consent status unit tests | 9 pure + 11 component, passed |
+
+The dated `docs/acceptance-evidence/2026-11-03-cloud-consent-ux/` record was restored to its
+original committed state after the re-run; the re-run is recorded in the indicator evidence report
+and in this assessment rather than by rewriting the historical folder.
+
+---
+
+## 2. Release baseline inventory
+
+### 2.1 Current source
+
+| Item | Value |
+|---|---|
+| Branch | `feat/atlas-b2-project-intelligence` |
+| HEAD | `37112cbbf6019df7712862d7683fe61c4b92decc` |
+| Tree | `ee3db8c4e693b2e07bf5c9e40643614734391a2e` |
+| Declared version | **3.79.38-rc.1** (`package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`) |
+| SQLite target | **schema 44** (highest migration; unchanged since the installed release) |
+| Working tree | 2 modified unrelated docs + untracked evidence/benchmark artefacts; **no uncommitted `src/` or `src-tauri/` source** |
+
+### 2.2 Current installed release
+
+| Item | Value |
+|---|---|
+| Version | **3.79.38-rc.1** |
+| Executable | `C:\Users\goe\AppData\Local\Gunnars Notebook\gunnars-notebook.exe` |
+| Bytes / SHA-256 | **28,316,060** / **`0AAD47137E8E3F36D28D200B92D7560EDB00E4DA8DB5615C05A399A4125D12D7`** |
+| Installed at | 2026-11-02 03:20:44Z (uninstaller 09:20:42Z) |
+| Installer | `release-archive/v3.79.38-rc.1/Gunnars Notebook_3.79.38-rc.1_x64-setup.exe` |
+| Installer bytes / SHA-256 | **9,732,693** / **`32D076A9BAE18A407BA6AD61159275D3B5634B43082AC012CB095DD537CC7CE7`** (matches `SHA256SUMS.txt`) |
+| Signature | **NotSigned** |
+| Install mode | NSIS `currentUser`, `$LOCALAPPDATA\Gunnars Notebook` |
+| Production data root | `%APPDATA%\com.gunnar.notebook\` |
+| Production WebView2 profile | `%LOCALAPPDATA%\com.gunnar.notebook\` |
+
+### 2.3 The installed build's actual source baseline — **correction required**
+
+`release-archive/v3.79.38-rc.1/BUILD_METADATA.txt` records:
+
+> Source HEAD: `98c9958f4aa3a10ded3128bf8e7e97d1ed97f6a2`
+> Source tree: `ba155c665adaae7b1f71653f9bd100583de0cd89`
+
+That commit declares version **3.79.37** (`package.json`, `tauri.conf.json`). A binary that reports
+`3.79.38-rc.1` cannot have been produced from source that declares 3.79.37 without uncommitted
+version changes. The version bump and the retention work were committed immediately afterwards as:
+
+| Item | Value |
+|---|---|
+| Version-consistent installed baseline | **`6bc537df96333af4e09674e7c6bf5ab4b20f812b`** |
+| Tree | **`5d5c57bdd111c7f445bd660c1182729ed4cdfdf4`** |
+| Declared version at that commit | **3.79.38-rc.1** |
+| Corroborating record | `docs/acceptance-evidence/2026-11-02-one-atlas-cloud-agent/REPORT.md` §1 records HEAD `6bc537d` / tree `5d5c57b` for the installed build |
+
+The installed executable (`0AAD47…`) differs from the recorded standalone build
+(`D51B1B…`) in exactly three bytes — offsets 20,118,389–20,118,391, `UNK` → `NSS`, the documented
+Tauri NSIS bundle-type marker. That is explained and is not a defect. **The source HEAD recorded in
+the installer archive is the defect.**
+
+**Finding F-BASE-01 — REQUIRED BEFORE FINAL RELEASE.** Correct
+`release-archive/v3.79.38-rc.1/BUILD_METADATA.txt` and its manifest to record `6bc537d` / tree
+`5d5c57b` (or state explicitly that the build tree was `98c9958` plus uncommitted changes committed
+as `6bc537d`). Until then, no release document can be anchored reliably to the installed binary.
+Historical evidence must not be rewritten; an addendum is the correct form.
+
+**Finding F-BASE-02 — REQUIRED BEFORE FINAL RELEASE.** The current source is 14 commits past the
+installed baseline but still declares **3.79.38-rc.1**. A new build would be indistinguishable from
+the installed one by version, installer name or Windows metadata. The next candidate must bump
+`package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json` together.
+
+---
+
+## 3. Source-to-installed delta
+
+Measured from the version-consistent installed baseline `6bc537d` to HEAD `37112cb`: **14 commits**.
+Overall: **185 files, 40,084 insertions / 730 deletions**; source-only (`src/`, `src-tauri/`):
+**72 files, 10,619 insertions / 532 deletions**.
+
+| Subsystem | Representative changes since installed rc.1 | Release risk |
+|---|---|---|
+| Rust backend | New `commands/meeting_proposals.rs` (259 lines), `settings.rs`, `database.rs`, version files | **Medium** — a new command path absent from the installed binary; Rust suite not re-run at HEAD |
+| Meeting intelligence | P-10 multi-action per saved item; extraction identity/anchoring; proposal review | Medium — native meeting handoff was verified 2026-11-02 on a later build, not at HEAD |
+| Cloud routing / consent | Default cloud route, provider factory, OpenRouter service, models, `cloudConsent.ts`, consent UI clarity, active-grant indicator | Medium — consent native re-run at HEAD; live provider not re-run |
+| Atlas authority / claims | `mutationAuthority`, `writeEnvelope`, `chatAuthority`, `claimCheck`, `entityPreflight`, `intent`, `writeBasis`, `mutationProvenance`, `stateQuestion`, `stateEvidence` | **High** — the write-authority and claim surface changed substantially |
+| Missions / Watch | Mission chat-creation authority, event-watch authority, duplicate truth | High — native proof exists on older builds |
+| Briefing / dashboard | Unified JARVIS morning briefing, `MorningBriefingCard`, `aiMonitor`, briefing service, removed `MorningBriefBanner` | Low–medium — native 42/42 on 2026-11-03 build |
+| Settings / models | Default route, DeepSeek Direct, model picker, local context budget | Low–medium |
+| Prompt / directives | `atlas_behaviour.md` update | Low |
+| Tasks / registers | `taskRequestedFields`, canonical RFI/deliverable status authority, tool executor/schemas | **High** — write correctness |
+| Tests / harnesses | ~40 new test/harness files, isolated launch guard, Atlas workday, event watch, morning briefing, consent modes | Positive — but many ran on older binaries |
+
+**Interpretation:** the installed rc.1 does **not** contain these changes. The current source is a
+substantially later, differently-tested product. The only current-HEAD native evidence is the
+consent indicator/modes run (and the grounded-state run at its parent commit).
+
+---
+
+## 4. Installer / upgrade / rollback readiness
+
+### 4.1 What exists
+
+- **Build:** `build.ps1` (ASCII-only, MSYS2 MingW64, `CARGO_BUILD_TARGET=x86_64-pc-windows-gnu`,
+  `npx tauri build`, exits with the real build code). Tauri bundle targets **NSIS only**, current-user
+  install, WebView2 `downloadBootstrapper`.
+- **Bundled payload:** `gunnars-notebook.exe` + `WebView2Loader.dll` only. **No local AI runtime and
+  no model are bundled** — llama.cpp, the GGUF and Ollama-hosted models are machine prerequisites.
+- **Installed-app acceptance (v3.79.38-rc.1, 2026-11-02):** real NSIS install into a separate
+  current-user directory, WebView2 launch, IPC/SQLite drive, uninstall and reinstall. PASS.
+- **Rollback:** v3.79.36 installer archived
+  (`4E17569D272E9913B0D8BE0A108DF71F0038DAC1256430FCEBBE798821464DF5`), installed exe baseline
+  `49A485…410F`; pre-install backup at
+  `C:\Users\goe\GunnarsNotebook-backups\v37936-pre-v37938rc1-20261102-082251` (roaming data,
+  WebView2 profile, registry export, shortcuts). v3.79.37 installer (`7B86FDF5…6D6C`) was **never
+  executed** and is not a rollback target.
+
+### 4.2 What is not ready
+
+- **No installer exists for current HEAD.** The next candidate has never been built, installed or
+  upgrade-tested.
+- **Upgrade from installed 3.79.38-rc.1 to the next build is unverified.** The rc.1 acceptance
+  installed into a separate directory, not over the existing installation.
+- **Upgrade from v3.79.36 to rc.1 is also unverified** (the archive states this explicitly).
+- **Uninstall data deletion** is optional and unchecked by default; it acts only on the checkbox and
+  not during an update. This was inspected, not exercised against production.
+
+---
+
+## 5. SQLite migration and data preservation
+
+| Check | Result |
+|---|---|
+| Production DB | `%APPDATA%\com.gunnar.notebook\database\gunnars.db`, **57,737,216 bytes**, mtime 2026-11-02 09:29:50Z |
+| WAL / SHM | WAL **0 bytes**, SHM 32,768 bytes; no app/llama process running at assessment time |
+| Schema | `PRAGMA user_version` = **44** |
+| Integrity (read-only copy) | `integrity_check` **ok**, `quick_check` **ok**, `foreign_key_check` **0 violations**, **82 tables** |
+| Source target schema | **44** — no new migration since the installed release |
+| Key data | 2 projects (1 active, 1 frozen), 100 tasks, 36 RFIs, 15 risks, 12 change orders, 8 meeting minutes, 137 communications, 19 email-intel rows, 17 proposals, 7 open loops, 13 conversations, 578 action-log rows, 9 `app_state` rows |
+| Artifacts | 0 artifacts / 0 revisions / 0 publications |
+| Scheduled backup | `backup_enabled=1`, `backup_frequency=weekly`, default location; newest auto backup 2026-11-02 09:23:48Z (18,446,331 bytes + files folder), older 2026-10-20 and 2026-10-13 |
+| Migration failure handling | `advance_or_retry` advances only on success or idempotent "already exists"/"duplicate column"; otherwise it leaves the version and stops the run. `run_migrations` is preceded by a schema-integrity gate. |
+| Restore drill | `backup::restore_drill` exists (ignored by default); last documented runs on a copy, not run in this assessment |
+
+**Assessment:** the next build introduces **no schema change**, so opening the production database
+with it does not itself trigger a migration. That materially lowers data-loss risk. It does **not**
+remove the requirement to run the restore drill and the upgrade test against a **copy** of this
+44-schema database before installation. No production write was performed in this assessment.
+
+**Finding F-DATA-01 — REQUIRED BEFORE FINAL RELEASE.** Run
+`backup::restore_drill` (DB + JSON arms) against a fresh copy of the current 44-schema production
+database with the new build, and verify table parity, register counts, `projects.lifecycle`,
+communications/proposals/entity links/activity and the artifact chain (if any are seeded).
+
+---
+
+## 6. Test and acceptance coverage matrix
+
+“Covers HEAD?” means the result was produced from a binary built from the current source, or from a
+source tree provably identical for that subsystem.
+
+| # | Category | Entry point | Last verified result | Version / source tested | Covers HEAD? | Missing evidence / limitations |
+|---|---|---|---|---|---|---|
+| 1 | Renderer unit | `npx vitest run` | **9,084 passed / 25 skipped / 532 files; 0 failed** | HEAD `37112cb`, 2026-11-04 | **Yes** | Parallel first-test module-load timeouts have occurred after long LTO builds; every flagged file passed individually |
+| 2 | TypeScript | `npx tsc --noEmit` | **0 errors** | HEAD `37112cb` | **Yes** | — |
+| 3 | ESLint | `npm run lint` | **1 error / 5,150 warnings** | HEAD `37112cb` | **Yes** | F-LINT-01 below |
+| 4 | PowerShell lint | `npm run lint:ps1` | **19 scripts clean** | HEAD `37112cb` | **Yes** | — |
+| 5 | Rust unit/integration | `cargo test -- --skip export_bindings --test-threads=1` | **707 passed / 0 failed / 11 ignored** (last recorded) | P-10 commit `ea18271`, 2026-11-02 | **Yes by source identity** (`git log ea18271..HEAD -- src-tauri` is empty) | **Not re-run in this assessment.** Must run fresh at HEAD |
+| 6 | Native smoke / IPC / SQLite | `npm run test:e2e:tauri` | PASS | installed rc.1 / source `6bc537d`, 2026-11-02 | **No** | Not re-run on the current build |
+| 7 | Cloud consent | indicator + modes harnesses | **39/39** and **45/45** | HEAD `37112cb`, binary `C183CA5F…` | **Yes** | Fixture provider only; wall-clock 30-min expiry unit-covered |
+| 8 | Cloud-first agent / routing | `one-atlas-cloud-fixture-acceptance.mjs`, `one-atlas-cloud-agent-acceptance.mjs` | 34/34 fixture; live OpenRouter 1017 49/49 (closeout) | 2026-11-02 build (`6bc537d`–`1094a82`) | **No** | Not re-run at HEAD; fixed-host consent path cannot use the fixture |
+| 9 | Atlas tools / mutation authority | unit (`chatGrantExecutor`, `taskChatAuthority`, `missionStatusAuthority`, `eventWatchAuthority`, `registerTargeting`) + native authority harnesses | Unit suites pass at HEAD; native 2026-11-02/03 on older builds | mixed | **Partial** | Re-run native authority harnesses at HEAD |
+| 10 | SQLite migrations / data integrity | Rust migration tests, `backup::*`, restore drill | Code-proven; installed acceptance migrated 42→44 on a disposable copy | 2026-11-02 | **Migration code unchanged** | Restore drill not run in this assessment (F-DATA-01) |
+| 11 | RAG / ingestion / retrieval | `ragService`, knowledge Rust tests, xlsx drill, native search contracts | Unit pass; native search contracts PASS on installed rc.1 | 2026-11-02 | **Partial** | No end-to-end RAG → answer → provenance → restart at HEAD; `GNN_XLSX_DIR` drill not run |
+| 12 | Memory / conversation persistence | conversation-history, durable-retention, full-answer, state-grounding harnesses + unit | 21/21, 13/13, 20/20 (installed rc.1); **51/51** grounded state at `69bbdca` | 2026-11-02/03 | **Partial** | No multi-session memory/context E2E on the current build |
+| 13 | Missions and Event Watch | `mission-chat-authority`, `mission-status-authority`, `event-watch-authority` | Native mission suites; **38/38** event watch | 2026-11-02/03 builds | **No** | Re-run at HEAD |
+| 14 | JARVIS workers / approvals | `atlas-jarvis-phase-b`, `jarvis-workday-acceptance`, live DeepSeek runs | Phase B native all A–N; workday **76/76** at `ff92d61`; live Direct acceptance 2026-10-23 | older builds | **No** | Re-run at HEAD; live provider quality remains environment-dependent |
+| 15 | Telegram / Notebook API | Rust `api_server` security tests, `telegramChatPath`, `oneAssistant`; legacy `atlas-e2e` | Unit pass; legacy suite **PARTIAL** | 2026-11-03/04 | **Unit yes; native no** | Parts 12/13 fail closed by design; Part 23 stale fixture; no live Telegram run |
+| 16 | HTTP / operator endpoint | Rust security tests; operator harness | Unit pass; no current native run | 2026-11-02 | **Unit only** | Native operator acceptance at HEAD missing |
+| 17 | UI / navigation / localization | `i18nDiscipline`, `localeDiscipline`, `settingsCoverage`, `uiDiscipline`, nav tests; native visual/lifecycle suites | Unit pass at HEAD; native visual/lifecycle/consent at HEAD/older | mixed | **Mostly yes (unit)** | Full native visual survey at HEAD not run |
+| 18 | Restart / crash / offline | conversation-restart, JARVIS restore, offline JARVIS | Documented PASS on older builds | older builds | **No** | Current-build restart matrix missing |
+| 19 | Installer upgrade / rollback | NSIS install/uninstall/reinstall; rollback archive | rc.1 install acceptance PASS; **upgrade paths unverified** | 2026-11-02 | **No candidate exists** | Build + install + upgrade + rollback test required |
+
+### 6.1 Test infrastructure that exists
+
+- **Unit:** Vitest, 549 test files (532 passing, 17 skipped at HEAD).
+- **Rust:** ~630 `#[test]` attributes across 43 files; ignored drills for backup restore, migrations
+  on a real-database copy and xlsx extraction.
+- **Native:** ~110 WebView2/tauri-driver harnesses (`.e2e-tauri/`), including a fail-closed isolated
+  launcher (`lib/test-launch-guard.mjs`), isolated data root, cloud consent helper, fake model and
+  vision servers, and `neutralise-outbound.mjs` for copies of the real database.
+- **Cloud:** deterministic fixture provider and opt-in live provider runs; no CI live calls.
+
+---
+
+## 7. Findings by severity
+
+### BLOCKER
+
+**None confirmed.** No data-loss path, migration failure, confirmed authority bypass, broken
+critical installed workflow or invalid installer was reproduced in this assessment. This is not a
+clean bill of health for the next candidate: the candidate does not exist yet.
+
+### REQUIRED BEFORE FINAL RELEASE
+
+| ID | Finding | Evidence | Required action |
+|---|---|---|---|
+| F-BASE-01 | Installed rc.1 archive records source HEAD `98c9958`, which declares 3.79.37; the version-consistent baseline is `6bc537d` / tree `5d5c57b` | `BUILD_METADATA.txt`; `git show 98c9958:package.json`; `git show 6bc537d:package.json` | Add a corrected addendum/provenance record; do not rewrite history silently |
+| F-BASE-02 | Current source still declares 3.79.38-rc.1, 14 commits past installed baseline | version files at HEAD | Bump version in all five owners before building |
+| F-BUILD-01 | No installer or installed acceptance exists for current HEAD | `src-tauri/target/.../release` binary is unbundled; no NSIS bundle from HEAD | Build, install into a separate directory, test upgrade and rollback |
+| F-RUST-01 | Rust suite not re-run at HEAD | last 707/0/11 at `ea18271`; Rust tree unchanged | Run `cargo test -- --skip export_bindings --test-threads=1` |
+| F-LINT-01 | Full ESLint has **1 error** | `src/renderer/tests/meetingExtractionRealModel.benchmark.test.ts:147` `prefer-const` | One-line test fix; re-run full lint |
+| F-DATA-01 | Restore drill not run against the current production-schema copy | §5 | Run DB + JSON drill on a copy |
+| F-NATIVE-01 | Current-build native smoke, Atlas E2E, JARVIS, mission/watch/status, Telegram and restart coverage | §6 | Re-run the native matrix on the candidate binary |
+| F-INTEG-01 | No cross-system end-to-end acceptance at HEAD | §9–§10 | Execute the scenario matrix with an independent reviewer |
+| F-LIVE-01 | The configured production route is DeepSeek Direct `deepseek-flash` (live-verified 2026-11-03); the pinned OpenRouter 1017 default was not exercised in that run | settings row; workday report | State the intended release route explicitly; verify the one the release will use |
+
+### KNOWN LIMITATION
+
+| ID | Limitation | Classification rationale |
+|---|---|---|
+| K-01 | HTTP bridge and Telegram chat writes fail closed (`NO_MATCHING_GRANT`); legacy Parts 12/13 expect otherwise | Intentional authority boundary; not a software defect |
+| K-02 | Legacy E2E Part 23 uses a stale state-report fixture (`AF-303 er í vinnslu`) that the accepted authority correctly refuses | Test fixture staleness, not app behaviour |
+| K-03 | Telegram chat generation remains local-backend routed and does not run the renderer chat-turn router | Documented deferral; tool execution is still guarded |
+| K-04 | Fixed-host providers cannot be redirected to the consent fixture; live-provider consent UX is not natively proven | Environment boundary |
+| K-05 | JARVIS is cloud-only; offline JARVIS is read-only analysis, not tool autonomy | Design boundary |
+| K-06 | Local AI runtime/models are not bundled; the pinned GGUF path is machine-specific | Deployment boundary |
+| K-07 | Meeting-proposal review dialog does not show the active consent indicator; its grant expires after 30 minutes and is not revocable from chat | Known UI limitation (Phase A §4) |
+| K-08 | Chat-created rows are durably logged but not surfaced in the header `useAiAuditStore` panel (`aiSource` unset) | UI/visibility limitation; durable audit exists |
+| K-09 | Playbook automatic execution is quarantined; scheduled Playbooks do not run automatically | Deliberate safety control |
+| K-10 | Legacy `atlas-e2e.mjs` does not restore the WebView2 profile it borrows | Harness hygiene limitation |
+| K-11 | Local interactive latency can exceed the interactive budget; the 4B is not a cloud substitute | Measured design constraint |
+
+### FUTURE IMPROVEMENT
+
+- Next-meeting / next-deadline in the morning briefing.
+- Per-grant revoke for cloud consent.
+- AI-audit panel integration for chat-created rows.
+- Consolidated single scheduler for proactive checks.
+- Automated restore-drill and upgrade matrices in CI.
+- Promotion of read-only investigation harnesses into a repeatable audit runner.
+
+---
+
+## 8. Required missing acceptance tests
+
+1. Fresh Rust suite at HEAD (`--skip export_bindings --test-threads=1`).
+2. Full ESLint clean (fix F-LINT-01) and `tsc 0`.
+3. Native smoke on the candidate binary (boot → IPC → Rust → SQLite → DOM).
+4. Consent indicator + consent modes on the candidate binary.
+5. Atlas E2E legacy suite with Parts 12/13/23 reclassified against the accepted authority contract
+   (not "fixed" by widening authority).
+6. JARVIS Phase B + workday, Mission, Event Watch and status-authority harnesses on the candidate.
+7. Restore drill on a copy of the current 44-schema database, DB and JSON arms.
+8. NSIS install → first launch → upgrade over the installed rc.1 → rollback → reinstall, with the
+   production DB and WebView2 profile hash-checked before and after.
+9. End-to-end scenarios in §9.
+10. One live turn on the release's actual cloud route, with a declared cost ceiling and an isolated
+    credential route.
+
+---
+
+## 9. Multi-agent audit ownership plan
+
+Rules for every agent: **read-only investigation**; no source edit; no production DB, credentials,
+WebView2 profile, installer or cloud call; no installer build or install. Findings are reported, not
+fixed. Only the coordinator may authorise a correction increment, and only after the audit.
+
+| Agent | Owned source areas | Architectural contracts to obey | Canonical docs | Test entry points | Key dependencies |
+|---|---|---|---|---|---|
+| **A1 — Persistence & migrations** | `src-tauri/src/database.rs`, `backup.rs`, `scheduled_backup.rs`, `commands/*` SQL, `src/renderer/lib/durableState.ts`, `app_state` | Migrations idempotent; `advance_or_retry`; backup coverage derived; restore additive/idempotent; settings replaced | `src-tauri/CLAUDE.md`, AGENTS §"backup", §"migrations" | Rust suite, `cargo test backup::`, `GNN_DRILL_DB` drills | A7 (manifest), A9 (release) |
+| **A2 — RAG / ingest / retrieval** | `commands/knowledge.rs`, `ingest_worker.rs`, `lib/ragService.ts`, notebook/search services, embeddings | Grounding, source citation, no invented identifiers; ingest writes back extracted text; relevance ordering | AGENTS "Notebook documents", "Atlas could not search the documents" | Vitest knowledge/RAG tests, `GNN_XLSX_DIR` drill, native search smoke | A1, A4 |
+| **A3 — Memory / context / conversation** | `lib/assistant/*`, `communications/*`, `workingSet.ts`, `contextEngine.ts`, `atlasMemory.ts`, retention/briefing watermark | Memory is not a second source of truth; watermark advances on delivery; project scope; no cross-project leakage | AGENTS §3.66–3.67, `ATLAS_RUNTIME_CURRENT_STATE` §40 | assistant/*, retention, state grounding suites | A1, A4 |
+| **A4 — Chat / routing / tools / claims** | `agentController.ts`, `atlasRuntime/*`, `toolExecutor.ts`, `toolSchemas.ts`, `cloudConsent.ts`, `cloudProviderFactory.ts`, `openRouterService.ts`, `defaultCloudRoute.ts`, prompts/directives | One assistant, one executor; authority from the user's words; `wasApplied`; claim verification; cloud consent fail-closed; tool catalogue generated | CLAUDE §0, AGENTS "Atlas identity", "One executor", ADR-04, `ATLAS_RUNTIME_CURRENT_STATE` §29–41 | Atlas runtime/claim/authority/consent suites, cloud agent harnesses | A3, A5, A8 |
+| **A5 — JARVIS / Missions / Watch / Playbooks** | `lib/jarvis/*`, `autonomousAgent/*`, `playbooks/*`, `intentRunner.ts`, `repeatGuard.ts` | Parent-only writes; workers read-only; approval bound/one-shot; no completion while pending; Playbook quarantine; no model-managed autonomy | `ATLAS_JARVIS_FOUNDATION.md`, `ATLAS_JARVIS_PHASE_B.md`, AGENTS JARVIS sections | Jarvis Phase B/offline/workday, mission/watch/status harnesses, loop invariant suites | A1, A4, A8 |
+| **A6 — External integrations** | `src-tauri/src/api_server.rs`, `telegram_bot.rs`, `renderer_bridge.rs`, `scripts/outlook_*.ps1`, `rendererToolBridge.ts`, `assistant/progressiveSearch.ts` | One executor; writes fail closed without authority; loopback/Host/CORS; read-only Outlook; exactly-once provider identity | AGENTS "External chat authority", "One assistant", ADR-04 | `api_server` security tests, `telegramChatPath`, `oneAssistant`, Outlook reader tests, legacy E2E | A4, A8 |
+| **A7 — UI / settings / i18n / navigation** | `src/renderer/pages`, `components`, `i18n`, `navItems.ts`, `smartRouter.ts`, `dateFormat.ts`, `currencyFormat.ts` | Shadcn primitives; no `toLocale*`; status vocabularies from lib; no self-recursive helpers; empty vs failed reads | AGENTS §4 UI/date/money, §6 Definition of Done | i18n/locale/UI discipline, settings coverage, visual/lifecycle native suites | A1, A4 |
+| **A8 — Security & authority boundaries** | `mutationAuthority.ts`, `writeEnvelope.ts`, `humanApproval.ts`, `projectAuthority.ts`, `projectLifecycle.ts`, `cloudConsent.ts`, credentials/encryption, CSP, `exportUtils.ts`, `validate_path` | Fail closed; canonical identity; no model-owned authority; approval binding; secrets never logged; print sandbox | SECURITY_CLOSURE_REPORT.md, AGENTS §"Security closure", §"authority" | security/discipline/sandbox/authority suites, native approval harnesses | A1, A4, A5, A6 |
+| **A9 — Cross-system / release reliability** | `build.ps1`, `tauri.conf.json`, `release-archive/*`, `.e2e-tauri/*`, startup/restart/offline paths, manifests | Installed ≠ source; version owners move together; isolated launch guard; no production mutation; evidence honesty | `ATLAS_RELEASE_PROCESS.md`, this report, release manifests | Native matrix, restore drills, installer acceptance | All |
+
+**Coordination rules:** three to five agents may run in parallel on read-only investigation. No two
+agents may edit the same file. Only one correction increment at a time, coordinated by the main
+agent. Every cross-system claim (A9) requires an independent reviewer who did not author the finding.
+
+**Evidence format per finding:** unique ID; subsystem and integration boundary; source
+file/function/line; expected behaviour; observed behaviour; exact reproduction; native/unit/
+integration evidence; data-integrity or user impact; severity and confidence; smallest proposed
+correction; required regression coverage; status (`verified` / `suspected` / `blocked`). **No PASS
+from code inspection alone. No speculative vulnerability presented as confirmed.**
+
+---
+
+## 10. End-to-end integration scenario matrix
+
+All scenarios use real application interfaces (IPC, real UI where specified, real executor) — never
+fabricated database inserts. Expected results are declared before execution.
+
+| # | Scenario | Steps | Expected result before execution |
+|---|---|---|---|
+| E2E-1 | Document intelligence | Import a multi-sheet document → ingest → search/retrieve → Atlas answer with source → restart | Source text searchable; answer cites the source; provenance persists; no invented identifier; restart preserves the index and citation |
+| E2E-2 | Memory & continuity | Project-scoped conversation → store a durable memory/decision → new session asks a follow-up | Correct project scope; memory retrieved; no cross-project leakage; no invented fact; explicit uncertainty if unavailable |
+| E2E-3 | Meeting → task workflow | Meeting minutes → extract actions → review proposals → approve → verify task/register update → dashboard refresh | Exactly one task per approved proposal; declined proposal writes nothing; evidence quote preserved; dashboard count updates; restart preserves |
+| E2E-4 | Mission lifecycle | Create Mission → observe relevant state → evaluate through the existing permitted runtime → proposal/notification → verify persisted outcome | One Mission; duplicate refused; outcome persisted and attributable; no unsupported write; monitoring state truthful |
+| E2E-5 | Event Watch | Create watch → supported event occurs → notification → duplicate delivery → restart → cancel | One notification per event; dedup by event identity; armed state survives restart; cancel stops delivery; no autonomy enabled |
+| E2E-6 | Cloud-first Atlas | Select cloud route → consent (per-request and conversation) → tool call → continuation → verified write → final answer | Correct provider/model; no request before consent; exact authority; exactly one write; confirmation is app-generated; claim check passes |
+| E2E-7 | External access | Operator endpoint and Telegram supported reads; attempt an unsupported write | Reads succeed with correct identity; unsupported writes fail closed with `NO_MATCHING_GRANT`; no row created; truthful message |
+| E2E-8 | Reliability | Clean launch → several workflows → app restart → data consistency → offline/local recovery | No duplicates; conversations/tasks/Missions/watches persist; offline behaves as documented; no silent success on failure |
+| E2E-9 | Lifecycle & visibility | Freeze/close a project → verify Atlas refusal and parked-project display → reactivate | Reads still work; writes refused; proactive surfaces exclude parked work; no data deleted; reactivation restores management |
+| E2E-10 | Consent boundary | Conversation grant → change provider/model/project → revoke → next request | Indicator hides on change; Revoke withdraws only that conversation+project; next request prompts; denial sends nothing |
+
+---
+
+## 11. Canonical documentation updates in this increment
+
+- **New:** this report.
+- **`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`:** a short readiness section pointing here and correcting
+  the installed-vs-source statement.
+- **`README.md`:** removes the stale “installed release is v3.79.36” statement and states the
+  installed rc.1 plus the 14-commit source delta.
+- **`docs/ATLAS_RUNTIME_CURRENT_STATE.md`:** §42 readiness pointer with the verified baseline and
+  the unverified items.
+- **Preserved:** historical acceptance records, release archives, both stashes, the two unrelated
+  modified docs and all untracked evidence. No historical evidence was rewritten.
+
+**Phase B is intentionally uncommitted for review.** No installer, tag, push, installation,
+deployment, production database write or credential operation was performed.
+
+---
+
+## 12. Current readiness classification
+
+- **Installed release:** v3.79.38-rc.1, accepted on 2026-11-02, schema 44, production DB healthy.
+- **Current source:** HEAD `37112cb`, 14 commits later; unit/TS/PS gates green; **full lint has one
+  test-only error**; Rust suite not re-run; only consent native coverage at HEAD.
+- **Next candidate:** does not exist. Version identity, build, install, upgrade and rollback are
+  untested for this source.
+- **Application BLOCKERs:** none confirmed.
+- **Release-process blockers:** stale/contradictory installed baseline record; version not bumped;
+  no candidate artefact; missing current-build integration acceptance.
+- **Verdict:** `RELEASE BASELINE NEEDS CORRECTION` — correct the installed-build provenance, bump the
+  version, then build and run the matrix before any release declaration.
+
+## 13. One specific next action
+
+**Correct the v3.79.38-rc.1 provenance record and bump the source version, then build the candidate.**
+
+Concretely: add an addendum to `release-archive/v3.79.38-rc.1/BUILD_METADATA.txt` and its manifest
+recording that the installed binary corresponds to `6bc537d` / tree `5d5c57b` (the version-consistent
+commit), set the next version in all five owners, and build an unbundled executable from HEAD as the
+audit baseline. Do not build or install the NSIS package until the audit runs.
+
+---
+
+## 14. Superseding correction — P1-01 Telegram approval identity (2026-11-04)
+
+This section **supersedes the P1-01 status only**. The rest of this readiness assessment and the
+full-system audit remain the discovery record.
+
+- **Original finding:** the push target was persisted before the allowlist check; a numeric group id
+  admitted every participant; `handle_callback_query` queued an approval with no sender check; the
+  renderer drained by approval id only. Source-verified at HEAD.
+- **Correction (closed locally):** `register_inbound_identity` gates the push-target write on the
+  allowlist and records an approval actor only for an individually authorized sender;
+  `send_approval_request` binds approval, actor, chat and project (24 h TTL) in existing prefs;
+  `take_callback_action` validates the binding and persists the decision durably; the drain claims
+  each decision once (`drainedAt`), so a decision made just before shutdown survives a restart;
+  the renderer re-checks a non-empty drained project; legacy unbound approvals fail closed. A failed
+  resend cannot release the binding of an already-delivered card.
+- **Independent review:** a separate adversarial pass reproduced and corrected two durability
+  defects (memory-only decision; failed resend unbinding a delivered card) and re-proved the
+  identity, group, replay, expiry, revocation, corrupted-binding and project-isolation cases.
+- **Still true:** Telegram chat writes remain fail-closed; the ONE executor, approval gate,
+  high-impact rules and claim verifier are unchanged. No schema migration.
+- **Evidence:** `docs/acceptance-evidence/2026-11-04-p1-01-telegram-approval-identity/REPORT.md`;
+  `docs/architecture-decisions/ADR-05-telegram-approval-identity.md`. Focused Rust 32/32, full Rust
+  739/0/11, focused TS 103 + 198 (15 files), `tsc` 0, changed-file ESLint 0 errors. The default full
+  renderer run completes in 244 s with 42 pre-existing `toolExecutor` dynamic-import failures under
+  parallel load (the 7 affected files pass 102/102 together); it is not claimed green. No live
+  Telegram or WebView2 UI run.
+- **Release status:** P1-01 is **CLOSED LOCALLY** in
+  `fix(atlas): bind Telegram approvals to authorized identities`; it is not installed, tagged or
+  pushed. The readiness verdict is still `RELEASE BASELINE NEEDS CORRECTION` because P1-02, P1-03,
+  P1-04 and the release provenance/version work are untouched. No installer, installation, tag,
+  push or production data change was performed.

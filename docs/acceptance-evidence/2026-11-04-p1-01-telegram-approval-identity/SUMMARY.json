@@ -1,0 +1,46 @@
+{
+  "baseline": {
+    "branch": "feat/atlas-b2-project-intelligence",
+    "head": "37112cbbf6019df7712862d7683fe61c4b92decc",
+    "tree": "ee3db8c4e693b2e07bf5c9e40643614734391a2e",
+    "installed_release": "v3.79.38-rc.1"
+  },
+  "independent_review": {
+    "reproduced_defects": [
+      "consumed decision lived only in process memory (lost on restart)",
+      "failed resend deleted the binding of an already-delivered card"
+    ],
+    "corrections": [
+      "decision persisted in the approval binding and claimed once by the drain",
+      "bind records whether the send created the binding; only that send may release it"
+    ],
+    "concurrent_duplicate_callbacks": "accepted exactly once"
+  },
+  "focused_rust": { "passed": 32, "failed": 0, "ignored": 0 },
+  "full_rust": { "passed": 739, "failed": 0, "ignored": 11, "filtered": 66, "seconds": 228.53 },
+  "focused_vitest": { "files": 6, "tests": 103, "failed": 0 },
+  "approval_autonomy_vitest": { "files": 9, "tests": 198, "failed": 0 },
+  "full_renderer": {
+    "files": 550,
+    "files_passed": 526,
+    "files_failed": 7,
+    "files_skipped": 17,
+    "tests": 9119,
+    "tests_passed": 9052,
+    "tests_failed": 42,
+    "tests_skipped": 25,
+    "seconds": 244.13,
+    "failure_class": "toolExecutor dynamic-import undefined under parallel load (pre-existing)",
+    "failed_files_together": { "files": 7, "tests": 102, "failed": 0 }
+  },
+  "typescript": { "exit": 0, "errors": 0 },
+  "eslint_changed_files": { "exit": 0, "errors": 0, "warnings": 5 },
+  "source_encoding": { "passed": 4, "failed": 0 },
+  "non_vacuity": {
+    "inbound_without_allowlist_guard": "FAILED as expected: attacker chat 999 became the push target",
+    "callback_without_binding_checks": "FAILED as expected: missing-approval callback was accepted",
+    "memory_only_decision": "FAILED as expected: binding decision None; restart delivered 0 instead of 1",
+    "failed_resend_released_binding": "FAILED as expected: delivered binding chatId became None"
+  },
+  "native_scope": "Rust/native integration through the real handler functions and real on-disk SQLite; no live Telegram bot, no WebView2 UI claim"
+}

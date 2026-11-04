@@ -59,6 +59,10 @@ import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import type { AgentLoopState, ProactiveRuntimeStatus } from '../../lib/autonomousAgent/types';
 import { getSnoozedTasks, unsnoozeTask, type SnoozedTask } from '../../lib/autonomousAgent/snoozeService';
 import { getPendingQuestions, answerQuestion, type AgentQuestion } from '../../lib/autonomousAgent/agentQuestionService';
+import {
+  telegramApprovalMatchesRequest,
+  type TelegramApprovalDrainResult,
+} from '../../lib/telegramApprovalBinding';
 import { cn } from '@/shared/utils/cn';
 import { providerUsesCloud } from '../../lib/aiRouting';
 import { formatTime } from '../../lib/dateFormat';
@@ -182,15 +186,27 @@ export function AutonomousAgentPanel() {
     if (!isEnabled || pendingApprovals.length === 0) return;
     const pollTelegramApprovals = async () => {
       try {
-        const results = await tauriAdapter.invoke<Array<{ approvalId: string; approved: boolean }>>(
+        const results = await tauriAdapter.invoke<TelegramApprovalDrainResult[]>(
           'telegram:drainApprovalResults', undefined
         );
         if (!results || results.length === 0) return;
 
         const store = useAutonomousAgentStore.getState();
-        for (const { approvalId, approved } of results) {
+        for (const result of results) {
+          const { approvalId, approved } = result;
           const req = store.pendingApprovals.find((r) => r.id === approvalId);
           if (!req) continue;
+          // Rust already bound sender, chat, approval and project. Re-check the
+          // project here too: a drained result must never select another
+          // project's plan, and a legacy result without a project fails closed.
+          if (!telegramApprovalMatchesRequest(result, req)) {
+            appError(
+              '[TelegramApproval]',
+              'Refused a Telegram approval bound to a different project',
+              { approvalId, expectedProjectId: req.projectId, receivedProjectId: result.projectId }
+            );
+            continue;
+          }
 
           if (approved) {
             try {

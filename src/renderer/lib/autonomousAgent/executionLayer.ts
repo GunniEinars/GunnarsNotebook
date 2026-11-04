@@ -196,6 +196,17 @@ export async function executePlan(
         toolName: step.toolName,
         reasoning: plan.reasoning.slice(0, 200),
         projectName,
+        projectId,
+      }).then((sent) => {
+        // `false` means no individually authorized operator could be bound, so
+        // no Telegram card was delivered. The in-app card is still the authority;
+        // record why nothing reached the phone instead of failing silently.
+        if (sent === false) {
+          appWarn(
+            '[ExecutionLayer]',
+            `Telegram approval ${approvalRequest.id} not delivered — no individually authorized operator is bound`
+          );
+        }
       }).catch(() => { /* Telegram may not be configured — non-fatal */ });
     }
 

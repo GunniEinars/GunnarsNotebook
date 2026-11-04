@@ -1,4 +1,4 @@
-﻿/**
+/**
  * telegram_bot.rs — Telegram Bot integration for Gunnars Notebook.
  *
  * Handles two message types:
@@ -29,29 +29,137 @@ struct BotState {
 
 static BOT_STATE: Lazy<Mutex<Option<BotState>>> = Lazy::new(|| Mutex::new(None));
 
-// Stores the most recent chat_id seen — used for proactive push notifications
+// Stores the most recent chat_id seen — used for proactive push notifications.
+// P1-01: this is updated ONLY for a sender the allowlist accepts, so an
+// unauthorized Telegram user can never redirect Atlas alerts or become the
+// approval target.
 static LAST_KNOWN_CHAT_ID: Lazy<Mutex<i64>> = Lazy::new(|| Mutex::new(0));
 
-// Approval results from Telegram inline keyboard — drained by `telegram_drain_approval_results`
-// Each entry: (approval_id, is_approved)
-static TELEGRAM_APPROVAL_RESULTS: Lazy<Mutex<Vec<(String, bool)>>> =
-    Lazy::new(|| Mutex::new(Vec::new()));
+/// How long a Telegram approval callback remains valid after delivery. A stale
+/// card is refused and needs a new approval; the in-app card is unchanged.
+const APPROVAL_BINDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+/// Bindings are pruned after this long, whatever their state. Keeps the
+/// existing `main` prefs JSON bounded without a schema migration.
+const APPROVAL_BINDING_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const MAX_APPROVAL_BINDINGS: usize = 100;
 
-/// Drain all pending Telegram approval results (approve/reject from inline keyboard).
-/// Returns all accumulated results since last drain and clears the queue.
-pub fn drain_approval_results() -> Vec<(String, bool)> {
-    let mut queue = TELEGRAM_APPROVAL_RESULTS.lock().unwrap();
-    std::mem::take(&mut *queue)
+/// A validated Telegram approval result. `project_id` rides along so the
+/// renderer can refuse a result that does not name the approval's own project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApprovalResult {
+    pub approval_id: String,
+    pub approved: bool,
+    pub project_id: String,
+}
+
+/// Drain all VALIDATED Telegram approval decisions (approve/reject from the
+/// inline keyboard) exactly once.
+///
+/// The decision is written into the approval binding at callback time, not into
+/// a process-memory queue: a decision made while the app is closing (or before
+/// the renderer's next poll) survives a restart instead of being lost. A
+/// decision is claimed here — `drainedAt` is persisted BEFORE it is returned —
+/// so two drains can never deliver the same decision twice, and a crash after
+/// the claim cannot re-apply a write. If the claim is persisted but the
+/// renderer never processes it, the approval row remains pending in the app.
+pub fn drain_approval_results() -> Vec<ApprovalResult> {
+    let guard = crate::database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+
+    let mut prefs = read_prefs_with(conn);
+    let Some(bindings) = prefs["telegramApprovalBindings"].as_object_mut() else {
+        return Vec::new();
+    };
+
+    let now = now_ms();
+    let mut results = Vec::new();
+    let mut changed = false;
+
+    for (approval_id, value) in bindings.iter_mut() {
+        let Some(mut binding) = binding_from_value(value) else {
+            continue;
+        };
+        let Some(decision) = binding.decision.clone() else {
+            continue;
+        };
+        if binding.drained_at.is_some() {
+            continue;
+        }
+
+        let consumed_at = binding.consumed_at.unwrap_or(binding.created_at);
+        binding.drained_at = Some(now);
+        *value = binding_to_value(&binding);
+        changed = true;
+
+        // Only the two decisions this transport writes are executable. Anything
+        // else in a corrupted binding is dropped, never guessed into an approve.
+        let approved = match decision.as_str() {
+            "approve" => true,
+            "reject" => false,
+            _ => continue,
+        };
+
+        // The 24-hour callback TTL is also the delivery policy: a decision older
+        // than that is NOT applied. The in-app approval card remains the authority.
+        if now - consumed_at <= APPROVAL_BINDING_TTL_MS {
+            results.push(ApprovalResult {
+                approval_id: approval_id.clone(),
+                approved,
+                project_id: binding.project_id.clone(),
+            });
+        }
+    }
+
+    if changed {
+        // The claim must be durable BEFORE a result is handed to the renderer.
+        // If it cannot be written, deliver nothing this cycle and retry later;
+        // that keeps the decision recoverable and prevents a double delivery.
+        if let Err(e) = write_prefs_with(conn, &prefs) {
+            eprintln!(
+                "[TelegramBot] Failed to persist drained approval decisions: {}",
+                e
+            );
+            return Vec::new();
+        }
+    }
+    results
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Send an approval request message with inline keyboard buttons.
 /// approval_id is embedded in the callback data so the bot can route the response.
-pub async fn send_approval_request(token: &str, approval_id: &str, message: &str) -> bool {
-    let chat_id = { *LAST_KNOWN_CHAT_ID.lock().unwrap() };
-    if chat_id == 0 {
-        println!("[TelegramBot] No known chat_id for approval request — not sent");
-        return false;
-    }
+///
+/// Delivery is bound to the last INDIVIDUALLY authorized operator, not merely the
+/// last allowlisted chat: a numeric group-chat id authorizes messages from that
+/// group but cannot by itself authorize any participant to resolve an approval.
+/// If no such operator is known, nothing is sent (fail closed) and the in-app
+/// approval card remains the only authority.
+pub async fn send_approval_request(
+    token: &str,
+    approval_id: &str,
+    message: &str,
+    project_id: &str,
+) -> bool {
+    let bound = match bind_approval_for_send(approval_id, project_id) {
+        Some(b) => b,
+        None => {
+            println!(
+                "[TelegramBot] No individually authorized operator for approval {} — not sent",
+                approval_id
+            );
+            return false;
+        }
+    };
+    let chat_id = bound.binding.chat_id;
 
     let url = format!("{}{}/sendMessage", TELEGRAM_API_BASE, token);
     let client = reqwest::Client::new();
@@ -81,11 +189,13 @@ pub async fn send_approval_request(token: &str, approval_id: &str, message: &str
             } else {
                 let status = resp.status();
                 eprintln!("[TelegramBot] Failed to send approval request: HTTP {}", status);
+                release_failed_binding(approval_id, &bound);
                 false
             }
         }
         Err(e) => {
             eprintln!("[TelegramBot] Error sending approval request: {}", e);
+            release_failed_binding(approval_id, &bound);
             false
         }
     }
@@ -480,11 +590,89 @@ async fn polling_loop(
 struct CallbackQuery {
     id: String,
     from: serde_json::Value,
-    #[allow(dead_code)]
     message: Option<serde_json::Value>,
     #[allow(dead_code)]
     chat_instance: Option<String>,
     data: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum CallbackProcessing {
+    Accept {
+        approval_id: String,
+        approved: bool,
+        chat_id: i64,
+        project_id: String,
+    },
+    Refuse {
+        approval_id: Option<String>,
+        reason: &'static str,
+        chat_id: i64,
+    },
+}
+
+/// The REAL authorization logic for an inline-keyboard callback, separated from
+/// the network acknowledgement so it can be tested directly.
+///
+/// Nothing is delivered and no binding is consumed unless the actor, chat, approval
+/// row and project all match the binding recorded when the card was delivered.
+fn take_callback_action(callback: &CallbackQuery, now: i64) -> CallbackProcessing {
+    let actor_id = callback.from["id"].as_i64().unwrap_or(0);
+    let actor_username = callback.from["username"].as_str().unwrap_or("");
+    // A callback belongs to the chat that holds the message with the keyboard —
+    // NOT to `from.id`. Using `from.id` as the chat (the old code) both addressed
+    // group confirmations to a non-existent private chat and lost the binding.
+    let chat_id = callback
+        .message
+        .as_ref()
+        .and_then(|m| m["chat"]["id"].as_i64())
+        .unwrap_or(0);
+
+    let data = callback.data.as_deref().unwrap_or("");
+    let (action, approval_id) = match data.split_once(':') {
+        Some((action, id)) if !id.is_empty() => (action, id),
+        _ => {
+            return CallbackProcessing::Refuse {
+                approval_id: None,
+                reason: "invalid_callback_data",
+                chat_id,
+            }
+        }
+    };
+
+    let approved = match action {
+        "approve" => true,
+        "reject" => false,
+        _ => {
+            return CallbackProcessing::Refuse {
+                approval_id: Some(approval_id.to_string()),
+                reason: "unknown_callback_action",
+                chat_id,
+            }
+        }
+    };
+
+    if chat_id == 0 {
+        return CallbackProcessing::Refuse {
+            approval_id: Some(approval_id.to_string()),
+            reason: "callback_chat_missing",
+            chat_id,
+        };
+    }
+
+    match consume_approval_binding(approval_id, actor_id, actor_username, chat_id, now, approved) {
+        Ok(binding) => CallbackProcessing::Accept {
+            approval_id: approval_id.to_string(),
+            approved,
+            chat_id,
+            project_id: binding.project_id,
+        },
+        Err(reason) => CallbackProcessing::Refuse {
+            approval_id: Some(approval_id.to_string()),
+            reason,
+            chat_id,
+        },
+    }
 }
 
 async fn handle_callback_query(
@@ -492,46 +680,59 @@ async fn handle_callback_query(
     token: &str,
     callback: &CallbackQuery,
 ) -> Result<(), String> {
-    let chat_id = callback.from["id"].as_i64().unwrap_or(0);
-    let data = callback.data.as_deref().unwrap_or("");
-    
-    println!("[TelegramBot] Callback query: {} from user {}", data, chat_id);
-    
-    let parts: Vec<&str> = data.splitn(2, ':').collect();
-    if parts.len() != 2 {
-        println!("[TelegramBot] Invalid callback data format");
-        return answer_callback_query(client, token, &callback.id, "Invalid command").await;
-    }
-    
-    let action = parts[0];
-    let target_id = parts[1];
-    
-    match action {
-        "approve" => {
-            println!("[TelegramBot] Approving action: {}", target_id);
-            // Push approval result to queue — drained by frontend polling
-            {
-                let mut queue = TELEGRAM_APPROVAL_RESULTS.lock().unwrap();
-                queue.push((target_id.to_string(), true));
+    match take_callback_action(callback, now_ms()) {
+        CallbackProcessing::Accept {
+            approved, chat_id, ..
+        } => {
+            if approved {
+                let _ = answer_callback_query(
+                    client,
+                    token,
+                    &callback.id,
+                    "Approved! ✅ Executing now…",
+                    false,
+                )
+                .await;
+                send_message(
+                    client,
+                    token,
+                    chat_id,
+                    "✅ *Approved* — Atlas is executing the action now. You'll get a confirmation shortly.",
+                )
+                .await;
+            } else {
+                let _ = answer_callback_query(client, token, &callback.id, "Dismissed ❌", false).await;
+                send_message(
+                    client,
+                    token,
+                    chat_id,
+                    "❌ *Dismissed* — action will not be executed.",
+                )
+                .await;
             }
-            let _ = answer_callback_query(client, token, &callback.id, "Approved! ✅ Executing now…").await;
-            send_message(client, token, chat_id, "✅ *Approved* — Atlas is executing the action now. You'll get a confirmation shortly.").await;
         }
-        "reject" => {
-            println!("[TelegramBot] Rejecting action: {}", target_id);
-            {
-                let mut queue = TELEGRAM_APPROVAL_RESULTS.lock().unwrap();
-                queue.push((target_id.to_string(), false));
-            }
-            let _ = answer_callback_query(client, token, &callback.id, "Dismissed ❌").await;
-            send_message(client, token, chat_id, "❌ *Dismissed* — action will not be executed.").await;
-        }
-        _ => {
-            println!("[TelegramBot] Unknown callback action: {}", action);
-            let _ = answer_callback_query(client, token, &callback.id, "Unknown command").await;
+        CallbackProcessing::Refuse {
+            approval_id,
+            reason,
+            chat_id: _,
+        } => {
+            // No decision, no binding change and no success message. The
+            // alert is shown only to the person who pressed the button.
+            println!(
+                "[TelegramBot] Refused callback for {:?}: {}",
+                approval_id, reason
+            );
+            let _ = answer_callback_query(
+                client,
+                token,
+                &callback.id,
+                "This approval could not be applied.",
+                true,
+            )
+            .await;
         }
     }
-    
+
     Ok(())
 }
 
@@ -540,21 +741,23 @@ async fn answer_callback_query(
     token: &str,
     callback_id: &str,
     text: &str,
+    show_alert: bool,
 ) -> Result<(), String> {
     let url = format!("{}{}/answerCallbackQuery", TELEGRAM_API_BASE, token);
-    
+
     let body = serde_json::json!({
         "callback_query_id": callback_id,
-        "text": text
+        "text": text,
+        "show_alert": show_alert
     });
-    
+
     client
         .post(&url)
         .json(&body)
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    
+
     Ok(())
 }
 
@@ -601,28 +804,18 @@ async fn process_message(
     message: &serde_json::Value,
     data_dir: &PathBuf,
 ) {
-    let chat_id = match message["chat"]["id"].as_i64() {
-        Some(id) => id,
-        None => return,
-    };
-
-    // Remember chat_id for proactive push notifications. Persist to the DB so it
-    // survives app restarts — otherwise the in-memory id resets to 0 on every
-    // launch and Atlas can't push until the user re-messages the bot. We also
-    // store the sender's @username so Settings can show WHO alerts reach.
-    {
-        let mut last_id = LAST_KNOWN_CHAT_ID.lock().unwrap();
-        *last_id = chat_id;
+    // The allowlist decision and the push-target write are ONE operation. A
+    // blocked sender must not be able to redirect Atlas alerts or establish an
+    // approval identity, so `register_inbound_identity` writes nothing unless
+    // the message passes the existing allowlist.
+    let identity = register_inbound_identity(message);
+    if identity.chat_id == 0 {
+        return;
     }
-    let from_username = message["from"]["username"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-    persist_push_target(chat_id, from_username.as_deref());
+    let chat_id = identity.chat_id;
 
-    // Allowlist check first — blocks all message types equally
-    if !is_sender_allowed(message) {
-        let from = message["from"]["username"].as_str().unwrap_or("unknown");
+    if !identity.allowed {
+        let from = identity.username.as_deref().unwrap_or("unknown");
         println!(
             "[TelegramBot] Blocked message from @{} (not in allowlist)",
             from
@@ -2185,52 +2378,472 @@ fn create_telegram_ingest(
     Ok(())
 }
 
-// ── Allowlist check ───────────────────────────────────────────────────────────
+// ── Allowlist, identity and approval binding (P1-01) ─────────────────────────
+//
+// Two questions, deliberately answered differently:
+//   * may this CHAT talk to the bot at all (the existing allowlist semantics); and
+//   * is this individual PERSON authorized to resolve an approval.
+// A numeric group-chat id authorizes the group's messages, but it NEVER
+// authorizes an individual participant to approve a write.
 
-fn is_sender_allowed(message: &serde_json::Value) -> bool {
-    let allowlist_str = match read_allowlist_from_db() {
-        Some(s) => s,
-        None => {
-            // No preferences set → deny by default (security posture)
-            println!("[TelegramBot] No allowlist configured — blocking message. Set allowlist in Settings.");
-            return false;
-        }
-    };
+#[derive(Debug, Clone, PartialEq)]
+struct InboundIdentity {
+    allowed: bool,
+    chat_id: i64,
+    chat_type: String,
+    sender_id: i64,
+    username: Option<String>,
+    individually_authorized: bool,
+}
 
-    if allowlist_str.trim().is_empty() {
-        // Empty allowlist → deny by default
-        println!(
-            "[TelegramBot] Empty allowlist — blocking message. Add usernames/IDs in Settings."
-        );
-        return false;
-    }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct ApprovalBinding {
+    #[serde(rename = "chatId")]
+    chat_id: i64,
+    #[serde(rename = "chatType", default)]
+    chat_type: String,
+    #[serde(rename = "actorId")]
+    actor_id: i64,
+    #[serde(rename = "actorUsername", default)]
+    actor_username: String,
+    #[serde(rename = "projectId", default)]
+    project_id: String,
+    #[serde(rename = "createdAt")]
+    created_at: i64,
+    #[serde(rename = "expiresAt")]
+    expires_at: i64,
+    #[serde(rename = "consumedAt", default)]
+    consumed_at: Option<i64>,
+    /// `"approve"` / `"reject"` once a validated callback consumed the binding.
+    /// Persisted so a decision outlives the process (P1-01 durability).
+    #[serde(rename = "decision", default)]
+    decision: Option<String>,
+    /// Set when the renderer drain CLAIMED the decision. A set value is never
+    /// returned again, so one callback can never apply twice.
+    #[serde(rename = "drainedAt", default)]
+    drained_at: Option<i64>,
+}
 
-    let from_username = message["from"]["username"]
-        .as_str()
-        .unwrap_or("")
-        .to_lowercase();
-    let chat_id = message["chat"]["id"].as_i64().unwrap_or(0);
+/// A binding from the delivery path, with where it came from. A resend reuses
+/// the SAME live binding (`newly_created == false`); a failed resend must never
+/// release a binding an earlier successful send created.
+#[derive(Debug, Clone, PartialEq)]
+struct BoundApproval {
+    binding: ApprovalBinding,
+    newly_created: bool,
+}
 
-    for line in allowlist_str.lines() {
+fn parse_allowlist(allowlist: &str) -> (Vec<String>, Vec<i64>) {
+    let mut usernames = Vec::new();
+    let mut ids = Vec::new();
+    for line in allowlist.lines() {
         let entry = line.trim();
         if entry.is_empty() {
             continue;
         }
-        if entry.starts_with('@') {
-            // Match @username (case-insensitive)
-            let entry_username = entry.trim_start_matches('@').to_lowercase();
-            if !from_username.is_empty() && entry_username == from_username {
-                return true;
+        if let Some(name) = entry.strip_prefix('@') {
+            let lower = name.trim().to_lowercase();
+            if !lower.is_empty() {
+                usernames.push(lower);
             }
-        } else if let Ok(allowed_id) = entry.parse::<i64>() {
-            // Match numeric chat ID
-            if allowed_id == chat_id {
-                return true;
-            }
+        } else if let Ok(id) = entry.parse::<i64>() {
+            ids.push(id);
+        }
+    }
+    (usernames, ids)
+}
+
+fn username_allowed(username: &str, allowed_usernames: &[String]) -> bool {
+    !username.is_empty() && allowed_usernames.iter().any(|u| u == username)
+}
+
+fn identity_allowed(
+    user_id: i64,
+    username: &str,
+    allowed_usernames: &[String],
+    allowed_ids: &[i64],
+) -> bool {
+    if user_id != 0 && allowed_ids.iter().any(|id| *id == user_id) {
+        return true;
+    }
+    username_allowed(username, allowed_usernames)
+}
+
+/// Evaluate one inbound message against an allowlist string. Pure: the caller
+/// decides whether and how to persist the result.
+fn evaluate_inbound(message: &serde_json::Value, allowlist: &str) -> InboundIdentity {
+    let chat_id = message["chat"]["id"].as_i64().unwrap_or(0);
+    let chat_type = message["chat"]["type"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let sender_id = message["from"]["id"].as_i64().unwrap_or(0);
+    let username = message["from"]["username"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase());
+
+    let (allowed_usernames, allowed_ids) = parse_allowlist(allowlist);
+    let empty_allowlist = allowed_usernames.is_empty() && allowed_ids.is_empty();
+    let name = username.as_deref().unwrap_or("");
+
+    // Chat-level authorization, preserving the existing allowlist semantics:
+    // an @username of the sender, or the numeric CHAT id (so a private chat's
+    // user id and an allowlisted group id both work as before).
+    let chat_authorized = !empty_allowlist
+        && chat_id != 0
+        && sender_id != 0
+        && (allowed_ids.iter().any(|id| *id == chat_id)
+            || username_allowed(name, &allowed_usernames));
+
+    // Individual authorization for approvals: the numeric entry must match the
+    // SENDER's user id, never the group chat id.
+    let individually_authorized = !empty_allowlist
+        && sender_id != 0
+        && (allowed_ids.iter().any(|id| *id == sender_id)
+            || username_allowed(name, &allowed_usernames));
+
+    InboundIdentity {
+        allowed: chat_authorized,
+        chat_id,
+        chat_type,
+        sender_id,
+        username,
+        individually_authorized,
+    }
+}
+
+// ── Prefs access that does not re-lock the non-reentrant connection ──────────
+
+fn read_prefs_with(conn: &rusqlite::Connection) -> serde_json::Value {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM user_preferences WHERE key = 'main'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    raw.and_then(|s| serde_json::from_str(&s).ok())
+        .filter(|v: &serde_json::Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn write_prefs_with(
+    conn: &rusqlite::Connection,
+    prefs: &serde_json::Value,
+) -> Result<(), String> {
+    let json_str = serde_json::to_string(prefs).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('main', ?1)",
+        rusqlite::params![json_str],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn read_allowlist_with(conn: &rusqlite::Connection) -> Option<String> {
+    read_prefs_with(conn)["telegramAllowlist"]
+        .as_str()
+        .map(|s| s.to_string())
+}
+
+/// Record the push target and, only when the sender is individually authorized,
+/// the identity an approval may later be bound to. This is the ONE inbound
+/// side-effect function; a blocked sender changes no durable state.
+fn register_inbound_identity(message: &serde_json::Value) -> InboundIdentity {
+    let guard = crate::database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return evaluate_inbound(message, ""),
+    };
+
+    let allowlist = read_allowlist_with(conn).unwrap_or_default();
+    let identity = evaluate_inbound(message, &allowlist);
+
+    if identity.allowed {
+        if let Ok(mut last) = LAST_KNOWN_CHAT_ID.lock() {
+            *last = identity.chat_id;
+        }
+
+        let mut prefs = read_prefs_with(conn);
+        prefs["telegramChatId"] = serde_json::json!(identity.chat_id);
+        prefs["telegramChatType"] = serde_json::json!(identity.chat_type);
+        if let Some(ref username) = identity.username {
+            prefs["telegramChatUsername"] = serde_json::json!(username);
+        }
+        if identity.individually_authorized {
+            prefs["telegramActorId"] = serde_json::json!(identity.sender_id);
+            prefs["telegramActorUsername"] =
+                serde_json::json!(identity.username.clone().unwrap_or_default());
+        }
+        if let Err(e) = write_prefs_with(conn, &prefs) {
+            eprintln!("[TelegramBot] Failed to persist inbound identity: {}", e);
         }
     }
 
-    false
+    identity
+}
+
+fn binding_from_value(value: &serde_json::Value) -> Option<ApprovalBinding> {
+    serde_json::from_value(value.clone()).ok()
+}
+
+fn binding_to_value(binding: &ApprovalBinding) -> serde_json::Value {
+    serde_json::to_value(binding).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn prune_bindings(bindings: &mut serde_json::Map<String, serde_json::Value>, now: i64) {
+    bindings.retain(|_, value| {
+        let created = value
+            .get("createdAt")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        now - created <= APPROVAL_BINDING_RETENTION_MS
+    });
+
+    if bindings.len() > MAX_APPROVAL_BINDINGS {
+        let mut entries: Vec<(String, i64)> = bindings
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    value.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(0),
+                )
+            })
+            .collect();
+        entries.sort_by_key(|(_, created)| *created);
+        let excess = bindings.len() - MAX_APPROVAL_BINDINGS;
+        for (key, _) in entries.into_iter().take(excess) {
+            bindings.remove(&key);
+        }
+    }
+}
+
+/// Bind a new approval to the current individually authorized operator. Returns
+/// `None` when no such operator is known, when the allowlist no longer covers
+/// them, or when this approval already has a DIFFERENT binding (no re-aiming).
+fn bind_approval_for_current_operator(
+    approval_id: &str,
+    project_id: &str,
+) -> Option<ApprovalBinding> {
+    bind_approval_for_send(approval_id, project_id).map(|bound| bound.binding)
+}
+
+/// The delivery-path bind. Reports whether this call CREATED the binding, so a
+/// failed send releases only what this send created.
+fn bind_approval_for_send(approval_id: &str, project_id: &str) -> Option<BoundApproval> {
+    if approval_id.trim().is_empty() {
+        return None;
+    }
+
+    let guard = crate::database::get_connection();
+    let conn = guard.as_ref()?;
+    let allowlist = read_allowlist_with(conn).unwrap_or_default();
+    let (usernames, ids) = parse_allowlist(&allowlist);
+
+    let mut prefs = read_prefs_with(conn);
+    let chat_id = prefs["telegramChatId"].as_i64().unwrap_or(0);
+    let chat_type = prefs["telegramChatType"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let mut actor_id = prefs["telegramActorId"].as_i64().unwrap_or(0);
+    let mut actor_username = prefs["telegramActorUsername"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+
+    // Legacy private-chat prefs predate `telegramActorId`/`telegramChatType`.
+    // A positive chat id in a private chat IS the user id, and the stored
+    // username was that user's. Recover it only when the allowlist individually
+    // authorizes it, so an upgraded private-chat setup keeps working without
+    // requiring a new message. A group id is negative and never reaches here.
+    if actor_id == 0
+        && chat_id > 0
+        && (chat_type.is_empty() || chat_type == "private")
+    {
+        let legacy_username = prefs["telegramChatUsername"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if identity_allowed(chat_id, &legacy_username, &usernames, &ids) {
+            actor_id = chat_id;
+            actor_username = legacy_username;
+        }
+    }
+
+    if chat_id == 0
+        || actor_id == 0
+        || !identity_allowed(actor_id, &actor_username, &usernames, &ids)
+    {
+        return None;
+    }
+
+    let now = now_ms();
+    if !prefs["telegramApprovalBindings"].is_object() {
+        prefs["telegramApprovalBindings"] = serde_json::json!({});
+    }
+
+    let binding = {
+        let bindings = prefs["telegramApprovalBindings"].as_object_mut()?;
+        prune_bindings(bindings, now);
+
+        if let Some(existing) = bindings.get(approval_id).and_then(binding_from_value) {
+            // A resend is allowed only for the SAME live binding. This is what stops
+            // an approval from being re-aimed at another chat, user or project.
+            let same = existing.chat_id == chat_id
+                && existing.actor_id == actor_id
+                && existing.project_id == project_id
+                && existing.consumed_at.is_none()
+                && existing.expires_at > now;
+            return if same {
+                Some(BoundApproval {
+                    binding: existing,
+                    newly_created: false,
+                })
+            } else {
+                None
+            };
+        }
+
+        let binding = ApprovalBinding {
+            chat_id,
+            chat_type,
+            actor_id,
+            actor_username: actor_username.clone(),
+            project_id: project_id.to_string(),
+            created_at: now,
+            expires_at: now + APPROVAL_BINDING_TTL_MS,
+            consumed_at: None,
+            decision: None,
+            drained_at: None,
+        };
+        bindings.insert(approval_id.to_string(), binding_to_value(&binding));
+        binding
+    };
+
+    // Persist the actor alongside the binding, so a recovered identity survives
+    // the next restart exactly like one learned from a live message.
+    prefs["telegramActorId"] = serde_json::json!(actor_id);
+    prefs["telegramActorUsername"] = serde_json::json!(actor_username);
+
+    if let Err(e) = write_prefs_with(conn, &prefs) {
+        eprintln!("[TelegramBot] Failed to persist approval binding: {}", e);
+        return None;
+    }
+    Some(BoundApproval {
+        binding,
+        newly_created: true,
+    })
+}
+
+/// Remove a binding whose delivery failed, so a later retry can bind again.
+/// Only a binding THIS send created is removed: a failed resend must not
+/// destroy the binding of a card that was already delivered.
+fn release_failed_binding(approval_id: &str, bound: &BoundApproval) {
+    if !bound.newly_created {
+        return;
+    }
+    let created_at = bound.binding.created_at;
+    let guard = crate::database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return,
+    };
+    let mut prefs = read_prefs_with(conn);
+    let Some(bindings) = prefs["telegramApprovalBindings"].as_object_mut() else {
+        return;
+    };
+    let remove = bindings
+        .get(approval_id)
+        .and_then(binding_from_value)
+        .map(|b| b.created_at == created_at && b.consumed_at.is_none())
+        .unwrap_or(false);
+    if remove {
+        bindings.remove(approval_id);
+        let _ = write_prefs_with(conn, &prefs);
+    }
+}
+
+/// Validate a callback against the binding AND the still-pending approval row,
+/// then consume the binding atomically. Every failure is a refusal: nothing is
+/// delivered and no durable state changes beyond the reason in the log.
+fn consume_approval_binding(
+    approval_id: &str,
+    actor_id: i64,
+    actor_username: &str,
+    chat_id: i64,
+    now: i64,
+    approved: bool,
+) -> Result<ApprovalBinding, &'static str> {
+    let guard = crate::database::get_connection();
+    let conn = guard.as_ref().ok_or("database_unavailable")?;
+
+    let allowlist = read_allowlist_with(conn).unwrap_or_default();
+    let (usernames, ids) = parse_allowlist(&allowlist);
+
+    let mut prefs = read_prefs_with(conn);
+    let bindings = prefs["telegramApprovalBindings"]
+        .as_object()
+        .ok_or("unbound")?;
+    let existing = bindings
+        .get(approval_id)
+        .and_then(binding_from_value)
+        .ok_or("unbound")?;
+
+    if existing.consumed_at.is_some() {
+        return Err("already_resolved");
+    }
+    if existing.expires_at <= now {
+        return Err("expired");
+    }
+    if existing.actor_id == 0 || existing.actor_id != actor_id {
+        return Err("wrong_sender");
+    }
+    if existing.chat_id == 0 || existing.chat_id != chat_id {
+        return Err("wrong_chat");
+    }
+
+    // The actor must STILL be individually authorized. Accept the bound or the
+    // current username for the same numeric user id (a username may have been
+    // renamed since delivery; the numeric id is the identity).
+    let bound_name_ok = identity_allowed(
+        existing.actor_id,
+        &existing.actor_username,
+        &usernames,
+        &ids,
+    );
+    let current_name_ok = identity_allowed(actor_id, actor_username, &usernames, &ids);
+    if !(bound_name_ok || current_name_ok) {
+        return Err("sender_not_authorized");
+    }
+
+    // The approval must still be pending, and it must belong to the project the
+    // card was delivered for. A missing row is resolved, cancelled or expired.
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT project_id, tool_name FROM agent_approvals WHERE id = ?1",
+            rusqlite::params![approval_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    let (row_project, _tool_name) = row.ok_or("not_pending")?;
+    if !existing.project_id.is_empty() && row_project != existing.project_id {
+        return Err("project_mismatch");
+    }
+
+    let mut updated = existing.clone();
+    updated.consumed_at = Some(now);
+    // Persist the DECISION with the consume, not in a process-memory queue: a
+    // callback answered just before shutdown is delivered after the restart.
+    updated.decision = Some(if approved { "approve" } else { "reject" }.to_string());
+    let bindings = prefs["telegramApprovalBindings"]
+        .as_object_mut()
+        .ok_or("unbound")?;
+    bindings.insert(approval_id.to_string(), binding_to_value(&updated));
+    write_prefs_with(conn, &prefs).map_err(|_| "persist_failed")?;
+
+    Ok(updated)
 }
 
 async fn send_message(client: &reqwest::Client, token: &str, chat_id: i64, text: &str) {
@@ -2321,11 +2934,6 @@ fn read_bot_token_from_db() -> Option<String> {
     prefs["telegramBotToken"].as_str().map(|s| s.to_string())
 }
 
-fn read_allowlist_from_db() -> Option<String> {
-    let prefs = read_prefs_json()?;
-    prefs["telegramAllowlist"].as_str().map(|s| s.to_string())
-}
-
 /// Read the persisted chat_id (0 if none). Used to restore the proactive-push
 /// target across app restarts.
 fn read_chat_id_from_db() -> i64 {
@@ -2347,36 +2955,6 @@ pub fn get_push_target() -> (i64, Option<String>) {
                 .map(|s| s.to_string()),
         ),
         None => (0, None),
-    }
-}
-
-/// Persist the proactive-push target (chat_id + optional @username) into the
-/// `main` prefs JSON so it survives restarts. Best-effort — never panics, never
-/// blocks the polling loop.
-fn persist_push_target(chat_id: i64, username: Option<&str>) {
-    let guard = crate::database::get_connection();
-    let conn = match guard.as_ref() {
-        Some(c) => c,
-        None => return,
-    };
-    let existing: String = conn
-        .query_row(
-            "SELECT value FROM user_preferences WHERE key = 'main'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or_else(|_| "{}".to_string());
-    let mut prefs: serde_json::Value =
-        serde_json::from_str(&existing).unwrap_or_else(|_| serde_json::json!({}));
-    prefs["telegramChatId"] = serde_json::json!(chat_id);
-    if let Some(u) = username {
-        prefs["telegramChatUsername"] = serde_json::json!(u);
-    }
-    if let Ok(json_str) = serde_json::to_string(&prefs) {
-        let _ = conn.execute(
-            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('main', ?1)",
-            rusqlite::params![json_str],
-        );
     }
 }
 
@@ -2814,5 +3392,1009 @@ mod catchup_outcome_tests {
                 "telegram_bot.rs must not carry write authority (`{forbidden}`)"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod telegram_approval_identity_tests {
+    //! P1-01 — Telegram approval identity and callback authority.
+    //!
+    //! These tests drive the REAL production functions the polling loop calls:
+    //! `register_inbound_identity` (the inbound allowlist + push-target write)
+    //! and `take_callback_action` (the callback authorization, binding consume
+    //! and durable decision write). The network acknowledgement is the only part not run.
+    //!
+    //! Run with `--test-threads=1` (the repository's DB gate): each test opens
+    //! its own temporary on-disk SQLite database through the shared connection.
+    use super::*;
+    use crate::database;
+
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A panicking assertion poisons a `Mutex`. Recover the guard so one
+    /// failing case cannot cascade into every later test and hide its cause.
+    fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_tg_approval_identity_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        for suffix in ["", "-wal", "-shm"] {
+            let p = if suffix.is_empty() {
+                path_buf.clone()
+            } else {
+                path_buf.with_extension(format!("db{}", suffix))
+            };
+            let _ = std::fs::remove_file(p);
+        }
+        let path = path_buf.to_str().unwrap().to_string();
+        database::init_database(&path).expect("init test db");
+        path
+    }
+
+    fn set_prefs(value: serde_json::Value) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().expect("db initialized");
+        conn.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('main', ?1)",
+            rusqlite::params![value.to_string()],
+        )
+        .expect("set prefs");
+    }
+
+    fn prefs_value() -> serde_json::Value {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().expect("db initialized");
+        let raw: String = conn
+            .query_row(
+                "SELECT value FROM user_preferences WHERE key = 'main'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "{}".to_string());
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+    }
+
+    fn insert_approval(id: &str, project_id: &str) {
+        // Use the real persistence command, not a hand-written INSERT: the test
+        // must exercise the same pending-approval row the app creates.
+        crate::commands::knowledge::agent_approval_save(
+            crate::commands::knowledge::AgentApprovalInput {
+                id: id.to_string(),
+                goal_id: "goal".to_string(),
+                project_id: project_id.to_string(),
+                project_name: Some("Project".to_string()),
+                tool_name: "create_task".to_string(),
+                args: serde_json::json!({}),
+                reasoning: "reason".to_string(),
+                requested_at: now_ms(),
+                plan: serde_json::json!({}),
+            },
+        )
+        .expect("save approval through the real command");
+    }
+
+    fn approval_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().expect("db initialized");
+        conn.query_row("SELECT COUNT(*) FROM agent_approvals", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn message(
+        chat_id: i64,
+        chat_type: &str,
+        sender_id: i64,
+        username: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "chat": { "id": chat_id, "type": chat_type },
+            "from": { "id": sender_id, "username": username },
+            "text": "hello"
+        })
+    }
+
+    fn callback(
+        data: &str,
+        actor_id: i64,
+        username: &str,
+        chat_id: i64,
+    ) -> CallbackQuery {
+        CallbackQuery {
+            id: "callback-1".to_string(),
+            from: serde_json::json!({ "id": actor_id, "username": username }),
+            message: Some(serde_json::json!({
+                "chat": { "id": chat_id, "type": "private" }
+            })),
+            chat_instance: None,
+            data: Some(data.to_string()),
+        }
+    }
+
+    fn reset_runtime_state() {
+        *LAST_KNOWN_CHAT_ID.lock().unwrap() = 0;
+    }
+
+    fn bind_for_test(approval_id: &str, project_id: &str) -> ApprovalBinding {
+        bind_approval_for_current_operator(approval_id, project_id)
+            .expect("an individually authorized operator must bind")
+    }
+
+    fn setup_bound_private(approval_id: &str, project_id: &str) {
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatType": "private",
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval(approval_id, project_id);
+        bind_for_test(approval_id, project_id);
+        reset_runtime_state();
+    }
+
+    /// A known individually authorized operator and a pending approval, with NO
+    /// binding yet — so the next `bind_approval_for_send` is the first delivery.
+    fn setup_unbound_private(approval_id: &str, project_id: &str) {
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatType": "private",
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval(approval_id, project_id);
+        reset_runtime_state();
+    }
+
+    // ── Inbound identity ────────────────────────────────────────────────────
+
+    #[test]
+    fn an_unauthorized_sender_changes_no_push_target_or_actor() {
+        let _lock = test_guard();
+        init_test_db("unauthorized");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 111,
+            "telegramChatType": "private",
+            "telegramActorId": 111,
+            "telegramActorUsername": "owner"
+        }));
+
+        let identity =
+            register_inbound_identity(&message(999, "private", 999, "intruder"));
+
+        assert!(!identity.allowed, "a non-allowlisted sender must be blocked");
+        assert_eq!(
+            prefs_value()["telegramChatId"].as_i64(),
+            Some(111),
+            "the attacker's chat must not become the push target"
+        );
+        assert_eq!(
+            prefs_value()["telegramActorId"].as_i64(),
+            Some(111),
+            "the attacker must not become the approval actor"
+        );
+        assert_eq!(
+            *LAST_KNOWN_CHAT_ID.lock().unwrap(),
+            0,
+            "blocked input must not update the in-memory push target"
+        );
+    }
+
+    #[test]
+    fn an_authorized_private_sender_registers_target_and_actor() {
+        let _lock = test_guard();
+        init_test_db("private_authorized");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({ "telegramAllowlist": "@owner" }));
+
+        let identity =
+            register_inbound_identity(&message(555, "private", 555, "Owner"));
+
+        assert!(identity.allowed);
+        assert!(identity.individually_authorized);
+        let prefs = prefs_value();
+        assert_eq!(prefs["telegramChatId"].as_i64(), Some(555));
+        assert_eq!(prefs["telegramChatType"].as_str(), Some("private"));
+        assert_eq!(prefs["telegramActorId"].as_i64(), Some(555));
+        assert_eq!(prefs["telegramActorUsername"].as_str(), Some("owner"));
+        assert_eq!(*LAST_KNOWN_CHAT_ID.lock().unwrap(), 555);
+    }
+
+    #[test]
+    fn a_group_chat_allowlist_does_not_authorize_every_participant() {
+        let _lock = test_guard();
+        init_test_db("group_participant");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "-100123",
+            "telegramChatId": 111,
+            "telegramChatType": "private",
+            "telegramActorId": 111,
+            "telegramActorUsername": "owner"
+        }));
+
+        let identity =
+            register_inbound_identity(&message(-100123, "group", 777, "randommember"));
+
+        assert!(identity.allowed, "the allowlisted group may still message");
+        assert!(
+            !identity.individually_authorized,
+            "a group id is not an individual approval identity"
+        );
+        assert_eq!(
+            prefs_value()["telegramActorId"].as_i64(),
+            Some(111),
+            "a group participant must not overwrite the bound actor"
+        );
+        assert!(
+            bind_approval_for_current_operator("a-group", "p1").is_none(),
+            "no approval may be bound from a group-only allowlist entry"
+        );
+    }
+
+    #[test]
+    fn an_individually_named_group_participant_can_be_the_operator() {
+        let _lock = test_guard();
+        init_test_db("group_named");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({ "telegramAllowlist": "-100123\n@owner" }));
+
+        let identity =
+            register_inbound_identity(&message(-100123, "group", 777, "Owner"));
+
+        assert!(identity.allowed);
+        assert!(identity.individually_authorized);
+        let prefs = prefs_value();
+        assert_eq!(prefs["telegramChatId"].as_i64(), Some(-100123));
+        assert_eq!(prefs["telegramActorId"].as_i64(), Some(777));
+
+        insert_approval("a-group-named", "p1");
+        let binding = bind_for_test("a-group-named", "p1");
+        assert_eq!(binding.chat_id, -100123);
+        assert_eq!(binding.actor_id, 777);
+    }
+
+    #[test]
+    fn a_group_only_allowlist_cannot_bind_an_approval() {
+        let _lock = test_guard();
+        init_test_db("group_only_bind");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({ "telegramAllowlist": "-100123" }));
+
+        let identity =
+            register_inbound_identity(&message(-100123, "group", 777, "randommember"));
+        assert!(identity.allowed);
+        assert!(!identity.individually_authorized);
+        assert!(
+            prefs_value()["telegramActorId"].as_i64().unwrap_or(0) == 0,
+            "no individual actor exists"
+        );
+        assert!(bind_approval_for_current_operator("a-none", "p1").is_none());
+    }
+
+    #[test]
+    fn legacy_private_prefs_recover_the_approval_actor() {
+        let _lock = test_guard();
+        init_test_db("legacy_private_recovery");
+        reset_runtime_state();
+        // Pre-P1-01 shape: no telegramChatType and no telegramActorId.
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatUsername": "owner"
+        }));
+        insert_approval("a-legacy-private", "p1");
+
+        let binding = bind_for_test("a-legacy-private", "p1");
+
+        assert_eq!(binding.actor_id, 555);
+        assert_eq!(binding.actor_username, "owner");
+        assert_eq!(binding.chat_id, 555);
+        let prefs = prefs_value();
+        assert_eq!(prefs["telegramActorId"].as_i64(), Some(555));
+        assert_eq!(prefs["telegramActorUsername"].as_str(), Some("owner"));
+    }
+
+    #[test]
+    fn a_legacy_group_id_is_not_recovered_as_an_individual() {
+        let _lock = test_guard();
+        init_test_db("legacy_group_no_recovery");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "-100123",
+            "telegramChatId": -100123,
+            "telegramChatUsername": "randommember"
+        }));
+        insert_approval("a-legacy-group", "p1");
+
+        assert!(
+            bind_approval_for_current_operator("a-legacy-group", "p1").is_none(),
+            "a group chat id is never an individual approval identity"
+        );
+    }
+
+    // ── Callback authorization ──────────────────────────────────────────────
+
+    #[test]
+    fn the_bound_actor_can_approve_exactly_once() {
+        let _lock = test_guard();
+        init_test_db("accept_once");
+        setup_bound_private("a1", "p1");
+        let now = now_ms();
+
+        let first = take_callback_action(&callback("approve:a1", 555, "owner", 555), now);
+        assert!(matches!(
+            first,
+            CallbackProcessing::Accept {
+                approved: true,
+                project_id: ref p,
+                ..
+            } if p == "p1"
+        ));
+
+        let drained = drain_approval_results();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].approval_id, "a1");
+        assert!(drained[0].approved);
+        assert_eq!(drained[0].project_id, "p1");
+
+        let second = take_callback_action(&callback("approve:a1", 555, "owner", 555), now);
+        assert!(
+            matches!(
+                second,
+                CallbackProcessing::Refuse {
+                    reason: "already_resolved",
+                    ..
+                }
+            ),
+            "a replay must be refused by the consumed binding: {:?}",
+            second
+        );
+        assert!(drain_approval_results().is_empty(), "a replay delivers nothing");
+    }
+
+    #[test]
+    fn a_reject_is_accepted_once_and_carries_the_project() {
+        let _lock = test_guard();
+        init_test_db("reject_once");
+        setup_bound_private("a-reject", "p-reject");
+        let now = now_ms();
+
+        let action =
+            take_callback_action(&callback("reject:a-reject", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Accept {
+                approved: false,
+                project_id: ref p,
+                ..
+            } if p == "p-reject"
+        ));
+        let drained = drain_approval_results();
+        assert_eq!(drained.len(), 1);
+        assert!(!drained[0].approved);
+        assert_eq!(drained[0].project_id, "p-reject");
+    }
+
+    #[test]
+    fn a_callback_from_another_sender_is_refused_and_changes_nothing() {
+        let _lock = test_guard();
+        init_test_db("wrong_sender");
+        setup_bound_private("a-wrong-sender", "p1");
+        let before = prefs_value();
+        let now = now_ms();
+
+        let action =
+            take_callback_action(&callback("approve:a-wrong-sender", 777, "intruder", 555), now);
+
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "wrong_sender",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty(), "nothing may be delivered");
+        assert_eq!(approval_count(), 1, "the approval must remain pending");
+        assert_eq!(
+            prefs_value()["telegramApprovalBindings"]["a-wrong-sender"]["consumedAt"],
+            before["telegramApprovalBindings"]["a-wrong-sender"]["consumedAt"],
+            "a refusal must not consume the binding"
+        );
+    }
+
+    #[test]
+    fn a_callback_from_the_wrong_chat_is_refused() {
+        let _lock = test_guard();
+        init_test_db("wrong_chat");
+        setup_bound_private("a-wrong-chat", "p1");
+        let now = now_ms();
+
+        let action =
+            take_callback_action(&callback("approve:a-wrong-chat", 555, "owner", 999), now);
+
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "wrong_chat",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn a_callback_with_no_message_chat_is_refused() {
+        let _lock = test_guard();
+        init_test_db("no_chat");
+        setup_bound_private("a-no-chat", "p1");
+        let mut cb = callback("approve:a-no-chat", 555, "owner", 555);
+        cb.message = None;
+        let now = now_ms();
+
+        let action = take_callback_action(&cb, now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "callback_chat_missing",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn malformed_or_unknown_callback_data_is_refused() {
+        let _lock = test_guard();
+        init_test_db("malformed_callback");
+        reset_runtime_state();
+        let now = now_ms();
+
+        for data in ["", "approve", "approve:", "delete:a1", "reject", ":a1"] {
+            let action = take_callback_action(&callback(data, 555, "owner", 555), now);
+            assert!(
+                matches!(action, CallbackProcessing::Refuse { .. }),
+                "callback data {:?} must be refused",
+                data
+            );
+        }
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn a_legacy_pending_approval_without_a_binding_fails_closed() {
+        let _lock = test_guard();
+        init_test_db("unbound");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("legacy", "p1");
+        let now = now_ms();
+
+        let action = take_callback_action(&callback("approve:legacy", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "unbound",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn a_callback_for_a_missing_approval_row_is_refused() {
+        let _lock = test_guard();
+        init_test_db("missing_row");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        bind_for_test("a-missing", "p1");
+        let now = now_ms();
+
+        let action = take_callback_action(&callback("approve:a-missing", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "not_pending",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn a_callback_for_another_project_is_refused() {
+        let _lock = test_guard();
+        init_test_db("project_mismatch");
+        reset_runtime_state();
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("a-cross", "project-b");
+        bind_for_test("a-cross", "project-a");
+        let now = now_ms();
+
+        let action = take_callback_action(&callback("approve:a-cross", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "project_mismatch",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn an_expired_binding_is_refused() {
+        let _lock = test_guard();
+        init_test_db("expired");
+        setup_bound_private("a-expired", "p1");
+
+        let mut prefs = prefs_value();
+        prefs["telegramApprovalBindings"]["a-expired"]["expiresAt"] =
+            serde_json::json!(now_ms() - 1);
+        set_prefs(prefs);
+        let now = now_ms();
+
+        let action = take_callback_action(&callback("approve:a-expired", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "expired",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn removing_the_actor_from_the_allowlist_refuses_the_callback() {
+        let _lock = test_guard();
+        init_test_db("allowlist_removed");
+        setup_bound_private("a-removed", "p1");
+
+        let mut prefs = prefs_value();
+        prefs["telegramAllowlist"] = serde_json::json!("@someone_else");
+        set_prefs(prefs);
+        let now = now_ms();
+
+        let action = take_callback_action(&callback("approve:a-removed", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "sender_not_authorized",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn an_approval_cannot_be_rebound_to_another_chat() {
+        let _lock = test_guard();
+        init_test_db("rebind");
+        setup_bound_private("a-rebind", "p1");
+
+        let mut prefs = prefs_value();
+        prefs["telegramAllowlist"] = serde_json::json!("@owner\n@other");
+        prefs["telegramChatId"] = serde_json::json!(999);
+        prefs["telegramChatType"] = serde_json::json!("private");
+        prefs["telegramActorId"] = serde_json::json!(999);
+        prefs["telegramActorUsername"] = serde_json::json!("other");
+        set_prefs(prefs);
+
+        assert!(
+            bind_approval_for_current_operator("a-rebind", "p1").is_none(),
+            "an existing binding may not be re-aimed at another chat/actor"
+        );
+        assert_eq!(
+            prefs_value()["telegramApprovalBindings"]["a-rebind"]["chatId"].as_i64(),
+            Some(555),
+            "the original binding must be untouched"
+        );
+    }
+
+    #[test]
+    fn a_restart_preserves_the_binding_and_the_approval() {
+        let _lock = test_guard();
+        let path = init_test_db("restart");
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatType": "private",
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("a-restart", "p1");
+        bind_for_test("a-restart", "p1");
+
+        // Simulate a process restart: drop the global connection, reopen the
+        // same file, and clear every in-memory value.
+        *LAST_KNOWN_CHAT_ID.lock().unwrap() = 0;
+        let _ = drain_approval_results();
+        database::init_database(&path).expect("reopen db");
+
+        let now = now_ms();
+        let action = take_callback_action(&callback("approve:a-restart", 555, "owner", 555), now);
+        assert!(matches!(
+            action,
+            CallbackProcessing::Accept {
+                approved: true,
+                project_id: ref p,
+                ..
+            } if p == "p1"
+        ));
+        assert_eq!(drain_approval_results().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_callback_does_not_delete_the_approval() {
+        let _lock = test_guard();
+        init_test_db("refusal_no_delete");
+        setup_bound_private("a-keep", "p1");
+        let now = now_ms();
+
+        let _ = take_callback_action(&callback("approve:a-keep", 555, "owner", 999), now);
+
+        assert_eq!(approval_count(), 1);
+        assert!(drain_approval_results().is_empty());
+    }
+
+    // ── Independent review (2026-11-04): durability and isolation ───────────
+
+    /// Simulate the ONE thing a process restart guarantees: every in-memory
+    /// value is gone. The database is NOT touched. Used to prove that a
+    /// consumed decision does not live only in the queue.
+    #[cfg(test)]
+    fn forget_process_memory_only() {
+        *LAST_KNOWN_CHAT_ID.lock().unwrap() = 0;
+        // There is deliberately no in-memory approval queue: a decision is
+        // persisted in the binding, so clearing process memory loses nothing.
+    }
+
+    #[test]
+    fn a_consumed_decision_is_persisted_in_the_binding() {
+        let _lock = test_guard();
+        init_test_db("decision_persisted");
+        setup_bound_private("a-decision", "p1");
+
+        let action =
+            take_callback_action(&callback("approve:a-decision", 555, "owner", 555), now_ms());
+        assert!(matches!(action, CallbackProcessing::Accept { .. }));
+
+        let prefs = prefs_value();
+        assert_eq!(
+            prefs["telegramApprovalBindings"]["a-decision"]["decision"].as_str(),
+            Some("approve"),
+            "the approved decision must be durable in the binding, not only queued in memory"
+        );
+        assert_eq!(
+            prefs["telegramApprovalBindings"]["a-decision"]["consumedAt"].is_i64(),
+            true
+        );
+    }
+
+    #[test]
+    fn a_decision_consumed_before_a_restart_is_delivered_after_it() {
+        let _lock = test_guard();
+        let path = init_test_db("decision_after_restart");
+        setup_bound_private("a-durable-restart", "p1");
+
+        let action = take_callback_action(
+            &callback("approve:a-durable-restart", 555, "owner", 555),
+            now_ms(),
+        );
+        assert!(matches!(action, CallbackProcessing::Accept { .. }));
+
+        // Process memory is gone; the file survives.
+        forget_process_memory_only();
+        database::init_database(&path).expect("reopen db");
+
+        let delivered = drain_approval_results();
+        assert_eq!(
+            delivered.len(),
+            1,
+            "a consumed decision must survive a restart and be delivered exactly once"
+        );
+        assert_eq!(delivered[0].approval_id, "a-durable-restart");
+        assert!(delivered[0].approved);
+        assert_eq!(delivered[0].project_id, "p1");
+        assert!(
+            drain_approval_results().is_empty(),
+            "a delivered decision must not be delivered a second time"
+        );
+    }
+
+    #[test]
+    fn two_approvals_for_the_same_actor_stay_project_isolated() {
+        let _lock = test_guard();
+        init_test_db("two_approvals");
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatType": "private",
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("a-first", "project-one");
+        insert_approval("a-second", "project-two");
+        bind_for_test("a-first", "project-one");
+        bind_for_test("a-second", "project-two");
+        reset_runtime_state();
+
+        assert!(matches!(
+            take_callback_action(&callback("approve:a-first", 555, "owner", 555), now_ms()),
+            CallbackProcessing::Accept { project_id: ref p, approved: true, .. } if p == "project-one"
+        ));
+        assert!(matches!(
+            take_callback_action(&callback("reject:a-second", 555, "owner", 555), now_ms()),
+            CallbackProcessing::Accept { project_id: ref p, approved: false, .. } if p == "project-two"
+        ));
+
+        let delivered = drain_approval_results();
+        assert_eq!(delivered.len(), 2);
+        let first = delivered
+            .iter()
+            .find(|r| r.approval_id == "a-first")
+            .expect("first result");
+        let second = delivered
+            .iter()
+            .find(|r| r.approval_id == "a-second")
+            .expect("second result");
+        assert_eq!(first.project_id, "project-one");
+        assert!(first.approved);
+        assert_eq!(second.project_id, "project-two");
+        assert!(!second.approved);
+    }
+
+    #[test]
+    fn concurrent_duplicate_callbacks_are_accepted_exactly_once() {
+        use std::sync::{Arc, Barrier};
+
+        let _lock = test_guard();
+        init_test_db("concurrent_callbacks");
+        setup_bound_private("a-concurrent", "p1");
+        reset_runtime_state();
+
+        let barrier = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                take_callback_action(
+                    &callback("approve:a-concurrent", 555, "owner", 555),
+                    now_ms(),
+                )
+            }));
+        }
+        barrier.wait();
+
+        let mut accepts = 0;
+        let mut refusals = 0;
+        for handle in handles {
+            match handle.join().expect("thread") {
+                CallbackProcessing::Accept { .. } => accepts += 1,
+                CallbackProcessing::Refuse { .. } => refusals += 1,
+            }
+        }
+        assert_eq!(accepts, 1, "exactly one concurrent callback may win");
+        assert_eq!(refusals, 1, "the loser must be refused");
+        assert_eq!(
+            drain_approval_results().len(),
+            1,
+            "exactly one decision may be delivered"
+        );
+    }
+
+    #[test]
+    fn a_corrupted_binding_is_refused() {
+        let _lock = test_guard();
+        init_test_db("corrupted_binding");
+        setup_bound_private("a-corrupt", "p1");
+
+        for corrupted in [
+            serde_json::json!("not-an-object"),
+            serde_json::json!({ "chatId": "not-a-number" }),
+            serde_json::json!({ "chatId": 555 }),
+        ] {
+            let mut prefs = prefs_value();
+            prefs["telegramApprovalBindings"]["a-corrupt"] = corrupted;
+            set_prefs(prefs);
+
+            let action =
+                take_callback_action(&callback("approve:a-corrupt", 555, "owner", 555), now_ms());
+            assert!(
+                matches!(action, CallbackProcessing::Refuse { .. }),
+                "a corrupted binding must fail closed"
+            );
+            assert!(drain_approval_results().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_callback_after_the_approval_is_resolved_in_the_app_is_refused() {
+        let _lock = test_guard();
+        init_test_db("resolved_in_app");
+        setup_bound_private("a-resolved", "p1");
+
+        crate::commands::knowledge::agent_approval_delete("a-resolved".to_string())
+            .expect("resolve in the app");
+
+        let action =
+            take_callback_action(&callback("approve:a-resolved", 555, "owner", 555), now_ms());
+        assert!(matches!(
+            action,
+            CallbackProcessing::Refuse {
+                reason: "not_pending",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+    }
+
+    #[test]
+    fn an_old_callback_cannot_resolve_a_newer_approval() {
+        let _lock = test_guard();
+        init_test_db("old_vs_new");
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "@owner",
+            "telegramChatId": 555,
+            "telegramChatType": "private",
+            "telegramActorId": 555,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("a-old", "p1");
+        insert_approval("a-new", "p2");
+        bind_for_test("a-old", "p1");
+        bind_for_test("a-new", "p2");
+        reset_runtime_state();
+
+        // The older approval is resolved and removed in the app.
+        crate::commands::knowledge::agent_approval_delete("a-old".to_string())
+            .expect("delete old approval");
+
+        assert!(matches!(
+            take_callback_action(&callback("approve:a-old", 555, "owner", 555), now_ms()),
+            CallbackProcessing::Refuse { reason: "not_pending", .. }
+        ));
+        assert!(
+            drain_approval_results().is_empty(),
+            "an old card must not act on the newer approval"
+        );
+
+        assert!(matches!(
+            take_callback_action(&callback("approve:a-new", 555, "owner", 555), now_ms()),
+            CallbackProcessing::Accept { project_id: ref p, .. } if p == "p2"
+        ));
+        let delivered = drain_approval_results();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].approval_id, "a-new");
+    }
+
+    #[test]
+    fn a_group_participant_cannot_resolve_the_bound_operators_card() {
+        let _lock = test_guard();
+        init_test_db("group_callback");
+        set_prefs(serde_json::json!({
+            "telegramAllowlist": "-100123\n@owner",
+            "telegramChatId": -100123,
+            "telegramChatType": "group",
+            "telegramActorId": 777,
+            "telegramActorUsername": "owner"
+        }));
+        insert_approval("a-group-card", "p1");
+        bind_for_test("a-group-card", "p1");
+        reset_runtime_state();
+
+        // Another member of the same allowlisted group presses the button.
+        let intruder =
+            take_callback_action(&callback("approve:a-group-card", 888, "member", -100123), now_ms());
+        assert!(matches!(
+            intruder,
+            CallbackProcessing::Refuse {
+                reason: "wrong_sender",
+                ..
+            }
+        ));
+        assert!(drain_approval_results().is_empty());
+
+        // The bound operator, in the same group, can.
+        let owner =
+            take_callback_action(&callback("approve:a-group-card", 777, "owner", -100123), now_ms());
+        assert!(matches!(
+            owner,
+            CallbackProcessing::Accept { chat_id: -100123, .. }
+        ));
+        assert_eq!(drain_approval_results().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_persisted_decision_is_dropped_not_guessed() {
+        let _lock = test_guard();
+        init_test_db("unknown_decision");
+        setup_bound_private("a-unknown-decision", "p1");
+
+        let mut prefs = prefs_value();
+        prefs["telegramApprovalBindings"]["a-unknown-decision"]["decision"] =
+            serde_json::json!("maybe");
+        prefs["telegramApprovalBindings"]["a-unknown-decision"]["consumedAt"] =
+            serde_json::json!(now_ms());
+        set_prefs(prefs);
+
+        assert!(
+            drain_approval_results().is_empty(),
+            "an unknown decision must never be interpreted as approve or reject"
+        );
+        assert!(
+            drain_approval_results().is_empty(),
+            "the unknown decision is claimed once and never redelivered"
+        );
+    }
+
+    #[test]
+    fn a_failed_resend_does_not_release_a_delivered_binding() {
+        let _lock = test_guard();
+        init_test_db("failed_resend");
+        setup_unbound_private("a-resend", "p1");
+
+        let first = bind_approval_for_send("a-resend", "p1").expect("first bind");
+        // A second send for the same approval reuses the same live binding.
+        let second = bind_approval_for_send("a-resend", "p1").expect("resend bind");
+        assert!(first.newly_created);
+        assert!(!second.newly_created);
+        assert_eq!(first.binding.created_at, second.binding.created_at);
+
+        // The second HTTP send failed. It releases only a binding IT created.
+        release_failed_binding("a-resend", &second);
+
+        assert_eq!(
+            prefs_value()["telegramApprovalBindings"]["a-resend"]["chatId"].as_i64(),
+            Some(555),
+            "a failed resend must not destroy the binding of an already-delivered card"
+        );
+        assert_eq!(
+            drain_approval_results().len(),
+            0,
+            "no decision was made, so nothing is delivered"
+        );
+    }
+
+    #[test]
+    fn a_failed_first_send_releases_the_binding_so_a_retry_can_bind() {
+        let _lock = test_guard();
+        init_test_db("failed_first_send");
+        setup_unbound_private("a-first-send", "p1");
+
+        let first = bind_approval_for_send("a-first-send", "p1").expect("first bind");
+        assert!(first.newly_created);
+        release_failed_binding("a-first-send", &first);
+
+        assert!(
+            prefs_value()["telegramApprovalBindings"]["a-first-send"].is_null(),
+            "a failed first delivery must release the binding"
+        );
+        let rebound = bind_for_test("a-first-send", "p1");
+        assert_eq!(rebound.chat_id, 555);
     }
 }

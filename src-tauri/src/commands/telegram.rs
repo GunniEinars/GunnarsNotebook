@@ -87,6 +87,7 @@ pub async fn telegram_send_approval_request(
     tool_name: String,
     reasoning: String,
     project_name: String,
+    project_id: String,
 ) -> Result<bool, String> {
     let token = get_telegram_token_from_prefs()
         .map_err(|e| format!("Failed to read token: {}", e))?
@@ -103,17 +104,30 @@ pub async fn telegram_send_approval_request(
         reasoning
     );
 
-    let sent = crate::telegram_bot::send_approval_request(&token, &approval_id, &message).await;
+    let sent = crate::telegram_bot::send_approval_request(
+        &token,
+        &approval_id,
+        &message,
+        &project_id,
+    )
+    .await;
     Ok(sent)
 }
 
 /// Drain all pending Telegram approval results (approved/rejected via inline keyboard).
-/// Returns a JSON array of {approvalId, approved} objects.
+/// Returns a JSON array of {approvalId, approved, projectId} objects. Only
+/// callbacks that passed sender/chat/approval/project binding are present.
 #[command]
 pub fn telegram_drain_approval_results() -> Vec<serde_json::Value> {
     crate::telegram_bot::drain_approval_results()
         .into_iter()
-        .map(|(id, approved)| serde_json::json!({ "approvalId": id, "approved": approved }))
+        .map(|result| {
+            serde_json::json!({
+                "approvalId": result.approval_id,
+                "approved": result.approved,
+                "projectId": result.project_id,
+            })
+        })
         .collect()
 }
 
