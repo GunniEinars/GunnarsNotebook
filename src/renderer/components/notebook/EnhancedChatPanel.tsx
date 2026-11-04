@@ -55,6 +55,7 @@ import { InlineApproval } from '../ai/InlineApproval';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { CloudConsentBar } from '../ai/CloudConsentBar';
+import { CloudConsentStatus } from '../ai/CloudConsentStatus';
 import { usePendingCloudConsent } from '../../lib/useCloudConsent';
 import { localModelWaitLabelKey } from '../../lib/localModelStatus';
 
@@ -1624,6 +1625,14 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           )}
         </div>
       </div>
+
+      {/* The live conversation-scoped cloud permission, if any. Same store and
+          same scope rule as the unified Atlas surface. */}
+      <CloudConsentStatus
+        conversationId={conversationId}
+        projectId={projectId ?? null}
+        aiProvider={aiProvider}
+      />
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">

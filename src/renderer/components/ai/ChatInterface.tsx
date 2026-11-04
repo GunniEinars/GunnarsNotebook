@@ -41,6 +41,7 @@ import {
 import { cloudDispatchRecipients } from '../../lib/cloudDestination';
 import { usePendingCloudConsent } from '../../lib/useCloudConsent';
 import { CloudConsentBar } from './CloudConsentBar';
+import { CloudConsentStatus } from './CloudConsentStatus';
 import { effectiveProviderLabel } from '../../lib/effectiveProvider';
 import { ToolCallSummary } from './ToolCallSummary';
 import { presentAssistantContent } from '../../lib/toolResultPresentation';
@@ -2281,6 +2282,16 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           </Button>
         </div>
       </div>
+
+      {/* The live conversation-scoped cloud permission, if any. A view of the
+          consent store, bound to the conversation identity and project scope
+          shown here; it appears only while such a grant exists and disappears
+          the moment it expires or is revoked. */}
+      <CloudConsentStatus
+        conversationId={conversationId}
+        projectId={displayedProjectId ?? null}
+        aiProvider={aiProvider}
+      />
 
       {/* Notebook surface context. A user must be able to tell WHICH notebook,
           project and open document an answer is about without guessing from the

@@ -108,6 +108,38 @@ export interface CloudConsentGrant {
   expiresAt: number;
 }
 
+/**
+ * The exact scope a grant must match to be the permission a real cloud
+ * dispatch would use. These are the fields `matchesScope` compares, so a
+ * read-only view (the chat indicator) and the gate cannot drift apart: both
+ * ask the same predicate with the same live values.
+ */
+export interface CloudGrantScope {
+  provider: string;
+  cloudProvider: string;
+  cloudModel: string;
+  recipients: CloudRecipient[];
+  conversationId: string;
+  projectId: string | null;
+}
+
+/**
+ * A READ-ONLY snapshot of one live conversation-scoped grant. It deliberately
+ * carries no content hash, payload digest or credential: the indicator reflects
+ * authority, it never becomes a source of it.
+ */
+export interface ActiveConversationGrant {
+  id: string;
+  provider: string;
+  cloudProvider: string;
+  cloudModel: string;
+  recipients: CloudRecipient[];
+  conversationId: string;
+  projectId: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface PendingCloudConsent {
   id: string;
   request: CloudDispatchRequest;
@@ -361,7 +393,7 @@ function sameRecipients(a: CloudRecipient[], b: CloudRecipient[]): boolean {
   return JSON.stringify(normalizeRecipients(a)) === JSON.stringify(normalizeRecipients(b));
 }
 
-function matchesScope(grant: CloudConsentGrant, req: CloudDispatchRequest): boolean {
+function matchesScope(grant: CloudConsentGrant, req: CloudGrantScope): boolean {
   return (
     grant.provider === req.provider &&
     grant.cloudProvider === req.cloudProvider &&
@@ -476,6 +508,46 @@ export function isTurnCloudAuthorizationActive(
     return false;
   }
   return true;
+}
+
+/**
+ * READ-ONLY. Every live CONVERSATION-scoped grant that would authorize a cloud
+ * dispatch for exactly this scope right now.
+ *
+ * It reuses `matchesScope`, the same predicate `authorizeCloudDispatch` applies,
+ * so the indicator cannot disagree with the gate about which grant covers the
+ * current provider, model, endpoint list, conversation and project. A
+ * request-scoped grant is excluded: it authorized one payload, not a standing
+ * 30-minute permission.
+ *
+ * This function never mutates the store. It does not refresh, extend or create
+ * a grant, and it does not delete an expired one — it simply omits it. The
+ * result is sorted by earliest expiry, so a caller that shows "how long
+ * remains" reports the most conservative value.
+ */
+export function listActiveConversationGrants(
+  scope: CloudGrantScope,
+  at: number = now()
+): ActiveConversationGrant[] {
+  const active: ActiveConversationGrant[] = [];
+  for (const grant of grants.values()) {
+    if (grant.scope !== 'conversation') continue;
+    if (grant.expiresAt <= at) continue;
+    if (!matchesScope(grant, scope)) continue;
+    active.push({
+      id: grant.id,
+      provider: grant.provider,
+      cloudProvider: grant.cloudProvider,
+      cloudModel: grant.cloudModel,
+      // Defensive copy: a viewer must never be handed the store's array.
+      recipients: grant.recipients.map((recipient) => ({ ...recipient })),
+      conversationId: grant.conversationId,
+      projectId: grant.projectId,
+      createdAt: grant.createdAt,
+      expiresAt: grant.expiresAt,
+    });
+  }
+  return active.sort((a, b) => a.expiresAt - b.expiresAt || a.createdAt - b.createdAt);
 }
 
 function createGrant(

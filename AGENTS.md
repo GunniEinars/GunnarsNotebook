@@ -6500,3 +6500,62 @@ unchanged at 30,000.
 - **Not live-model-tested.** The fixture proves the application contract around controlled model
   output, not model quality. The model's own negative sentence is retained and immediately corrected
   (the established correction contract); the correction carries the truthful state.
+
+---
+
+## 2026-11-03 — Active cloud-consent indicator and one-click revocation (development tree)
+
+**Status: implemented and builder-accepted on the changed-source native binary. Committed locally in
+this increment; not pushed, tagged or installed.** Baseline: branch
+`feat/atlas-b2-project-intelligence`, HEAD
+`69bbdca666cbc3e405d22ba20abf90563cf3f97c`, tree `ccf460e06168a1269d56482d2b50649411b86d34`.
+Installed production remains **v3.79.38-rc.1**.
+
+A conversation-scoped cloud grant (30 min) used to be invisible once its prompt closed; only Clear
+Chat or a later denial withdrew it. `CloudConsentStatus` now shows the live grant in the Atlas
+header and offers one Revoke action. It is a VIEW of the existing `cloudConsent.ts` store — no new
+permission system, timer service, router or authority.
+
+- **Source of truth.** `listActiveConversationGrants(scope)` in `lib/cloudConsent.ts` is read-only
+  and calls the SAME `matchesScope` predicate `authorizeCloudDispatch` uses. Only
+  `scope === 'conversation'` qualifies; a one-request grant is never shown as standing permission.
+  It returns identifiers + `expiresAt` only, never content or a credential.
+- **Applicability.** The query is the live destination a real turn would use: the surface's
+  `aiProvider`, plus `cloudProvider`/`cloudModel`/`recipients` from `cloudDispatchRecipients()`
+  (primary + configured fallbacks), the conversation id and the project (or explicit portfolio
+  `null`). A provider, model, endpoint, recipient-set, conversation or project change makes the
+  old grant non-applicable — exactly as at dispatch.
+- **Placement.** A thin strip in the Atlas header, mounted by `ChatInterface` (Global + unified
+  Notebook) and `EnhancedChatPanel` (legacy Notebook). Copy: "Cloud access active · N min left ·
+  provider · model · this project/all projects · Revoke". Multiple matching grants show a count and
+  never present one as the whole permission. EN/IS keys in `i18n/locales/{en,is}/ai.json`.
+- **Expiry.** `expiresAt` is the only authority; rendering never extends or recreates a grant.
+  `useActiveConversationGrants` (`lib/useActiveCloudConsent.ts`) re-reads on a consent notification
+  and one view-only timeout (15 s, shortened to the exact expiry), cleared on unmount/dependency
+  change. It lives in its own module so the pending-prompt hook does not drag the provider factory
+  into partial-mock surfaces.
+- **Revoke.** Calls the existing `revokeCloudConsent({ conversationId, projectId })`: every grant
+  (request AND conversation) for that conversation identity in THAT project; another
+  project/conversation is untouched. The toast says conversation and project, never "this one
+  30-minute grant". The API is not broadened, and dispatch still asks the store, so stale captured
+  consent cannot bypass it.
+- **Evidence.** 9 pure + 11 component tests; full unit suite **9,084 passed / 25 skipped / 532
+  files**; `tsc` 0; ESLint 0 errors. Native
+  `.e2e-tauri/one-atlas-cloud-consent-indicator.mjs` **39/39** on binary SHA-256
+  `C183CA5F81007130275815EC9083FC455F638888256060DC337B991B0A6DBEAA` (no grant, per-request only,
+  conversation grant, provider/model/project display, countdown without expiry extension, project
+  and conversation isolation — including the Notebook `nb_` conversation — model-change
+  invalidation/restoration, Revoke, next-request consent, Clear Chat, restart, no register writes,
+  EN/IS screenshots at 960/1280). Re-run on 2026-11-04 on the same binary: **39/39** for the
+  indicator plus the existing `one-atlas-cloud-consent-modes.mjs` **45/45**. Evidence:
+  `docs/acceptance-evidence/2026-11-03-cloud-consent-indicator/`.
+- **Limitations.** A grant for another provider/model is hidden by design (not applicable) but
+  remains in memory until expiry. Multiple identical-scope grants are summarised and Revoke
+  withdraws the whole conversation+project set (no per-grant revoke API exists, and none was
+  invented). Wall-clock 30-minute expiry is unit-tested with the consent clock, not waited out
+  natively. Fixture provider only. The installed app is unchanged.
+- **Meeting-proposal review dialog.** It mounts the pending-consent bar but not this indicator.
+  Its grant is bound to the distinct `meeting-extraction:<meetingId>` conversation identity, so a
+  Revoke or Clear Chat in the chat surface cannot withdraw it; it expires after 30 minutes, and a
+  later extraction does not prompt while it is live. Recorded as a known UI limitation, not fixed
+  here (that would need its own native acceptance).
