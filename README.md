@@ -52,6 +52,16 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > [`docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md).
 > Contract: [`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 
+## Application branding
+
+The approved ONE ATLAS artwork is preserved at
+`src-tauri/icons/source/one-atlas-logo-master.png`; `one-atlas-icon-square.png` is the transparent
+icon input. It is not regenerated, recoloured or substituted. `node scripts/resize-icon.js`
+regenerates the real Windows ICO (16/24/32/48/64/128/256), the Tauri PNG set, `public/icon.ico` and
+the UI/splash derivatives. `src-tauri/build.rs` declares the icon inputs so a replaced ICO is
+embedded on the next build. The app has no system tray. Details, hashes and native evidence:
+[`docs/ONE_ATLAS_BRANDING.md`](docs/ONE_ATLAS_BRANDING.md).
+
 ## Prerequisites
 
 ### Windows WebView2 Runtime (Required)

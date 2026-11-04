@@ -14,6 +14,8 @@ import {
   DropdownMenuItem,
 } from '../ui/dropdown-menu';
 import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS, PINNED_NAV_ITEMS, type NavItem } from './navItems';
+import appBrandMark from '../../assets/one-atlas-emblem.png';
+import { APP_BRAND_NAME } from '../../lib/branding';
 
 const railLinkClass = ({ isActive }: { isActive: boolean }) =>
   isActive
@@ -40,65 +42,75 @@ export function Header({
 
   return (
     <header className="flex h-16 items-center justify-between border-b bg-card/95 backdrop-blur-sm px-6 drag-region shrink-0">
-      <nav aria-label={t('layout:mainNavigation')} className="border-transparent min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden">
-        <ul role="list" className="flex items-center gap-2 border-transparent">
-          {PRIMARY_NAV_ITEMS.map((item) => (
-            <li key={item.name}>
-              <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
-                <item.icon className="h-5 w-5" aria-hidden="true" />
-              </NavLink>
-            </li>
-          ))}
+      <div className="flex items-center gap-3 min-w-0">
+        <img
+          src={appBrandMark}
+          alt={APP_BRAND_NAME}
+          title={APP_BRAND_NAME}
+          draggable={false}
+          className="h-9 w-9 shrink-0 select-none object-contain"
+        />
+        <span className="h-6 w-px shrink-0 bg-border" aria-hidden="true" />
+        <nav aria-label={t('layout:mainNavigation')} className="border-transparent min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden">
+          <ul role="list" className="flex items-center gap-2 border-transparent">
+            {PRIMARY_NAV_ITEMS.map((item) => (
+              <li key={item.name}>
+                <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
+                  <item.icon className="h-5 w-5" aria-hidden="true" />
+                </NavLink>
+              </li>
+            ))}
 
-          {/* More — long-tail tools tucked into a dropdown to keep the rail clean */}
-          {SECONDARY_NAV_ITEMS.length > 0 && (
-            <li>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    title={t('layout:more')}
-                    aria-label={t('layout:moreNavigation')}
-                    className={cn(
-                      'inline-flex items-center justify-center p-2 rounded outline-none focus:outline-none focus-visible:outline-none',
-                      isSecondaryActive ? 'bg-primary text-white' : 'text-gray-400 hover:text-gray-200'
-                    )}
-                  >
-                    <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-52">
-                  {SECONDARY_NAV_ITEMS.map((item) => (
-                    <DropdownMenuItem key={item.name} asChild>
-                      <NavLink
-                        to={item.href}
-                        className={({ isActive }) =>
-                          cn('flex items-center gap-2 cursor-pointer', isActive && 'bg-accent text-accent-foreground')
-                        }
-                      >
-                        <item.icon className="h-4 w-4" aria-hidden="true" />
-                        <span>{navLabel(item)}</span>
-                      </NavLink>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </li>
-          )}
+            {/* More — long-tail tools tucked into a dropdown to keep the rail clean */}
+            {SECONDARY_NAV_ITEMS.length > 0 && (
+              <li>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      title={t('layout:more')}
+                      aria-label={t('layout:moreNavigation')}
+                      className={cn(
+                        'inline-flex items-center justify-center p-2 rounded outline-none focus:outline-none focus-visible:outline-none',
+                        isSecondaryActive ? 'bg-primary text-white' : 'text-gray-400 hover:text-gray-200'
+                      )}
+                    >
+                      <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-52">
+                    {SECONDARY_NAV_ITEMS.map((item) => (
+                      <DropdownMenuItem key={item.name} asChild>
+                        <NavLink
+                          to={item.href}
+                          className={({ isActive }) =>
+                            cn('flex items-center gap-2 cursor-pointer', isActive && 'bg-accent text-accent-foreground')
+                          }
+                        >
+                          <item.icon className="h-4 w-4" aria-hidden="true" />
+                          <span>{navLabel(item)}</span>
+                        </NavLink>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </li>
+            )}
 
-          {/* Pinned (Settings) — always visible at the far end of the rail */}
-          {PINNED_NAV_ITEMS.map((item) => (
-            <li key={item.name}>
-              <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
-                <item.icon className="h-5 w-5" aria-hidden="true" />
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </nav>
+            {/* Pinned (Settings) — always visible at the far end of the rail */}
+            {PINNED_NAV_ITEMS.map((item) => (
+              <li key={item.name}>
+                <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
+                  <item.icon className="h-5 w-5" aria-hidden="true" />
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </div>
 
       <div className="flex-1 flex justify-center no-drag-region border-transparent">{children}</div>
 
-      <div className="flex items-center gap-3 no-drag-region border-transparent">
+      <div className="flex items-center gap-3 no-drag-region border-transparent shrink-0">
         {/* AI Connection Status */}
         <AiStatusDots />
 

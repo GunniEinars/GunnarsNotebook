@@ -3380,3 +3380,31 @@ Telegram / Notebook API chat turn, including every follow-up, is local-only agai
 
 Verdict: `P1-02 CLOUD EGRESS CONSENT CLOSED` for the audited application scope. Evidence:
 `docs/acceptance-evidence/2026-11-04-p1-02-vision-import/REPORT.md`.
+
+## 47. ONE ATLAS logo replacement (2026-11-04, development tree)
+
+The owner-approved ONE ATLAS logo replaces the previous application branding at every active
+Windows/UI point. This is an asset and branding change only: routing, cloud consent, Telegram,
+SQLite, JARVIS, Missions, lifecycle, data paths, security boundaries and version numbers are
+unchanged. Installed production remains **v3.79.38-rc.1**; no installer was built or installed.
+
+- **Approved source (preserved):** `src-tauri/icons/source/one-atlas-logo-master.png`. The
+  transparent derivatives are `one-atlas-logo.png`, `one-atlas-emblem.png` and
+  `one-atlas-icon-square.png`. The artwork is never regenerated or substituted.
+- **Windows executable:** `icons/icon.ico` is a real 7-frame ICO (16/24/32/48/64/128/256, RGBA
+  PNG); the built EXE's `RT_ICON` resources were parsed and match it byte-for-byte. The title bar,
+  taskbar button and frontend header were captured from the running isolated build.
+- **Build correctness:** `src-tauri/build.rs` declares `icons/`, `icons/icon.ico` and
+  `icons/source` as Cargo inputs. Without that, replacing the ICO left the previous logo embedded
+  in the EXE because the build script did not rerun.
+- **Installer/shortcuts:** the future NSIS installer is explicitly configured with
+  `bundle.windows.nsis.installerIcon = "icons/icon.ico"`; desktop and Start Menu shortcuts take
+  their icon from the installed EXE. The installer itself is **NOT YET TESTED**.
+- **System tray:** the application has no tray icon and no tray feature. Nothing was added;
+  tray branding is **NOT APPLICABLE**.
+- **UI:** the Atlas header shows the emblem at every supported width (the nav rail scrolls at the
+  1024 px minimum); the loading splash shows the emblem with the product identity. `ReminderManager`
+  now references the real `/icon.ico` instead of the non-existent `/icons/icon.ico`.
+
+Record and acceptance evidence: [`ONE_ATLAS_BRANDING.md`](ONE_ATLAS_BRANDING.md) and
+[`acceptance-evidence/2026-11-04-one-atlas-logo-replacement/`](acceptance-evidence/2026-11-04-one-atlas-logo-replacement/).

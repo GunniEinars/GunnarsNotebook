@@ -100,7 +100,7 @@ export function PresenceToggle() {
         title={t('ai:presenceTooltip')}
       >
         <span className={`h-2 w-2 rounded-full ${RESOLVED_DOT[resolved]}`} aria-hidden="true" />
-        <span className="text-xs font-medium hidden sm:inline">{t(RESOLVED_LABEL_KEY[resolved])}</span>
+        <span className="text-xs font-medium whitespace-nowrap hidden sm:inline">{t(RESOLVED_LABEL_KEY[resolved])}</span>
         <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
       </button>
 

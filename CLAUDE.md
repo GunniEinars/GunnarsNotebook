@@ -271,6 +271,19 @@ because "which backend serves this model" was hand-derived in each place. Ask
   early and the file stops parsing. This silently broke `build.ps1` for several commits.
   `npm run lint:ps1` gates both syntax and encoding; run it after touching any script.
 
+### Application branding (ONE ATLAS) - non-negotiable
+
+- The owner-approved artwork is preserved at `src-tauri/icons/source/one-atlas-logo-master.png`;
+  `one-atlas-icon-square.png` is the transparent icon input. Never regenerate, recolour or
+  substitute the logo.
+- `node scripts/resize-icon.js` writes the real Windows ICO (16/24/32/48/64/128/256), the Tauri PNG
+  set, `public/icon.ico` and the UI/splash derivatives. `src-tauri/build.rs` declares the icon
+  inputs, because Cargo otherwise does not rerun the resource step and the EXE keeps the old icon.
+- The app has **no system tray**; do not add one for branding.
+- The future installer icon is explicit: `bundle.windows.nsis.installerIcon = "icons/icon.ico"`.
+  Desktop and Start Menu shortcuts take their icon from the installed EXE.
+- Record and limits: `docs/ONE_ATLAS_BRANDING.md`.
+
 ### Development workflow
 
 - **NEVER test AI features in the browser** (`localhost:5173`) — no backend access.
@@ -3836,6 +3849,9 @@ routine-skill — all green.
 
 | File | Purpose |
 |---|---|
+| `src-tauri/icons/source/` | **Approved ONE ATLAS logo master.** `one-atlas-logo-master.png` is the owner artwork; `one-atlas-icon-square.png` is the transparent icon input. `scripts/resize-icon.js` is the ONE Windows icon pipeline |
+| `src/renderer/lib/branding.ts` | ONE ATLAS product names (proper nouns, never translated) |
+| `docs/ONE_ATLAS_BRANDING.md` | Logo integration record, asset hashes, NSIS icon config and native acceptance evidence |
 | `src/renderer/lib/projectVisibility.ts` | **What the everyday views show.** Frozen/Closed are set aside (never Unknown), counted, and one switch away; proactive surfaces never count them (`rowsOnLiveProjects`) |
 | `src/renderer/store/useProjectVisibilityStore.ts` | The app-wide "show frozen and closed projects" preference + `useProjectVisibility()` (shared parked-project index for views that do not load projects) |
 | `src/renderer/components/project/ParkedProjectsNotice.tsx` | The one line that says rows were set aside and offers "Sýna þær"; `useProjectOptionLabel` marks parked projects in dropdowns |

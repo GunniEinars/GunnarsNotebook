@@ -44,5 +44,13 @@ fn main() {
         }
     }
 
+    // The application icon is embedded as a Windows resource by
+    // `tauri_build::build()`. Cargo does not watch it unless the build script
+    // says so, and without this a replaced `icon.ico` produced a binary that
+    // still carried the previous logo. Branding changes must reach the EXE.
+    println!("cargo:rerun-if-changed=icons");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/source");
+
     tauri_build::build()
 }

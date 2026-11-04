@@ -68,7 +68,7 @@ export function ReminderManager() {
     const timeString = format(new Date(event.startDate), 'HH:mm');
     const notification = new Notification(t('shell:upcomingEventPrefix', { title: event.title }), {
       body: `${timeString} - ${event.description || t('shell:noDescriptionFallback')}`,
-      icon: '/icons/icon.ico', // Adjust path if needed
+      icon: '/icon.ico',
       silent: false,
     });
 
