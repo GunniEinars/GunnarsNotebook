@@ -427,3 +427,94 @@ full-system audit remain the discovery record.
   pushed. The readiness verdict is still `RELEASE BASELINE NEEDS CORRECTION` because P1-02, P1-03,
   P1-04 and the release provenance/version work are untouched. No installer, installation, tag,
   push or production data change was performed.
+
+---
+
+## P1-02 addendum (2026-11-04)
+
+**P1-02 status:** `PARTIAL - REMAINING EGRESS GAPS`.
+
+- **Implemented:** the ONE feature-level consent seam
+  (`src/renderer/lib/featureCloudConsent.ts`) now fronts artifact structure repair, photo
+  analysis, Gantt/risk/weekly/digest/kickoff/scaffold/multi-document analysis, catch-up,
+  Playbook AI steps, the two bounded Skills, Tilkynning extraction, meeting-minutes
+  analysis, email import, finance parsing and the dormant renderer chat bridge. It reuses
+  `buildCloudDispatchRequest` -> `authorizeCloudDispatchWithConsent` ->
+  `getCloudServiceWithFallback({ allowedRecipients })` and adds no new consent store,
+  router, executor or agent.
+- **Verified (unit):** denial, headless, expiry, revocation, wrong project, wrong
+  provider/model and chat-grant isolation all send zero requests; an authorized feature
+  sends one recipient-bound request; revocation stops the next request of the same
+  operation. Full renderer suite **9,110 passed / 1 failed / 25 skipped**; `tsc` 0;
+  changed-file ESLint 0 errors. The one failure is the pre-existing form-feed in the
+  untracked `2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md`, not P1-02.
+- **Not verified:** native request counts, live provider quality, and the modal/global
+  consent-host interaction. **Native acceptance was NOT run.**
+- **Remaining egress gaps:** the autonomous-loop cloud planner
+  (`lib/autonomousAgent/planningLayer.ts`) and JARVIS cloud workers
+  (`lib/jarvis/engine.ts`) still transmit without a content/recipient-bound grant;
+  non-chat explicit vision import surfaces keep the documented user-action default.
+  P1-02a must make the background-cloud authority decision before the release verdict can
+  move off `RELEASE BASELINE NEEDS CORRECTION`.
+- **Evidence:** `docs/acceptance-evidence/2026-11-04-p1-02-cloud-egress/REPORT.md` and
+  `INDEPENDENT_REVIEW.md`.
+
+## P1-02a addendum (2026-11-04)
+
+**P1-02a status:** `P1-02 CLOUD EGRESS CONSENT ACCEPTED` for the audited scope.
+
+- **Closed:** the autonomous loop cannot transmit without a caller-supplied, project/recipient-
+  bound, live grant (production supplies none → local plan, with a truthful log). JARVIS cloud
+  runs acquire an interactive per-run feature grant before the run exists, hold it in memory only,
+  re-check it through `featureCloudService` at every worker/synthesis, and refuse resume after a
+  restart. Headless callers fail closed. No persisted background-cloud permission was added.
+- **Native (unbundled changed-source binary, SHA-256
+  `9CE8DB740B20F5F55DCC17C29069B69BDB5047CA8BF8B2DA2FF23044FACB0153`, localhost fixture):**
+  `one-atlas-feature-consent-acceptance.mjs` **33/33** — risk-narrative denial/approval,
+  request-only prompt, consent over a Radix modal, chat-grant isolation, restart, Explicit Local,
+  provider failure, JARVIS prompt denial/approval (2 authorized requests; 0 on denial), and no
+  register write.
+- **Not native:** photo cloud vision (fixed-host selection) and artifact repair (malformed model
+  structure); both unit-verified through the real gate and labelled in the report.
+- **Regression:** `tsc` 0; focused P1-02/P1-02a 28/28; JARVIS/fallback 88/88; full suite
+  9,117 passed / 5 failed / 25 skipped, where 4 are the documented `localRequestOutcome`
+  parallel-load flake (10/10 alone) and 1 is the pre-existing U+000C in the unrelated audit doc.
+  Changed-file ESLint 0 errors; encoding/i18n guards pass.
+- **Independent source review:** `PASS-WITH-RESIDUALS`, no BLOCKER/HIGH; MEDIUM findings fixed
+  where in scope (project-bound loop grant, grant-derived recipients, JARVIS attribution) and the
+  rest recorded.
+- **Remaining egress residual:** non-chat `lib/visionInput.ts` (pre-existing). Recommended next
+  correction: route it through the same feature gate in its own increment.
+- **Evidence:** `docs/acceptance-evidence/2026-11-04-p1-02a-background-egress/REPORT.md`,
+  `INDEPENDENT_REVIEW.md`, `native-feature-consent-acceptance.json`.
+- **Release verdict:** the provenance/version work is still required before a release verdict can
+  move off `RELEASE BASELINE NEEDS CORRECTION`; P1-02a closes the P1-02 background-egress gap but
+  does not itself release the build.
+
+## Addendum 2026-11-04 - P1-02 cloud-egress consent closed
+
+The release blocker recorded in the main body ("P1-02 PARTIAL - REMAINING EGRESS GAPS") is now
+closed for the audited application scope.
+
+- The last named residual, `lib/visionInput.ts`, no longer defaults to cloud permission. Cloud
+  image description requires an explicit `allowCloud`, a non-empty recipient list and the
+  recipient-constrained service a live grant produced; `EmailImportDialog` obtains its own
+  interactive `vision_import` grant.
+- Artifact repair and photo cloud vision, previously "not natively drivable", were exercised on
+  the changed-source unbundled binary through the existing isolated `GUNNARS_TEST_PROVIDER` seam
+  (10/10 and 11/11). Vision import native 25/25; feature consent 33/33; consent modes 45/45;
+  indicator 39/39.
+- Full renderer suite: 9,132 passed / 25 skipped / 1 failed. The only failure is the pre-existing
+  unrelated U+000C control character in
+  `docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md`; the file was not
+  rewritten.
+
+The independent egress review found two Rust-side paths outside the renderer gate; both are now
+fail-closed. Notebook ingest no longer sends image/PDF bytes to cloud vision
+(`INGEST_CLOUD_VISION_AUTHORIZED = false`; local vision only until a per-document grant exists),
+and the Telegram / Notebook API chat turn is local-only again for the first turn AND every
+follow-up (the unused `call_ai_chat` helper was removed).
+
+Source vs installed: the current source still declares 3.79.38-rc.1 and no installer was built or
+installed by this increment. The installed production build is unchanged. The release-baseline
+correction recorded above still applies before any new package.

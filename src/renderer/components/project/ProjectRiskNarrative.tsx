@@ -39,7 +39,10 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
   const generate = async () => {
     setLoading(true);
     try {
-      const r = await generateRiskNarrative({ projectId, projectName, language });
+      const r = await generateRiskNarrative(
+        { projectId, projectName, language },
+        { projectId, projectName, surface: 'interactive' }
+      );
       setResult(r);
       setExpanded(true);
     } catch (err) {

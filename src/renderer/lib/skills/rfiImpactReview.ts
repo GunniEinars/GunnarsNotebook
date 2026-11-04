@@ -29,7 +29,10 @@ import { ipc } from '../ipc';
 import { isAwaitingResponse } from '../rfiStatus';
 import { isOpenTask } from '../taskStatus';
 import { cloudAvailable } from '../aiRouting';
-import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../featureCloudConsent';
 import { extractJsonObject } from '../modelJson';
 import { ollamaService } from '../ollamaService';
 import { MODELS } from '../models';
@@ -144,14 +147,29 @@ function buildUserPrompt(rfis: Rfi[], tasks: Task[], lookaheadDays: number, now:
 async function callBoundedModel(
   userPrompt: string,
   maxTokens = 1800,
-  strictJsonOnly = false
+  strictJsonOnly = false,
+  cloud: {
+    projectId?: string;
+    surface?: 'interactive' | 'headless';
+    authorization?: import('../cloudConsent').TurnCloudAuthorization | null;
+  } = {}
 ): Promise<string> {
   const prompt = strictJsonOnly
     ? `${userPrompt}\n\nIMPORTANT: your previous reply was not valid JSON. Reply with the JSON object and NOTHING else — no prose, no code fence, no trailing commentary.`
     : userPrompt;
   if (cloudAvailable()) {
     try {
-      const res = await getCloudServiceWithFallback().chat(prompt, SYSTEM_PROMPT, {
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'rfi_impact',
+        subjectId: cloud.projectId,
+        projectId: cloud.projectId ?? null,
+        surface: cloud.surface ?? 'headless',
+        content: prompt,
+        payload: [{ role: 'user', content: prompt }],
+        authorization: cloud.authorization,
+      });
+      if (!gate.allowed) throw new Error(gate.notice);
+      const res = await featureCloudService(gate).chat(prompt, SYSTEM_PROMPT, {
         temperature: 0.1,
         maxTokens,
       });
@@ -277,7 +295,11 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
   // the two as often as not.
   const rejectionReasons: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await callBoundedModel(userPrompt, attempt === 0 ? 1800 : 3000, attempt > 0);
+    const raw = await callBoundedModel(userPrompt, attempt === 0 ? 1800 : 3000, attempt > 0, {
+      projectId,
+      surface: context.surface,
+      authorization: context.authorization,
+    });
     try {
       structural = validateModelOutput(raw, validRfiIds, validTaskIds);
       break;

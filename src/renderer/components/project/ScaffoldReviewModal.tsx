@@ -240,7 +240,8 @@ export function ScaffoldReviewModal({
       const newItems = await refineScaffoldSession(
         session,
         refineInput.trim(),
-        (msg) => console.log('[ScaffoldReview:Refine]', msg)
+        (msg) => console.log('[ScaffoldReview:Refine]', msg),
+        { surface: 'interactive', projectName }
       );
 
       // Add new items to selection (auto-select if high confidence)

@@ -27,8 +27,8 @@ vi.mock('../lib/openRouterService', () => ({
   },
 }));
 
-vi.mock('../lib/cloudProviderFactory', () => ({
-  getCloudService: vi.fn().mockReturnValue({
+vi.mock('../lib/cloudProviderFactory', () => {
+  const svc = {
     chat: vi.fn().mockResolvedValue({
       response:
         '```action\n{"tool": "create_task", "args": {"title": "Cloud Task", "priority": "high"}}\n```\n```action\n{"tool": "create_note", "args": {"title": "Meeting Notes", "content": "Test content"}}\n```',
@@ -37,8 +37,13 @@ vi.mock('../lib/cloudProviderFactory', () => ({
     isConfigured: vi.fn().mockReturnValue(true),
     getModel: vi.fn().mockReturnValue('test-model'),
     getProviderName: vi.fn().mockReturnValue('openrouter'),
-  }),
-}));
+  };
+  return {
+    getCloudService: vi.fn(() => svc),
+    getCloudServiceWithFallback: vi.fn(() => svc),
+    createCloudServiceFor: vi.fn(() => svc),
+  };
+});
 
 vi.mock('../lib/toolExecutor', () => ({
   toolExecutor: {
@@ -49,6 +54,7 @@ vi.mock('../lib/toolExecutor', () => ({
 import { routeCatchUp, LOCAL_CATCHUP_POLICY, CLOUD_CATCHUP_POLICY } from '../lib/catchup';
 import { LocalCatchUpHandler } from '../lib/catchup/LocalCatchUpHandler';
 import { CloudCatchUpHandler } from '../lib/catchup/CloudCatchUpHandler';
+import { mintTestTurnAuthorization } from './helpers/testCloudAuthorization';
 
 describe('CatchUp Routing', () => {
   describe('routeCatchUp', () => {
@@ -132,7 +138,10 @@ describe('CatchUp Routing', () => {
 
       // Create input that's within 50K limit
       const content = 'x'.repeat(10000);
-      const input = { content };
+      const input = {
+        content,
+        authorization: await mintTestTurnAuthorization({ projectId: null }),
+      };
 
       const result = await handler.execute(input);
 
@@ -144,6 +153,7 @@ describe('CatchUp Routing', () => {
       const handler = new CloudCatchUpHandler();
       const input = {
         content: 'We discussed the project timeline and made decisions about budget allocation.',
+        authorization: await mintTestTurnAuthorization({ projectId: null }),
       };
 
       const result = await handler.execute(input);

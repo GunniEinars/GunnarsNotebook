@@ -52,6 +52,13 @@ export interface SkillExecutionContext {
    * a Skill when the caller already knows the answer.
    */
   now?: number;
+  /**
+   * P1-02: how a bounded-inference Skill may reach the cloud. `interactive` only
+   * from a UI surface that can show the ONE consent prompt; a Routine is
+   * `headless` and stays local unless it carries a live turn authorization.
+   */
+  surface?: 'interactive' | 'headless';
+  authorization?: import('../cloudConsent').TurnCloudAuthorization | null;
 }
 
 export type SkillErrorCode =

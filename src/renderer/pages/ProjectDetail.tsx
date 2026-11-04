@@ -353,7 +353,7 @@ export function ProjectDetail() {
       const session = await createAndExtractSession(
         id,
         project.name,
-        { templateId, projectType: project.type },
+        { templateId, projectType: project.type, surface: 'interactive' },
         (msg) => setScaffoldProgress(msg)
       );
 

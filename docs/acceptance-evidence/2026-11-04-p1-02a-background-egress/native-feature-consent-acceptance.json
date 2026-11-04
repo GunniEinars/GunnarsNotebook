@@ -1,0 +1,208 @@
+{
+  "kind": "p1-02a-native-feature-consent-acceptance",
+  "startedAt": "2026-11-04T14:54:21.380Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p1_02a_feature_1PGhvg",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint → localhost fixture",
+    "model": "fixture-feature-model",
+    "endpoint": "http://127.0.0.1:18094/v1",
+    "externalRequests": 0,
+    "note": "Deterministic local fixture only. No real provider was contacted."
+  },
+  "checks": [
+    {
+      "name": "cloud-fixture-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-feature-model\",\"url\":\"http://127.0.0.1:18094/v1\"}"
+    },
+    {
+      "name": "A1-feature-prompt-raised",
+      "ok": true,
+      "detail": "the risk narrative raised the prompt"
+    },
+    {
+      "name": "A2-prompt-is-request-only",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-request"
+    },
+    {
+      "name": "A3-no-dispatch-while-open",
+      "ok": true,
+      "detail": "0 request(s) before any answer"
+    },
+    {
+      "name": "A4-denial-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "A5-denial-honest-outcome",
+      "ok": true,
+      "detail": "the denied feature used its supported local route"
+    },
+    {
+      "name": "A6-denial-local-route",
+      "ok": true,
+      "detail": "1 local request(s)"
+    },
+    {
+      "name": "B1-second-prompt-raised",
+      "ok": true,
+      "detail": "a denial leaves no standing grant"
+    },
+    {
+      "name": "B2-approved-dispatch",
+      "ok": true,
+      "detail": "1 cloud request(s)"
+    },
+    {
+      "name": "B3-project-scope",
+      "ok": true,
+      "detail": "the request carried the project it was authorized for"
+    },
+    {
+      "name": "B4-narrative-rendered",
+      "ok": true,
+      "detail": "the result badge replaced the Generate button"
+    },
+    {
+      "name": "B5-modal-prompt-raised",
+      "ok": true,
+      "detail": "the feature prompt rendered while a Radix dialog was open"
+    },
+    {
+      "name": "B6-modal-denial-zero-cloud",
+      "ok": true,
+      "detail": "the denied modal feature sent nothing"
+    },
+    {
+      "name": "C1-chat-conversation-grant",
+      "ok": true,
+      "detail": "consents=1"
+    },
+    {
+      "name": "C2-chat-grant-does-not-cover-feature",
+      "ok": true,
+      "detail": "the feature operation asked for its own grant"
+    },
+    {
+      "name": "C3-feature-denial-zero-cloud",
+      "ok": true,
+      "detail": "the denied feature sent nothing"
+    },
+    {
+      "name": "C4-chat-denial-honest-outcome",
+      "ok": true,
+      "detail": "result"
+    },
+    {
+      "name": "cloud-fixture-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-feature-model\",\"url\":\"http://127.0.0.1:18094/v1\"}"
+    },
+    {
+      "name": "D1-restart-requires-fresh-consent",
+      "ok": true,
+      "detail": "a restart did not resurrect the grant"
+    },
+    {
+      "name": "D2-restart-denial-zero-cloud",
+      "ok": true,
+      "detail": "the restarted denial sent nothing"
+    },
+    {
+      "name": "D3-restart-denial-honest-outcome",
+      "ok": true,
+      "detail": "result"
+    },
+    {
+      "name": "E1-jarvis-prompt-raised",
+      "ok": true,
+      "detail": "the JARVIS start asked for its own cloud grant"
+    },
+    {
+      "name": "E2-jarvis-prompt-request-only",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-request"
+    },
+    {
+      "name": "E3-jarvis-denial-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "E4-jarvis-truthful-refusal",
+      "ok": true,
+      "detail": "\"I could not start the workflow: You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed. Nothing w\""
+    },
+    {
+      "name": "F1-jarvis-prompt-again",
+      "ok": true,
+      "detail": "a denial leaves no standing grant"
+    },
+    {
+      "name": "F2-jarvis-authorized-route",
+      "ok": true,
+      "detail": "2 cloud request(s) reached the authorized route"
+    },
+    {
+      "name": "G1-local-no-prompt",
+      "ok": true,
+      "detail": "Explicit Local raised no cloud prompt"
+    },
+    {
+      "name": "G2-local-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "G3-local-request-observed",
+      "ok": true,
+      "detail": "1 local request(s)"
+    },
+    {
+      "name": "cloud-fixture-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-feature-model\",\"url\":\"http://127.0.0.1:18094/v1\"}"
+    },
+    {
+      "name": "H1-provider-failure-truthful",
+      "ok": true,
+      "detail": "a failed provider attempt produced the failure toast"
+    },
+    {
+      "name": "J1-no-register-write",
+      "ok": true,
+      "detail": "before={\"tasks\":3,\"risks\":0,\"rfis\":0} after={\"tasks\":3,\"risks\":0,\"rfis\":0}"
+    }
+  ],
+  "requests": {
+    "jarvis": 2,
+    "riskCloudApproved": 1,
+    "note": "the fixture server was stopped for the failure case; counts before that point are in the per-case checks"
+  },
+  "notNative": [
+    {
+      "check": "artifact repair — no consent / authorized",
+      "reason": "A structure repair is only reached after the model emits an unreadable artifact structure inside an authorized cloud turn; that journey is covered by p1CloudBackgroundAuthority/p1CloudEgressConsent and artifact journey unit/component tests. No new native path was added in this increment."
+    },
+    {
+      "check": "photo analysis — no consent / authorized",
+      "reason": "Cloud vision is only attempted when cloudProvider is openrouter or gemini, whose fixed host cannot be redirected to this fixture. The local-fallback and authorized branches are unit-verified through the real gate (p1CloudEgressConsent)."
+    }
+  ],
+  "limitations": [
+    "Fake model only: this proves the application contract, never model quality.",
+    "Fixed-host providers (OpenRouter, DeepSeek Direct, Gemini Direct) are not exercised natively.",
+    "No production credential, project, register or conversation is read."
+  ],
+  "verdict": "P1-02a NATIVE FEATURE-CONSENT ACCEPTANCE PASSED",
+  "project": {
+    "id": "e1134b45-07b1-40a6-8231-4eae26692f05",
+    "name": "P1-02a Feature Fixture"
+  },
+  "finishedAt": "2026-11-04T14:55:10.549Z",
+  "assertions": 33,
+  "failures": []
+}

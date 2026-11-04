@@ -351,7 +351,11 @@ export function GanttChart({
     setAtlasLoading(true);
     setProposals(null);
     try {
-      const result = await analyzeTaskSchedule(tasks, projectName || 'Project');
+      const result = await analyzeTaskSchedule(tasks, projectName || 'Project', {
+        projectId: projectId ?? null,
+        projectName: projectName || 'Project',
+        surface: 'interactive',
+      });
       if (result.length === 0) {
         toast.success(t('project:atlasAnalysisCompleteToast'), t('project:noDependenciesNeededDetail'));
         setProposals([]);

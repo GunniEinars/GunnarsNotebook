@@ -3275,3 +3275,108 @@ then both mutations were reverted (restored SHA-256 verified).
 together. The prior 30-minute non-completion was the serial `--no-file-parallelism` configuration
 (550 jsdom files under one worker), i.e. a slow workload, not a hang. The full suite is **not**
 claimed green.
+
+## 44. P1-02 - cloud-egress consent coverage (uncommitted, 2026-11-04)
+
+**Status:** implementation complete in the development tree; unit-verified; **native acceptance NOT
+RUN**. Verdict `P1-02 PARTIAL - REMAINING EGRESS GAPS`. Installed release remains v3.79.38-rc.1.
+
+The audit found feature-level cloud calls outside the ONE consent gate. The confirmed pair was
+artifact structure repair (document structure through `getCloudServiceWithFallback()` with no grant
+and no `allowedRecipients`) and photo analysis (image bytes with only an `aiProvider` check). Source
+inspection found the same shape in schedule analysis, risk narrative, weekly status, digest,
+kickoff, scaffold, multi-document synthesis, catch-up, Playbook AI steps, two bounded Skills,
+Tilkynning extraction, meeting-minutes analysis, email import and finance parsing.
+
+**Implemented.** `src/renderer/lib/featureCloudConsent.ts` is the ONE feature-level seam. It reuses
+`buildCloudDispatchRequest` -> `authorizeCloudDispatchWithConsent` ->
+`getCloudServiceWithFallback({ allowedRecipients })`. A feature gets either its own interactive
+grant (feature-scoped conversation id, rendered by the ONE `CloudConsentHost` in `Layout`) or an
+operation-scoped reuse of the enclosing turn's live authorization (artifact repair, a Skill). A
+chat conversation grant never covers a feature. Headless operations with no grant fail closed.
+`featureCloudService()` re-checks the grant before every `chat`/`streamChat`, so revocation or
+expiry stops the rest of a multi-request operation. `ExecutionContext.cloudAuthorization` threads
+the turn grant into the ONE executor. The coverage guard
+`src/renderer/tests/p1CloudEgressCoverage.test.ts` classifies every production file that can
+construct a cloud service.
+
+**Verified (unit).** `p1CloudEgressConsent.test.ts` 17 cases: no grant, denial, headless, expiry,
+revocation, wrong project, wrong provider/model, chat-grant isolation and mid-operation revocation
+all send zero requests; an authorized operation sends a recipient-bound request. Full renderer
+suite **9,110 passed / 1 failed / 25 skipped**; `tsc` 0; changed-file ESLint 0 errors. The one
+failure is the pre-existing form-feed in the untracked
+`2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md`, not P1-02.
+
+**Residual.** `lib/autonomousAgent/planningLayer.ts` (background loop cloud planning) and
+`lib/jarvis/engine.ts` (cloud workers) still transmit without a content/recipient-bound grant;
+non-chat explicit vision import surfaces keep the documented user-action default. Native request
+counts and live provider quality were not verified. Evidence:
+[`acceptance-evidence/2026-11-04-p1-02-cloud-egress/REPORT.md`](acceptance-evidence/2026-11-04-p1-02-cloud-egress/REPORT.md).
+
+## 45. P1-02a - background cloud authority and native egress acceptance (uncommitted, 2026-11-04)
+
+**Status:** the two P1-02 background residuals are closed in the development tree; native feature-
+consent and JARVIS acceptance recorded separately. Installed release remains v3.79.38-rc.1.
+
+**Autonomous loop planning.** `generatePlan` gained an optional cloud authorization param. The
+production loop passes none, so `useCloud` is false and `planViaLocal` runs; an `appLog` line says
+"Cloud planning skipped — no live background cloud authorization; using the local model". A caller
+that genuinely holds a live grant may pass it; `planViaCloud` then uses `featureCloudService`, which
+re-checks the grant and pins the recipient list. `backgroundCloudPlanningAllowed` requires a project,
+at least one recipient and a live grant. **A background timer cannot mint a grant.** A loop
+configured for `autonomousAgentEngine='cloud'` is therefore intentionally local until a
+background-cloud policy is designed.
+
+**JARVIS.** `JarvisEngine.start` acquires an interactive per-run feature grant
+(`feature:jarvis_workflow:<runKey>`) BEFORE the run is created; a refusal starts nothing and sends
+nothing. The grant lives in a private in-memory `runAuthorizations` map, never on the serialized
+`JarvisRun`. `cloudForRun` resolves the provider through `featureCloudService`, so every worker and
+the synthesis re-check the grant and are recipient-constrained. `resume` refuses a cloud run without
+a live grant (a restart loses the map), and does not let the "reauthorize" click clear the flag
+without one. Headless callers (`surface` omitted or `headless`) fail closed. JARVIS deliberately
+does NOT reuse the chat turn's grant: a chat payload grant does not cover the worker prompt set.
+
+**Coverage.** `p1CloudEgressCoverage.test.ts` now classifies both files as `feature-gate`; the only
+remaining named residual is non-chat `visionInput.ts`. Guard:
+`p1CloudBackgroundAuthority.test.ts` (9 cases: no grant → local; revoked grant → local; live grant →
+cloud; headless JARVIS start refused before any request; per-dispatch refusal; revocation stops the
+next dispatch; restart/resume sends nothing; an allowed gate returns the constrained service).
+
+**Native.** `one-atlas-feature-consent-acceptance.mjs` drives the real WebView2 app against a
+localhost fixture: risk-narrative denial/approval, request-only prompt, chat-grant isolation,
+restart, Explicit Local, provider failure, JARVIS prompt denial/approval, and no register write.
+Photo cloud vision and artifact repair are not natively drivable with that fixture (fixed host /
+malformed structure) and remain unit evidence. See
+[`acceptance-evidence/2026-11-04-p1-02a-background-egress/REPORT.md`](acceptance-evidence/2026-11-04-p1-02a-background-egress/REPORT.md).
+
+## 46. P1-02 final closure - non-chat vision egress (2026-11-04)
+
+`lib/visionInput.ts` no longer defaults to cloud permission. `describeImagesForChat` is OPT-IN:
+cloud image description requires `allowCloud === true`, a NON-EMPTY `allowedRecipients` list and
+the recipient-constrained `cloudService` a live grant produced. Otherwise the image is read with
+local `qwen3-vl`; `getCloudService()` remains only as the `isConfigured` identity read in
+`cloudNativeVisionAvailable()`.
+
+- Chat vision passes the `cloudConsent` grant through `featureCloudService` (per-dispatch
+  re-check, pinned recipients).
+- `EmailImportDialog` obtains its own interactive `vision_import` grant bound to the selected
+  project and the screenshot set; denial or no grant is a local read, and the separate
+  `email_import` analysis request keeps its own gate. The modal no longer closes when the global
+  consent prompt is clicked (`onInteractOutside` prevented).
+- `p1CloudEgressCoverage.test.ts` has NO residual; `lib/visionInput.ts` is
+  `constrained-authorization`.
+
+Native on binary `5C748474...1A1E`: vision import 25/25, artifact repair 10/10, photo vision
+11/11, feature consent 33/33, consent modes 45/45, indicator 39/39. Full renderer suite 9,132
+passed / 25 skipped / 1 failed (the known unrelated U+000C in
+`docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md`). tsc 0, changed-file
+ESLint 0 errors.
+
+Independent review found two Rust-side egress paths outside the renderer gate, both now
+fail-closed: (1) `ingest_worker.rs` cloud vision is `INGEST_CLOUD_VISION_AUTHORIZED = false`
+(a background worker has no consent channel, so image/PDF bytes stay local); (2) the
+Telegram / Notebook API chat turn, including every follow-up, is local-only again on the same
+`inference_backend` backend, and the unused cloud routing helper `call_ai_chat` was removed.
+
+Verdict: `P1-02 CLOUD EGRESS CONSENT CLOSED` for the audited application scope. Evidence:
+`docs/acceptance-evidence/2026-11-04-p1-02-vision-import/REPORT.md`.

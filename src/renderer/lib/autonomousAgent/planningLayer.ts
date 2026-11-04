@@ -11,7 +11,9 @@
 
 import { ollamaService } from '../ollamaService';
 import { cloudAvailable } from '../aiRouting';
-import { getCloudServiceWithFallback, isAnyCloudConfigured } from '../cloudProviderFactory';
+import { isAnyCloudConfigured } from '../cloudProviderFactory';
+import { isTurnCloudAuthorizationActive, type TurnCloudAuthorization } from '../cloudConsent';
+import { featureCloudService } from '../featureCloudConsent';
 import { MODELS } from '../models';
 import { getRecentHistoryForProject, getRecentNoteCountForProject } from './reportingLayer';
 import { getRecentFeedback, formatFeedbackForPrompt } from './agentFeedbackService';
@@ -273,7 +275,16 @@ export async function generatePlan(
   sessionOverride?: string | null,
   crossProjectContext?: string | null,
   urgencyScore?: number,
-  inboxBlock?: string
+  inboxBlock?: string,
+  /**
+   * P1-02a — the ONLY thing that may authorize a background loop cycle to
+   * transmit to a cloud provider. The autonomous loop is a timer, not a user
+   * turn: it has no live turn grant of its own, and it must never mint one.
+   * A caller that genuinely holds a live, content/project/recipient-bound
+   * authorization may supply it; production currently never does, so the loop
+   * plans locally.
+   */
+  cloudAuthorization?: TurnCloudAuthorization | null
 ): Promise<AgentPlan | null> {
   const activeGoals = goals.filter((g) => g.status === 'active');
   if (activeGoals.length === 0) {
@@ -285,7 +296,19 @@ export async function generatePlan(
   // whether this cycle escalates to the cloud model. Resolve it first.
   const score = urgencyScore ?? observation.urgencyScore ?? 0;
   const maxActions = score > 12 ? 3 : score >= 9 ? 2 : 1;
-  const useCloud = autonomousUsesCloudForUrgency(score);
+  const wantsCloud = autonomousUsesCloudForUrgency(score);
+  // P1-02a — a background cycle may only use the cloud when a LIVE, applicable
+  // authorization was handed to it. No grant, an expired/revoked grant, or a
+  // grant with no recipient list falls back to the local model. It never
+  // prompts and it never creates a grant.
+  const useCloud =
+    wantsCloud && backgroundCloudPlanningAllowed(cloudAuthorization, observation.projectId);
+  if (wantsCloud && !useCloud) {
+    appLog(
+      '[PlanningLayer]',
+      'Cloud planning skipped — no live background cloud authorization; using the local model'
+    );
+  }
 
   const agentHistory = getRecentHistoryForProject(observation.projectId, 14, 20);
   // What Atlas has ALREADY promised to chase. Without this it either promises
@@ -304,9 +327,9 @@ export async function generatePlan(
   try {
     let rawContent: string;
 
-    if (useCloud) {
+    if (useCloud && cloudAuthorization) {
       try {
-        rawContent = await planViaCloud(userPrompt, maxActions);
+        rawContent = await planViaCloud(userPrompt, maxActions, cloudAuthorization);
       } catch (cloudErr) {
         // Fix A: cloud failure → fall back to local instead of dropping
         appWarn('[PlanningLayer]', 'Cloud plan failed — falling back to local', { error: String(cloudErr) });
@@ -357,11 +380,41 @@ export async function generatePlan(
 
 // ── AI execution paths ─────────────────────────────────────────────────────────
 
-async function planViaCloud(userPrompt: string, maxActions = 1): Promise<string> {
-  // Cloud-to-cloud-to-local: this already sits inside a caller-level try/catch
-  // that falls back to the local model on ANY throw — trying a second cloud
-  // provider here means that local fallback only fires once BOTH clouds fail.
-  const cloud = getCloudServiceWithFallback();
+/**
+ * P1-02a — can a background planning cycle transmit?
+ *
+ * The answer is a live grant that names a project and at least one recipient.
+ * A background timer cannot create one; this helper only READS.
+ */
+export function backgroundCloudPlanningAllowed(
+  authorization: TurnCloudAuthorization | null | undefined,
+  projectId?: string
+): boolean {
+  if (!authorization || !isTurnCloudAuthorizationActive(authorization)) return false;
+  if (!authorization.projectId) return false;
+  if ((authorization.recipients?.length ?? 0) === 0) return false;
+  // A cycle plans ONE project's observation. A grant minted for another project
+  // must never authorize transmitting this project's data.
+  if (projectId !== undefined && authorization.projectId !== projectId) return false;
+  return true;
+}
+
+async function planViaCloud(
+  userPrompt: string,
+  maxActions = 1,
+  authorization: TurnCloudAuthorization
+): Promise<string> {
+  // The loop already sits inside a caller-level try/catch that falls back to the
+  // local model on ANY throw. A refusal here therefore means "plan locally",
+  // never "send unbound". `featureCloudService` re-checks the grant before every
+  // request and pins the request to the grant's recipient list, so a fallback
+  // provider the user did not authorize cannot be reached.
+  const cloud = featureCloudService({
+    allowed: true,
+    basis: 'operation-authorization',
+    authorization,
+    recipients: authorization.recipients ?? [],
+  });
   const response = await cloud.chat(userPrompt, SYSTEM_PROMPT_CLOUD, {
     temperature: 0.2,
     maxTokens: maxActions > 1 ? 1200 : 600,

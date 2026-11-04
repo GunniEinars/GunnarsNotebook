@@ -5257,6 +5257,9 @@ export class AgentController {
             conversationId: cloudConsentConversationId ?? convId,
             cloudConsentSurface:
               cloudConsentSurface === 'interactive' ? 'interactive' : 'headless',
+            // P1-02: a sub-dispatch inside this turn (artifact repair, a Skill)
+            // reuses the turn's live grant instead of sending unbound.
+            cloudAuthorization: turnCloudAuthorization,
             signal,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
@@ -5755,6 +5758,9 @@ User's original request: "${message}"`;
             conversationId: cloudConsentConversationId ?? convId,
             cloudConsentSurface:
               cloudConsentSurface === 'interactive' ? 'interactive' : 'headless',
+            // P1-02: a sub-dispatch inside this turn (artifact repair, a Skill)
+            // reuses the turn's live grant instead of sending unbound.
+            cloudAuthorization: turnCloudAuthorization,
             signal,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,

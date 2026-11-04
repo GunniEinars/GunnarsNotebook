@@ -605,15 +605,24 @@ async fn handle_notebook_chat_completions(
                         serde_json::json!({ "role": "user", "content": follow_up_prompt }),
                     ];
 
-                    let follow_up_response =
-                        call_ai_chat(&follow_up_messages, &model, true)
-                            .await
-                            .map_err(|e| {
-                                (
-                                    StatusCode::INTERNAL_SERVER_ERROR,
-                                    format!("Ollama error: {}", e),
-                                )
-                            })?;
+                    // P1-02 FINAL (2026-11-04): this endpoint is the Telegram /
+                    // Notebook local bot. Its whole chat turn, including every
+                    // follow-up, is LOCAL-ONLY. A provider selection is not
+                    // consent to send project names, ids or action results to a
+                    // cloud provider. The semaphore is already held by the
+                    // first turn, so the follow-up runs on the same local
+                    // backend without acquiring it again.
+                    let router = crate::inference_backend::get_backend_router();
+                    let backend = router.get_backend(crate::constants::AI_BACKEND);
+                    let follow_up_response = backend
+                        .chat_completion(follow_up_messages, &model, Some(2000), Some(0.7))
+                        .await
+                        .map_err(|e| {
+                            (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                format!("Ollama error: {}", e),
+                            )
+                        })?;
 
                     // Parse and execute any new action blocks from follow-up
                     let follow_up_blocks =
@@ -2023,95 +2032,6 @@ fn strip_action_blocks(text: &str) -> String {
     cleaned.trim().to_string()
 }
 
-/// Route AI call to cloud (Gemini / OpenRouter) or local Ollama based on
-/// the user's current app settings. Routing is strictly based on ai_provider —
-/// a Gemini key alone does NOT trigger Gemini unless ai_provider == "gemini".
-async fn call_ai_chat(
-    messages: &[serde_json::Value],
-    fallback_model: &str,
-    semaphore_already_held: bool,
-) -> Result<String, String> {
-    // Inject language rule into system message if needed
-    let mut messages_with_language = messages.to_vec();
-    let cloud_settings_result = tokio::task::spawn_blocking(|| {
-        crate::commands::settings_get()
-    }).await;
-
-    if let Ok(Ok(settings)) = cloud_settings_result {
-    if settings.language != "auto" {
-        let language_rule = match settings.language.as_str() {
-            "is" => "LANGUAGE RULE (ABSOLUTE PRIORITY): The user communicates in Icelandic (Íslenska). You MUST respond entirely in Icelandic. Every word of your response — titles, content, explanations — must be in Icelandic. DO NOT respond in English or any other language under any circumstances.",
-            "en" => "LANGUAGE RULE: Respond in English only.",
-            _ => "",
-        };
-
-        if !language_rule.is_empty() {
-            // Find and modify the system message
-            for msg in &mut messages_with_language {
-                if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
-                    let existing_content = msg.get("content")
-                        .and_then(|c| c.as_str())
-                        .unwrap_or("");
-                    let new_content = format!("{}\n\n{}", language_rule, existing_content);
-                    msg.as_object_mut()
-                        .unwrap()
-                        .insert("content".to_string(), serde_json::json!(new_content));
-                    break;
-                }
-            }
-        }
-    }
-
-        let ai_provider = settings.ai_provider.as_str();
-
-        // OpenRouter / Hybrid
-        if ai_provider == "openrouter" || ai_provider == "hybrid" {
-            if let Some(key) = settings.open_router_api_key.as_ref() {
-                if !key.is_empty() {
-                    // OpenRouter retired the Gemini 2.5 line — auto-heal saved dead ids
-                    // (and the unset default) to the current 3.x equivalents.
-                    let model = match settings.open_router_model.as_deref() {
-                        None | Some("google/gemini-2.5-flash-lite") => "google/gemini-3.1-flash-lite",
-                        Some("google/gemini-2.5-flash") => "google/gemini-3.5-flash",
-                        Some(m) => m,
-                    };
-                    return crate::commands::call_openrouter_chat(&messages_with_language, key, model).await;
-                }
-            }
-        }
-
-        // Gemini Direct — only when explicitly selected
-        if ai_provider == "gemini" {
-            if let Some(key) = settings.gemini_api_key.as_ref() {
-                if !key.is_empty() {
-                    let model = settings.gemini_model
-                        .as_deref()
-                        .unwrap_or("gemini-2.0-flash");
-                    return crate::commands::call_gemini_chat(&messages_with_language, key, model).await;
-                }
-            }
-        }
-    }
-
-    // Default: local Ollama - acquire semaphore only if caller doesn't already hold it
-    // (prevents deadlock when called from handle_notebook_chat_completions which already holds it)
-    let _permit = if !semaphore_already_held {
-        Some(get_ollama_semaphore().acquire().await
-            .map_err(|e| format!("Semaphore acquisition failed: {}", e))?)
-    } else {
-        None
-    };
-    {
-        let router = crate::inference_backend::get_backend_router();
-        let backend = router.get_backend(crate::constants::AI_BACKEND);
-        backend.chat_completion(
-            messages.to_vec(),
-            fallback_model,
-            Some(2000),
-            Some(0.7),
-        ).await
-    }
-}
 
 use std::sync::Arc;
 use std::sync::OnceLock;

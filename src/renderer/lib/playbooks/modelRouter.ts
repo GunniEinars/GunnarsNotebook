@@ -8,6 +8,10 @@
 import { useAiSettingsStore, type AiSettings } from '../../store/useAiSettingsStore';
 import { ollamaService, type OllamaChatMessage, type OllamaHealthStatus } from '../ollamaService';
 import { getCloudService, type CloudResponse } from '../cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../featureCloudConsent';
 import { MODELS } from '../models';
 
 export type AiMode = AiSettings['aiProvider'];
@@ -300,7 +304,19 @@ export class PlaybookModelRouter {
   }
 
   private async executeWithCloud(prompt: string, systemPrompt: string): Promise<string> {
-    const cloudService = getCloudService();
+    // P1-02: no cloud dispatch outside the ONE consent authority. This helper
+    // has no project/UI context, so it is headless and fails closed unless a
+    // live grant already covers it.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'playbook',
+      subjectId: 'playbook',
+      projectId: null,
+      surface: 'headless',
+      content: prompt,
+      payload: [{ role: 'user', content: prompt }],
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
+    const cloudService = featureCloudService(gate);
     const response: CloudResponse = await cloudService.chat(prompt, systemPrompt);
     return response.response;
   }

@@ -1,9 +1,9 @@
 {
   "kind": "one-atlas-cloud-consent-indicator",
-  "startedAt": "2026-11-04T00:23:22.132Z",
+  "startedAt": "2026-11-04T15:01:08.252Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "appExeSha256": "C183CA5F81007130275815EC9083FC455F638888256060DC337B991B0A6DBEAA",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_indicator_13952_1793751802132",
+  "appExeSha256": "5C74847488DB09086DE33271EE1C0893AC2BB95CF1D9590442004649B8461A1E",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_indicator_27216_1793804468252",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint → deterministic local fixture",
     "model": "fixture-cloud-model",
@@ -14,16 +14,16 @@
   "turns": [
     {
       "id": "B-per-request",
-      "text": "Per-request indicator probe 1793751807108",
+      "text": "Per-request indicator probe 1793804475686",
       "consents": [
         {
-          "id": "cloud-consent-1-r7gfe8",
+          "id": "cloud-consent-1-yp1yxl",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18098/v1",
           "fallbacks": "",
-          "project": "1c0c88e3-5935-4758-8443-648427bdb4e8",
+          "project": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
           "scope": "project",
           "project-name": "Indicator Alpha",
           "scope-hint": null,
@@ -35,23 +35,23 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T00:23:28.588Z"
+          "answeredAt": "2026-11-04T15:01:17.388Z"
         }
       ],
       "dispatchDelta": 1
     },
     {
       "id": "C-conversation",
-      "text": "Conversation indicator probe 1793751809945",
+      "text": "Conversation indicator probe 1793804478765",
       "consents": [
         {
-          "id": "cloud-consent-3-vg9sx7",
+          "id": "cloud-consent-3-h87k5h",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18098/v1",
           "fallbacks": "",
-          "project": "1c0c88e3-5935-4758-8443-648427bdb4e8",
+          "project": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
           "scope": "project",
           "project-name": "Indicator Alpha",
           "scope-hint": null,
@@ -63,23 +63,23 @@
           ],
           "decision": "conversation",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T00:23:31.029Z"
+          "answeredAt": "2026-11-04T15:01:20.156Z"
         }
       ],
       "dispatchDelta": 1
     },
     {
       "id": "H-after-revoke",
-      "text": "After revoke probe 1793751838590",
+      "text": "After revoke probe 1793804508637",
       "consents": [
         {
-          "id": "cloud-consent-5-zlc6dl",
+          "id": "cloud-consent-5-9dumfj",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18098/v1",
           "fallbacks": "",
-          "project": "1c0c88e3-5935-4758-8443-648427bdb4e8",
+          "project": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
           "scope": "project",
           "project-name": "Indicator Alpha",
           "scope-hint": null,
@@ -91,23 +91,23 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T00:23:59.642Z"
+          "answeredAt": "2026-11-04T15:01:50.124Z"
         }
       ],
       "dispatchDelta": 0
     },
     {
       "id": "J-icelandic",
-      "text": "Íslenskur leiðarvísir 1793751845295",
+      "text": "Íslenskur leiðarvísir 1793804515961",
       "consents": [
         {
-          "id": "cloud-consent-1-6igpt5",
+          "id": "cloud-consent-1-t69ft8",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18098/v1",
           "fallbacks": "",
-          "project": "1c0c88e3-5935-4758-8443-648427bdb4e8",
+          "project": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
           "scope": "project",
           "project-name": "Indicator Alpha",
           "scope-hint": null,
@@ -119,7 +119,7 @@
           ],
           "decision": "conversation",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T00:24:06.449Z"
+          "answeredAt": "2026-11-04T15:01:57.281Z"
         }
       ],
       "dispatchDelta": 1
@@ -129,7 +129,7 @@
     {
       "name": "seed",
       "ok": true,
-      "detail": "alpha=1c0c88e3-5935-4758-8443-648427bdb4e8 bravo=6768a44d-4cf1-47ea-9729-8ba77430ba68"
+      "detail": "alpha=0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54 bravo=25a9734c-7015-4713-8973-62b0bae08efd"
     },
     {
       "name": "A-no-grant-no-indicator",
@@ -184,7 +184,7 @@
     {
       "name": "C-project",
       "ok": true,
-      "detail": "project=1c0c88e3-5935-4758-8443-648427bdb4e8"
+      "detail": "project=0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54"
     },
     {
       "name": "C-scope",
@@ -204,17 +204,17 @@
     {
       "name": "C-expiry-is-real",
       "ok": true,
-      "detail": "expires=1793753611023"
+      "detail": "expires=1793806280132"
     },
     {
       "name": "D-expiry-unchanged",
       "ok": true,
-      "detail": "1793753611023 vs 1793753611023"
+      "detail": "1793806280132 vs 1793806280132"
     },
     {
       "name": "D-countdown-advances",
       "ok": true,
-      "detail": "1799980 → 1784988 ms"
+      "detail": "1799959 → 1784984 ms"
     },
     {
       "name": "E-other-project-no-indicator",
@@ -229,7 +229,7 @@
     {
       "name": "E-same-expiry",
       "ok": true,
-      "detail": "1793753611023 vs 1793753611023"
+      "detail": "1793806280132 vs 1793806280132"
     },
     {
       "name": "E2-notebook-chat-present",
@@ -244,7 +244,7 @@
     {
       "name": "E2-return-same-grant",
       "ok": true,
-      "detail": "1793753611023 vs 1793753611023"
+      "detail": "1793806280132 vs 1793806280132"
     },
     {
       "name": "F-model-change-hides",
@@ -254,7 +254,7 @@
     {
       "name": "F-model-restored-revives-same-grant",
       "ok": true,
-      "detail": "1793753611023 vs 1793753611023"
+      "detail": "1793806280132 vs 1793806280132"
     },
     {
       "name": "G-revoke-hides",
@@ -329,23 +329,23 @@
   ],
   "verdict": "CLOUD CONSENT INDICATOR NATIVE ACCEPTED",
   "seeded": {
-    "alphaId": "1c0c88e3-5935-4758-8443-648427bdb4e8",
-    "bravoId": "6768a44d-4cf1-47ea-9729-8ba77430ba68"
+    "alphaId": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
+    "bravoId": "25a9734c-7015-4713-8973-62b0bae08efd"
   },
   "indicator": {
     "elements": 1,
     "text": "Cloud access active\n·\n30 min left\n·\nCUSTOM ENDPOINT · fixture-cloud-model · this project · http://127.0.0.1:18098/v1\nRevoke",
     "count": "1",
-    "expires-at": "1793753611023",
-    "remaining-ms": "1799980",
+    "expires-at": "1793806280132",
+    "remaining-ms": "1799959",
     "provider": "openai-compatible",
     "model": "fixture-cloud-model",
-    "project": "1c0c88e3-5935-4758-8443-648427bdb4e8",
+    "project": "0c49dfe6-e6c7-4fa5-9f1d-94ffb418cc54",
     "scope": "project",
     "recipients": "openai-compatible|fixture-cloud-model|http://127.0.0.1:18098/v1",
     "revokeButton": 1
   },
-  "grantExpiresAt": "1793753611023",
+  "grantExpiresAt": "1793806280132",
   "screenshots": [
     {
       "file": "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-03-cloud-consent-indicator\\screenshots\\en-indicator-960.png",
@@ -364,8 +364,8 @@
       "width": 1280
     }
   ],
-  "finishedAt": "2026-11-04T00:24:14.393Z",
+  "finishedAt": "2026-11-04T15:02:06.988Z",
   "assertions": 39,
   "failures": [],
-  "databasePath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_indicator_13952_1793751802132\\database\\gunnars.db"
+  "databasePath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_indicator_27216_1793804468252\\database\\gunnars.db"
 }

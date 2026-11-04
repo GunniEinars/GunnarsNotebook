@@ -110,7 +110,11 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
     setRunning(true);
     setError(null);
     try {
-      const outcome = await runSkill<ProjectPulseOutput>(PROJECT_PULSE_SKILL_ID, {}, { projectId, source: 'interactive' });
+      const outcome = await runSkill<ProjectPulseOutput>(PROJECT_PULSE_SKILL_ID, {}, {
+        projectId,
+        source: 'interactive',
+        surface: 'interactive',
+      });
       if (outcome.ok) {
         setResult(outcome.output);
         // Persist AFTER the result is validated — the store is for a review that

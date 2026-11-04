@@ -30,6 +30,7 @@ import {
   writeAuthorityRefusal,
   type WriteAuthorityEnvelope,
 } from './atlasRuntime/writeEnvelope';
+import type { TurnCloudAuthorization } from './cloudConsent';
 import { isWriteOperationName } from './writePredicate';
 import { toolScopeFor } from './atlasRuntime/toolScope';
 import { cancellationRefusal, type CancellationToken } from './autonomousAgent/cancellation';
@@ -628,7 +629,9 @@ async function normalizeDraftForTool(
   raw: unknown,
   knownRows: Map<string, string>,
   operation: 'create_artifact',
-  diagnosticSeed?: { rawArgs?: unknown }
+  diagnosticSeed?: { rawArgs?: unknown },
+  authorization?: TurnCloudAuthorization | null,
+  projectId?: string | null
 ): Promise<{ ok: true; blocks: ArtifactBlock[] } | { ok: false; message: string }> {
   const started = Date.now();
   const identity = await currentCloudIdentity();
@@ -695,6 +698,8 @@ async function normalizeDraftForTool(
       baseline: first.candidates ?? structure,
       issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
       knownRows,
+      authorization: authorization ?? null,
+      projectId: projectId ?? null,
     });
     if (trace) {
       trace.repair = {
@@ -791,7 +796,9 @@ async function normalizePatchForTool(
   knownRows: Map<string, string>,
   documentBlocks: ArtifactBlock[],
   operation: 'edit_artifact',
-  diagnosticSeed?: { target?: ArtifactEditTrace['target']; rawArgs?: unknown }
+  diagnosticSeed?: { target?: ArtifactEditTrace['target']; rawArgs?: unknown },
+  authorization?: TurnCloudAuthorization | null,
+  projectId?: string | null
 ): Promise<{ ok: true; ops: NonNullable<ReturnType<typeof normalizeArtifactPatch>['candidates']> } | { ok: false; message: string }> {
   const started = Date.now();
   const identity = await currentCloudIdentity();
@@ -852,6 +859,8 @@ async function normalizePatchForTool(
       issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
       knownRows,
       documentBlocks,
+      authorization: authorization ?? null,
+      projectId: projectId ?? null,
     });
     const repair: RepairNote | null =
       attempt.code === 'repair_unavailable'
@@ -3539,6 +3548,14 @@ export interface ExecutionContext {
     name?: string;
     projectNr?: string;
   }>;
+  /**
+   * P1-02: the live authorization for the cloud turn that is executing this
+   * tool. A feature-level sub-dispatch that is a step of that turn (artifact
+   * structure repair, a Skill's bounded inference) reuses it rather than
+   * sending with no authorization or asking the user twice. It is never a
+   * background grant and it is re-checked at dispatch time.
+   */
+  cloudAuthorization?: TurnCloudAuthorization | null;
   /** The user-visible conversation a consent prompt belongs to. */
   conversationId?: string;
   /** `interactive` only on the two real chat surfaces; every other caller is headless. */
@@ -7187,7 +7204,9 @@ export class ToolExecutor {
             toolCall.args.blocks,
             knownRowsFor(context, caProject),
             'create_artifact',
-            { rawArgs: toolCall.args }
+            { rawArgs: toolCall.args },
+            context?.cloudAuthorization ?? null,
+            caProject
           );
           if (!caBlocks.ok) {
             return { content: caBlocks.message, metadata: { notApplied: true } };
@@ -7288,7 +7307,9 @@ export class ToolExecutor {
                 blockCount: eaDoc.document.blocks.length,
               },
               rawArgs: toolCall.args,
-            }
+            },
+            context?.cloudAuthorization ?? null,
+            eaResolution.projectId
           );
           if (!eaOps.ok) return { content: eaOps.message, metadata: { notApplied: true } };
           // A source the model named by NAME resolves to the canonical id when
@@ -12924,7 +12945,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const rsResult = await runSkill(
             String(rsArgs.skillId ?? ''),
             { lookaheadDays: rsArgs.lookaheadDays },
-            { projectId: rsProjectRes.id, source: 'interactive', turnId: context?.turnId }
+            {
+              projectId: rsProjectRes.id,
+              source: 'interactive',
+              turnId: context?.turnId,
+              surface: context?.cloudConsentSurface ?? 'headless',
+              authorization: context?.cloudAuthorization ?? null,
+            }
           );
 
           if (!rsResult.ok) {
@@ -14261,7 +14288,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               const session = await createAndExtractSession(
                 project.id,
                 projectName,
-                { templateId, projectType },
+                {
+                  templateId,
+                  projectType,
+                  surface: context?.cloudConsentSurface ?? 'headless',
+                  authorization: context?.cloudAuthorization ?? null,
+                },
                 (msg) => console.log('[ToolExecutor:CreateProjectFromDocs]', msg)
               );
 
@@ -14321,7 +14353,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               const session = await createAndExtractSession(
                 projectId,
                 projectName,
-                { templateId },
+                {
+                  templateId,
+                  surface: context?.cloudConsentSurface ?? 'headless',
+                  authorization: context?.cloudAuthorization ?? null,
+                },
                 (msg) => console.log('[ToolExecutor:Scaffold]', msg)
               );
 

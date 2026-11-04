@@ -33,7 +33,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { printHtmlReport, downloadCSV } from '../../lib/exportUtils';
-import { getCloudService } from '../../lib/cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../../lib/featureCloudConsent';
 import { MODELS } from '../../lib/models';
 import { cloudEnabled } from '../../lib/aiRouting';
 import { formatDate, MONTHS_IS_SHORT } from '../../lib/dateFormat';
@@ -144,7 +147,10 @@ function fmtMonthLabel(ym: string): string {
 
 // ── AI parse helper ───────────────────────────────────────────────────────────
 
-async function callAiForHours(text: string): Promise<string> {
+async function callAiForHours(
+  text: string,
+  context: { projectId?: string | null; projectName?: string } = {}
+): Promise<string> {
   const useCloud = cloudEnabled();
   const system = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
   const prompt = `Extract the total hours per discipline from the following Business Central / project time summary text.
@@ -158,8 +164,20 @@ ${text}`;
   const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Timeout')), 30000));
 
   if (useCloud) {
+    // P1-02: the pasted time summary is project content. Send only under the
+    // ONE feature grant, bound to this project and destination set.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'finance_parse',
+      subjectId: context.projectId ?? 'finance-parse',
+      projectId: context.projectId ?? null,
+      projectName: context.projectName,
+      surface: 'interactive',
+      content: prompt,
+      payload: [{ role: 'user', content: prompt }],
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
     const res = await Promise.race([
-      getCloudService().chat(prompt, system, { temperature: 0.1, maxTokens: 2048, tools: [] }),
+      featureCloudService(gate).chat(prompt, system, { temperature: 0.1, maxTokens: 2048, tools: [] }),
       timeout,
     ]);
     return (res as any).response || '';
@@ -580,7 +598,7 @@ function PasteBcDialog({ open, onOpenChange, disciplines, projectId, onSaved }: 
     if (!text.trim()) return;
     setAnalyzing(true);
     try {
-      const raw = await callAiForHours(text);
+      const raw = await callAiForHours(text, { projectId });
       const items = parseAiHours(raw);
       if (items.length === 0) { toast.error('Could not extract hours — try pasting the data in a cleaner format'); return; }
       const enriched = items.map(item => {

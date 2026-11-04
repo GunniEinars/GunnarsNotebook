@@ -6691,3 +6691,107 @@ production mutation. Full report:
 - **No application BLOCKER confirmed. No next candidate exists.** Verdict:
   `RELEASE BASELINE NEEDS CORRECTION`. Next action: add the corrected provenance addendum, bump all
   five version owners, and build an unbundled audit baseline before any NSIS package.
+
+---
+
+## 2026-11-04 - P1-02 cloud-egress consent coverage (PARTIAL)
+
+The full-system audit found feature-level cloud calls outside the ONE consent gate.
+Artifact structure repair sent document structure through `getCloudServiceWithFallback()`
+with no grant and no recipient binding; photo analysis sent image bytes with only an
+`aiProvider` check. Further source inspection found the same shape in Gantt/risk/report/
+digest/kickoff/scaffold/multi-document analysis, catch-up, Playbook AI steps, two bounded
+Skills, Tilkynning extraction, meeting-minutes analysis, email import and finance parsing.
+
+- **ONE new seam:** [`src/renderer/lib/featureCloudConsent.ts`](src/renderer/lib/featureCloudConsent.ts)
+  reuses `buildCloudDispatchRequest` -> `authorizeCloudDispatchWithConsent` ->
+  `getCloudServiceWithFallback({ allowedRecipients })`. It adds no consent store, router,
+  executor, agent or provider architecture.
+- **Two ways to be allowed:** an operation-scoped reuse of the enclosing turn's live
+  authorization (artifact repair, a Skill inside a turn), or its own interactive grant with
+  a `feature:<feature>:<subject>` conversation id. A feature prompt offers a PER-REQUEST
+  grant only; a chat conversation grant never covers a feature. Headless operations with
+  no applicable grant fail closed and send nothing.
+- **One global prompt host:** `CloudConsentHost` is mounted once in `Layout` and renders
+  only `feature:` requests (chat prompts stay in their chat surface). It sets
+  `pointer-events-auto` so it remains clickable above a Radix modal.
+- **Re-checked per dispatch:** `featureCloudService()` re-checks the grant before every
+  `chat`/`streamChat`, so revocation or expiry stops the remaining requests of a
+  multi-request operation. Recipients are never widened: a grant with no recipient list is
+  refused.
+- **Artifact repair** now requires a live turn authorization AND a matching project, and
+  uses the recipient-constrained wrapper; otherwise `repair_unavailable` sends nothing.
+  `ExecutionContext.cloudAuthorization` threads the turn grant into the ONE executor.
+- **Coverage guard:** `p1CloudEgressCoverage.test.ts` classifies every production file that
+  can construct a cloud service. A new unclassified call site fails the suite.
+
+**Residual (why this is PARTIAL):** the autonomous-loop cloud planner
+(`autonomousAgent/planningLayer.ts`) and JARVIS cloud workers (`jarvis/engine.ts`) still
+transmit without a content/recipient-bound consent grant; non-chat explicit vision import
+surfaces keep their documented user-action default. Native request-count acceptance was
+NOT run. Evidence:
+[`docs/acceptance-evidence/2026-11-04-p1-02-cloud-egress/REPORT.md`](docs/acceptance-evidence/2026-11-04-p1-02-cloud-egress/REPORT.md).
+Verdict: **P1-02 PARTIAL - REMAINING EGRESS GAPS**.
+
+---
+
+## 2026-11-04 - P1-02a background cloud authority and native egress acceptance
+
+P1-02 left two background paths outside the consent contract. P1-02a closes them without
+adding a background permission.
+
+- **Autonomous loop planning** (`autonomousAgent/planningLayer.ts`): a cycle may transmit only
+  with a live, project-and-recipient-bound authorization supplied by its caller. The timer
+  never mints one, so production plans locally; the code and an app-log line say so. A loop
+  configured for "cloud" is therefore intentionally local until a background-cloud policy is
+  designed; this is recorded, not hidden.
+- **JARVIS** (`jarvis/engine.ts`): a cloud run obtains its OWN per-run interactive feature grant
+  (`feature:jarvis_workflow:<runKey>`), held in memory only (never in the persisted run). Every
+  worker/synthesis dispatch resolves a recipient-constrained `featureCloudService` that
+  re-checks the grant. A restart loses it, so resume is refused rather than resurrecting consent.
+  The run does not reuse the chat turn's grant: a chat payload grant does not cover the worker
+  prompt set.
+- **Headless** JARVIS/loop callers fail closed. Explicit Local is unchanged. No background
+  permission, scheduler or prompt was added.
+- `p1CloudEgressCoverage.test.ts` now classifies both paths as `feature-gate`; the only remaining
+  named residual is non-chat `visionInput.ts`.
+- Guard: `p1CloudBackgroundAuthority.test.ts`.
+- Native: the risk-narrative feature prompt (denial/approval/request-only/chat-grant isolation/
+  restart/Local/failure) and the JARVIS prompt (denial/approval) were exercised on an unbundled
+  changed-source build against a localhost fixture. Photo cloud vision and artifact repair are
+  not natively drivable with that fixture (fixed host / malformed structure) and remain unit
+  evidence; see the evidence report.
+
+Verdict: recorded in `docs/acceptance-evidence/2026-11-04-p1-02a-background-egress/REPORT.md`.
+
+---
+
+## 2026-11-04 - P1-02 final closure: non-chat vision and integrated acceptance
+
+P1-02a left ONE named residual: `lib/visionInput.ts` defaulted `allowCloud` to true, so the
+non-chat `EmailImportDialog` image-description path could send image bytes with no applicable
+grant. That default is removed.
+
+- **`describeImagesForChat` is now OPT-IN.** Cloud image description requires ALL of:
+  `allowCloud === true`, a non-empty `allowedRecipients` list, and the recipient-constrained
+  `cloudService` that a live grant produced. Anything else reads the image locally with
+  `qwen3-vl`. `getCloudService()` remains only in `cloudNativeVisionAvailable()` as an
+  `isConfigured` identity read.
+- **Chat vision** passes the `cloudConsent` grant it already obtained, through
+  `featureCloudService` so the grant is re-checked at dispatch and the recipient list is pinned.
+- **Email import** obtains an interactive `vision_import` feature grant (bound to the selected
+  project, provider/model/endpoint set and the screenshot set) before describing images through
+  the cloud. Denial or no grant falls back to local vision. The normal `email_import` analysis
+  request remains separately gated.
+- **Coverage guard:** `p1CloudEgressCoverage.test.ts` has NO named residual; `visionInput.ts` is
+  classified `constrained-authorization`. A new unclassified call site still fails the suite.
+- Explicit Local stays local, a chat conversation grant does not authorize a vision import, and
+  restart inherits no grant (the store is memory-only).
+- **Native:** `one-atlas-vision-import-consent.mjs` drives the real EmailImportDialog and consent
+  bar (denial, approval, restart, Explicit Local, request counts, imported-row project binding).
+  **Artifact repair** is exercised natively by `artifact-journey.mjs` Phase 1 (8b). **Photo cloud
+  vision** is exercised through the isolated `GUNNARS_TEST_PROVIDER` seam. Fixed-host providers
+  are never contacted.
+
+Verdict: `P1-02 CLOUD EGRESS CONSENT CLOSED` for the audited application scope; see
+`docs/acceptance-evidence/2026-11-04-p1-02-vision-import/REPORT.md`.

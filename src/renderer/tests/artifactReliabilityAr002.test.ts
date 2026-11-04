@@ -140,6 +140,10 @@ import { normalizeArtifactDraft } from '../lib/artifacts/normalize';
 import { artifactStructureEvents, clearArtifactStructureEvents } from '../lib/artifacts/compatTelemetry';
 
 import { testAuthority } from './helpers/testAuthority';
+import { mintTestTurnAuthorization } from './helpers/testCloudAuthorization';
+
+// P1-02: the repair is a provider dispatch and requires the turn's live grant.
+let cloudAuthorization: any = null;
 
 const ctx = () =>
   ({
@@ -148,6 +152,7 @@ const ctx = () =>
     projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN Framleiðslugólf' },
     artifactContext: { projectId: PROJECT, manifest: [{ sourceType: 'rfi', sourceId: 'rfi-active', label: 'RFI-031 — Styrking við lyftugryfju' }] },
     mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
+    cloudAuthorization,
   }) as any;
 
 const createCall = (blocks: unknown, artifactType = 'execution_plan') => ({
@@ -203,7 +208,8 @@ const FLAT_44_RISK = [
   { type: 'checklist', items: [{ text: 'Ljúka formlegri afgreiðslu RFI-031.', checked: false }] },
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
+  cloudAuthorization = await mintTestTurnAuthorization({ projectId: PROJECT });
   artifacts = [];
   writes = [];
   cloud.calls = 0;

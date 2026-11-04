@@ -954,7 +954,7 @@ export function Notebook() {
       const session = await createAndExtractSession(
         projectId,
         project.name,
-        { templateId, projectType: project.type },
+        { templateId, projectType: project.type, surface: 'interactive' },
         (msg) => setScaffoldProgress(msg)
       );
 

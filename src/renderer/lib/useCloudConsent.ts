@@ -13,6 +13,7 @@
 import { useEffect, useState } from 'react';
 import {
   getPendingCloudConsent,
+  listPendingCloudConsents,
   subscribeCloudConsent,
   type PendingCloudConsent,
 } from './cloudConsent';
@@ -31,6 +32,34 @@ export function usePendingCloudConsent(conversationId: string | undefined): Pend
     read();
     return subscribeCloudConsent(read);
   }, [conversationId]);
+
+  return pending;
+}
+
+/**
+ * The OLDEST pending prompt whose conversation id starts with `prefix`.
+ *
+ * Feature-level operations (photo analysis, schedule analysis, reports) are not
+ * chat turns, so they have no chat panel to render their prompt. The ONE global
+ * host in `Layout` uses this with the `feature:` prefix. A chat prompt keeps
+ * rendering in its own surface and is never duplicated by the host.
+ */
+export function useAnyPendingCloudConsent(
+  conversationPrefix?: string
+): PendingCloudConsent | null {
+  const [pending, setPending] = useState<PendingCloudConsent | null>(() => {
+    const all = listPendingCloudConsents(conversationPrefix);
+    return all[0] ?? null;
+  });
+
+  useEffect(() => {
+    const read = () => {
+      const all = listPendingCloudConsents(conversationPrefix);
+      setPending(all[0] ?? null);
+    };
+    read();
+    return subscribeCloudConsent(read);
+  }, [conversationPrefix]);
 
   return pending;
 }

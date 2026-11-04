@@ -1,6 +1,17 @@
 # ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION
 
 **Status:** development branch, not installed, not released, not independently reviewed.
+**B2 reliability closeout (2026-10-25): PASS — 25/25 native checks.** See
+[`ATLAS_B2_RELIABILITY_CLOSEOUT.md`](ATLAS_B2_RELIABILITY_CLOSEOUT.md). The deterministic
+project-status route, grounded answer, Stop/recovery and completed-and-persisted bookmark are now
+implemented and verified on the real Qwen3.5-4B. The original pass below remains as written.
+**Final acceptance status (2026-10-26):** the independent final B2 review returned **FAIL** on
+three reproduced defects (F1 unreachable model-driven grounding replacement; F2 over-broad
+deterministic routing; F3 pre-dispatch cancellation race). The correction, before/after evidence,
+full gates and native delta are in
+[`ATLAS_B2_FINAL_ACCEPTANCE_REMEDIATION.md`](ATLAS_B2_FINAL_ACCEPTANCE_REMEDIATION.md).
+Independent re-review is **pending**; the closeout PASS above is a builder report, not independent
+acceptance.
 **Branch:** `feat/atlas-b2-project-intelligence` (from frozen RC `0f01fe0`, v3.79.37).
 **Installed production:** v3.79.36 — untouched.
 **Frozen release candidate:** v3.79.37 — unchanged.
@@ -350,6 +361,27 @@ turn are **NOT VERIFIED** in this pass, and no independent review has been perfo
 `ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION — CONDITIONAL`
 
 ---
+
+
+## 10. Reliability closeout (2026-10-25) — supersedes the delivery wording above
+
+The independent B2 verification returned CONDITIONAL on three operational failures. The closeout
+record is [`ATLAS_B2_RELIABILITY_CLOSEOUT.md`](ATLAS_B2_RELIABILITY_CLOSEOUT.md); it is authoritative
+where it differs from the earlier text:
+
+- **Routing:** the six ordinary project-status shapes (Icelandic and English) are settled in
+  `atlasRuntime/projectOverviewRoute.ts` and executed through the ONE read-only executor. No model
+  is called on those turns. `get_project_overview` takes precedence over the project-page
+  `project_pulse` Skill, which chat never executes.
+- **Answer:** the deterministic block is the answer (FACTS / PRIORITIES / RECOMMENDATIONS / UNKNOWN).
+  Unchecked model commentary is withheld rather than corrected after the fact.
+- **Bookmark:** §3.3/§8 "advances on delivery" meant **completed and persisted**, not read. The
+  function is now `commitCompletedProjectReview`; a cancelled turn, a partial/failed read and a turn
+  with no persisted answer never advance it.
+- **Cancellation:** `ai_stream_cancel` terminates the provider stream; Stop now settles the surface
+  and the next local request dispatches and answers in the same process.
+- **Native:** the built, unbundled release binary passed 25/25 checks against the real Qwen3.5-4B;
+  the earlier "native NOT VERIFIED" statement is historical.
 
 ## 11. Mission chat-creation authority (2026-11-02, adjacent increment)
 

@@ -49,7 +49,10 @@ import type { SkillDefinition, SkillExecutionContext } from './types';
 import { ipc } from '../ipc';
 import { tauriAdapter } from '../tauriAdapter';
 import { cloudAvailable } from '../aiRouting';
-import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../featureCloudConsent';
 import { extractJsonObject } from '../modelJson';
 import { appWarn, appLog } from '../../store/useLogStore';
 import { isCompletedTask, isOpenTask, isOverdueTask } from '../taskStatus';
@@ -668,9 +671,26 @@ function validateSynthesis(
   };
 }
 
-async function synthesize(snapshot: PulseSnapshot): Promise<ReturnType<typeof validateSynthesis>> {
+async function synthesize(
+  snapshot: PulseSnapshot,
+  options: {
+    projectId?: string;
+    surface?: 'interactive' | 'headless';
+    authorization?: import('../cloudConsent').TurnCloudAuthorization | null;
+  } = {}
+): Promise<ReturnType<typeof validateSynthesis>> {
   const packet = renderPulseEvidence(snapshot);
-  const cloud = getCloudServiceWithFallback();
+  const gate = await authorizeFeatureCloudDispatch({
+    feature: 'project_pulse',
+    subjectId: options.projectId,
+    projectId: options.projectId ?? null,
+    surface: options.surface ?? 'headless',
+    content: packet,
+    payload: [{ role: 'user', content: packet }],
+    authorization: options.authorization,
+  });
+  if (!gate.allowed) throw new Error(gate.notice);
+  const cloud = featureCloudService(gate);
   const first = await cloud.chat(packet, SYSTEM_PROMPT, { temperature: 0.2, maxTokens: 1200 });
   try {
     return validateSynthesis(first.response ?? '', snapshot);
@@ -717,7 +737,11 @@ async function execute(input: ProjectPulseInput, context: SkillExecutionContext)
 
   if (useCloud && snapshot.candidates.length > 0) {
     try {
-      const reviewed = await synthesize(snapshot);
+      const reviewed = await synthesize(snapshot, {
+        projectId,
+        surface: context.surface,
+        authorization: context.authorization,
+      });
       headline = reviewed.headline;
       priorities = reviewed.priorities;
       watchItems = reviewed.watchItems;

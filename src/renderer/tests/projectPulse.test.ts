@@ -59,6 +59,31 @@ vi.mock('../lib/cloudProviderFactory', () => ({
 
 vi.mock('../store/useLogStore', () => ({ appLog: () => {}, appWarn: () => {}, appError: () => {} }));
 
+// P1-02: the consent gate has its own suite. Here the cloud leg must be
+// allowed so the synthesis/reference-validation contract is what is measured.
+vi.mock('../lib/featureCloudConsent', () => ({
+  authorizeFeatureCloudDispatch: async () => ({
+    allowed: true,
+    basis: 'operation-authorization',
+    authorization: {
+      grantId: 'test',
+      scope: 'request',
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'fake',
+      projectId: null,
+      recipients: [{ provider: 'openrouter', model: 'fake', endpoint: 'openrouter' }],
+    },
+    recipients: [{ provider: 'openrouter', model: 'fake', endpoint: 'openrouter' }],
+  }),
+  featureCloudService: () => ({
+    chat: (prompt: string, system?: string, opts?: any) => {
+      chatCalls += 1;
+      return cloudChatImpl(prompt, system, opts);
+    },
+  }),
+}));
+
 import {
   buildPulseSnapshot,
   planDeterministicPulse,

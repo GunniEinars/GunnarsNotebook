@@ -21,7 +21,10 @@ import {
 import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged } from '../../lib/toolExecutor';
-import { getCloudService } from '../../lib/cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../../lib/featureCloudConsent';
 import { MODELS } from '../../lib/models';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
@@ -108,7 +111,10 @@ SOURCE TEXT:
 ${text}`;
 }
 
-async function callAiForTilkynning(prompt: string): Promise<string> {
+async function callAiForTilkynning(
+  prompt: string,
+  context: { projectId?: string | null; projectName?: string } = {}
+): Promise<string> {
   const useCloud = cloudEnabled();
 
   const systemPrompt = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
@@ -118,8 +124,21 @@ async function callAiForTilkynning(prompt: string): Promise<string> {
   );
 
   if (useCloud) {
+    // P1-02: the pasted source text is project content. It leaves the machine
+    // only under the ONE feature consent grant, bound to this dialog's project
+    // and the exact provider/model/endpoint set.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'change_notification',
+      subjectId: context.projectId ?? 'change-notification',
+      projectId: context.projectId ?? null,
+      projectName: context.projectName,
+      surface: 'interactive',
+      content: prompt,
+      payload: [{ role: 'user', content: prompt }],
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
     const result = await Promise.race([
-      getCloudService().chat(prompt, systemPrompt, { temperature: 0.1, maxTokens: 4096, tools: [] }),
+      featureCloudService(gate).chat(prompt, systemPrompt, { temperature: 0.1, maxTokens: 4096, tools: [] }),
       timeout,
     ]);
     const text = result.response;
@@ -397,7 +416,10 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
     try {
       const lang = detectLanguage(pasteText);
       const prompt = buildAnalysisPrompt(pasteText, lang);
-      const raw = await callAiForTilkynning(prompt);
+      const raw = await callAiForTilkynning(prompt, {
+        projectId: selectedProjectId || null,
+        projectName: projects.find((p) => p.id === selectedProjectId)?.name,
+      });
       const extracted = parseExtracted(raw);
       const filled = mergeExtracted(newEmptyData(), extracted);
       setData(filled);

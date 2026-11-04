@@ -207,7 +207,10 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
     const handleAnalyze = async (photoId: string) => {
         setIsAnalyzing(true);
         try {
-            await analyzePhoto(photoId, analysisMode);
+            await analyzePhoto(photoId, analysisMode, {
+                surface: 'interactive',
+                projectName: project.name,
+            });
             await loadPhotos();
 
             // Update selected photo if it's the one being analyzed

@@ -12,8 +12,13 @@
  * to output valid JSON that maps to ScaffoldItemExtended[].
  */
 
-import { getCloudService, isAnyCloudConfigured } from './cloudProviderFactory';
+import { isAnyCloudConfigured } from './cloudProviderFactory';
 import { providerUsesCloud } from './aiRouting';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+  type FeatureCloudDispatchInput,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -159,7 +164,13 @@ function parseItems(_input: KickoffInput, phases: any[]): {
 // ── Main export ────────────────────────────────────────────────────────────────
 
 export async function generateProjectStructure(
-  input: KickoffInput
+  input: KickoffInput,
+  options: Partial<
+    Pick<
+      FeatureCloudDispatchInput,
+      'projectId' | 'projectName' | 'surface' | 'signal' | 'authorization'
+    >
+  > = {}
 ): Promise<ScaffoldSession> {
   const prompt = buildPrompt(input);
 
@@ -170,7 +181,19 @@ export async function generateProjectStructure(
 
   if (useCloud) {
     try {
-      const cloud = getCloudService();
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'kickoff',
+        subjectId: input.projectId,
+        projectId: options.projectId ?? input.projectId ?? null,
+        projectName: options.projectName,
+        surface: options.surface ?? 'headless',
+        content: prompt,
+        payload: [{ role: 'user', content: prompt }],
+        signal: options.signal,
+        authorization: options.authorization,
+      });
+      if (!gate.allowed) throw new Error(gate.notice);
+      const cloud = featureCloudService(gate);
       const res   = await cloud.chat(prompt, SYSTEM_PROMPT, { temperature: 0.1, maxTokens: 3000 });
       raw         = res.response;
     } catch {

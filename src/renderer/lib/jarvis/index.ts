@@ -93,6 +93,10 @@ export async function handleJarvisToolStart(
       writesAuthorized: authority.writesAuthorized,
       userMessageTrusted: true,
       conversationId: String(context?.sessionId || 'default-main-chat'),
+      // P1-02a — the tool path may prompt only on a real interactive surface.
+      // Anything else is headless and fails closed for cloud. JARVIS obtains
+      // its OWN per-run feature grant; it does not reuse the chat turn's.
+      surface: context?.cloudConsentSurface === 'interactive' ? 'interactive' : 'headless',
       ...(authority.projectId ? { projectId: authority.projectId } : {}),
       ...(authority.workerRuntime ? { workerRuntime: authority.workerRuntime } : {}),
       sources,
@@ -177,7 +181,9 @@ function requireTrustedUserMessage(input: StartJarvisWorkflowInput): void {
 export async function startJarvisFromChat(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
   requireTrustedUserMessage(input);
   await initializeJarvis();
-  return jarvisEngine.start(input);
+  // The chat surface is interactive: the ONE global consent host can render the
+  // feature prompt. A caller may narrow this, never widen it.
+  return jarvisEngine.start({ surface: 'interactive', ...input });
 }
 
 /**

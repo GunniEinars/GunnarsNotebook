@@ -33,6 +33,10 @@ import {
   type PreservationVerdict,
 } from './normalize';
 import { getCloudServiceWithFallback, type CloudResponse, type CloudService } from '../cloudProviderFactory';
+import {
+  isTurnCloudAuthorizationActive,
+  type TurnCloudAuthorization,
+} from '../cloudConsent';
 import { cloudAvailable, isLocalOnly } from '../aiRouting';
 import { extractJsonObject } from '../modelJson';
 import { completionBudgetForRequest } from '../atlasReasoning/budget';
@@ -70,6 +74,26 @@ export interface StructuralRepairInput {
    * fallback to a different provider would make the evidence a lie.
    */
   service?: CloudService;
+  /**
+   * The live authorization for the enclosing cloud turn (P1-02).
+   *
+   * A structure repair is a SECOND provider request made while executing the
+   * user's already-authorized document operation. Production therefore REQUIRES
+   * this: the repair is bound to the same provider/model/endpoint set and the
+   * same project the turn was granted, and fails closed when the grant is
+   * absent, expired or revoked. An injected `service` is the capability-probe
+   * seam and does not need one.
+   *
+   * Without this, `getCloudServiceWithFallback()` could reach a fallback
+   * provider the user never authorized, carrying document structure.
+   */
+  authorization?: TurnCloudAuthorization | null;
+  /**
+   * The project the document belongs to. When supplied, the authorization must
+   * name the same project, so a grant for Project A can never be reused to send
+   * Project B's document structure.
+   */
+  projectId?: string | null;
   /** Model id to send on an injected `service` (probes); ignored otherwise. */
   modelOverride?: string;
   /**
@@ -357,7 +381,33 @@ export async function attemptStructuralRepair(
     );
   }
 
-  const cloud = input.service ?? getCloudServiceWithFallback();
+  // P1-02: the repair is a provider dispatch, so it needs the SAME permission
+  // the turn's document operation had. An injected service is the capability
+  // probe seam; the production path must carry a live turn authorization.
+  let cloud: CloudService;
+  if (input.service) {
+    cloud = input.service;
+  } else {
+    const authorization = input.authorization;
+    if (!authorization || !isTurnCloudAuthorizationActive(authorization)) {
+      return unavailable(
+        'repair_unavailable',
+        'this document change needs a live cloud authorization for the turn that is creating it; nothing was sent',
+        started
+      );
+    }
+    if (
+      input.projectId !== undefined &&
+      (authorization.projectId ?? null) !== (input.projectId ?? null)
+    ) {
+      return unavailable(
+        'repair_unavailable',
+        'the cloud authorization belongs to a different project; nothing was sent',
+        started
+      );
+    }
+    cloud = getCloudServiceWithFallback({ allowedRecipients: authorization.recipients ?? [] });
+  }
   let provider: string | undefined;
   let model: string | undefined;
   try {

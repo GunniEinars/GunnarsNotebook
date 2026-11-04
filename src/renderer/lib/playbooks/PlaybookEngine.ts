@@ -21,7 +21,11 @@ import { ToolExecutor, type ToolResult } from '../toolExecutor';
 import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
 import { wasApplied } from '../toolOutcome';
 import { ollamaService, type OllamaChatMessage } from '../ollamaService';
-import { getCloudService, type CloudResponse } from '../cloudProviderFactory';
+import { type CloudResponse } from '../cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../featureCloudConsent';
 import { playbookModelRouter } from './modelRouter';
 import { usePlaybookStore, type PlaybookStore } from '../../store/usePlaybookStore';
 import {
@@ -693,7 +697,26 @@ export class PlaybookEngine {
         timestamp: new Date().toISOString(),
       };
     } else {
-      const cloudService = getCloudService();
+      // P1-02: a manual Run Now may ask through the ONE consent prompt. An
+      // automatic run is quarantined upstream and is `headless` here, so it
+      // fails truthfully instead of sending without authorization.
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'playbook',
+        subjectId: context.executionId ?? 'playbook',
+        projectId: context.projectId ?? null,
+        surface: context.trigger === 'manual' ? 'interactive' : 'headless',
+        content,
+        payload: [{ role: 'user', content }],
+      });
+      if (!gate.allowed) {
+        return {
+          stepId: step.id,
+          status: 'failed',
+          error: gate.notice,
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const cloudService = featureCloudService(gate);
       const response: CloudResponse = await cloudService.chat(content, step.config.systemPrompt);
       return {
         stepId: step.id,

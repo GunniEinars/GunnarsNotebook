@@ -51,6 +51,7 @@ vi.mock('../lib/tauriAdapter', () => ({
 
 import { attemptStructuralRepair } from '../lib/artifacts/repair';
 import type { ArtifactBlock } from '../lib/artifacts/blocks';
+import { mintTestTurnAuthorization } from './helpers/testCloudAuthorization';
 
 const doc: ArtifactBlock[] = [
   { id: 'p_intro', type: 'paragraph', text: 'Inngangur.' } as ArtifactBlock,
@@ -63,6 +64,10 @@ const baselineOps = [
   { op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: 'Nýr texti.' } },
 ];
 
+// P1-02: a repair is a provider dispatch and needs the turn's live
+// authorization. Mint one through the real consent store per test.
+let cloudAuthorization: any = null;
+
 const repairPatch = async (reply: unknown, documentBlocks = doc) => {
   cloud.replies = [JSON.stringify(reply)];
   return attemptStructuralRepair({
@@ -72,10 +77,12 @@ const repairPatch = async (reply: unknown, documentBlocks = doc) => {
     baseline: baselineOps,
     issues: ['Unknown operation "swap".'],
     documentBlocks,
+    authorization: cloudAuthorization,
   });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  cloudAuthorization = await mintTestTurnAuthorization();
   cloud.calls = 0;
   cloud.factoryCalls = 0;
   cloud.replies = [];
@@ -139,6 +146,7 @@ describe('a repaired patch keeps the target the request named', () => {
       baseline: [{ op: 'update_checklist_item', blockId: 'c1', itemId: 'i1', checked: true }],
       issues: ['Unknown operation "tick".'],
       documentBlocks: list,
+      authorization: cloudAuthorization,
     });
     expect(out.ok).toBe(false);
     expect(out.code).toBe('repair_retargeted');
@@ -168,6 +176,7 @@ describe('a repaired patch keeps the target the request named', () => {
       baseline: [{ op: 'insert_blocks', afterId: 'p_safety', blocks: [{ id: 'nb', type: 'paragraph', text: 'Viðbót.' }] }],
       issues: ['Unknown operation "append".'],
       documentBlocks: doc,
+      authorization: cloudAuthorization,
     });
     expect(out.ok).toBe(true);
     expect(out.code).toBe('repair_ok');

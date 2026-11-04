@@ -34,12 +34,15 @@ let storeState: { aiProvider: string; cloudProvider: string } = {
 let serviceProvider = 'gemini';
 let overrideProvider: string | null = null;
 
+const cloudService = {
+  isConfigured: () => true,
+  getProviderName: () => serviceProvider,
+  getModel: () => 'vision-fixture-model',
+  chat: (...args: any[]) => cloudChat(...args),
+};
+
 vi.mock('../lib/cloudProviderFactory', () => ({
-  getCloudService: () => ({
-    isConfigured: () => true,
-    getProviderName: () => serviceProvider,
-    chat: (...args: any[]) => cloudChat(...args),
-  }),
+  getCloudService: () => cloudService,
   isAnyCloudConfigured: () => true,
   getTestProviderName: () => overrideProvider,
 }));
@@ -63,6 +66,19 @@ import { describeImagesForChat, cloudNativeVisionAvailable } from '../lib/vision
 
 const IMG = 'data:image/png;base64,AAAA';
 
+/**
+ * P1-02 final closure: cloud vision is OPT-IN. A caller must supply the
+ * explicit authorization AND the recipient-constrained service a live grant
+ * produced. Without both, the image is read locally.
+ */
+function authorized(provider = serviceProvider) {
+  return {
+    allowCloud: true,
+    allowedRecipients: [{ provider, model: 'vision-fixture-model', endpoint: provider }],
+    cloudService: cloudService as any,
+  };
+}
+
 beforeEach(() => {
   cloudChat.mockReset();
   localAnalyze.mockReset();
@@ -75,7 +91,7 @@ describe('describeImagesForChat — cloud-native vision', () => {
   it('uses the cloud model and never falls back when it answers', async () => {
     cloudChat.mockResolvedValue({ response: 'cloud reading' });
     const notices: unknown[] = [];
-    const text = await describeImagesForChat([IMG], (n) => notices.push(n));
+    const text = await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
     expect(text).toBe('cloud reading');
     expect(localAnalyze).not.toHaveBeenCalled();
     expect(notices).toHaveLength(0);
@@ -88,7 +104,7 @@ describe('describeImagesForChat — cloud-native vision', () => {
     localAnalyze.mockResolvedValue('local reading');
     const notices: any[] = [];
 
-    const text = await describeImagesForChat([IMG], (n) => notices.push(n));
+    const text = await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
 
     expect(text).toBe('local reading');
     expect(localAnalyze).toHaveBeenCalledTimes(1);
@@ -105,7 +121,7 @@ describe('describeImagesForChat — cloud-native vision', () => {
     cloudChat.mockResolvedValue({ response: '   ' });
     localAnalyze.mockResolvedValue('local reading');
     const notices: any[] = [];
-    const text = await describeImagesForChat([IMG], (n) => notices.push(n));
+    const text = await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
     expect(text).toBe('local reading');
     expect(notices).toHaveLength(1);
     expect(notices[0].usedProvider).toBe('local');
@@ -118,7 +134,7 @@ describe('describeImagesForChat — cloud-native vision', () => {
     cloudChat.mockRejectedValue(new Error('Gemini API error (403): denied'));
     localAnalyze.mockResolvedValue('local reading');
     const notices: any[] = [];
-    await describeImagesForChat([IMG], (n) => notices.push(n));
+    await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
     expect(notices).toHaveLength(1);
     expect(notices[0].provider).toBe('gemini');
   });
@@ -129,8 +145,9 @@ describe('describeImagesForChat — cloud-native vision', () => {
       localAnalyze.mockClear();
       localAnalyze.mockResolvedValue('local reading');
       storeState = { aiProvider: 'hybrid', cloudProvider: provider };
+      serviceProvider = provider;
       const notices: unknown[] = [];
-      await describeImagesForChat([IMG], (n) => notices.push(n));
+      await describeImagesForChat([IMG], (n) => notices.push(n), authorized(provider));
       expect(cloudChat, `${provider} must not attempt cloud vision`).not.toHaveBeenCalled();
       expect(localAnalyze).toHaveBeenCalledTimes(1);
       expect(notices).toHaveLength(0);
@@ -141,7 +158,7 @@ describe('describeImagesForChat — cloud-native vision', () => {
     storeState = { aiProvider: 'ollama', cloudProvider: 'gemini' };
     localAnalyze.mockResolvedValue('local reading');
     const notices: unknown[] = [];
-    await describeImagesForChat([IMG], (n) => notices.push(n));
+    await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
     expect(cloudChat).not.toHaveBeenCalled();
     expect(notices).toHaveLength(0);
   });
@@ -154,11 +171,66 @@ describe('describeImagesForChat — cloud-native vision', () => {
     overrideProvider = 'gemini';
     cloudChat.mockResolvedValue({ response: 'gemini override reading' });
     const notices: unknown[] = [];
-    const text = await describeImagesForChat([IMG], (n) => notices.push(n));
+    const text = await describeImagesForChat([IMG], (n) => notices.push(n), authorized());
     expect(cloudChat).toHaveBeenCalledTimes(1);
     expect(text).toBe('gemini override reading');
     expect(localAnalyze).not.toHaveBeenCalled();
     expect(notices).toHaveLength(0);
+  });
+});
+
+describe('describeImagesForChat — cloud image bytes are opt-in (P1-02 final closure)', () => {
+  beforeEach(() => {
+    cloudChat.mockResolvedValue({ response: 'cloud reading' });
+    localAnalyze.mockResolvedValue('local reading');
+  });
+
+  it('no options: a configured cloud provider is NOT used and no image bytes leave', async () => {
+    const text = await describeImagesForChat([IMG]);
+    expect(text).toBe('local reading');
+    expect(cloudChat).not.toHaveBeenCalled();
+    expect(localAnalyze).toHaveBeenCalledTimes(1);
+  });
+
+  it('allowCloud without a recipient list stays local', async () => {
+    const text = await describeImagesForChat([IMG], undefined, {
+      allowCloud: true,
+      cloudService: cloudService as any,
+    });
+    expect(text).toBe('local reading');
+    expect(cloudChat).not.toHaveBeenCalled();
+  });
+
+  it('a recipient list without the authorized service stays local', async () => {
+    const text = await describeImagesForChat([IMG], undefined, {
+      allowCloud: true,
+      allowedRecipients: [
+        { provider: 'gemini', model: 'vision-fixture-model', endpoint: 'gemini' },
+      ],
+    });
+    expect(text).toBe('local reading');
+    expect(cloudChat).not.toHaveBeenCalled();
+  });
+
+  it('a service whose live identity differs from the grant stays local', async () => {
+    serviceProvider = 'gemini';
+    const text = await describeImagesForChat([IMG], undefined, {
+      allowCloud: true,
+      allowedRecipients: [
+        { provider: 'openrouter', model: 'vision-fixture-model', endpoint: 'openrouter' },
+      ],
+      cloudService: cloudService as any,
+    });
+    expect(text).toBe('local reading');
+    expect(cloudChat).not.toHaveBeenCalled();
+  });
+
+  it('multiple images with no grant make zero cloud requests', async () => {
+    const text = await describeImagesForChat([IMG, IMG]);
+    expect(cloudChat).not.toHaveBeenCalled();
+    expect(localAnalyze).toHaveBeenCalledTimes(2);
+    expect(text).toContain('[Image 1]');
+    expect(text).toContain('[Image 2]');
   });
 });
 

@@ -604,10 +604,17 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     // Step 2: Vision analysis with qwen3-vl (local) or a cloud provider.
     update_job_step(app_handle, job, 30, "Vision analysis")?;
 
-    // Cloud first when the user runs a cloud provider — a GPU model answers in
-    // seconds where the local 4B vision model takes minutes on CPU. Local stays
-    // the fallback, and stays FIRST for anyone on the fully-local stack.
-    let cloud = resolve_cloud_vision().await;
+    // P1-02 FINAL (2026-11-04): this worker is a BACKGROUND process with no
+    // consent channel. A provider selection is not consent, so image and PDF
+    // bytes stay local here until an explicit, per-document, user-authorized
+    // cloud path exists. Flipping this constant without such a grant would
+    // re-open unaudited external-AI egress.
+    const INGEST_CLOUD_VISION_AUTHORIZED: bool = false;
+    let cloud = if INGEST_CLOUD_VISION_AUTHORIZED {
+        resolve_cloud_vision().await
+    } else {
+        None
+    };
 
     let (vision_result, vision_model, vision_provider, extra_details) = if let Some(ref backend) = cloud
     {

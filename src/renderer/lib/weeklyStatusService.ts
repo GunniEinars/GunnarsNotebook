@@ -9,8 +9,13 @@
  *   Summary → Progress this week → In Progress → Decisions Needed → Coming Next
  */
 
-import { getCloudService, isAnyCloudConfigured } from './cloudProviderFactory';
+import { isAnyCloudConfigured } from './cloudProviderFactory';
 import { providerUsesCloud } from './aiRouting';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+  type FeatureCloudDispatchInput,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -240,7 +245,10 @@ function parseMarkdownSections(md: string): WeeklyStatusReport['sections'] {
 export async function generateWeeklyStatus(
   projectId: string,
   projectName: string,
-  language: StatusReportLanguage = 'en'
+  language: StatusReportLanguage = 'en',
+  options: Partial<
+    Pick<FeatureCloudDispatchInput, 'surface' | 'signal' | 'authorization'>
+  > = {}
 ): Promise<WeeklyStatusReport> {
   const snap   = await fetchWeekSnapshot(projectId);
   const prompt = buildPrompt(projectName, snap, language);
@@ -253,7 +261,19 @@ export async function generateWeeklyStatus(
 
   if (useCloud) {
     try {
-      const cloud = getCloudService();
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'weekly_status',
+        subjectId: projectId,
+        projectId,
+        projectName,
+        surface: options.surface ?? 'headless',
+        content: prompt,
+        payload: [{ role: 'user', content: prompt }],
+        signal: options.signal,
+        authorization: options.authorization,
+      });
+      if (!gate.allowed) throw new Error(gate.notice);
+      const cloud = featureCloudService(gate);
       const res   = await cloud.chat(prompt, system, { temperature: 0.2, maxTokens: 800 });
       raw         = res.response;
     } catch {

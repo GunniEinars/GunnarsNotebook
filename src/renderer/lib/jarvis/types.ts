@@ -659,6 +659,13 @@ export interface StartJarvisWorkflowInput {
    * it explicitly.
    */
   userMessageTrusted?: boolean;
+  /**
+   * P1-02a — `interactive` only when a real UI surface is waiting and the ONE
+   * global consent host can render a prompt. Every other caller is `headless`
+   * and fails closed for cloud unless a live grant is supplied. Omitted means
+   * headless, never interactive.
+   */
+  surface?: 'interactive' | 'headless';
   /** A descriptive goal. It never authorises a scope the user did not ask for. */
   goal: string;
   /**

@@ -196,7 +196,11 @@ export function createCloudWorkerTransport(cloud: CloudService): JarvisWorkerTra
           : undefined;
       return {
         content: String(response?.response ?? ''),
-        provider: cloud.getProviderName(),
+        // The fallback wrapper names the provider that ACTUALLY answered. The
+        // configured primary is only a fallback for a response that carries no
+        // attribution, so an authorized fallback is never mislabelled as the
+        // primary.
+        provider: String(response?.provider ?? cloud.getProviderName()),
         model: cloud.getModel(),
         ...(response?.reportedModel || response?.model
           ? { reportedModel: String(response.reportedModel || response.model) }

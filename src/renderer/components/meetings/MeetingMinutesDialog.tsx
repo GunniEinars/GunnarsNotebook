@@ -28,7 +28,10 @@ import { useToast } from '../ui/toast';
 import { ipc } from '../../lib/ipc';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { emitDataChanged } from '../../lib/toolExecutor';
-import { getCloudService } from '../../lib/cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../../lib/featureCloudConsent';
 import { MODELS } from '../../lib/models';
 import { ollamaService } from '../../lib/ollamaService';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
@@ -59,17 +62,30 @@ interface MeetingAiReply {
   truncated: boolean;
 }
 
-async function callAiForMeeting(prompt: string): Promise<MeetingAiReply> {
+async function callAiForMeeting(
+  prompt: string,
+  context: { projectId?: string | null; projectName?: string } = {}
+): Promise<MeetingAiReply> {
   const useCloud = cloudEnabled();
   const system = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
   // 120s timeout — dense multi-page meeting minutes with full item content can take time
   const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('AI timed out after 120s')), 120000));
 
   if (useCloud) {
-    const svc = getCloudService();
-    if (!svc || !svc.isConfigured()) {
-      // Cloud selected but not configured — fall through to local
-    } else {
+    // P1-02: meeting text is project content. Send only under the ONE feature
+    // grant, bound to this meeting's project and destination set.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'meeting_minutes',
+      subjectId: context.projectId ?? 'meeting-minutes',
+      projectId: context.projectId ?? null,
+      projectName: context.projectName,
+      surface: 'interactive',
+      content: prompt,
+      payload: [{ role: 'user', content: prompt }],
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
+    const svc = featureCloudService(gate);
+    {
       const res = await Promise.race([
         // 8192 tokens: needed for large meetings (17+ items with full bullet content each)
         svc.chat(prompt, system, { temperature: 0.1, maxTokens: MEETING_EXTRACTION_MAX_TOKENS }),
@@ -411,7 +427,10 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
   const handleAtlasAnalysis = async () => {
     setRunningAtlas(true);
     try {
-      const raw = await callAiForMeeting(buildAtlasAnalysisPrompt(data));
+      const raw = await callAiForMeeting(buildAtlasAnalysisPrompt(data), {
+        projectId,
+        projectName,
+      });
       const result = parseJsonObject(raw.text);
       setAtlasAnalysis({
         currentSituation: result.currentSituation || '',

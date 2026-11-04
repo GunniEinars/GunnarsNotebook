@@ -530,10 +530,18 @@ export async function discardSession(sessionId: string): Promise<void> {
  * Refine a scaffold session with AI.
  * Takes user feedback, sends to AI, returns modified items.
  */
+export interface ScaffoldSessionCloudOptions {
+  surface?: 'interactive' | 'headless';
+  authorization?: import('./cloudConsent').TurnCloudAuthorization | null;
+  signal?: AbortSignal;
+  projectName?: string;
+}
+
 export async function refineScaffoldSession(
   session: ScaffoldSession,
   userFeedback: string,
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  options: ScaffoldSessionCloudOptions = {}
 ): Promise<ScaffoldItemExtended[]> {
   onProgress?.('Refining scaffold with AI…');
 
@@ -565,11 +573,39 @@ Produce action blocks with parentPhase and dependencies for any new or modified 
 
   try {
     const cloudService = getCloudService();
+    let usedCloud = false;
     if (cloudService.isConfigured()) {
-      const res = await cloudService.chat(userPrompt, systemPrompt, { maxTokens: 2048 });
-      rawResponse = res.response || '';
-    } else {
-      const res = await ollamaService.executeChatRequest(userPrompt, systemPrompt, undefined, MODELS.foreground);
+      // P1-02: a configured provider is not consent. Refine only through the
+      // ONE feature gate; a refusal falls back to the local model.
+      const { authorizeFeatureCloudDispatch, featureCloudService } = await import(
+        './featureCloudConsent'
+      );
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'scaffold',
+        subjectId: session.projectId,
+        projectId: session.projectId,
+        projectName: options.projectName,
+        surface: options.surface ?? 'headless',
+        content: userPrompt,
+        payload: [{ role: 'user', content: userPrompt }],
+        signal: options.signal,
+        authorization: options.authorization,
+      });
+      if (gate.allowed) {
+        const res = await featureCloudService(gate).chat(userPrompt, systemPrompt, {
+          maxTokens: 2048,
+        });
+        rawResponse = res.response || '';
+        usedCloud = true;
+      }
+    }
+    if (!usedCloud) {
+      const res = await ollamaService.executeChatRequest(
+        userPrompt,
+        systemPrompt,
+        undefined,
+        MODELS.foreground
+      );
       rawResponse = res.content || '';
     }
   } catch (err) {

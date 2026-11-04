@@ -9,8 +9,12 @@
  * Uses the same cloud/local routing as atlasGanttService.ts.
  */
 
-import { getCloudService } from './cloudProviderFactory';
 import { cloudAvailable } from './aiRouting';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+  type FeatureCloudDispatchInput,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { tauriAdapter } from './tauriAdapter';
@@ -148,7 +152,15 @@ function buildPrompt(projectName: string, snap: ProjectSnapshot, language: 'is' 
   return lines.join('\n');
 }
 
-export async function generateRiskNarrative(input: RiskNarrativeInput): Promise<RiskNarrativeResult> {
+export async function generateRiskNarrative(
+  input: RiskNarrativeInput,
+  options: Partial<
+    Pick<
+      FeatureCloudDispatchInput,
+      'projectId' | 'projectName' | 'surface' | 'signal' | 'authorization'
+    >
+  > = {}
+): Promise<RiskNarrativeResult> {
   const snap   = await fetchProjectSnapshot(input.projectId);
   const prompt = buildPrompt(input.projectName, snap, input.language ?? 'en');
 
@@ -159,7 +171,19 @@ export async function generateRiskNarrative(input: RiskNarrativeInput): Promise<
 
   if (useCloud) {
     try {
-      const cloud = getCloudService();
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'risk_narrative',
+        subjectId: input.projectId,
+        projectId: options.projectId ?? input.projectId,
+        projectName: options.projectName ?? input.projectName,
+        surface: options.surface ?? 'headless',
+        content: prompt,
+        payload: [{ role: 'user', content: prompt }],
+        signal: options.signal,
+        authorization: options.authorization,
+      });
+      if (!gate.allowed) throw new Error(gate.notice);
+      const cloud = featureCloudService(gate);
       const res   = await cloud.chat(prompt, SYSTEM_PROMPT, { temperature: 0.3, maxTokens: 400 });
       narrative   = res.response;
     } catch {

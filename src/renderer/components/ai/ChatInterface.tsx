@@ -1523,6 +1523,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           // of silently sending it. The bar is the shared one.
           let allowCloudVision = false;
           let cloudVisionRecipients: import('../../lib/cloudConsent').CloudRecipient[] | undefined;
+          let cloudVisionService: import('../../lib/cloudProviderFactory').CloudService | undefined;
           // The image pre-pass is a cloud dispatch like any other: it must be
           // authorized for the SAME project the turn resolved. A standalone
           // page used to pass the missing route id here and ask for a
@@ -1551,13 +1552,30 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               );
               allowCloudVision = gate.allowed;
               cloudVisionRecipients = gate.authorization?.recipients;
+              if (gate.allowed && gate.authorization && cloudVisionRecipients?.length) {
+                // The grant is the authority; hand the pre-pass a
+                // recipient-constrained service so it cannot dispatch to a
+                // destination the user did not authorize, and so it can
+                // re-check the grant before sending image bytes.
+                const { featureCloudService } = await import('../../lib/featureCloudConsent');
+                cloudVisionService = featureCloudService({
+                  allowed: true,
+                  basis: 'operation-authorization',
+                  authorization: gate.authorization,
+                  recipients: cloudVisionRecipients,
+                });
+              } else {
+                allowCloudVision = false;
+              }
               if (!gate.allowed && gate.outcome !== 'cancelled') {
                 toast.info(t('ai:cloudVisionLocalNotice'));
               }
             } catch {
               allowCloudVision = false;
+              cloudVisionService = undefined;
             }
           }
+          if (!allowCloudVision) cloudVisionService = undefined;
           if (controller.signal.aborted) return;
           const description = await describeImagesForChat(
             imagesToSend,
@@ -1573,7 +1591,11 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
                 })
               );
             },
-            { allowCloud: allowCloudVision, allowedRecipients: cloudVisionRecipients }
+            {
+              allowCloud: allowCloudVision,
+              allowedRecipients: cloudVisionRecipients,
+              cloudService: cloudVisionService,
+            }
           );
           if (description) {
             currentInput = `${effectiveQuery}\n\n[Attached image content — extracted by vision model:\n${description}\n]`;

@@ -118,6 +118,7 @@ export function DigestModal({
     try {
       const result = await digestService.generateDigest(kbId, Array.from(selectedIds), documents, {
         kbName,
+        surface: 'interactive',
         title: customTitle.trim() || undefined,
         onProgress: (stepLabel, pct) => setProgress({ step: stepLabel, pct }),
         onToken: (token) => {

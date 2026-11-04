@@ -170,3 +170,20 @@ FileVersion 3.79.37, unbundled. No installer was built or executed.
 A B2 closure reviewer should try to defeat the gate with: a new conversation, a different
 project, an edited message, a changed document selection, an expired clock, a revoked grant, a
 Stop during the prompt, and a headless caller.
+
+---
+
+## 6. Addendum — active-grant visibility (2026-11-04)
+
+The consent contract above is unchanged. `CloudConsentStatus` now surfaces a live
+conversation-scoped grant in the Atlas header and offers one Revoke action. It is a **read-only
+view** of this store: `listActiveConversationGrants` applies the same `matchesScope` predicate as
+`authorizeCloudDispatch`, shows only conversation-scoped grants, and never creates, refreshes or
+extends one. A one-request grant is never presented as a standing permission; a provider/model/
+endpoint/recipient/conversation/project change makes an old grant non-applicable, exactly as at
+dispatch. See `docs/ATLAS_RUNTIME_CURRENT_STATE.md` §41 and
+`docs/acceptance-evidence/2026-11-03-cloud-consent-indicator/`.
+
+Known UI limitation: the meeting-proposal review dialog does not render this indicator. Its grant
+is bound to the distinct `meeting-extraction:<meetingId>` conversation identity, so chat Revoke or
+Clear Chat cannot withdraw it; it expires after 30 minutes.

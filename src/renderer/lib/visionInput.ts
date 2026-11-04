@@ -21,7 +21,7 @@
 
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { providerUsesCloud } from './aiRouting';
-import { getCloudService, getTestProviderName } from './cloudProviderFactory';
+import { getCloudService, getTestProviderName, type CloudService } from './cloudProviderFactory';
 import { cloudEndpointIdentity } from './cloudEndpoint';
 import type { CloudRecipient } from './cloudConsent';
 import { ollamaService } from './ollamaService';
@@ -290,16 +290,26 @@ export interface VisionCloudFallbackNotice {
  * can tell the user which model actually read the image. Local-mode and
  * non-image-capable-cloud routing is the documented path and does not notify.
  *
- * `allowCloud` is the cloud-content authorization result. The Atlas chat surface
- * passes it from `cloudConsent`; an unauthorized image turn is read by the
- * LOCAL vision model instead. Other explicit import surfaces keep the default
- * (their own user action is the request), and the flag exists so a caller can
- * never accidentally widen the chat consent boundary.
+ * **Cloud vision is OPT-IN and requires a live grant.** A caller may only pass
+ * `allowCloud: true` together with the `allowedRecipients` and the
+ * recipient-constrained `cloudService` that a real authorization produced (the
+ * Atlas chat surface passes the `cloudConsent` grant; an import surface passes
+ * the `featureCloudConsent` `vision_import` grant). With no explicit opt-in —
+ * or an opt-in without a recipient-bound service — the image is read by the
+ * LOCAL vision model. There is deliberately no "the user clicked something, so
+ * the cloud is allowed" default: image bytes are content like any other.
  */
 export async function describeImagesForChat(
   dataUrls: string[],
   onCloudFallback?: (notice: VisionCloudFallbackNotice) => void,
-  options: { allowCloud?: boolean; allowedRecipients?: CloudRecipient[] } = {}
+  options: {
+    /** True only when a live grant covers THIS operation's image bytes. */
+    allowCloud?: boolean;
+    /** The exact destinations the grant covers. Empty means no cloud. */
+    allowedRecipients?: CloudRecipient[];
+    /** The recipient-constrained service the grant authorized. */
+    cloudService?: CloudService;
+  } = {}
 ): Promise<string> {
   if (!dataUrls || dataUrls.length === 0) return '';
 
@@ -308,42 +318,41 @@ export async function describeImagesForChat(
     cloudProvider: string;
   };
 
-  let cloudService: ReturnType<typeof getCloudService> | null = null;
-  try {
-    cloudService = getCloudService();
-  } catch {
-    cloudService = null;
-  }
-  const cloudConfigured = !!cloudService?.isConfigured?.();
-
   // The isolated test-provider override names the provider that will actually
   // answer, so it supersedes the stored selection for image-capability too.
   const overrideProvider = getTestProviderName();
   const effectiveCloudProvider = overrideProvider ?? cloudProvider;
+  const providerIsCloud = providerUsesCloud(aiProvider) || !!overrideProvider;
 
-  const useCloud =
-    (providerUsesCloud(aiProvider) || !!overrideProvider) && cloudConfigured;
-  const cloudAllowedBase = options.allowCloud !== false;
+  const cloudService = options.cloudService ?? null;
+  const cloudConfigured = !!cloudService?.isConfigured?.();
+
+  // P1-02 final closure: a non-chat image description must never default to
+  // cloud permission. Without an explicit opt-in AND a recipient-bound service
+  // supplied by the caller's live grant, the image stays local.
+  const allowedRecipients = options.allowedRecipients ?? [];
+  const cloudAllowedBase =
+    options.allowCloud === true && allowedRecipients.length > 0 && providerIsCloud;
   // A grant covers an exact provider/model/endpoint. If the live identity has
   // moved since the prompt, this is a different destination: read locally.
   const liveProvider = cloudService?.getProviderName?.() ?? '';
-  const liveRecipient = cloudService
-    ? {
-        provider: liveProvider,
-        model: String(cloudService.getModel?.() ?? ''),
-        endpoint: cloudEndpointIdentity(liveProvider),
-      }
-    : null;
+  const liveRecipient =
+    cloudService && liveProvider
+      ? {
+          provider: liveProvider,
+          model: String(cloudService.getModel?.() ?? ''),
+          endpoint: cloudEndpointIdentity(liveProvider),
+        }
+      : null;
   const recipientAllowed =
-    !options.allowedRecipients ||
-    (!!liveRecipient &&
-      options.allowedRecipients.some(
-        (r) =>
-          r.provider === liveRecipient.provider &&
-          r.model === liveRecipient.model &&
-          r.endpoint === liveRecipient.endpoint
-      ));
-  const cloudAllowed = cloudAllowedBase && recipientAllowed;
+    !!liveRecipient &&
+    allowedRecipients.some(
+      (r) =>
+        r.provider === liveRecipient.provider &&
+        r.model === liveRecipient.model &&
+        r.endpoint === liveRecipient.endpoint
+    );
+  const cloudAllowed = cloudAllowedBase && recipientAllowed && cloudConfigured;
   if (cloudAllowedBase && !recipientAllowed) {
     appLog(
       '[VisionInput]',
@@ -351,13 +360,13 @@ export async function describeImagesForChat(
     );
   }
   // Only Gemini and OpenRouter accept images natively; openai-compatible + ollama-cloud do not.
-  const cloudSupportsImages =
-    effectiveCloudProvider === 'gemini' || effectiveCloudProvider === 'openrouter';
+  const visionProvider = liveProvider || effectiveCloudProvider;
+  const cloudSupportsImages = visionProvider === 'gemini' || visionProvider === 'openrouter';
 
   // The ACTUAL provider the service will hit — under the isolated test-provider
   // override this is the override's provider, not the stored `cloudProvider`, and
   // the notice must name the provider that was attempted, not the one configured.
-  const attemptedProvider = cloudService?.getProviderName?.() ?? effectiveCloudProvider;
+  const attemptedProvider = liveProvider || effectiveCloudProvider;
 
   const notifyCloudFallback = (err: unknown): void => {
     if (!onCloudFallback) return;
@@ -371,13 +380,13 @@ export async function describeImagesForChat(
   };
 
   // ── Cloud-native vision (preferred in cloud mode for Gemini / OpenRouter) ──
-  if (!cloudAllowed && useCloud && cloudSupportsImages) {
+  if (!cloudAllowed && cloudSupportsImages && providerIsCloud) {
     appLog(
       '[VisionInput]',
-      'Cloud vision not authorized for this conversation — using local qwen3-vl'
+      'Cloud vision not authorized for this operation — using local qwen3-vl'
     );
   }
-  if (useCloud && cloudAllowed && cloudSupportsImages && cloudService) {
+  if (cloudAllowed && cloudSupportsImages && cloudService) {
     try {
       appLog('[VisionInput]', `Cloud-native vision via ${attemptedProvider} for ${dataUrls.length} image(s)`);
       const svc = cloudService;

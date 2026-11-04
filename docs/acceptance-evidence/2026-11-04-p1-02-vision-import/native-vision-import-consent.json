@@ -1,0 +1,154 @@
+{
+  "kind": "p1-02-native-vision-import-consent",
+  "startedAt": "2026-11-04T14:53:06.093Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p1_02_vision_import_LKhpCk",
+  "provider": {
+    "selection": "isolated test-provider override (openai-compatible) â†’ localhost fixture",
+    "model": "fixture-vision-import-model",
+    "endpoint": "http://127.0.0.1:18095/v1",
+    "externalRequests": 0,
+    "note": "Deterministic local fixture only. No real provider was contacted."
+  },
+  "checks": [
+    {
+      "name": "cloud-fixture-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openrouter\",\"model\":\"fixture-vision-import-model\",\"url\":\"http://127.0.0.1:18095/v1\"}"
+    },
+    {
+      "name": "test-provider-override-active",
+      "ok": true,
+      "detail": "{\"active\":true,\"hasKey\":true,\"model\":\"fixture-vision-import-model\",\"provider\":\"openai-compatible\"}"
+    },
+    {
+      "name": "A1-consent-prompt",
+      "ok": true,
+      "detail": "the email import asked for cloud consent"
+    },
+    {
+      "name": "A2-project-bound",
+      "ok": true,
+      "detail": "project=c2862bdf-84b7-4d31-8667-10aa5db5a2a0"
+    },
+    {
+      "name": "A2b-request-only",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-request"
+    },
+    {
+      "name": "A3-no-dispatch-while-pending",
+      "ok": true,
+      "detail": "0 â†’ 0"
+    },
+    {
+      "name": "B1-denial-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "B2-denial-truthful",
+      "ok": true,
+      "detail": "\"You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.\""
+    },
+    {
+      "name": "B3-denial-no-row",
+      "ok": true,
+      "detail": "0 row(s)"
+    },
+    {
+      "name": "C1-prompt-again-after-denial",
+      "ok": true,
+      "detail": "a denial left no standing grant"
+    },
+    {
+      "name": "C2-analysis-preview",
+      "ok": true,
+      "detail": "the analyzed email preview rendered"
+    },
+    {
+      "name": "C3-exactly-one-cloud",
+      "ok": true,
+      "detail": "1 cloud request(s)"
+    },
+    {
+      "name": "C4-email-carried",
+      "ok": true,
+      "detail": "the pasted email reached the authorized route"
+    },
+    {
+      "name": "C5-image-carried-under-grant",
+      "ok": true,
+      "detail": "the authorized screenshot part reached the same request"
+    },
+    {
+      "name": "C6-one-imported-row",
+      "ok": true,
+      "detail": "1 project row(s); all=[{\"p\":\"c2862bdf-84b7-4d31-8667-10aa5db5a2a0\",\"s\":\"Lift pit clarification\"}]"
+    },
+    {
+      "name": "C7-project-bound",
+      "ok": true,
+      "detail": "projectId=c2862bdf-84b7-4d31-8667-10aa5db5a2a0"
+    },
+    {
+      "name": "C8-subject-stored",
+      "ok": true,
+      "detail": "subject=\"Lift pit clarification\""
+    },
+    {
+      "name": "cloud-fixture-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openrouter\",\"model\":\"fixture-vision-import-model\",\"url\":\"http://127.0.0.1:18095/v1\"}"
+    },
+    {
+      "name": "test-provider-override-active",
+      "ok": true,
+      "detail": "{\"active\":true,\"hasKey\":true,\"model\":\"fixture-vision-import-model\",\"provider\":\"openai-compatible\"}"
+    },
+    {
+      "name": "D1-restart-requires-consent",
+      "ok": true,
+      "detail": "the restart raised a fresh prompt"
+    },
+    {
+      "name": "D2-restart-denial-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "E1-local-no-prompt",
+      "ok": true,
+      "detail": "Explicit Local raised no cloud prompt"
+    },
+    {
+      "name": "E2-local-truthful-outcome",
+      "ok": true,
+      "detail": "\"Could not analyze the email. Try again.\""
+    },
+    {
+      "name": "E3-local-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "F1-no-unexpected-row",
+      "ok": true,
+      "detail": "1 row(s)"
+    }
+  ],
+  "requests": [],
+  "limitations": [
+    "Fake model only: this proves the application contract, never model quality.",
+    "Fixed-host providers (OpenRouter, Gemini, DeepSeek) are not contacted.",
+    "No production credential, project, register or conversation is read."
+  ],
+  "verdict": "P1-02 NATIVE VISION IMPORT CONSENT ACCEPTANCE PASSED",
+  "project": {
+    "id": "c2862bdf-84b7-4d31-8667-10aa5db5a2a0",
+    "name": "P1-02 Vision Import Fixture"
+  },
+  "finishedAt": "2026-11-04T14:53:40.584Z",
+  "assertions": 25,
+  "failures": []
+}

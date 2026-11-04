@@ -79,7 +79,9 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
     setLoading(true);
     setReport(null);
     try {
-      const r = await generateWeeklyStatus(projectId, projectName, language);
+      const r = await generateWeeklyStatus(projectId, projectName, language, {
+        surface: 'interactive',
+      });
       setReport(r);
     } catch (err) {
       toast.error(t('project:reportGenerationFailed'), String(err));

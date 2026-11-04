@@ -41,7 +41,8 @@ export type CloudConsentTrigger =
   | 'vision'
   | 'follow_up'
   | 'communications_analysis'
-  | 'meeting_extraction';
+  | 'meeting_extraction'
+  | 'feature_operation';
 
 /**
  * `background` is not a UI surface. It is the ONE explicit opt-in a background
@@ -948,6 +949,36 @@ export function getCloudConsentDiagnostics(): {
       trigger: p.request.trigger,
     })),
   };
+}
+
+/**
+ * Every VISIBLE pending request, oldest first.
+ *
+ * The chat surfaces render their own conversation's prompt; feature-level
+ * operations (photo analysis, Gantt analysis, reports - anything outside the
+ * chat panel) share the ONE global consent host in `Layout`. That host must be
+ * able to find a pending request without knowing which feature opened it, and
+ * it must never render a CHAT prompt a second time: callers pass a prefix
+ * (feature requests use `feature:` conversation ids) and the chat ids do not
+ * match it.
+ *
+ * Expired prompts are cancelled here, exactly as `getPendingCloudConsent` does,
+ * so a host can never show a bar whose answer would be discarded.
+ */
+export function listPendingCloudConsents(
+  conversationPrefix?: string,
+  at: number = now()
+): PendingCloudConsent[] {
+  for (const id of [...pendingById.keys()]) {
+    const pending = pendingById.get(id);
+    if (pending && pending.expiresAt <= at) cancelPendingCloudConsent(id, 'timed-out');
+  }
+  return [...pendingById.values()]
+    .filter(
+      (pending) =>
+        !conversationPrefix || pending.request.conversationId.startsWith(conversationPrefix)
+    )
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export function subscribeCloudConsent(listener: () => void): () => void {

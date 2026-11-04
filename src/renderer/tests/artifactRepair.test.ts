@@ -141,6 +141,11 @@ import {
 } from '../lib/artifacts/createDiagnostic';
 
 import { testAuthority } from './helpers/testAuthority';
+import { mintTestTurnAuthorization } from './helpers/testCloudAuthorization';
+
+// P1-02: a structure repair is a provider dispatch and now requires the turn's
+// live cloud authorization. Mint ONE through the real consent store per test.
+let cloudAuthorization: any = null;
 
 const ctx = () =>
   ({
@@ -148,6 +153,7 @@ const ctx = () =>
     projectId: PROJECT,
     projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN' },
     mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
+    cloudAuthorization,
   }) as any;
 
 const createCall = (blocks: unknown) => ({
@@ -162,7 +168,8 @@ const CANONICAL_REPAIR = JSON.stringify([
   { id: 'b1', type: 'paragraph', text: 'Kanna aðstæður fyrir niðurrif.' },
 ]);
 
-beforeEach(() => {
+beforeEach(async () => {
+  cloudAuthorization = await mintTestTurnAuthorization({ projectId: PROJECT });
   artifacts = [];
   writes = [];
   cloud.calls = 0;

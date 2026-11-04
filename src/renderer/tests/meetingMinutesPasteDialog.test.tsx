@@ -63,6 +63,42 @@ vi.mock('../lib/cloudProviderFactory', () => {
 });
 
 vi.mock('../lib/aiRouting', () => ({ cloudEnabled: () => true }));
+
+// P1-02: this suite drives the DIALOG contract, not the consent store (which
+// has its own suite). Allow the cloud leg so the identity/grounding assertions
+// still exercise the real component.
+vi.mock('../lib/featureCloudConsent', () => ({
+  authorizeFeatureCloudDispatch: async () => ({
+    allowed: true,
+    basis: 'operation-authorization',
+    authorization: {
+      grantId: 'test',
+      scope: 'request',
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'fake',
+      projectId: null,
+      recipients: [{ provider: 'openrouter', model: 'fake', endpoint: 'openrouter' }],
+    },
+    recipients: [{ provider: 'openrouter', model: 'fake', endpoint: 'openrouter' }],
+  }),
+  featureCloudService: () => ({
+    chat: async (prompt: string) => {
+      cloud.calls += 1;
+      cloud.prompts.push(prompt);
+      const raw = typeof cloud.reply === 'function' ? await cloud.reply(prompt) : cloud.reply;
+      const fr =
+        typeof cloud.finishReason === 'function'
+          ? cloud.finishReason(prompt)
+          : cloud.finishReason;
+      return {
+        response: raw,
+        model: 'fake',
+        ...(fr ? { finishReason: fr } : {}),
+      };
+    },
+  }),
+}));
 vi.mock('../lib/models', () => ({ MODELS: { foreground: 'fake', vision: 'fake', ocr: 'fake', embedding: 'fake' } }));
 vi.mock('../lib/ollamaService', () => ({ ollamaService: { executeChatRequest: async () => ({ content: '' }) } }));
 vi.mock('../lib/tauriAdapter', () => ({

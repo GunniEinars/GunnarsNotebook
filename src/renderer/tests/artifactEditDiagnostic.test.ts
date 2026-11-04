@@ -150,6 +150,9 @@ const docBlocks = (): any[] => [
 const NEW_HEADING = { id: 'blk_append_h', type: 'heading', level: 1, text: 'SANNPRÓFUN — DIAGNOSTIC' };
 const NEW_PARAGRAPH = { id: 'blk_append_p', type: 'paragraph', text: 'Prófun á uppfærslu sömu verkvöru.' };
 
+// P1-02: the repair is a provider dispatch and requires the turn's live grant.
+let cloudAuthorization: any = null;
+
 const run = async (ops: unknown) => {
   const { toolExecutor: exec } = await import('../lib/toolExecutor');
   const { testAuthority } = await import('./helpers/testAuthority');
@@ -159,6 +162,7 @@ const run = async (ops: unknown) => {
       projectId: PROJECT,
       turnArtifactId: V01_ID,
       mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
+      cloudAuthorization,
     } as any
   );
 };
@@ -179,7 +183,9 @@ const setCapture = (on: boolean) => {
   (globalThis as any).__GN_ARTIFACT_DIAG__ = on;
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  const { mintTestTurnAuthorization } = await import('./helpers/testCloudAuthorization');
+  cloudAuthorization = await mintTestTurnAuthorization({ projectId: PROJECT });
   seed();
   writes.length = 0;
   cloud.calls = 0;

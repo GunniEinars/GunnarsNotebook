@@ -175,6 +175,12 @@ export interface CatchUpInput {
   };
   today?: string;
   abortSignal?: AbortSignal;
+  /**
+   * P1-02: `interactive` only from the CatchUp UI. A headless caller (the chat
+   * controller) must reuse a live turn authorization or uses the local handler.
+   */
+  surface?: 'interactive' | 'headless';
+  authorization?: import('../cloudConsent').TurnCloudAuthorization | null;
 }
 
 /**

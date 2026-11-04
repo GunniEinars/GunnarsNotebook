@@ -19,9 +19,12 @@ import {
 } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MODELS } from '../../lib/models';
-import { getCloudService } from '../../lib/cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../../lib/featureCloudConsent';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
-import { describeImagesForChat } from '../../lib/visionInput';
+import { cloudNativeVisionAvailable, describeImagesForChat } from '../../lib/visionInput';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
 import type { Project } from '@/shared/types';
 import type { EmailSuggestedAction } from './types';
@@ -145,6 +148,7 @@ async function callAiForAnalysis(
   timeoutMs: number,
   systemPrompt: string,
   images?: string[],
+  context: { projectId?: string | null; projectName?: string } = {},
 ): Promise<string> {
   const useCloud = cloudEnabled();
 
@@ -153,11 +157,24 @@ async function callAiForAnalysis(
   );
 
   if (useCloud) {
+    // P1-02: the pasted email and any screenshots are content. Send only under
+    // the ONE feature grant, bound to the selected project and destination set.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'email_import',
+      subjectId: context.projectId ?? 'email-import',
+      projectId: context.projectId ?? null,
+      projectName: context.projectName,
+      surface: 'interactive',
+      content: prompt,
+      payload: [{ role: 'user', content: prompt }],
+      imageDataUrls: images,
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
     const chatOptions: Record<string, any> = { temperature: 0.1, maxTokens: 2048, tools: [] };
     if (images && images.length > 0) chatOptions.images = images;
 
     const result = await Promise.race([
-      getCloudService().chat(prompt, systemPrompt, chatOptions),
+      featureCloudService(gate).chat(prompt, systemPrompt, chatOptions),
       timeout,
     ]);
     const text = result.response;
@@ -342,10 +359,47 @@ export function EmailImportDialog({
           );
         } else {
           // Local / non-image-capable cloud: describe each screenshot in order first.
+          // Image bytes are content: cloud vision here requires an EXPLICIT
+          // `vision_import` grant bound to this project and destination. With no
+          // grant (or a denial) the description is produced by local qwen3-vl.
+          let allowCloudVision = false;
+          let visionRecipients: import('../../lib/cloudConsent').CloudRecipient[] | undefined;
+          let visionService: ReturnType<typeof featureCloudService> | undefined;
+          if (screenshots.length > 0 && cloudNativeVisionAvailable()) {
+            try {
+              const gate = await authorizeFeatureCloudDispatch({
+                feature: 'vision_import',
+                subjectId: project?.id ?? 'email-import',
+                projectId: project?.id ?? null,
+                projectName: project?.name,
+                surface: 'interactive',
+                content: 'Email import: describe the attached screenshot(s).',
+                payload: [
+                  {
+                    role: 'user',
+                    content: 'Describe the attached email screenshot(s) for the email import analysis.',
+                  },
+                ],
+                imageDataUrls: screenshots,
+              });
+              if (gate.allowed) {
+                allowCloudVision = true;
+                visionRecipients = gate.recipients;
+                visionService = featureCloudService(gate);
+              }
+            } catch (err) {
+              // A gate failure is a local read, never a silent cloud send.
+              console.warn('[EmailImport] Vision consent unavailable:', err);
+            }
+          }
           const descs: string[] = [];
           for (let i = 0; i < screenshots.length; i++) {
             setAnalyzingStep(t('registers:describingScreenshotStep', { i: i + 1, n: screenshots.length }));
-            const desc = await describeImagesForChat([screenshots[i]]);
+            const desc = await describeImagesForChat([screenshots[i]], undefined, {
+              allowCloud: allowCloudVision,
+              allowedRecipients: visionRecipients,
+              cloudService: visionService,
+            });
             if (desc.trim()) descs.push(`[SCREENSHOT ${i + 1}]:\n${desc.trim()}`);
           }
           imageDescriptions = descs.join('\n\n');
@@ -371,6 +425,7 @@ export function EmailImportDialog({
         timeoutMs,
         systemPrompt,
         imagesToSend.length > 0 ? imagesToSend : undefined,
+        { projectId: project?.id ?? null, projectName: project?.name },
       );
       const parsed = parseAnalysis(raw);
       setAnalysis(parsed);
@@ -453,6 +508,11 @@ export function EmailImportDialog({
       <DialogContent
         className="sm:max-w-[680px] max-h-[90vh] overflow-y-auto"
         onPaste={handleGlobalPaste}
+        // The cloud-consent prompt is rendered by the global host OUTSIDE this
+        // modal. A click on it must not be treated as an outside dismissal:
+        // that would close the dialog and throw away the pasted email the
+        // user is trying to analyze. Close via the X or Escape.
+        onInteractOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">

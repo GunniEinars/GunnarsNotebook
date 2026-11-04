@@ -27,7 +27,10 @@ import { hasActionFence, maskForeignNamedFences } from './atlasRuntime/actionFen
 import { claimCorrection, classifyTurn } from './atlasRuntime';
 import { routeCapability } from './atlasRuntime/capability';
 import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
-import { getCloudServiceWithFallback } from './cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { explainCloudFailure } from './cloudErrors';
@@ -178,9 +181,22 @@ export async function routedChat(
   }
 
   try {
-    // Cloud-to-cloud-to-local: tries every configured cloud provider before
-    // this function's own local fallback ever runs — see cloudProviderFactory.ts.
-    const cloud = getCloudServiceWithFallback();
+    // P1-02: this bridge has no chat surface and no project/conversation
+    // binding, so it is HEADLESS. It may use cloud only under a live applicable
+    // grant; otherwise it fails closed into the local fallback below. The Rust
+    // emitter is currently dormant, but the renderer listener is live.
+    const gate = await authorizeFeatureCloudDispatch({
+      feature: 'routed_chat',
+      projectId: null,
+      surface: 'headless',
+      content: prompt,
+      payload: [
+        ...(system ? [{ role: 'system', content: system }] : []),
+        { role: 'user', content: prompt },
+      ],
+    });
+    if (!gate.allowed) throw new Error(gate.notice);
+    const cloud = featureCloudService(gate);
     const res = await cloud.chat(prompt, system, { temperature, maxTokens });
     return { text: verify(res.response || ''), usedCloud: true };
   } catch (e) {

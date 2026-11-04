@@ -725,6 +725,7 @@ ${input}${fileSection}
         today,
         attachedFiles: attachedFiles.map((f) => ({ name: f.name, content: f.content })),
         attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
+        surface: 'interactive',
       };
 
       updateProgress('extracting', 35, t('misc:catchupProgressExtractingItems'));
@@ -1117,7 +1118,7 @@ ${input}${fileSection}
       const session = await createAndExtractSession(
         project.id,
         projectName,
-        { templateId, projectType: 'construction' },
+        { templateId, projectType: 'construction', surface: 'interactive' },
         (msg) => updateProgress('extracting', 70, msg)
       );
 

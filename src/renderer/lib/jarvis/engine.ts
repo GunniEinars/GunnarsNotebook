@@ -30,6 +30,15 @@ import {
   getCloudServiceWithFallback,
   type CloudService,
 } from '../cloudProviderFactory';
+import {
+  isTurnCloudAuthorizationActive,
+  type CloudRecipient,
+  type TurnCloudAuthorization,
+} from '../cloudConsent';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from '../featureCloudConsent';
 import { toolExecutor, renderBlocksForModel, type ExecutionContext, type ToolResult } from '../toolExecutor';
 import { wasApplied } from '../toolOutcome';
 import { artifactService } from '../artifacts/service';
@@ -96,11 +105,46 @@ import {
   type JarvisStartResult,
 } from './types';
 
+export interface JarvisCloudAuthorizationInput {
+  /** Stable identity for this request, used only as the feature-scope subject. */
+  runKey: string;
+  projectId?: string | null;
+  projectName?: string;
+  /** `interactive` only when a real UI surface is waiting for the run. */
+  surface: 'interactive' | 'headless';
+  /**
+   * The source/goal content the user is authorizing (bounded). This is a
+   * representative content binding for the run, not a per-worker payload
+   * fingerprint; liveness + recipient scope are re-checked at every dispatch.
+   */
+  content: string;
+  /** The prepared messages the prompt names (bounded). */
+  payload: Array<{ role: string; content: string }>;
+}
+
+export interface JarvisCloudAuthorizationGrant {
+  allowed: boolean;
+  reason?: string;
+  authorization?: TurnCloudAuthorization;
+  recipients?: CloudRecipient[];
+}
+
 export interface JarvisEngineDeps {
   /** Returns the cloud service workers and synthesis use. */
   cloud?: () => CloudService;
   /** Whether a cloud provider is allowed for this install (explicit Local says no). */
   cloudAllowed?: () => { ok: boolean; reason?: string };
+  /**
+   * P1-02a — the ONE cloud-consent gate for a JARVIS cloud run. The production
+   * default asks the shared consent prompt (interactive) or fails closed
+   * (headless). An injected `cloud` is the explicit TEST seam: it substitutes
+   * the provider AND the gate together, exactly as `repair.ts` does with its
+   * injected `service`. Production (`jarvisEngine`) injects neither, so every
+   * real cloud run passes the gate.
+   */
+  authorizeCloud?: (
+    input: JarvisCloudAuthorizationInput
+  ) => Promise<JarvisCloudAuthorizationGrant>;
   /**
    * The OFFLINE read-only transport. Cloud never uses it; a local run never
    * falls back to cloud if it is missing or fails.
@@ -211,6 +255,40 @@ function defaultCloud(): CloudService {
   return getCloudServiceWithFallback();
 }
 
+/**
+ * P1-02a — the production cloud-consent gate for one JARVIS run.
+ *
+ * A JARVIS run is started by an explicit operator turn, so its workers may be
+ * interactive. The gate still asks through the ONE consent store: a feature
+ * request is bound to the provider/model/endpoint list, the project and a hash
+ * of the exact content the workers will receive. An explicit Local selection,
+ * a denial, an expired/revoked grant or a headless caller fails closed.
+ */
+async function defaultAuthorizeJarvisCloud(
+  input: JarvisCloudAuthorizationInput
+): Promise<JarvisCloudAuthorizationGrant> {
+  const gate = await authorizeFeatureCloudDispatch({
+    feature: 'jarvis_workflow',
+    subjectId: input.runKey,
+    projectId: input.projectId ?? null,
+    projectName: input.projectName,
+    surface: input.surface,
+    content: input.content,
+    payload: input.payload,
+    // Deliberately NO reuse of the enclosing chat turn's grant. A chat grant
+    // authorized a chat payload; a JARVIS run sends a different, larger set of
+    // worker prompts. Reusing it would widen the proven payload, so the run
+    // always obtains its own per-run feature grant (or fails closed).
+    authorization: null,
+  });
+  if (!gate.allowed) return { allowed: false, reason: gate.notice };
+  return {
+    allowed: true,
+    authorization: gate.authorization,
+    recipients: gate.recipients,
+  };
+}
+
 function withTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
@@ -290,6 +368,20 @@ export class JarvisEngine {
   private writeChain: Promise<boolean> = Promise.resolve(true);
   private supervisorBound = false;
   private now: () => number;
+  /**
+   * P1-02a — the live cloud authorization for each run, held in MEMORY only.
+   *
+   * It is deliberately not a field on `JarvisRun`: the run is serialized to
+   * `app_state`, and persisting a 30-minute grant (or its grant id) would turn
+   * a temporary permission into a durable credential. A restart therefore has
+   * no authorization, which is exactly what blocks a resumed cloud run.
+   */
+  private readonly runAuthorizations = new Map<string, TurnCloudAuthorization>();
+  /** True when `cloud` was injected: the explicit test/qualification seam. */
+  private readonly cloudInjected: boolean;
+  private readonly authorizeCloud: (
+    input: JarvisCloudAuthorizationInput
+  ) => Promise<JarvisCloudAuthorizationGrant>;
 
   constructor(deps: JarvisEngineDeps = {}) {
     this.deps = {
@@ -315,6 +407,44 @@ export class JarvisEngine {
       createToken: deps.createToken,
     };
     this.now = deps.now ?? (() => Date.now());
+    this.cloudInjected = deps.cloud !== undefined;
+    // An injected provider is the explicit test seam (it substitutes the
+    // provider and the gate together). Production injects neither, so the real
+    // consent gate below is used for every run.
+    this.authorizeCloud =
+      deps.authorizeCloud ??
+      (deps.cloud ? async () => ({ allowed: true }) : defaultAuthorizeJarvisCloud);
+  }
+
+  /**
+   * Resolve the provider for a cloud run. In production the run must still hold
+   * a LIVE authorization; the returned service re-checks it before every
+   * request and pins the request to the grant's recipient list.
+   */
+  private cloudForRun(run: JarvisRun): CloudService {
+    if (this.cloudInjected) return this.deps.cloud?.() ?? defaultCloud();
+    const authorization = this.runAuthorizations.get(run.id);
+    if (!authorization || !isTurnCloudAuthorizationActive(authorization)) {
+      throw new Error(
+        'The cloud authorization for this workflow is no longer live (it may have expired, been revoked, or been lost when the app restarted), so no provider request was sent. Start a new workflow from your current instruction.'
+      );
+    }
+    if (!authorization.recipients || authorization.recipients.length === 0) {
+      throw new Error(
+        'The cloud authorization for this workflow does not name an authorized destination, so no provider request was sent.'
+      );
+    }
+    return featureCloudService({
+      allowed: true,
+      basis: 'operation-authorization',
+      authorization,
+      recipients: authorization.recipients,
+    });
+  }
+
+  /** Drop the in-memory grant when a run ends. It is never persisted. */
+  private forgetRunAuthorization(runId: string): void {
+    this.runAuthorizations.delete(runId);
   }
 
   // ── Lifecycle / inspection ─────────────────────────────────────────────────
@@ -1180,6 +1310,39 @@ export class JarvisEngine {
         'so no action was planned.';
     }
 
+    // P1-02a — the cloud-content authorization for THIS run. It is acquired
+    // BEFORE the run is created and before any worker can start, so a refusal
+    // starts nothing. It is held in memory only (see `runAuthorizations`).
+    let cloudAuthorization: TurnCloudAuthorization | undefined;
+    if (runtime !== 'local' && !this.cloudInjected) {
+      const sourceText = sources
+        .filter((s) => s.unread !== true && String(s.text ?? '').trim())
+        .map((s) => `[${s.label}] ${String(s.text).trim()}`)
+        .join('\n\n')
+        .slice(0, 24_000);
+      const content = `${goal}${sourceText ? `\n\n${sourceText}` : ''}`.slice(0, 24_000);
+      const payload: Array<{ role: string; content: string }> = [
+        { role: 'user', content: `JARVIS workflow: ${goal}` },
+        ...(sourceText ? [{ role: 'user', content: sourceText }] : []),
+      ];
+      const grant = await this.authorizeCloud({
+        // A per-run subject, not a standing conversation permission.
+        runKey: `jarvis:${String(input.conversationId || 'default-main-chat')}:${digestUserMessage(goal)}`,
+        projectId: projectId ?? null,
+        projectName,
+        surface: input.surface === 'interactive' ? 'interactive' : 'headless',
+        content,
+        payload,
+      });
+      if (!grant.allowed || !grant.authorization) {
+        throw new Error(
+          `${grant.reason || 'Cloud access was not authorized for this workflow.'} ` +
+            'Nothing was started and nothing was sent to a cloud provider.'
+        );
+      }
+      cloudAuthorization = grant.authorization;
+    }
+
     const now = this.now();
     const runtimeIntent: JarvisRuntimeIntent = {
       requested: runtime,
@@ -1216,6 +1379,7 @@ export class JarvisEngine {
       usage: emptyUsage(),
     };
     this.runs.set(run.id, run);
+    if (cloudAuthorization) this.runAuthorizations.set(run.id, cloudAuthorization);
     this.prune();
     if (options.startPaused) {
       run.pauseReason = 'proposed';
@@ -1226,6 +1390,7 @@ export class JarvisEngine {
     const persisted = await this.checkpoint();
     if (!persisted) {
       this.runs.delete(run.id);
+      this.forgetRunAuthorization(run.id);
       throw new Error(
         'The workflow could not be saved to durable storage. It was not started and no worker or action ran.'
       );
@@ -1271,7 +1436,10 @@ export class JarvisEngine {
     const removable = sorted
       .slice(JARVIS_LIMITS.maxRunsKept)
       .filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status));
-    for (const run of removable) this.runs.delete(run.id);
+    for (const run of removable) {
+      this.runs.delete(run.id);
+      this.forgetRunAuthorization(run.id);
+    }
   }
 
   // ── Control ───────────────────────────────────────────────────────────────
@@ -1300,6 +1468,23 @@ export class JarvisEngine {
     await this.ensureLoaded();
     const run = this.runs.get(runId);
     if (!run || run.status !== 'paused') return false;
+    // P1-02a — a cloud run may only resume while its ORIGINAL cloud
+    // authorization is still live in this process. The store is memory-only, so
+    // a restart always ends up here: a click is not consent, and the stored
+    // record is not a credential. Nothing is sent; the truth is that a new
+    // workflow is required.
+    if (run.workerRuntime !== 'local' && !this.cloudInjected) {
+      const authorization = this.runAuthorizations.get(run.id);
+      if (!authorization || !isTurnCloudAuthorizationActive(authorization)) {
+        run.error =
+          'This workflow needs a fresh cloud authorization, and none is live (it may have expired, been revoked, or been lost when the app restarted). ' +
+          'It was not resumed and no provider request was sent. Start a new workflow from your current instruction.';
+        this.touch(run);
+        this.emit();
+        await this.checkpoint();
+        return false;
+      }
+    }
     // A restored CLOUD run carries no independently established authority. A
     // fresh, explicit operator action is required; for write-capable runs the
     // load policy has already made that impossible (status failed).
@@ -1360,6 +1545,8 @@ export class JarvisEngine {
     await this.ensureLoaded();
     const run = this.runs.get(runId);
     if (!run || ['completed', 'failed', 'cancelled'].includes(run.status)) return false;
+    // A cancelled run must not hold a live grant it can never use.
+    this.forgetRunAuthorization(runId);
     run.cancelReason = reason;
     this.pauseRequested.delete(runId);
     const token = this.tokens.get(runId);
@@ -2065,7 +2252,10 @@ export class JarvisEngine {
     const controller = new AbortController();
     const release = this.registerAbort(run.id, controller);
     const local = run.workerRuntime === 'local';
-    const cloud = local ? undefined : (this.deps.cloud?.() ?? defaultCloud());
+    // P1-02a: resolving the provider is a DISPATCH decision. `cloudForRun` asks
+    // the run's live cloud authorization (or the explicit test seam) and throws
+    // truthfully BEFORE any request when the grant is absent, expired or revoked.
+    let cloud: CloudService | undefined;
     let attempt: JarvisAttemptRecord | undefined;
     const finalizeIfPending = (
       patch: Parameters<typeof finalizeLocalAttempt>[2]
@@ -2073,6 +2263,7 @@ export class JarvisEngine {
       if (attempt) finalizeLocalAttempt(run, attempt, patch);
     };
     try {
+      cloud = local ? undefined : this.cloudForRun(run);
       if (!local && run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
         throw new Error(`Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}). The worker was not started.`);
       }
@@ -2445,7 +2636,10 @@ export class JarvisEngine {
 
     const controller = new AbortController();
     const release = this.registerAbort(run.id, controller);
-    const cloud = this.deps.cloud?.() ?? defaultCloud();
+    // P1-02a: resolve the provider INSIDE the guarded block, so a missing or
+    // revoked cloud authorization fails the synthesis truthfully and sends
+    // nothing.
+    let cloud: CloudService;
     const actionSteps = run.plan.steps.filter((s) => s.kind === 'action');
     const artifactContext = await this.buildArtifactContext(run);
     const prompt = buildSynthesisPrompt({
@@ -2459,6 +2653,7 @@ export class JarvisEngine {
 
     let lastError = '';
     try {
+      cloud = this.cloudForRun(run);
       for (let attempt = 1; attempt <= Math.max(1, step.maxAttempts); attempt += 1) {
         if (run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
           lastError = `Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}).`;
@@ -2495,11 +2690,15 @@ export class JarvisEngine {
         };
         if (input + output > 0) {
           const { costForUsage } = await import('../aiPerformanceTracker');
-          usage.estimatedCostUsd = costForUsage(cloud.getProviderName(), response.model || cloud.getModel(), {
-            inputTokens: input,
-            outputTokens: output,
-            reported: true,
-          });
+          usage.estimatedCostUsd = costForUsage(
+            String(response.provider ?? cloud.getProviderName()),
+            response.model || cloud.getModel(),
+            {
+              inputTokens: input,
+              outputTokens: output,
+              reported: true,
+            }
+          );
         }
         mergeUsage(run.usage, usage);
         mergeUsage((step.usage ??= emptyUsage()), usage);
@@ -2551,7 +2750,7 @@ export class JarvisEngine {
             ...(droppedActions ? [droppedActions] : []),
           ],
           verifiedEvidence: new Set(run.findings.flatMap((f) => f.evidence.map((e) => `${e.sourceId}|${e.quote ?? ''}`))).size,
-          provider: cloud.getProviderName(),
+          provider: String(response.provider ?? cloud.getProviderName()),
           model: response.reportedModel || response.model || cloud.getModel(),
         };
         for (const proposal of parsed.reply.actions) {

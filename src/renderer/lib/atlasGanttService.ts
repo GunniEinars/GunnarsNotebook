@@ -9,8 +9,12 @@
  * It uses the same cloud/local routing pattern as planningLayer.ts.
  */
 
-import { getCloudService } from './cloudProviderFactory';
 import { cloudAvailable } from './aiRouting';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+  type FeatureCloudDispatchInput,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import type { Task } from '../../shared/types';
@@ -111,9 +115,17 @@ function parseResponse(raw: string, tasks: Task[]): ProposedDependency[] {
     }));
 }
 
+export type FeatureAnalysisOptions = Partial<
+  Pick<
+    FeatureCloudDispatchInput,
+    'projectId' | 'projectName' | 'surface' | 'signal' | 'authorization'
+  >
+>;
+
 export async function analyzeTaskSchedule(
   tasks: Task[],
-  projectName: string
+  projectName: string,
+  options: FeatureAnalysisOptions = {}
 ): Promise<ProposedDependency[]> {
   if (tasks.length < 2) return [];
 
@@ -126,7 +138,19 @@ export async function analyzeTaskSchedule(
 
   if (useCloud) {
     try {
-      const cloud = getCloudService();
+      const gate = await authorizeFeatureCloudDispatch({
+        feature: 'gantt_analysis',
+        subjectId: options.projectId ?? projectName,
+        projectId: options.projectId ?? null,
+        projectName: options.projectName ?? projectName,
+        surface: options.surface ?? 'headless',
+        content: prompt,
+        payload: [{ role: 'user', content: prompt }],
+        signal: options.signal,
+        authorization: options.authorization,
+      });
+      if (!gate.allowed) throw new Error(gate.notice);
+      const cloud = featureCloudService(gate);
       const res = await cloud.chat(prompt, SYSTEM_PROMPT, {
         temperature: 0.1,
         maxTokens: 2000,

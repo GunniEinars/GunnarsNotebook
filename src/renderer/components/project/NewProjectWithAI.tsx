@@ -192,6 +192,10 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
         deadline:    deadline?.toISOString().slice(0, 10),
         teamMembers: teamMembers.length > 0 ? teamMembers : undefined,
         language,
+      }, {
+        projectId: created.id,
+        projectName: created.name || name.trim(),
+        surface: 'interactive',
       });
 
       setSession(generatedSession);

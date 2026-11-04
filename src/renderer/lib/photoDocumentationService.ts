@@ -17,6 +17,11 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { getCloudService } from './cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from './featureCloudConsent';
+import type { TurnCloudAuthorization } from './cloudConsent';
 
 // Helper to invoke Tauri commands
 async function invoke<T>(channel: string, data?: unknown): Promise<T> {
@@ -345,9 +350,25 @@ export async function deletePhoto(id: string): Promise<void> {
  * No longer hard-fails when Ollama is down — a cloud-only user can analyze photos
  * without running Ollama at all. Only throws if NEITHER path is available.
  */
-async function runVisionAnalysis(
+export interface PhotoAnalysisOptions {
+  /**
+   * `interactive` only from the Photo Documentation UI, where the global cloud
+   * consent host can render the prompt. A headless caller (an agent/tool path)
+   * must either reuse a live turn authorization or stays on the local model.
+   */
+  surface?: 'interactive' | 'headless';
+  signal?: AbortSignal;
+  /** A live cloud authorization from an enclosing turn, reused as-is. */
+  authorization?: TurnCloudAuthorization | null;
+  projectName?: string;
+}
+
+/** Exported for the P1-02 cloud-egress regression; callers use `analyzePhoto`. */
+export async function runVisionAnalysis(
     base64: string,
-    prompt: string
+    prompt: string,
+    photo: { id: string; projectId: string },
+    options: PhotoAnalysisOptions = {}
 ): Promise<{ response: string; model: string }> {
     const { aiProvider, cloudProvider } = useAiSettingsStore.getState() as {
         aiProvider: string;
@@ -361,17 +382,42 @@ async function runVisionAnalysis(
     let cloudError: string | null = null;
 
     // ── Cloud-native vision (preferred in cloud mode) ──
+    //
+    // P1-02: an `aiProvider`/`cloudProvider` selection is NOT consent. The image
+    // bytes leave the machine only when the existing cloud-consent authority
+    // grants this exact operation (feature `photo_analysis`, this photo, this
+    // project, this provider/model/endpoint set). A refusal sends nothing and
+    // the local qwen3-vl model reads the image instead.
     if (useCloud && cloudSupportsImages) {
+        const dataUrl = `data:image/jpeg;base64,${base64}`;
         try {
-            const svc = getCloudService();
-            const dataUrl = `data:image/jpeg;base64,${base64}`;
-            const res = await svc.chat(prompt, undefined, { images: [dataUrl], maxTokens: 2048 });
-            const text = res?.response?.trim();
-            if (text) {
-                const modelName = (() => { try { return svc.getModel(); } catch { return cloudProvider; } })();
-                return { response: text, model: modelName };
+            const gate = await authorizeFeatureCloudDispatch({
+                feature: 'photo_analysis',
+                subjectId: photo.id,
+                projectId: photo.projectId,
+                projectName: options.projectName,
+                surface: options.surface ?? 'headless',
+                content: prompt,
+                payload: [{ role: 'user', content: prompt }],
+                imageDataUrls: [dataUrl],
+                signal: options.signal,
+                authorization: options.authorization,
+            });
+            if (!gate.allowed) {
+                cloudError = gate.notice;
+                appLog('[PhotoDoc]', 'Cloud vision was not authorized; using local qwen3-vl', {
+                    outcome: gate.outcome,
+                });
+            } else {
+                const svc = featureCloudService(gate);
+                const res = await svc.chat(prompt, undefined, { images: [dataUrl], maxTokens: 2048 });
+                const text = res?.response?.trim();
+                if (text) {
+                    const modelName = (() => { try { return svc.getModel(); } catch { return cloudProvider; } })();
+                    return { response: text, model: modelName };
+                }
+                cloudError = 'cloud vision returned empty';
             }
-            cloudError = 'cloud vision returned empty';
         } catch (e) {
             cloudError = String(e);
             console.warn('[PhotoDoc] Cloud vision failed — falling back to local qwen3-vl:', cloudError);
@@ -392,7 +438,8 @@ async function runVisionAnalysis(
 
 export async function analyzePhoto(
     photoId: string,
-    mode: AnalysisMode = 'construction'
+    mode: AnalysisMode = 'construction',
+    options: PhotoAnalysisOptions = {}
 ): Promise<PhotoAnalysis> {
     const photo = await getPhoto(photoId);
     if (!photo) {
@@ -408,7 +455,7 @@ export async function analyzePhoto(
         const prompt = createModePrompt(mode, photo.category);
 
         // Mode-aware vision (cloud-native when available, else local qwen3-vl)
-        const { response, model } = await runVisionAnalysis(imageBase64, prompt);
+        const { response, model } = await runVisionAnalysis(imageBase64, prompt, photo, options);
 
         // Dispatch to mode-specific parser
         let analysis: PhotoAnalysis;

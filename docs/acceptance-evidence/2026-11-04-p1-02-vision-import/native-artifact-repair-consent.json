@@ -1,0 +1,81 @@
+{
+  "kind": "p1-02-native-artifact-repair-consent",
+  "startedAt": "2026-11-04T14:53:46.080Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p1_02_artifact_repair_pGtpLY",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint -> localhost fixture",
+    "model": "fixture-repair-model",
+    "endpoint": "http://127.0.0.1:18096/v1",
+    "externalRequests": 0,
+    "note": "Deterministic local fixture only. No real provider was contacted."
+  },
+  "checks": [
+    {
+      "name": "consent-prompt-raised",
+      "ok": true,
+      "detail": "the cloud turn asked for consent"
+    },
+    {
+      "name": "consent-chat-scopes",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-conversation,cloud-consent-allow-request"
+    },
+    {
+      "name": "denial-zero-requests",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "denial-nothing-stored",
+      "ok": true,
+      "detail": "0 artifact(s)"
+    },
+    {
+      "name": "consent-prompt-raised",
+      "ok": true,
+      "detail": "the cloud turn asked for consent"
+    },
+    {
+      "name": "consent-chat-scopes",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-conversation,cloud-consent-allow-request"
+    },
+    {
+      "name": "approval-turn-request",
+      "ok": true,
+      "detail": "2 request(s)"
+    },
+    {
+      "name": "approval-exactly-one-repair",
+      "ok": true,
+      "detail": "1 repair request(s)"
+    },
+    {
+      "name": "repair-stored-artifact",
+      "ok": true,
+      "detail": "1 artifact(s)"
+    },
+    {
+      "name": "repair-content-preserved",
+      "ok": true,
+      "detail": "the repaired content is what the model wrote"
+    }
+  ],
+  "limitations": [
+    "Fake model only: this proves the repair authorization contract, not model quality.",
+    "The fixture returns the exact structural shapes the real readers consume."
+  ],
+  "verdict": "P1-02 NATIVE ARTIFACT REPAIR CONSENT ACCEPTANCE PASSED",
+  "project": {
+    "id": "55149772-fc01-4ccd-89af-340cc0c8ec42",
+    "name": "P1-02 Repair Fixture"
+  },
+  "requests": {
+    "approved": 2,
+    "repair": 1
+  },
+  "finishedAt": "2026-11-04T14:53:59.309Z",
+  "assertions": 10,
+  "failures": []
+}

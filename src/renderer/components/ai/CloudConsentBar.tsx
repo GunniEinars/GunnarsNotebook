@@ -9,7 +9,10 @@
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '../ui/button';
-import { usePendingCloudConsent } from '../../lib/useCloudConsent';
+import {
+  useAnyPendingCloudConsent,
+  usePendingCloudConsent,
+} from '../../lib/useCloudConsent';
 import { resolvePendingCloudConsent } from '../../lib/cloudConsent';
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -19,7 +22,19 @@ const PROVIDER_LABEL: Record<string, string> = {
   'openai-compatible': 'Custom endpoint',
 };
 
-export function CloudConsentBar({ conversationId }: { conversationId: string }) {
+export function CloudConsentBar({
+  conversationId,
+  /**
+   * A feature operation may NOT take a 30-minute conversation grant. Its
+   * conversation id is per-operation, not per-chat, and a broad scope there
+   * would be a standing permission for unrelated feature work. Chat surfaces
+   * keep the existing choice.
+   */
+  allowConversationScope = true,
+}: {
+  conversationId: string;
+  allowConversationScope?: boolean;
+}) {
   const { t } = useTranslation(['ai']);
   const pending = usePendingCloudConsent(conversationId);
   if (!pending) return null;
@@ -46,7 +61,9 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
             ? 'ai:cloudConsentCommunicationsTitle'
             : req.trigger === 'meeting_extraction'
               ? 'ai:cloudConsentMeetingExtractionTitle'
-              : 'ai:cloudConsentTitle';
+              : req.trigger === 'feature_operation'
+                ? 'ai:cloudConsentFeatureTitle'
+                : 'ai:cloudConsentTitle';
 
   return (
     <div
@@ -119,15 +136,17 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
         >
           {t('ai:cloudConsentKeepLocal')}
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-6 text-[10px] px-2 border-amber-300 text-amber-800 hover:bg-amber-100"
-          data-testid="cloud-consent-allow-conversation"
-          onClick={() => resolvePendingCloudConsent(conversationId, 'conversation')}
-        >
-          {t('ai:cloudConsentAllowConversation')}
-        </Button>
+        {allowConversationScope ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 text-[10px] px-2 border-amber-300 text-amber-800 hover:bg-amber-100"
+            data-testid="cloud-consent-allow-conversation"
+            onClick={() => resolvePendingCloudConsent(conversationId, 'conversation')}
+          >
+            {t('ai:cloudConsentAllowConversation')}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           className="h-6 text-[10px] px-2 bg-amber-600 hover:bg-amber-700 text-white"
@@ -136,6 +155,37 @@ export function CloudConsentBar({ conversationId }: { conversationId: string }) 
         >
           {t('ai:cloudConsentAllowRequest')}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The ONE global consent host for feature-level operations.
+ *
+ * Photo analysis, schedule analysis, reports and the other non-chat features do
+ * not own a chat panel, so they have nowhere to render the ONE consent prompt.
+ * This host renders the oldest pending `feature:` request anywhere in the app.
+ * It subscribes ONLY to the feature prefix, so a chat prompt is never shown
+ * twice, and it never offers a conversation-scope grant for a feature.
+ */
+export function CloudConsentHost() {
+  const pending = useAnyPendingCloudConsent('feature:');
+  if (!pending) return null;
+  // `pointer-events-auto` is load-bearing: Radix sets `pointer-events: none`
+  // on the body while a modal dialog is open, and feature prompts are opened
+  // FROM modal dialogs (meeting minutes, email import, Tilkynning, finance).
+  // Without it the buttons would be unclickable.
+  return (
+    <div
+      className="pointer-events-auto fixed inset-x-0 bottom-4 z-[60] mx-auto max-w-2xl px-3"
+      data-testid="cloud-consent-host"
+    >
+      <div className="overflow-hidden rounded-lg border border-amber-300 bg-amber-50 shadow-lg">
+        <CloudConsentBar
+          conversationId={pending.request.conversationId}
+          allowConversationScope={false}
+        />
       </div>
     </div>
   );

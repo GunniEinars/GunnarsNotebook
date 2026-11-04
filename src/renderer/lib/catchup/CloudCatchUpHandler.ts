@@ -17,7 +17,10 @@ import {
     type ICatchUpHandler,
 } from './types';
 
-import { getCloudService } from '../cloudProviderFactory';
+import {
+    authorizeFeatureCloudDispatch,
+    featureCloudService,
+} from '../featureCloudConsent';
 import { ToolCall } from '@/shared/types';
 import { detectLanguage } from './languageDetector';
 import { appLog, appWarn, appError } from '../../store/useLogStore';
@@ -129,8 +132,24 @@ ${processedContent}${attachedContent}
         });
 
         try {
-            const cloudService = getCloudService();
             const imageDataUrls = (input.attachedImages || []).map((img) => img.dataUrl);
+            // P1-02: the pasted content and any attached image leave the machine
+            // only under the ONE feature gate, bound to this project and the
+            // exact provider/model/endpoint set.
+            const gate = await authorizeFeatureCloudDispatch({
+                feature: 'catch_up',
+                subjectId: input.projectContext?.projectId ?? 'catch-up',
+                projectId: input.projectContext?.projectId ?? null,
+                projectName: input.projectContext?.projectName,
+                surface: input.surface ?? 'headless',
+                content: userPrompt,
+                payload: [{ role: 'user', content: userPrompt }],
+                imageDataUrls,
+                signal: input.abortSignal,
+                authorization: input.authorization,
+            });
+            if (!gate.allowed) throw new Error(gate.notice);
+            const cloudService = featureCloudService(gate);
             const response = await cloudService.chat(
                 userPrompt,
                 systemPrompt,

@@ -1,0 +1,81 @@
+{
+  "kind": "p1-02-native-photo-vision-consent",
+  "startedAt": "2026-11-04T14:54:03.210Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p1_02_photo_vision_ylBQ1d",
+  "provider": {
+    "selection": "isolated test-provider override (openai-compatible) -> localhost fixture",
+    "model": "fixture-photo-vision-model",
+    "endpoint": "http://127.0.0.1:18097/v1",
+    "externalRequests": 0,
+    "note": "Deterministic local fixture only. No real provider was contacted."
+  },
+  "checks": [
+    {
+      "name": "U1-photo-recorded",
+      "ok": true,
+      "detail": "1 photo row(s)"
+    },
+    {
+      "name": "U2-photo-card-opened",
+      "ok": true,
+      "detail": "the uploaded photo card opened its detail view"
+    },
+    {
+      "name": "A1-photo-elicit-prompt",
+      "ok": true,
+      "detail": "photo analysis asked for cloud consent"
+    },
+    {
+      "name": "A2-feature-request-only",
+      "ok": true,
+      "detail": "buttons=cloud-consent-keep-local,cloud-consent-allow-request"
+    },
+    {
+      "name": "A3-project-bound",
+      "ok": true,
+      "detail": "project=8dfba768-2f01-45e9-9ff9-dc057836da7a"
+    },
+    {
+      "name": "A4-no-dispatch-while-pending",
+      "ok": true,
+      "detail": "0 -> 0"
+    },
+    {
+      "name": "B1-denial-zero-cloud",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "C1-prompt-again",
+      "ok": true,
+      "detail": "a denial left no standing grant"
+    },
+    {
+      "name": "C2-exactly-one-cloud",
+      "ok": true,
+      "detail": "1 cloud request(s)"
+    },
+    {
+      "name": "C3-image-bytes-carried",
+      "ok": true,
+      "detail": "the authorized image part reached the fixture"
+    },
+    {
+      "name": "D1-no-register-write",
+      "ok": true,
+      "detail": "[0,0,0]"
+    }
+  ],
+  "verdict": "P1-02 NATIVE PHOTO VISION CONSENT ACCEPTANCE PASSED",
+  "project": {
+    "id": "8dfba768-2f01-45e9-9ff9-dc057836da7a",
+    "name": "P1-02 Photo Vision Fixture"
+  },
+  "requests": {
+    "approved": 1
+  },
+  "finishedAt": "2026-11-04T14:54:16.078Z",
+  "assertions": 11,
+  "failures": []
+}

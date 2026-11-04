@@ -15,7 +15,12 @@ import { ollamaService } from './ollamaService';
 import { providerUsesCloud } from './aiRouting';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
-import { getCloudService } from './cloudProviderFactory';
+import { isAnyCloudConfigured } from './cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from './featureCloudConsent';
+import type { TurnCloudAuthorization } from './cloudConsent';
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
@@ -56,6 +61,13 @@ export interface DigestOptions {
   /** Called for each streamed token during generation */
   onToken?: (token: string) => void;
   signal?: AbortSignal;
+  /** `interactive` only from a UI surface; headless fails closed without a grant. */
+  surface?: 'interactive' | 'headless';
+  /** The project the knowledge base belongs to, when the caller knows it. */
+  projectId?: string | null;
+  projectName?: string;
+  /** A live cloud authorization from an enclosing turn. */
+  authorization?: TurnCloudAuthorization | null;
 }
 
 export interface DigestResult {
@@ -286,8 +298,7 @@ class DigestService {
     // Get AI provider setting and route accordingly
     const { aiProvider, foregroundModel } = useAiSettingsStore.getState();
     const localModel = foregroundModel || MODELS.foreground;
-    const cloudService = getCloudService();
-    const useCloud = providerUsesCloud(aiProvider) && cloudService.isConfigured();
+    const useCloud = providerUsesCloud(aiProvider) && isAnyCloudConfigured();
 
     console.log(`[DigestService] Routing: provider=${aiProvider} useCloud=${useCloud} localModel=${localModel}`);
 
@@ -304,7 +315,22 @@ class DigestService {
 
     try {
       if (useCloud) {
-        // Use cloud service
+        // Use cloud service, but only under the ONE consent authority (P1-02).
+        const gate = await authorizeFeatureCloudDispatch({
+          feature: 'digest',
+          subjectId: kbId,
+          projectId: options.projectId ?? null,
+          projectName: options.projectName,
+          surface: options.surface ?? 'headless',
+          content: prompt,
+          payload: messages.map((m) => ({ role: m.role, content: m.content })),
+          documentIds: docIds,
+          documentNames: docs.map((d) => String((d as any)?.title ?? (d as any)?.name ?? d?.id ?? '')),
+          signal,
+          authorization: options.authorization,
+        });
+        if (!gate.allowed) throw new Error(gate.notice);
+        const cloudService = featureCloudService(gate);
         console.log(`[DigestService] Using cloud: ${cloudService.getProviderName()}`);
         const stream = cloudService.streamChat(messages, { maxTokens: 4096 });
         for await (const chunk of stream) {

@@ -11,6 +11,7 @@ import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
 import { NAV_ITEMS, type NavItem } from './navItems';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
+import { CloudConsentHost } from '../ai/CloudConsentBar';
 
 interface LayoutProps {
   children: ReactNode;
@@ -162,6 +163,15 @@ export function Layout({ children }: LayoutProps) {
         control (`AiActionsPanel`) now renders that store's entries with their
         per-item undo, unseen indicator and clear action. There is one launcher.
       */}
+
+      {/*
+        The ONE global host for feature-level cloud consent (P1-02). Photo
+        analysis, schedule analysis and the other non-chat features reuse the
+        established consent prompt but have no chat panel to render it in. This
+        host renders only `feature:` requests; chat prompts stay in their own
+        surface and are never duplicated here.
+      */}
+      <CloudConsentHost />
     </div>
   );
 }

@@ -46,6 +46,29 @@ vi.mock('../lib/ollamaService', () => ({
 
 vi.mock('../lib/models', () => ({ MODELS: { foreground: 'test-model' } }));
 
+// P1-02: this suite tests the Skill's inference contract, not the consent
+// store (covered by `p1CloudEgressConsent.test.ts`). Allow the cloud leg so the
+// bounded-inference assertions still run; production always uses the real gate.
+vi.mock('../lib/featureCloudConsent', () => ({
+  authorizeFeatureCloudDispatch: async () => ({
+    allowed: true,
+    basis: 'operation-authorization',
+    authorization: {
+      grantId: 'test',
+      scope: 'request',
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'test-model',
+      projectId: null,
+      recipients: [{ provider: 'openrouter', model: 'test-model', endpoint: 'openrouter' }],
+    },
+    recipients: [{ provider: 'openrouter', model: 'test-model', endpoint: 'openrouter' }],
+  }),
+  featureCloudService: () => ({
+    chat: (prompt: string, system?: string, opts?: any) => cloudChatImpl(prompt, system, opts),
+  }),
+}));
+
 import { rfiImpactReviewSkill, renderRfiImpactReview } from '../lib/skills/rfiImpactReview';
 
 const ctx = (over: Record<string, unknown> = {}) => ({ projectId: 'p1', source: 'interactive' as const, ...over });

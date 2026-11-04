@@ -55,7 +55,11 @@ export const AtlasReviews: React.FC<AtlasReviewsProps> = ({ projectId }) => {
     try {
       // The same executor as chat and Routines. Input is `{}` so each Skill's
       // own schema defaults apply — the UI does not invent parameters.
-      const result = await runSkill(skillId, {}, { projectId, source: 'interactive' });
+      const result = await runSkill(skillId, {}, {
+        projectId,
+        source: 'interactive',
+        surface: 'interactive',
+      });
 
       if (result.ok) {
         const rendered = renderSkillResult(result);

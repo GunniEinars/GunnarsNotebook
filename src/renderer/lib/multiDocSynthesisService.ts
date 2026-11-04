@@ -13,7 +13,11 @@
  *   4. Dependency inference (sequential clues, date ordering)
  */
 
-import { getCloudService } from './cloudProviderFactory';
+import type { CloudService } from './cloudProviderFactory';
+import {
+  authorizeFeatureCloudDispatch,
+  featureCloudService,
+} from './featureCloudConsent';
 import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { detectLanguage } from './catchup/languageDetector';
@@ -104,6 +108,10 @@ export interface SynthesisOptions {
   projectType?: string;
   /** Abort signal for cancellation */
   signal?: AbortSignal;
+  /** `interactive` only from a UI surface; headless fails closed without a grant. */
+  surface?: 'interactive' | 'headless';
+  /** A live cloud authorization from an enclosing turn. */
+  authorization?: import('./cloudConsent').TurnCloudAuthorization | null;
 }
 
 export interface SynthesisResult {
@@ -163,7 +171,8 @@ async function extractSingleDoc(
   docId: string,
   docName: string,
   docContent: string,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  authorizedCloudService: CloudService | null = null
 ): Promise<PerDocExtraction> {
   const result: PerDocExtraction = {
     docId,
@@ -186,7 +195,7 @@ async function extractSingleDoc(
     // localDocAnalyzer was removed: it was a redundant local-only pass adding 40s+
     // per document with no benefit over extractScaffoldItems.
     const scaffoldItems = await withTimeout(
-      extractScaffoldItems(docContent, docName, docId),
+      extractScaffoldItems(docContent, docName, docId, authorizedCloudService),
       PER_DOC_TIMEOUT_MS,
       docName
     );
@@ -235,7 +244,8 @@ async function extractSingleDoc(
 async function extractScaffoldItems(
   docContent: string,
   docName: string,
-  docId: string
+  docId: string,
+  authorizedCloudService: CloudService | null = null
 ): Promise<ScaffoldItemExtended[]> {
   const lang = detectLanguage(docContent);
   const today = formatDate(Date.now());
@@ -246,9 +256,10 @@ async function extractScaffoldItems(
   let rawResponse = '';
 
   try {
-    const cloudService = getCloudService();
-    if (cloudService.isConfigured()) {
-      const res = await cloudService.chat(userPrompt, systemPrompt, { maxTokens: 4096 });
+    // P1-02: only a service the ONE feature gate authorized may be used. A
+    // refusal (or a headless caller with no grant) uses the local model.
+    if (authorizedCloudService) {
+      const res = await authorizedCloudService.chat(userPrompt, systemPrompt, { maxTokens: 4096 });
       rawResponse = res.response || '';
     } else {
       const res = await ollamaService.executeChatRequest(userPrompt, systemPrompt, undefined, MODELS.foreground);
@@ -840,17 +851,22 @@ async function synthesizeCrossDoc(
   extractions: PerDocExtraction[],
   allItems: ScaffoldItemExtended[],
   projectName: string,
-  options?: SynthesisOptions
+  options?: SynthesisOptions,
+  authorizedCloudService: CloudService | null = null
 ): Promise<CrossDocSynthesis> {
   // Always compute these locally (they're deterministic)
   const unifiedStakeholders = resolveStakeholders(extractions);
   const { unifiedTimeline, conflictingDates } = buildUnifiedTimeline(extractions);
 
-  // If cloud is available, use it for synthesis
-  const cloudService = getCloudService();
-  if (cloudService.isConfigured()) {
+  // P1-02: cloud only through the ONE feature gate
+  if (authorizedCloudService) {
     try {
-      const cloudSynthesis = await cloudSynthesize(extractions, projectName, options);
+      const cloudSynthesis = await cloudSynthesize(
+        extractions,
+        projectName,
+        options,
+        authorizedCloudService
+      );
       if (cloudSynthesis) {
         // Merge cloud phases with local stakeholder/date resolution
         const { phases, unassignedItems } = assembleWBS(
@@ -891,10 +907,9 @@ async function synthesizeCrossDoc(
 async function cloudSynthesize(
   extractions: PerDocExtraction[],
   projectName: string,
-  options?: SynthesisOptions
+  options: SynthesisOptions | undefined,
+  cloudService: CloudService
 ): Promise<{ items: ScaffoldItemExtended[] } | null> {
-  const cloudService = getCloudService();
-  if (!cloudService.isConfigured()) return null;
 
   const summaries = extractions.map((e) => ({
     docName: e.docName,
@@ -990,8 +1005,31 @@ export async function synthesizeDocuments(
   // ── Step 1: Per-doc extraction (parallel) ──────────────────────────────
   onProgress?.('Extracting from documents…');
 
+  // P1-02: ONE consent decision for the whole pipeline. Every provider request
+  // in it is a step of that one operation and stays bound to the granted
+  // recipients and project; a refusal runs the pipeline on the local model.
+  const cloudGate = await authorizeFeatureCloudDispatch({
+    feature: 'multi_doc_synthesis',
+    subjectId: projectId,
+    projectId,
+    projectName,
+    surface: options?.surface ?? 'headless',
+    content: `${projectName}\n${documents.map((d) => d.name).join('\n')}`,
+    payload: [{ role: 'user', content: documents.map((d) => d.name).join('\n') }],
+    documentIds: documents.map((d) => d.id),
+    documentNames: documents.map((d) => d.name),
+    signal: options?.signal,
+    authorization: options?.authorization,
+  });
+  const authorizedCloudService = cloudGate.allowed ? featureCloudService(cloudGate) : null;
+  if (!cloudGate.allowed) {
+    appLog('[MultiDocSynthesis]', 'Cloud synthesis not authorized; using the local model', {
+      outcome: cloudGate.outcome,
+    });
+  }
+
   const extractionPromises = documents.map((doc) =>
-    extractSingleDoc(doc.id, doc.name, doc.content, onProgress)
+    extractSingleDoc(doc.id, doc.name, doc.content, onProgress, authorizedCloudService)
   );
 
   const extractionResults = await Promise.allSettled(extractionPromises);
@@ -1046,7 +1084,8 @@ export async function synthesizeDocuments(
     perDocExtractions,
     dedupedItems,
     projectName,
-    options
+    options,
+    authorizedCloudService
   );
 
   const processingTimeMs = Date.now() - startTime;
