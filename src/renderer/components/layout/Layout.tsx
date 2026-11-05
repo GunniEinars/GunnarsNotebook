@@ -128,6 +128,7 @@ export function Layout({ children }: LayoutProps) {
 
       {/* AI Sidebar Chat - Fixed, slides in from right */}
       <div
+        id="ai-assistant-panel"
         role="complementary"
         aria-label={t('layout:atlasSidebar')}
         className={`

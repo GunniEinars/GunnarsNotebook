@@ -1291,16 +1291,16 @@ async function main() {
 
     // The card refreshes itself and now teaches what Atlas owns.
     await driver.wait(async () => (await candidateIds()).some((c) => c.monitored === 'true'), 20000,
-      'the applied rows were not shown as Already monitoring after the hand-over');
+      'the applied rows were not shown as Already saved after the hand-over');
     const afterText = await driver.findElement(By.css('[data-testid="atlas-monitoring-setup"]')).getText();
-    if (!/Already monitoring/i.test(afterText)) throw new Error('the applied rows are not marked as already monitored');
+    if (!/Already saved/i.test(afterText)) throw new Error('the applied rows are not marked as already saved');
     const monitoredCheckboxes = await driver.findElements(By.css('[data-testid="setup-already"] [data-testid="setup-candidate-checkbox"]'));
     if (monitoredCheckboxes.length > 0) throw new Error('an already-monitored row still offers a checkbox — a duplicate is one click away');
     const cardAfterText = await driver.findElement(By.css('[data-testid="atlas-monitoring-setup"]')).getText();
     if ((await driver.findElements(By.css('[data-testid="atlas-monitoring-outcome"]'))).length === 0) {
       throw new Error(`no truthful per-item outcome was reported. Card text: ${JSON.stringify(cardAfterText.replace(/\s+/g, ' ').slice(0, 240))}`);
     }
-    console.log('[e2e]   already monitoring ✓ (no checkbox on owned rows; truthful outcome shown)');
+    console.log('[e2e]   already saved ✓ (no checkbox on owned rows; truthful outcome shown)');
 
     // §17 steps 16–17 — navigate away and back: durable state must survive and the
     // ephemeral state must degrade SENSIBLY rather than lie.
