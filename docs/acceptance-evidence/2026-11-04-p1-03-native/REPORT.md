@@ -2,8 +2,9 @@
 
 **Status: PASSED — 81/81 native checks on the changed-source, UNBUNDLED Windows binary.
 Not installed, not pushed, not tagged. Installed production v3.79.38-rc.1 was not launched or
-modified.** Committed locally as `a6f582310746b2156a6a6584f1ab755d1c8c0443` (tree
-`422078483ca9107c986cd0d331c0122a1f6354a4`).
+modified.** Committed locally as `2d20a556a9181fcb72b19906646afc2e3eccf141` (tree
+`29d96220e614b3d3cfed34f52b7882b6efa3d250`), on top of `a6f5823` (the projection) and `6e2b57d`
+(evidence).
 
 This is a builder acceptance against an isolated synthetic database. It proves the application's
 behaviour around the shared commitment-state projection; it is **not** a model-quality benchmark and
