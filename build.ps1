@@ -57,7 +57,18 @@ if (Test-Path "node_modules\.vite") {
     Remove-Item -Path "node_modules\.vite" -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# 4. Launch Tauri Build
+# 4. Version identity guard (P1-04)
+# A binary whose version differs across package.json, the lockfiles,
+# Cargo.toml, Cargo.lock and tauri.conf.json cannot be traced to one identity.
+# Refuse before compiling rather than ship an ambiguous version.
+Write-Host "Checking version consistency..." -ForegroundColor Cyan
+node ./scripts/version-consistency.cjs
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[FAIL] Version owners disagree - refusing to build an ambiguous identity." -ForegroundColor Red
+    exit 1
+}
+
+# 5. Launch Tauri Build
 Write-Host "Building Native App (Tauri)..." -ForegroundColor Cyan
 Write-Host "Using MSYS2 toolchain for x86_64-pc-windows-gnu target." -ForegroundColor Gray
 
