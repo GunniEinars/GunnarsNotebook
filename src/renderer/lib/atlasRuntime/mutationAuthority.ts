@@ -64,6 +64,7 @@ import { toolGroupKey } from '../toolCatalog';
 import { isWriteOperationName } from '../writePredicate';
 import { looksLikeUuid } from '../targetResolution';
 import { normalizeRef } from './entityPreflight';
+import type { ProjectScopeState } from './entityPreflight';
 import { isProjectContainerWrite, isProjectScopedTool } from './turnPolicy';
 import type { RegisterId } from './intent';
 
@@ -522,8 +523,35 @@ function callTargetName(
     // exact key inside the project. The grant binds the app-resolved reference
     // and label, so the model may echo either but cannot substitute another row.
     raw = args?.entityName ?? args?.targetName;
+  } else if (family === 'project' || family === 'project_profile') {
+    // The project CONTAINER's own selector. `name` is deliberately NOT read:
+    // on `update_project` it is a RENAME, not a way to name the row.
+    raw = args?.targetName ?? args?._projectName;
   } else raw = args?.targetName ?? args?.artifactName;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
+/**
+ * Does a project-CONTAINER call address the bound project?
+ *
+ * `id` may be a canonical UUID OR a project name (both `update_project` and
+ * `update_project_profile` advertise that). A non-UUID `id` is a NAME in this
+ * codebase, exactly as the handlers resolve it. A name must agree with the
+ * app-established binding name — the model cannot introduce one.
+ */
+function containerIdentityMatches(
+  tool: string,
+  args: Record<string, any> | undefined,
+  bindingId: string,
+  bindingName: string | undefined
+): boolean {
+  const targetId = callTargetId(args);
+  const idIsUuid = !!targetId && looksLikeUuid(targetId);
+  const targetName =
+    callTargetName(args, mutationFamilyOf(tool)) ?? (targetId && !idIsUuid ? targetId : undefined);
+  return idIsUuid
+    ? targetId === bindingId
+    : !!targetName && matchesProjectBinding(targetName, bindingId, bindingName);
 }
 
 /**
@@ -689,6 +717,14 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // CREATE-ONLY and target/event-bound; without this membership the watch
   // grant could never match, so the native Part 18 was refused.
   'watch_for_event',
+  // N-01 — the project CONTAINER. Both are advertised, single-project updates
+  // whose handler resolves the target, checks the turn's project authority and
+  // re-reads the lifecycle on the RESOLVED project before writing. Without this
+  // membership a `project` chat grant could never match, so `update_project`
+  // and `update_project_profile` were unreachable and every refusal named
+  // request authority instead of the frozen/closed state that actually applied.
+  'update_project',
+  'update_project_profile',
 ]);
 
 /**
@@ -754,7 +790,17 @@ function grantMatches(
   const family = mutationFamilyOf(tool);
   const operation = mutationOperationOf(tool);
   if (grant.operation !== operation) return false;
-  if (grant.family !== family && grant.family !== tool) return false;
+  // A `project` grant covers BOTH project-container tools: `update_project`
+  // derives family `project`, while `update_project_profile` derives
+  // `project_profile` (there is no writable `project_` verb to strip). They are
+  // one authority decision — the same project row, the same handler-level
+  // lifecycle and turn-authority checks — so accepting the sibling family is
+  // not a widening beyond what the single grant already authorises.
+  const familyMatches =
+    grant.family === family ||
+    grant.family === tool ||
+    (grant.register === 'project' && family === 'project_profile');
+  if (!familyMatches) return false;
   // A grant bound to a project cannot authorise a call that names another.
   const callProject = projectArgOf(args);
   if (projectBinding && !matchesProjectBinding(callProject, projectBinding, projectBindingName)) {
@@ -925,7 +971,7 @@ function refuse(rule: MutationAuthRule, reason: string): MutationAuthorizationRe
  */
 export function authorizeMutation(
   toolCall: { name?: string; args?: Record<string, any> } | undefined,
-  context: { mutationAuthority?: unknown; projectId?: string } | undefined
+  context: { mutationAuthority?: unknown; projectId?: string; projectScope?: ProjectScopeState } | undefined
 ): MutationAuthorizationResult {
   const tool = toolCall?.name;
   // Reads are never judged.
@@ -951,7 +997,20 @@ export function authorizeMutation(
   // this is the context the turn actually runs in, so it fails closed.
   if (state.origin === 'chat' && state.projectBinding) {
     const turnProject = typeof context?.projectId === 'string' ? context.projectId.trim() : '';
-    if (turnProject && turnProject !== state.projectBinding) {
+    // The turn's OWN named target is authority evidence, exactly as it is when
+    // the controller derives the binding. "While the frozen project is on
+    // screen, update the ACTIVE project I named" has context.projectId=frozen
+    // and binding=active; refusing that was the recorded N-01 false denial.
+    // A mismatch remains a refusal when the request named no such project, so
+    // an authority can never be reused to write a project the user is not
+    // looking at and did not name.
+    const namedProject =
+      context?.projectScope?.kind === 'trusted' ? String(context.projectScope.projectId ?? '') : '';
+    if (
+      turnProject &&
+      turnProject !== state.projectBinding &&
+      namedProject !== state.projectBinding
+    ) {
       return refuse(
         'PROJECT_MISMATCH',
         `this execution is authorised only in project ${state.projectBinding}`
@@ -987,7 +1046,23 @@ export function authorizeMutation(
     }
   }
 
+  // A project-CONTAINER write addresses the project itself by `id`/`name`, not
+  // by a `projectId` argument, so it needs its own identity check. It runs in
+  // both origin branches: for a chat authority BEFORE a grant is reserved (a
+  // refusal must not consume it), and for a trusted non-chat authority AFTER
+  // the scope check (an out-of-scope tool still reports OUT_OF_SCOPE first).
   if (state.origin === 'chat') {
+    if (state.projectBinding && isProjectContainerWrite(tool) && !containerIdentityMatches(
+      tool,
+      toolCall.args,
+      state.projectBinding,
+      state.projectBindingName
+    )) {
+      return refuse(
+        'PROJECT_MISMATCH',
+        `this execution is authorised only for project ${state.projectBinding}, and the write does not target it`
+      );
+    }
     const found = findGrantIndex(
       state.grants,
       tool,
@@ -1023,19 +1098,18 @@ export function authorizeMutation(
         return refuse('ARGS_MISMATCH', 'the arguments do not match the approved action');
       }
     }
-    // 2b-3C (P0-C) — a project-CONTAINER write addresses the project itself by
-    // `id`/`name` (there is no separate `projectId` argument to check). Under a
-    // project-bound authority it must name the bound project, or it is refused.
-    // Runs AFTER the scope check, so an out-of-scope container tool still
-    // reports OUT_OF_SCOPE rather than PROJECT_MISMATCH.
-    if (state.projectBinding && isProjectContainerWrite(tool)) {
-      const targetId = callTargetId(toolCall.args);
-      if (targetId !== state.projectBinding) {
-        return refuse(
-          'PROJECT_MISMATCH',
-          `this execution is authorised only for project ${state.projectBinding}, and the write does not target it`
-        );
-      }
+    // The project-container identity check, AFTER the scope check so an
+    // out-of-scope tool still reports OUT_OF_SCOPE rather than PROJECT_MISMATCH.
+    if (state.projectBinding && isProjectContainerWrite(tool) && !containerIdentityMatches(
+      tool,
+      toolCall.args,
+      state.projectBinding,
+      state.projectBindingName
+    )) {
+      return refuse(
+        'PROJECT_MISMATCH',
+        `this execution is authorised only for project ${state.projectBinding}, and the write does not target it`
+      );
     }
     // 2b-3C (P0-C) — resolve the effective target's project identity. A trusted
     // non-chat executor binds a project, but the model-produced call routinely

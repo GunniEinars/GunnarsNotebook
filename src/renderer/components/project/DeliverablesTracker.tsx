@@ -321,7 +321,9 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                         t('project:atlasMonitorNotPossible', { status: t(STATUS_LABEL_KEY[item.status]) }),
                     );
                 } else {
-                    toast.error(t('project:atlasMonitorFailed'));
+                    // A lifecycle refusal states the project state and the way
+                    // out — never a bare "failed" that hides why it was blocked.
+                    toast.error(t('project:atlasMonitorFailed'), result.message);
                 }
                 return;
             }

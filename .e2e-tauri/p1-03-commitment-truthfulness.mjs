@@ -1058,11 +1058,17 @@ async function main() {
     check('reopened-mission-monitoring', reopenedMission?.activation === 'monitoring', `activation=${reopenedMission?.activation}`);
     result.phases.lifecycle = { frozen: frozenMission, closed: closedMission, reopened: reopenedMission };
 
-    // Unrecognised lifecycle: the app's own create command stores the value
-    // verbatim, so this is how an unknown state can enter (a typo/API client).
+    // Unrecognised lifecycle. N-01 now REFUSES an unknown value at
+    // `project_create` and refuses to ARM a Mission on an unknown state, so the
+    // only way such a value can exist is an out-of-band write to the store (a
+    // hand-edited backup or a direct edit) — which the app never trusts. Seed
+    // the project and its Mission while it is ACTIVE, then corrupt the stored
+    // lifecycle the way real corruption enters, and prove the projection still
+    // fails closed.
     unknownProject = await invoke(driver, 'project_create', {
-      data: { name: 'P1-03 Unknown Lifecycle', status: 'active', lifecycle: 'froze' },
+      data: { name: 'P1-03 Unknown Lifecycle', status: 'active' },
     });
+    if (!unknownProject?.id) throw new Error('project_create returned no id');
     const unknownRfi = await invoke(driver, 'rfi_create', {
       data: {
         projectId: unknownProject.id,
@@ -1087,6 +1093,45 @@ async function main() {
         conditionType: 'always',
       },
     });
+    // Out-of-band corruption (the documented residual): a DIRECT edit to the
+    // authority column. Both `project_create` and `project_lifecycle_set`
+    // validate now, so this is the only door left for an untrusted value.
+    {
+      const { DatabaseSync } = await import('node:sqlite');
+      const db = new DatabaseSync(DB);
+      try {
+        db.prepare("UPDATE projects SET lifecycle = 'froze' WHERE id = ?").run(unknownProject.id);
+      } finally {
+        db.close();
+      }
+    }
+    // N-01 persistence boundary: a NEW Mission on that unrecognised state is
+    // refused by the command itself, not merely hidden by a surface.
+    let unknownCreateRefused = false;
+    try {
+      await invoke(driver, 'scheduled_intent_create', {
+        data: {
+          projectId: unknownProject.id,
+          title: 'P103-UNKNOWN — refused probe',
+          commitmentKind: 'mission',
+          triggerKind: 'mission',
+          missionKind: 'rfi_resolution',
+          missionStatus: 'active',
+          missionTargetType: 'rfi',
+          missionTargetId: unknownRfi.id,
+          missionObjective: 'A second Mission that must be refused',
+          action: 'notify',
+          conditionType: 'always',
+        },
+      });
+    } catch (e) {
+      unknownCreateRefused = /unrecognised|Nothing was changed/i.test(String(e));
+    }
+    check(
+      'unknown-lifecycle-mission-refused',
+      unknownCreateRefused,
+      'a new Mission on an unrecognised lifecycle is refused at the command boundary',
+    );
     snap = await readCommitments(driver);
     const unknownMission = snap.rows.find((r) => String(r.text).includes('P103-UNKNOWN'));
     check('unknown-lifecycle-not-monitoring', unknownMission?.activation === 'saved' && unknownMission?.activeNow === 'false', `activation=${unknownMission?.activation} text=${unknownMission?.text?.slice(0, 90)}`);
@@ -1198,6 +1243,9 @@ async function main() {
     });
     await go(driver, `#/projects/${project.id}?tab=brief`);
     await sleep(2500);
+    const missionsBeforeSetup = (await intentRows(driver, project.id)).filter(
+      (r) => r.commitmentKind === 'mission',
+    ).length;
     const setupCard = await driver.findElements(By.css('[data-testid="atlas-monitoring-setup"]'));
     let setupCandidateCount = 0;
     let setupOutcome = null;
@@ -1238,21 +1286,35 @@ async function main() {
       (r) => r.commitmentKind === 'mission',
     );
     const setupSummary = (setupOutcome ?? '').split('\n')[0] ?? '';
+    const setupFull = setupOutcome ?? '';
     check('frozen-setup-attempted', setupCandidateCount > 0, `candidates=${setupCandidateCount}`);
     check(
       'frozen-setup-no-active-claim',
-      !!setupOutcome && !/now monitoring/i.test(setupSummary),
+      !!setupOutcome && !/now monitoring/i.test(setupFull),
       setupSummary || '(no outcome — apply did not run)',
     );
     check(
       'frozen-setup-truthful-saved',
-      !!setupOutcome && /saved|not evaluating|parked|frozen|closed/i.test(setupSummary),
-      setupSummary || '(no outcome)',
+      // N-01: onboarding on a parked project is now REFUSED before persistence,
+      // so the truthful outcome is either "saved — parked/not evaluating" (an
+      // already-saved row) or "could not be added" with the frozen/closed reason
+      // and "Nothing was changed." Both say a truthful state; neither claims work.
+      !!setupOutcome &&
+        (/saved|not evaluating|parked/i.test(setupSummary) ||
+          (/could not be added/i.test(setupSummary) &&
+            /frozen|closed|Nothing was changed/i.test(setupFull))),
+      (setupFull || '(no outcome)').slice(0, 220),
+    );
+    check(
+      'frozen-setup-created-no-mission',
+      missionsAfterSetup.length === missionsBeforeSetup,
+      `missions ${missionsBeforeSetup} → ${missionsAfterSetup.length} (a parked project must arm nothing)`,
     );
     await screenshot(driver, 'phase-e2-frozen-monitor-selected');
     result.phases.frozenSetup = {
       candidateCount: setupCandidateCount,
       outcome: setupOutcome,
+      missionRowsBefore: missionsBeforeSetup,
       missionRows: missionsAfterSetup.length,
     };
 

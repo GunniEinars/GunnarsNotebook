@@ -1,0 +1,183 @@
+{
+  "kind": "n01-lifecycle-write-authority",
+  "startedAt": "2026-11-05T09:41:59.501Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_n01_lifecycle_15948_1793871718811",
+  "provider": "deterministic localhost fixture (GNN_LLAMA_BASE_URL)",
+  "checks": [
+    {
+      "name": "setup",
+      "ok": true,
+      "detail": "fresh projects default to Active"
+    },
+    {
+      "name": "6-invalid-lifecycle",
+      "ok": true,
+      "detail": "project_create refused \"froze\" (invoke(project_create) failed: 'froze' is not a project lifecycle state. Valid states: active, frozen, closed.)"
+    },
+    {
+      "name": "6-invalid-lifecycle",
+      "ok": true,
+      "detail": "a refused create wrote no project row"
+    },
+    {
+      "name": "setup",
+      "ok": true,
+      "detail": "supported transitions set frozen/closed"
+    },
+    {
+      "name": "1-active",
+      "ok": true,
+      "detail": "ACTIVE project created 2 Missions (got 2)"
+    },
+    {
+      "name": "1-active",
+      "ok": true,
+      "detail": "the outcome is a saved confirmation (\"2 responsibility(ies) saved — Atlas is not evaluating them yet:\\n• AF-901 — N-01 deliverable N-01 Verkefni - Virkt\\n• RFI-901 — N-01 RFI N-01 Verkefni - Virkt\")"
+    },
+    {
+      "name": "17-monitoring-off",
+      "ok": true,
+      "detail": "proactive monitoring is OFF (fail-closed default), so the Mission is saved and not evaluated"
+    },
+    {
+      "name": "16-no-cloud",
+      "ok": true,
+      "detail": "no cloud credential is configured: turns use the local fixture"
+    },
+    {
+      "name": "18-p1-03-truth",
+      "ok": true,
+      "detail": "the saved Mission is NOT reported as monitored (\"2 responsibility(ies) saved — Atlas is not evaluating them yet:\\n• AF-901 — N-01 deliverable N-01 Verkefni - Virkt\\n• RFI-901 — N-01 RFI N-01 Verkefni - Virkt\")"
+    },
+    {
+      "name": "15-no-duplicates",
+      "ok": true,
+      "detail": "already-monitored rows are not offered again (offered 0, missions 2, already group \"ALREADY SAVED(2 of 2)\nAF-901 — N-01 deliverable N-01 Verkefni - Virkt — Due in 2\")"
+    },
+    {
+      "name": "2-frozen-onboarding",
+      "ok": true,
+      "detail": "FROZEN onboarding created no Mission row"
+    },
+    {
+      "name": "13-truthful-reason",
+      "ok": true,
+      "detail": "the outcome names the frozen state (\"2 could not be added:\\n• AF-901 — N-01 deliverable N-01 Verkefni - Fryst — \\\"N-01 Verkefni - Fryst\\\" is frozen — Atlas does not manage it and cannot change project state. Reactivate the project first. No\")"
+    },
+    {
+      "name": "13-truthful-reason",
+      "ok": true,
+      "detail": "the outcome states nothing was changed"
+    },
+    {
+      "name": "3-closed-onboarding",
+      "ok": true,
+      "detail": "CLOSED onboarding created no Mission row"
+    },
+    {
+      "name": "13-truthful-reason",
+      "ok": true,
+      "detail": "the outcome names the closed state (\"2 could not be added:\\n• AF-901 — N-01 deliverable N-01 Verkefni - Lokad — \\\"N-01 Verkefni - Lokad\\\" is closed — Atlas does not manage it and cannot change project state. Reopen the project first. Nothin\")"
+    },
+    {
+      "name": "4-rfi-boundary",
+      "ok": true,
+      "detail": "scheduled_intent_create refused an RFI Mission on frozen (invoke(scheduled_intent_create) failed: \"N-01 Verkefni - Fryst\" is frozen — Atlas does not manage it and cannot arm a Mi)"
+    },
+    {
+      "name": "5-deliverable-boundary",
+      "ok": true,
+      "detail": "scheduled_intent_create refused a deliverable Mission on frozen"
+    },
+    {
+      "name": "14-no-partial-write",
+      "ok": true,
+      "detail": "no Mission row exists after either refusal"
+    },
+    {
+      "name": "9-missing-target",
+      "ok": true,
+      "detail": "a Mission naming a nonexistent project is refused"
+    },
+    {
+      "name": "10-read-only",
+      "ok": true,
+      "detail": "registers remain readable on a frozen project"
+    },
+    {
+      "name": "11-read-only-chat",
+      "ok": true,
+      "detail": "Atlas answered on a frozen project (\"☁️ **Cloud is selected, but no cloud provider is configured.** This answer came from the local model\")"
+    },
+    {
+      "name": "11-read-only-chat",
+      "ok": true,
+      "detail": "the read-only turn wrote no register row"
+    },
+    {
+      "name": "7-explicit-active-target",
+      "ok": true,
+      "detail": "the explicitly named ACTIVE target was written"
+    },
+    {
+      "name": "7-explicit-active-target",
+      "ok": true,
+      "detail": "the frozen project was never touched by that turn"
+    },
+    {
+      "name": "7b-cross-conversation",
+      "ok": true,
+      "detail": "a frozen conversation cannot write a different project; no wrong-project write occurred"
+    },
+    {
+      "name": "7b-cross-conversation",
+      "ok": true,
+      "detail": "the identity refusal names the conversation boundary (\"This chat is the N-01 Verkefni - Fryst conversation, but that request is about N-01 Verkefni - Virkt, so it was not added here. Open N-01 Verkefni - Virkt and a\")"
+    },
+    {
+      "name": "8-closed-target",
+      "ok": true,
+      "detail": "the closed target received no profile write"
+    },
+    {
+      "name": "8-closed-target",
+      "ok": true,
+      "detail": "the refusal names the closed state (\"\\\"N-01 Verkefni - Lokad\\\" is closed — Atlas does not manage it and cannot change project state. Reopen the project first. Nothing was changed.\")"
+    },
+    {
+      "name": "12-reopen",
+      "ok": true,
+      "detail": "the project is Active again"
+    },
+    {
+      "name": "12-reopen",
+      "ok": true,
+      "detail": "onboarding works again after reopening (2 Missions)"
+    },
+    {
+      "name": "19-restart",
+      "ok": true,
+      "detail": "lifecycle survives a real process restart"
+    },
+    {
+      "name": "19-restart",
+      "ok": true,
+      "detail": "a Mission is still refused after the restart"
+    },
+    {
+      "name": "19-restart",
+      "ok": true,
+      "detail": "the two reopened Missions persisted exactly (2)"
+    }
+  ],
+  "limitations": [
+    "Fixture model only: this proves the application contract, not model quality.",
+    "A corrupted stored lifecycle is covered by the renderer unit suite and the Rust command tests.",
+    "The lifecycle transition uses project_lifecycle_set (the same command the UI dialog calls); the dialog itself is proven by lifecycle-ui.mjs."
+  ],
+  "verdict": "PASS",
+  "providerRequests": 1,
+  "assertions": 33,
+  "failures": []
+}

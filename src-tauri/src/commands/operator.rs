@@ -150,6 +150,106 @@ fn str_field(data: &serde_json::Value, key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
+/// Refuse to arm a project-bound Mission or event Watch on a project Atlas may
+/// not manage.
+///
+/// N-01: the renderer's onboarding door (`startRfiResolutionMonitoring` /
+/// `startDeliverableIssuanceMonitoring`) called this command directly, so the
+/// tool-executor lifecycle gate never ran and a Mission was persisted on a
+/// Frozen project. A renderer-only guard is not enough where a native command
+/// can write, so the rule is enforced at the persistence boundary too. It
+/// deliberately does NOT touch plain reminders/routines: a commitment the user
+/// asked Atlas to keep is not project management, and the established policy
+/// lets those keep firing on a parked project.
+///
+/// An absent project is left alone — a global/non-project intent has no
+/// lifecycle to consult. A named project that does not exist is refused, because
+/// a project-bound commitment that cannot resolve its project can never be
+/// evaluated.
+///
+/// Takes the caller's `Connection` so the read can run inside the SAME
+/// transaction as the INSERT. Two separate mutex acquisitions leave a
+/// time-of-check/time-of-use gap: a concurrent `project_lifecycle_set` can
+/// commit `frozen` between the read and the INSERT, persisting the Mission N-01
+/// exists to prevent. `scheduled_intent_create` therefore calls this from
+/// `database::with_transaction` (`BEGIN IMMEDIATE`), which holds the write lock
+/// across both statements.
+fn enforce_commitment_project_authority(
+    conn: &rusqlite::Connection,
+    project_id: Option<&str>,
+    commitment_kind: &str,
+    trigger_kind: &str,
+) -> Result<(), String> {
+    let is_mission = commitment_kind == "mission" || trigger_kind == "mission";
+    let is_watch = trigger_kind == "event";
+    if !is_mission && !is_watch {
+        return Ok(());
+    }
+    let Some(id) = project_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+
+    let row = match conn.query_row(
+        "SELECT name, lifecycle, status FROM projects WHERE id = ?1",
+        rusqlite::params![id],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            ))
+        },
+    ) {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(format!(
+                "No project with id {} exists, so nothing was created. Nothing was changed.",
+                id
+            ));
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+
+    let (name, lifecycle_raw, status_raw) = row;
+    let named = if name.trim().is_empty() {
+        id.to_string()
+    } else {
+        format!("\"{}\"", name.trim())
+    };
+
+    // `null` / empty is the schema's own default (v38 normalises it), matching
+    // `parseProjectLifecycle` on the renderer. An UNRECOGNISED value fails
+    // closed: it cannot be shown to authorise management.
+    let lifecycle = lifecycle_raw.trim().to_lowercase();
+    if !lifecycle.is_empty() && lifecycle != "active" {
+        let message = match lifecycle.as_str() {
+            "frozen" => format!(
+                "{} is frozen — Atlas does not manage it and cannot arm a Mission or Watch. Reactivate the project first.",
+                named
+            ),
+            "closed" => format!(
+                "{} is closed — Atlas does not manage it and cannot arm a Mission or Watch. Reopen the project first.",
+                named
+            ),
+            _ => format!(
+                "{} has an unrecognised project state, so Atlas will not arm a Mission or Watch. Set it to Active, Frozen or Closed first.",
+                named
+            ),
+        };
+        return Err(format!("{} Nothing was changed.", message));
+    }
+
+    let status = status_raw.trim().to_lowercase().replace('-', "_");
+    if ["completed", "archived", "cancelled"].contains(&status.as_str()) {
+        return Err(format!(
+            "{} is finished (archived, completed or cancelled) — Atlas does not manage it and cannot arm a Mission or Watch. Nothing was changed.",
+            named
+        ));
+    }
+
+    Ok(())
+}
+
 #[command]
 pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledIntent, String> {
     let now = now_ms();
@@ -218,12 +318,20 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
         return Err("eventType is required when triggerKind is \"event\"".to_string());
     }
 
+    let project_id = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    // N-01 — the persistence-boundary lifecycle authority. A Mission or an
+    // event Watch is project MANAGEMENT; the direct onboarding path called this
+    // command without the tool executor's gate. The check and the INSERT run in
+    // ONE `BEGIN IMMEDIATE` transaction (below), so a concurrent freeze cannot
+    // interleave between them. Plain reminders/routines and non-project intents
+    // are deliberately unaffected.
     let intent = ScheduledIntent {
         id: format!("si_{}_{}", now, uuid::Uuid::new_v4().simple()),
-        project_id: data
-            .get("projectId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
+        project_id,
         kind: str_field(&data, "kind", "reminder"),
         title: str_field(&data, "title", ""),
         detail: str_field(&data, "detail", ""),
@@ -272,10 +380,23 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             .unwrap_or(false),
     };
 
-    database::execute(
-        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule, trigger_kind, event_type, event_filter, mission_kind, mission_status, mission_objective, mission_target_type, mission_target_id, mission_deadline_at, mission_last_status, mission_last_impact, mission_monitor_impact) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
-        &[
+    // ONE transaction: the lifecycle decision and the row write must be atomic.
+    // A separate read (its own mutex scope) followed by this INSERT is a
+    // time-of-check/time-of-use gap — a concurrent `project_lifecycle_set`
+    // commits `frozen` in between, and a Mission the policy refuses is persisted
+    // anyway. `BEGIN IMMEDIATE` takes the write lock before the read, so the
+    // project row cannot change until this transaction ends.
+    database::with_transaction(|conn| {
+        enforce_commitment_project_authority(
+            conn,
+            intent.project_id.as_deref(),
+            &intent.commitment_kind,
+            &intent.trigger_kind,
+        )?;
+        // The explicit trait-object slice is required here: `database::execute`
+        // took `&[&dyn ToSql]`, but `Connection::execute` infers the element
+        // type from the array and a `&Option<String>` cannot coerce to `&String`.
+        let params: &[&dyn rusqlite::ToSql] = &[
             &intent.id, &intent.project_id, &intent.kind, &intent.title, &intent.detail,
             &intent.fire_at, &intent.condition_type, &intent.condition_target_id,
             &intent.action, &intent.action_payload, &intent.status,
@@ -285,9 +406,15 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             &intent.mission_kind, &intent.mission_status, &intent.mission_objective,
             &intent.mission_target_type, &intent.mission_target_id, &intent.mission_deadline_at,
             &intent.mission_last_status, &intent.mission_last_impact, &intent.mission_monitor_impact,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+        ];
+        conn.execute(
+            "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule, trigger_kind, event_type, event_filter, mission_kind, mission_status, mission_objective, mission_target_type, mission_target_id, mission_deadline_at, mission_last_status, mission_last_impact, mission_monitor_impact) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+            params,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })?;
 
     Ok(intent)
 }
@@ -2144,5 +2271,334 @@ mod routine_tests {
         scheduled_intent_set_status(id.clone(), "pending".to_string()).unwrap();
         assert_eq!(status_of(&id), "pending");
         assert_eq!(fire_at_of(&id), 555_555, "resuming must not touch fire_at either");
+    }
+}
+
+// ── N-01 — the persistence boundary refuses a Mission/Watch on a parked project
+//
+// The renderer's onboarding door called `scheduled_intent_create` directly, so
+// the ONE tool-executor lifecycle gate never ran. A Mission row was persisted on
+// a Frozen project, the evaluator then deferred it, and the UI truthfully said
+// "Saved" — but the write had already happened. These tests prove the rule at
+// the command boundary itself, so any caller inherits it.
+#[cfg(test)]
+mod n01_commitment_project_authority_tests {
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    const PROJECT: &str = "aaaaaaaa-1111-4111-8111-111111111111";
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_n01_commitment_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_project(lifecycle: &str, status: &str) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status, lifecycle, created_at, updated_at) \
+             VALUES (?1, 'Parked project', ?2, ?3, 0, 0)",
+            rusqlite::params![PROJECT, status, lifecycle],
+        )
+        .unwrap();
+    }
+
+    fn intent_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM scheduled_intents", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn cleanup(path: &str) {
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn mission(project_id: Option<&str>) -> serde_json::Value {
+        let mut v = json!({
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+            "missionStatus": "active",
+            "missionTargetType": "rfi",
+            "missionTargetId": "rfi-1",
+            "title": "Watch this RFI",
+            "detail": "test",
+        });
+        if let Some(id) = project_id {
+            v["projectId"] = json!(id);
+        }
+        v
+    }
+
+    #[test]
+    fn a_mission_on_a_frozen_project_is_refused_before_the_insert() {
+        let path = init_test_db("mission_frozen");
+        insert_project("frozen", "active");
+
+        let err = scheduled_intent_create(mission(Some(PROJECT))).expect_err("frozen must refuse");
+
+        assert!(err.to_lowercase().contains("frozen"), "the reason must name frozen: {err}");
+        assert!(err.contains("Nothing was changed."));
+        assert_eq!(intent_count(), 0, "no Mission row may survive the refusal");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_mission_on_a_closed_project_is_refused_before_the_insert() {
+        let path = init_test_db("mission_closed");
+        insert_project("closed", "active");
+
+        let err = scheduled_intent_create(mission(Some(PROJECT))).expect_err("closed must refuse");
+
+        assert!(err.to_lowercase().contains("closed"));
+        assert!(err.contains("Nothing was changed."));
+        assert_eq!(intent_count(), 0);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_unrecognised_lifecycle_fails_closed() {
+        let path = init_test_db("mission_unknown");
+        insert_project("froze", "active");
+
+        let err = scheduled_intent_create(mission(Some(PROJECT))).expect_err("unknown must refuse");
+
+        assert!(err.to_lowercase().contains("unrecognised"), "got: {err}");
+        assert!(err.contains("Nothing was changed."));
+        assert_eq!(intent_count(), 0);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_finished_project_status_is_refused_too() {
+        let path = init_test_db("mission_finished");
+        insert_project("active", "archived");
+
+        let err = scheduled_intent_create(mission(Some(PROJECT))).expect_err("archived must refuse");
+
+        assert!(err.to_lowercase().contains("finished"), "got: {err}");
+        assert_eq!(intent_count(), 0);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_missing_project_is_refused_rather_than_orphaned() {
+        let path = init_test_db("mission_missing");
+
+        let err = scheduled_intent_create(mission(Some(PROJECT))).expect_err("missing project must refuse");
+
+        assert!(err.to_lowercase().contains("no project"));
+        assert_eq!(intent_count(), 0);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_event_watch_on_a_frozen_project_is_refused() {
+        let path = init_test_db("watch_frozen");
+        insert_project("frozen", "active");
+
+        let err = scheduled_intent_create(json!({
+            "projectId": PROJECT,
+            "commitmentKind": "deferred",
+            "triggerKind": "event",
+            "eventType": "task.completed",
+            "title": "Tell me when it is done",
+            "detail": "test",
+            "action": "notify",
+        }))
+        .expect_err("an event watch is project management");
+
+        assert!(err.to_lowercase().contains("frozen"));
+        assert_eq!(intent_count(), 0);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_active_project_still_arms_the_mission() {
+        let path = init_test_db("mission_active");
+        insert_project("active", "active");
+
+        let created = scheduled_intent_create(mission(Some(PROJECT))).expect("active must succeed");
+
+        assert_eq!(created.project_id.as_deref(), Some(PROJECT));
+        assert_eq!(created.commitment_kind, "mission");
+        assert_eq!(intent_count(), 1);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_plain_reminder_on_a_frozen_project_is_still_allowed() {
+        // Established policy: a commitment the user asked Atlas to keep is not
+        // project management. The evaluator keeps firing it.
+        let path = init_test_db("reminder_frozen");
+        insert_project("frozen", "active");
+
+        let created = scheduled_intent_create(json!({
+            "projectId": PROJECT,
+            "commitmentKind": "deferred",
+            "triggerKind": "schedule",
+            "fireAt": 1,
+            "title": "Ping me",
+            "detail": "test",
+            "action": "notify",
+        }))
+        .expect("a reminder is not project management");
+
+        assert_eq!(created.commitment_kind, "deferred");
+        assert_eq!(intent_count(), 1);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_global_mission_with_no_project_is_left_alone() {
+        let path = init_test_db("mission_global");
+
+        let created = scheduled_intent_create(mission(None)).expect("no project = no lifecycle to consult");
+
+        assert!(created.project_id.is_none());
+        assert_eq!(intent_count(), 1);
+        cleanup(&path);
+    }
+}
+
+// ── N-01 — the lifecycle check and the INSERT are ONE transaction ───────────
+//
+// The first N-01 pass read the project in its own mutex scope and then called
+// `database::execute` for the INSERT — two acquisitions with a gap between
+// them. A concurrent `project_lifecycle_set` that commits `frozen` inside that
+// gap persisted a Mission the policy refuses. This test reproduces that
+// interleaving deterministically with a SECOND real SQLite connection holding
+// an uncommitted `BEGIN IMMEDIATE` write:
+//
+//   before the fix: the check reads the pre-commit snapshot (active), the
+//   INSERT blocks on the write lock, the freeze commits, and the Mission is
+//   written — one row on a frozen project;
+//
+//   after the fix: `BEGIN IMMEDIATE` takes the write lock BEFORE the read, the
+//   freeze commits first, the read then sees `frozen`, and nothing is written.
+#[cfg(test)]
+mod n01_commitment_toctou_tests {
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+    use std::time::Duration;
+
+    const PROJECT: &str = "bbbbbbbb-2222-4222-8222-222222222222";
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_n01_toctou_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_active_project() {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status, lifecycle, created_at, updated_at) \
+             VALUES (?1, 'Race project', 'active', 'active', 0, 0)",
+            rusqlite::params![PROJECT],
+        )
+        .unwrap();
+    }
+
+    fn intent_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM scheduled_intents", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn lifecycle_of() -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            "SELECT lifecycle FROM projects WHERE id = ?1",
+            rusqlite::params![PROJECT],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn mission() -> serde_json::Value {
+        json!({
+            "projectId": PROJECT,
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+            "missionStatus": "active",
+            "missionTargetType": "rfi",
+            "missionTargetId": "rfi-1",
+            "title": "Watch this RFI",
+            "detail": "test",
+        })
+    }
+
+    #[test]
+    fn a_freeze_committed_between_check_and_insert_cannot_persist_a_mission() {
+        let path = init_test_db("freeze_race");
+        insert_active_project();
+
+        // A REAL competing connection: it takes the write lock and changes the
+        // lifecycle, but holds the transaction open so the change is invisible
+        // to the main connection (WAL snapshot) until it commits.
+        let competitor = rusqlite::Connection::open(&path).expect("competitor connection");
+        competitor
+            .busy_timeout(Duration::from_millis(5000))
+            .unwrap();
+        competitor.execute_batch("BEGIN IMMEDIATE").unwrap();
+        competitor
+            .execute(
+                "UPDATE projects SET lifecycle = 'frozen' WHERE id = ?1",
+                rusqlite::params![PROJECT],
+            )
+            .unwrap();
+
+        let handle = std::thread::spawn(|| scheduled_intent_create(mission()));
+
+        // Let the command reach the transaction lock, then commit the freeze.
+        std::thread::sleep(Duration::from_millis(200));
+        competitor.execute_batch("COMMIT").unwrap();
+        drop(competitor);
+
+        let result = handle.join().expect("worker thread");
+
+        assert!(
+            result.is_err(),
+            "a freeze must win the race: a Mission row was persisted on a frozen project"
+        );
+        assert_eq!(intent_count(), 0, "no Mission row may survive the race");
+        assert_eq!(lifecycle_of(), "frozen");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_active_project_still_arms_the_mission_under_the_transaction() {
+        // The transactional path must not turn a legitimate write into a
+        // refusal — the same command still creates the row on an active project.
+        let path = init_test_db("active_ok");
+        insert_active_project();
+
+        let created = scheduled_intent_create(mission()).expect("active must succeed");
+
+        assert_eq!(created.project_id.as_deref(), Some(PROJECT));
+        assert_eq!(intent_count(), 1);
+        let _ = std::fs::remove_file(&path);
     }
 }

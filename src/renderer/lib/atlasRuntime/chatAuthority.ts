@@ -87,6 +87,8 @@ interface RegisterGrantSpec {
 
 const CRUD: ReadonlySet<MutationOperation> = new Set(['create', 'update', 'delete']);
 const CREATE_ONLY: ReadonlySet<MutationOperation> = new Set(['create']);
+/** Project container edits. Delete stays ungranted from chat (the human gate). */
+const UPDATE_ONLY: ReadonlySet<MutationOperation> = new Set(['update']);
 
 /** The register types a Mission's target may live in (`MISSION_REGISTRY` owns this). */
 const MISSION_TARGET_REGISTERS: ReadonlySet<RegisterId> = new Set(
@@ -141,6 +143,20 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   // project management, so a command with no app-established project earns NO
   // grant.
   watch: { family: 'watch_for_event', operations: CREATE_ONLY },
+  // N-01 — the project CONTAINER. `update_project` and `update_project_profile`
+  // are advertised tools with handler-level lifecycle and identity checks, but
+  // no register grant existed, so a legitimate "uppfærðu prófíl verkefnisins"
+  // was refused with NO_MATCHING_GRANT — and a frozen project's refusal named
+  // request authority instead of the lifecycle state that was the real cause.
+  // UPDATE only: creating a project is its own path, and deleting one stays a
+  // human-gated operation that chat may not authorise.
+  //
+  // `update_project_profile` derives the family `project_profile` (it has no
+  // `toolGroupKey` verb after `update_`), so `mutationAuthority.grantMatches`
+  // accepts that sibling family for a `project` grant. The grant still binds to
+  // the app-established project, and the handler re-resolves and re-checks the
+  // target before writing.
+  project: { family: 'project', operations: UPDATE_ONLY },
 };
 
 // ── Status field/value constraints ───────────────────────────────────────────
@@ -830,6 +846,32 @@ export function resolveChatMutationAuthority(
         ]);
       }
       grants.push(grant);
+      continue;
+    }
+
+    // ── N-01: the project CONTAINER ────────────────────────────────────────
+    //
+    // `update_project` / `update_project_profile` address the project row itself
+    // and have no register entity for `entityPreflight` to resolve, so the
+    // generic update branch below (which requires exactly one resolved row and
+    // a settled status value) could never issue a grant. They were advertised,
+    // implemented and lifecycle-gated yet unreachable from chat — and a frozen
+    // project's refusal named request authority instead of the lifecycle state.
+    //
+    // The authority is the app-established project binding (the project the
+    // user opened or named), never a project id the model supplied; the runtime
+    // `PROJECT_MISMATCH` container check and the handler both re-verify it. The
+    // grant is UPDATE-only: create has its own path and delete stays
+    // human-gated.
+    if (register === 'project' && operation === 'update') {
+      if (!projectBinding) continue;
+      grants.push({
+        operation,
+        family: spec.family,
+        register,
+        cardinality: 'single',
+        clauseProvenance,
+      });
       continue;
     }
 

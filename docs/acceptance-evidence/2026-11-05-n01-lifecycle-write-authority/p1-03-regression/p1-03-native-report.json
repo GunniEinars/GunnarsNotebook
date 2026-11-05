@@ -1,0 +1,808 @@
+{
+  "startedAt": "2026-11-05T09:53:55.028Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p103_19340_1793872435007",
+  "phases": {
+    "missionOff": {
+      "id": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+      "status": "pending",
+      "missionStatus": "active"
+    },
+    "dupMissionText": " are issued or resolved.\n\nALREADY SAVED(1 of 1)\n\nRFI-901 — P103 — Steypa í kjallara — Open, no response date · Still Under review\nSaved — resolution\nMonitor selected (0)\nNothing is created until you press this button.\nAll Clear\nRefresh\n\nNo outstanding issues\n\nAll tasks on track · No overdue RFIs · No unmitigated critical risks\n\n0/3\n\n0 active\n\nTASKS\n\n1 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 05.11.2026\nAI Refresh\nAtlas\nAtlas\nCLOUD AI LIVE\nCUSTOM ENDPOINT\nClear\nCloud access active\n·\n30 min left\n·\nCUSTOM ENDPOINT · mock-atlas · this project · http://127.0.0.1:50727/v1\nRevoke\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n09:54\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION projectId=3262d016-1f3e-422a-ab78-61602a90de2a)\n\n09:54\n\nMission created — but proactive monitoring is currently OFF, so Atlas will not evaluate it. It is saved. Enable proactive monitoring in Settings → AI to let it run.\n\n✓ Mission created\nAction: create_mission\n09:54\nAtlas\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION-DUP projectId=3262d016-1f3e-422a-ab78-61602a90de2a)\n\n09:54\n\nA responsibility for RFI-901 — P103 — Steypa í kjallara is already saved — no second one was created. Proactive monitoring is currently OFF, so Atlas will not evaluate it.\n\nAction: create_mission\n09:54\nAtlas\n\nPress Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)\n\n0",
+    "watchesOff": {
+      "ids": [
+        "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+        "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+        "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8"
+      ],
+      "count": 3
+    },
+    "watchRequestCount": 3,
+    "dashboardOff": {
+      "dormant": true,
+      "heading": "ATLAS COMMITMENTS (4 SAVED)",
+      "present": true,
+      "rows": [
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+          "kind": "mission",
+          "status": "pending",
+          "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+        },
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        }
+      ]
+    },
+    "morningBriefOff": {
+      "card": true,
+      "monitoring": "Proactive monitoring is off",
+      "responsibilities": "1 saved — monitoring off",
+      "text": "Good morning\n\n05.11.2026\n\nProactive monitoring is off\n1 active project\n·\n3 open tasks\n\nNothing needs your attention right now. Your projects are moving. Ask Atlas anything.\n\nNo meetings today\nNo new correspondence is on record since yesterday.\nOpen calendar\n\n1 saved — monitoring off"
+    },
+    "rfiBadgeOff": {
+      "badges": [
+        {
+          "state": "saved",
+          "text": "Saved"
+        }
+      ],
+      "cells": 1
+    },
+    "pulseOff": {
+      "counts": "1 saved Atlas responsibility(ies) — proactive monitoring is off, so Atlas is not evaluating them; 0 need attention.\n\nNothing is overdue.\n\nDue inside the review window: 0 task(s), 0 RFI(s), 0 deliverable(s).",
+      "error": null,
+      "stale": false
+    },
+    "stateAnswer": {
+      "missionLine": "- [kind:canonical_state][class:application_state][confirmed][basis:canonical_application_state][currentness:current] APP STATE (read by the application NOW): current project. Never claim absence unless stated here. Missions (1): \\\"RFI-901 svarad fyrir steypu\\\" — Saved — monitoring off. [id:verified-state-0]",
+      "savedLine": "- [kind:canonical_state][class:application_state][confirmed][basis:canonical_application_state][currentness:current] APP STATE (read by the application NOW): current project. Never claim absence unless stated here. Missions (1): \\\"RFI-901 svarad fyrir steypu\\\" — Saved — monitoring off. [id:verified-state-0]",
+      "hasVerifiedState": true
+    },
+    "dashboardOn": {
+      "dormant": false,
+      "heading": "ATLAS COMMITMENTS (4)",
+      "present": true,
+      "rows": [
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+          "kind": "mission",
+          "status": "pending",
+          "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nMonitoring\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+        },
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        }
+      ]
+    },
+    "rfiBadgeOn": {
+      "badges": [
+        {
+          "state": "monitoring",
+          "text": "Monitoring"
+        }
+      ],
+      "cells": 1
+    },
+    "autoPause": {
+      "state": {
+        "cancellation": "cancelled",
+        "pauseReason": "automatic",
+        "status": "auto-paused",
+        "text": "Autonomous Agent\nAuto-paused (interactive Atlas)\nCancellation complete — nothing new will start\n\n1 goal · 0/50 today · quiet · scan every 180min"
+      },
+      "mission": {
+        "activation": "saved",
+        "activeNow": "false",
+        "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+        "kind": "mission",
+        "status": "pending",
+        "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring paused\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+      },
+      "watches": [
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "monitoring",
+          "activeNow": "true",
+          "intentId": "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        }
+      ],
+      "firedWatch": {
+        "action": "notify",
+        "actionPayload": "{}",
+        "commitmentKind": "routine",
+        "conditionTargetId": "",
+        "conditionType": "always",
+        "createdAt": 1793872460041,
+        "detail": "Watching task completed: P103-T1 — Steypa í kjallara",
+        "eventFilter": "{\"entityId\":\"40bb0be8-70fe-4d2c-9985-3ec4e89ce02a\",\"entityType\":\"task\"}",
+        "eventType": "task.completed",
+        "fireAt": 1793872460037,
+        "firedAt": 1793872562110,
+        "id": "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+        "kind": "reminder",
+        "missionDeadlineAt": null,
+        "missionKind": "",
+        "missionLastImpact": "",
+        "missionLastStatus": "",
+        "missionMonitorImpact": false,
+        "missionObjective": "",
+        "missionStatus": "",
+        "missionTargetId": "",
+        "missionTargetType": "",
+        "projectId": "3262d016-1f3e-422a-ab78-61602a90de2a",
+        "recurrenceRule": null,
+        "resultSummary": "🔔 Task completed — Fylgjast med T1",
+        "status": "pending",
+        "title": "Fylgjast med T1",
+        "triggerKind": "event",
+        "updatedAt": 1793872562110
+      }
+    },
+    "manualPause": {
+      "nonFired": {
+        "action": "notify",
+        "actionPayload": "{}",
+        "commitmentKind": "routine",
+        "conditionTargetId": "",
+        "conditionType": "always",
+        "createdAt": 1793872473690,
+        "detail": "Watching task completed: P103-T2 — Járnbending",
+        "eventFilter": "{\"entityId\":\"f5a1af7c-c049-4f57-9c69-470b75c5a7cc\",\"entityType\":\"task\"}",
+        "eventType": "task.completed",
+        "fireAt": 1793872473686,
+        "firedAt": null,
+        "id": "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+        "kind": "reminder",
+        "missionDeadlineAt": null,
+        "missionKind": "",
+        "missionLastImpact": "",
+        "missionLastStatus": "",
+        "missionMonitorImpact": false,
+        "missionObjective": "",
+        "missionStatus": "",
+        "missionTargetId": "",
+        "missionTargetType": "",
+        "projectId": "3262d016-1f3e-422a-ab78-61602a90de2a",
+        "recurrenceRule": null,
+        "resultSummary": "",
+        "status": "pending",
+        "title": "Fylgjast med T2",
+        "triggerKind": "event",
+        "updatedAt": 1793872473690
+      },
+      "firedAfterResume": {
+        "action": "notify",
+        "actionPayload": "{}",
+        "commitmentKind": "routine",
+        "conditionTargetId": "",
+        "conditionType": "always",
+        "createdAt": 1793872487165,
+        "detail": "Watching task completed: P103-T3 — Mótavinna",
+        "eventFilter": "{\"entityId\":\"a53ce69f-667f-48d9-addb-fe7d78e54da6\",\"entityType\":\"task\"}",
+        "eventType": "task.completed",
+        "fireAt": 1793872487161,
+        "firedAt": 1793872626125,
+        "id": "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8",
+        "kind": "reminder",
+        "missionDeadlineAt": null,
+        "missionKind": "",
+        "missionLastImpact": "",
+        "missionLastStatus": "",
+        "missionMonitorImpact": false,
+        "missionObjective": "",
+        "missionStatus": "",
+        "missionTargetId": "",
+        "missionTargetType": "",
+        "projectId": "3262d016-1f3e-422a-ab78-61602a90de2a",
+        "recurrenceRule": null,
+        "resultSummary": "🔔 Task completed — Fylgjast med T3",
+        "status": "pending",
+        "title": "Fylgjast med T3",
+        "triggerKind": "event",
+        "updatedAt": 1793872626125
+      }
+    },
+    "lifecycle": {
+      "frozen": {
+        "activation": "saved",
+        "activeNow": "false",
+        "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+        "kind": "mission",
+        "status": "pending",
+        "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — project parked\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+      },
+      "closed": {
+        "activation": "saved",
+        "activeNow": "false",
+        "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+        "kind": "mission",
+        "status": "pending",
+        "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — project parked\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+      },
+      "reopened": {
+        "activation": "monitoring",
+        "activeNow": "true",
+        "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+        "kind": "mission",
+        "status": "pending",
+        "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nMonitoring\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+      }
+    },
+    "unknownLifecycle": {
+      "activation": "saved",
+      "activeNow": "false",
+      "intentId": "si_1793872659414_b3577d6dde284f4d9117290c08634647",
+      "kind": "mission",
+      "status": "pending",
+      "text": "P103-UNKNOWN — seeded Mission\n\nSaved — project state unknown\nP1-03 Unknown Lifecycle\n·\nNo due date\nCancel"
+    },
+    "reminder": {
+      "future": {
+        "action": "notify",
+        "actionPayload": "{}",
+        "commitmentKind": "deferred",
+        "conditionTargetId": "",
+        "conditionType": "always",
+        "createdAt": 1793872669210,
+        "detail": "P1-03 native reminder distinction.",
+        "eventFilter": "{}",
+        "eventType": "",
+        "fireAt": 1794009599999,
+        "firedAt": null,
+        "id": "si_1793872669210_ead7000ab53d4296bef7061ed5ed781c",
+        "kind": "reminder",
+        "missionDeadlineAt": null,
+        "missionKind": "",
+        "missionLastImpact": "",
+        "missionLastStatus": "",
+        "missionMonitorImpact": false,
+        "missionObjective": "",
+        "missionStatus": "",
+        "missionTargetId": "",
+        "missionTargetType": "",
+        "projectId": "3262d016-1f3e-422a-ab78-61602a90de2a",
+        "recurrenceRule": null,
+        "resultSummary": "",
+        "status": "pending",
+        "title": "P103-FUTURE — remidner runtime",
+        "triggerKind": "schedule",
+        "updatedAt": 1793872669210
+      },
+      "listCaptured": "d-state-2]\nBased on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.\nDo NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.\n\nTool results so far:\n5 reminder(s):\n• MISSION [active] — \"RFI-901 svarad fyrir steypu\" — objective: RFI-901 svarad fyrir steypu — target: rfi 001e5d92-ac77-47e9-a9e2-9137b943a528 — evaluated by the Mission sweep — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T1\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T2\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T3\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• 06.11.2026 — \"P103-FUTURE — remidner runtime\" [pending] — activation: Scheduled\n\nProactive monitoring: OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI.\n\nUser's original request: \"Hvaða áminningar eru virkar? (P103-LIST projectId=3262d016-1f3e-422a-ab78-61602a90de2a)\""
+    },
+    "noExpansion": {
+      "intents": 6,
+      "tasks": 3,
+      "proposals": 0,
+      "approvals": 0
+    },
+    "frozenSetup": {
+      "candidateCount": 2,
+      "outcome": "1 could not be added:\n• RFI-903 — P103 — parked project setup candidate — \"P1-03 Commitment Truthfulness\" is frozen — Atlas does not manage it and cannot change project state. Reactivate the project first. Nothing was changed.",
+      "missionRowsBefore": 1,
+      "missionRows": 1
+    },
+    "afterRestart": {
+      "count": 7,
+      "mission": {
+        "activation": "saved",
+        "activeNow": "false",
+        "intentId": "si_1793872443964_e057b996ebb845eb98372b7afaf96118",
+        "kind": "mission",
+        "status": "pending",
+        "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
+      },
+      "watches": [
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872460041_a2f65b66cb0c4be79c055b5c111bc9fb",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872473690_bce6c6290c4e45b4ad1326a7c2ed5ab4",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        },
+        {
+          "activation": "saved",
+          "activeNow": "false",
+          "intentId": "si_1793872487165_4c7e2928c23242f9b7809ff3404f48c8",
+          "kind": "routine",
+          "status": "pending",
+          "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
+        }
+      ]
+    }
+  },
+  "appExeBytes": 28498936,
+  "finishedAt": "2026-11-05T09:59:20.712Z",
+  "checks": [
+    {
+      "step": "isolated-root",
+      "ok": true,
+      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_p103_19340_1793872435007\"}"
+    },
+    {
+      "step": "off-default",
+      "ok": true,
+      "message": "monitoring is OFF by default (enabled=false)"
+    },
+    {
+      "step": "mission-one-row",
+      "ok": true,
+      "message": "missions=1"
+    },
+    {
+      "step": "mission-persisted",
+      "ok": true,
+      "message": "status=pending outcome=active"
+    },
+    {
+      "step": "mission-target",
+      "ok": true,
+      "message": "missionTargetId=001e5d92-ac77-47e9-a9e2-9137b943a528"
+    },
+    {
+      "step": "mission-confirmation-saved",
+      "ok": true,
+      "message": "Mission confirmation states dormancy"
+    },
+    {
+      "step": "mission-confirmation-no-promise",
+      "ok": true,
+      "message": "Mission confirmation does not promise ongoing work"
+    },
+    {
+      "step": "mission-duplicate-no-second-row",
+      "ok": true,
+      "message": "missions=1"
+    },
+    {
+      "step": "mission-duplicate-truthful",
+      "ok": true,
+      "message": " are issued or resolved.\n\nALREADY SAVED(1 of 1)\n\nRFI-901 — P103 — Steypa í kjallara — Open, no response date · Still Under review\nSaved — resolution\nMonitor selected (0)\nNothing is created until you press this button.\nAll Clear\nRefresh\n\nNo outstanding issues\n\nAll tasks on track · No overdue RFIs · No unmitigated critical risks\n\n0/3\n\n0 active\n\nTASKS\n\n1 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 05.11.2026\nAI Refresh\nAtlas\nAtlas\nCLOUD AI LIVE\nCUSTOM ENDPOINT\nClear\nCloud access active\n·\n30 min left\n·\nCUSTOM ENDPOINT · mock-atlas · this project · http://127.0.0.1:50727/v1\nRevoke\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n09:54\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION projectId=3262d016-1f3e-422a-ab78-61602a90de2a)\n\n09:54\n\nMission created — but proactive monitoring is currently OFF, so Atlas will not evaluate it. It is saved. Enable proactive monitoring in Settings → AI to let it run.\n\n✓ Mission created\nAction: create_mission\n09:54\nAtlas\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION-DUP projectId=3262d016-1f3e-422a-ab78-61602a90de2a)\n\n09:54\n\nA responsibility for RFI-901 — P103 — Steypa í kjallara is already saved — no second one was created. Proactive monitoring is currently OFF, so Atlas will not evaluate it.\n\nAction: create_mission\n09:54\nAtlas\n\nPress Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)\n\n0"
+    },
+    {
+      "step": "watch-three-rows",
+      "ok": true,
+      "message": "pending event watches=3"
+    },
+    {
+      "step": "watch-action-notify",
+      "ok": true,
+      "message": "all watches are notification-only"
+    },
+    {
+      "step": "watch-event-bound",
+      "ok": true,
+      "message": "all watches bind task.completed"
+    },
+    {
+      "step": "watch-confirmation-saved",
+      "ok": true,
+      "message": "Watch confirmation states dormancy"
+    },
+    {
+      "step": "watch-confirmation-no-promise",
+      "ok": true,
+      "message": "Watch confirmation does not promise a notification"
+    },
+    {
+      "step": "watch-duplicate-no-second-row",
+      "ok": true,
+      "message": "T1 watches=1"
+    },
+    {
+      "step": "watch-duplicate-truthful",
+      "ok": true,
+      "message": "the duplicate reply does not claim an armed watch"
+    },
+    {
+      "step": "off-no-background-dispatch",
+      "ok": true,
+      "message": "no background request after creation (0)"
+    },
+    {
+      "step": "panel-dormant-notice",
+      "ok": true,
+      "message": "Commitments panel says monitoring is off"
+    },
+    {
+      "step": "panel-mission-saved",
+      "ok": true,
+      "message": "activation=saved activeNow=false"
+    },
+    {
+      "step": "panel-mission-label",
+      "ok": true,
+      "message": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Trut"
+    },
+    {
+      "step": "panel-watches-saved",
+      "ok": true,
+      "message": "watches=3"
+    },
+    {
+      "step": "panel-watches-not-watching",
+      "ok": true,
+      "message": "no watch renders as Watching"
+    },
+    {
+      "step": "brief-card",
+      "ok": true,
+      "message": "the unified Morning Brief renders"
+    },
+    {
+      "step": "brief-responsibilities-saved",
+      "ok": true,
+      "message": "1 saved — monitoring off"
+    },
+    {
+      "step": "brief-no-ongoing-claim",
+      "ok": true,
+      "message": "the responsibility line does not say ongoing"
+    },
+    {
+      "step": "brief-monitoring-off",
+      "ok": true,
+      "message": "Proactive monitoring is off"
+    },
+    {
+      "step": "rfi-badge-present",
+      "ok": true,
+      "message": "badges=1"
+    },
+    {
+      "step": "rfi-badge-saved",
+      "ok": true,
+      "message": "[{\"state\":\"saved\",\"text\":\"Saved\"}]"
+    },
+    {
+      "step": "rfi-badge-not-monitoring",
+      "ok": true,
+      "message": "[{\"state\":\"saved\",\"text\":\"Saved\"}]"
+    },
+    {
+      "step": "pulse-rendered",
+      "ok": true,
+      "message": "counts=present"
+    },
+    {
+      "step": "pulse-saved-wording",
+      "ok": true,
+      "message": "1 saved Atlas responsibility(ies) — proactive monitoring is off, so Atlas is not evaluating them; 0 need attention."
+    },
+    {
+      "step": "pulse-no-monitoring-claim",
+      "ok": true,
+      "message": "Pulse does not claim active monitoring"
+    },
+    {
+      "step": "state-request-carried-verified-block",
+      "ok": true,
+      "message": "promptLength=42559"
+    },
+    {
+      "step": "state-block-truthful",
+      "ok": true,
+      "message": "- [kind:canonical_state][class:application_state][confirmed][basis:canonical_application_state][currentness:current] APP STATE (read by the application NOW): current project. Never claim absence unless stated here. Missions (1): \\\"RFI-901 svarad fyrir steypu\\\" — Saved — monitoring off. [id:verified-state-0]"
+    },
+    {
+      "step": "state-answer-rendered",
+      "ok": true,
+      "message": "the answer carries the truthful saved state"
+    },
+    {
+      "step": "monitoring-on-running",
+      "ok": true,
+      "message": "status=running"
+    },
+    {
+      "step": "panel-on-mission-monitoring",
+      "ok": true,
+      "message": "activation=monitoring"
+    },
+    {
+      "step": "panel-on-watch-watching",
+      "ok": true,
+      "message": "watches=3"
+    },
+    {
+      "step": "panel-on-no-dormant-notice",
+      "ok": true,
+      "message": "the dormant notice is gone while monitoring runs"
+    },
+    {
+      "step": "brief-on-ongoing",
+      "ok": true,
+      "message": "1 ongoing"
+    },
+    {
+      "step": "rfi-badge-monitoring",
+      "ok": true,
+      "message": "[{\"state\":\"monitoring\",\"text\":\"Monitoring\"}]"
+    },
+    {
+      "step": "auto-pause-after-turn",
+      "ok": true,
+      "message": "status=auto-paused reason=automatic"
+    },
+    {
+      "step": "auto-pause-watch-fired",
+      "ok": true,
+      "message": "firedAt=1793872562110"
+    },
+    {
+      "step": "auto-pause-watch-still-armed",
+      "ok": true,
+      "message": "status=pending"
+    },
+    {
+      "step": "auto-pause-watch-result",
+      "ok": true,
+      "message": "🔔 Task completed — Fylgjast med T1"
+    },
+    {
+      "step": "auto-pause-mission-saved",
+      "ok": true,
+      "message": "activation=saved"
+    },
+    {
+      "step": "auto-pause-watches-still-watching",
+      "ok": true,
+      "message": "watches=monitoring,monitoring,monitoring"
+    },
+    {
+      "step": "manual-pause-state",
+      "ok": true,
+      "message": "status=manual-paused reason=manual"
+    },
+    {
+      "step": "manual-pause-watches-saved",
+      "ok": true,
+      "message": "watches=saved,saved,saved"
+    },
+    {
+      "step": "manual-pause-no-watching-label",
+      "ok": true,
+      "message": "no watch renders as Watching while manually paused"
+    },
+    {
+      "step": "manual-pause-no-fire",
+      "ok": true,
+      "message": "firedAt=null"
+    },
+    {
+      "step": "manual-pause-not-upgraded",
+      "ok": true,
+      "message": "status=manual-paused reason=manual"
+    },
+    {
+      "step": "manual-resume-watch-fired",
+      "ok": true,
+      "message": "firedAt=1793872626125"
+    },
+    {
+      "step": "lifecycle-loop-running",
+      "ok": true,
+      "message": "status=running"
+    },
+    {
+      "step": "frozen-mission-parked",
+      "ok": true,
+      "message": "activation=saved text=RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — projec"
+    },
+    {
+      "step": "frozen-badge-agrees",
+      "ok": true,
+      "message": "[{\"state\":\"saved\",\"text\":\"Saved\"}]"
+    },
+    {
+      "step": "closed-mission-parked",
+      "ok": true,
+      "message": "activation=saved text=RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — projec"
+    },
+    {
+      "step": "reopened-mission-monitoring",
+      "ok": true,
+      "message": "activation=monitoring"
+    },
+    {
+      "step": "unknown-lifecycle-mission-refused",
+      "ok": true,
+      "message": "a new Mission on an unrecognised lifecycle is refused at the command boundary"
+    },
+    {
+      "step": "unknown-lifecycle-not-monitoring",
+      "ok": true,
+      "message": "activation=saved text=P103-UNKNOWN — seeded Mission\n\nSaved — project state unknown\nP1-03 Unknown Lifecycle\n·\nNo "
+    },
+    {
+      "step": "unknown-lifecycle-label",
+      "ok": true,
+      "message": "P103-UNKNOWN — seeded Mission\n\nSaved — project state unknown\nP1-03 Unknown Lifecycle\n·\nNo due date\nCancel"
+    },
+    {
+      "step": "reminder-created",
+      "ok": true,
+      "message": "status=pending"
+    },
+    {
+      "step": "reminder-no-closed-app-promise",
+      "ok": true,
+      "message": "the confirmation scopes the promise to the running app"
+    },
+    {
+      "step": "list-reminders-request",
+      "ok": true,
+      "message": "list_reminders was requested through the real tool path"
+    },
+    {
+      "step": "list-reminders-activation",
+      "ok": true,
+      "message": "the tool output reports activation: Scheduled"
+    },
+    {
+      "step": "due-reminder-created",
+      "ok": true,
+      "message": "status=pending"
+    },
+    {
+      "step": "due-reminder-fired-with-monitoring-off",
+      "ok": true,
+      "message": "firedAt=1793872738887"
+    },
+    {
+      "step": "due-reminder-fires-once",
+      "ok": true,
+      "message": "status=fired"
+    },
+    {
+      "step": "no-duplicate-mission",
+      "ok": true,
+      "message": "missions=1"
+    },
+    {
+      "step": "no-duplicate-watches",
+      "ok": true,
+      "message": "watches=3"
+    },
+    {
+      "step": "no-extra-intents",
+      "ok": true,
+      "message": "intents=6 (1 mission + 3 watches + 2 reminders)"
+    },
+    {
+      "step": "no-proposal",
+      "ok": true,
+      "message": "proposals=0"
+    },
+    {
+      "step": "no-approval",
+      "ok": true,
+      "message": "approvals=0"
+    },
+    {
+      "step": "tasks-only-seeded",
+      "ok": true,
+      "message": "tasks=3"
+    },
+    {
+      "step": "frozen-setup-attempted",
+      "ok": true,
+      "message": "candidates=2"
+    },
+    {
+      "step": "frozen-setup-no-active-claim",
+      "ok": true,
+      "message": "1 could not be added:"
+    },
+    {
+      "step": "frozen-setup-truthful-saved",
+      "ok": true,
+      "message": "1 could not be added:\n• RFI-903 — P103 — parked project setup candidate — \"P1-03 Commitment Truthfulness\" is frozen — Atlas does not manage it and cannot change project state. Reactivate the project first. Nothing was ch"
+    },
+    {
+      "step": "frozen-setup-created-no-mission",
+      "ok": true,
+      "message": "missions 1 → 1 (a parked project must arm nothing)"
+    },
+    {
+      "step": "restart-rows-preserved",
+      "ok": true,
+      "message": "rows=7 before=6"
+    },
+    {
+      "step": "restart-ids-preserved",
+      "ok": true,
+      "message": "every commitment id survived the restart"
+    },
+    {
+      "step": "restart-monitoring-off",
+      "ok": true,
+      "message": "monitoring enabled=false"
+    },
+    {
+      "step": "restart-mission-saved",
+      "ok": true,
+      "message": "activation=saved"
+    },
+    {
+      "step": "restart-watches-saved",
+      "ok": true,
+      "message": "watches=saved,saved,saved"
+    }
+  ],
+  "failures": []
+}

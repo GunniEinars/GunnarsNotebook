@@ -227,8 +227,8 @@ export interface MonitoringOutcome {
   applied: string[];
   /** Rows a live Mission already covered at WRITE time — no duplicate created. */
   skipped: { label: string; reason: string }[];
-  /** Rows that could not be handed over, with the reason. */
-  failed: { label: string; reason: string }[];
+  /** Rows that could not be handed over, with the reason and any app-authored refusal. */
+  failed: { label: string; reason: string; message?: string }[];
 }
 
 /**
@@ -260,7 +260,7 @@ export async function monitorSelected(
       } else if (result.ok) {
         outcome.applied.push(candidate.label);
       } else {
-        outcome.failed.push({ label: candidate.label, reason: result.reason });
+        outcome.failed.push({ label: candidate.label, reason: result.reason, message: result.message });
       }
       continue;
     }
@@ -271,7 +271,7 @@ export async function monitorSelected(
     } else if (result.ok) {
       outcome.applied.push(candidate.label);
     } else {
-      outcome.failed.push({ label: candidate.label, reason: result.reason });
+      outcome.failed.push({ label: candidate.label, reason: result.reason, message: result.message });
     }
   }
 

@@ -23,6 +23,9 @@ let intents: any[] = [];
 let created: any[] = [];
 let createShouldThrow = false;
 let listShouldThrow = false;
+let projectLifecycle = 'active';
+let projectStatus = 'active';
+let projectReadFails = false;
 
 vi.mock('../lib/ipc', () => ({
   ipc: {
@@ -45,6 +48,21 @@ vi.mock('../lib/ipc', () => ({
         return row;
       },
     },
+  },
+}));
+
+vi.mock('../lib/tauriAdapter', () => ({
+  tauriAdapter: {
+    invoke: async (command: string, args: any) => {
+      if (command === 'project:get') {
+        if (projectReadFails) throw new Error('database is locked');
+        const id = typeof args === 'string' ? args : args?.id;
+        if (id !== 'proj-a' && id !== 'proj-b') return null;
+        return { id, name: `Project ${id}`, lifecycle: projectLifecycle, status: projectStatus };
+      }
+      return null;
+    },
+    listen: async () => () => {},
   },
 }));
 
@@ -98,6 +116,9 @@ beforeEach(() => {
   created = [];
   createShouldThrow = false;
   listShouldThrow = false;
+  projectLifecycle = 'active';
+  projectStatus = 'active';
+  projectReadFails = false;
 });
 
 describe('starting monitoring — the canonical mission', () => {
@@ -344,5 +365,67 @@ describe('the workflow is deterministic — no model can be involved', () => {
     const rfiBlock = src.slice(src.indexOf("kind: 'rfi_resolution'"), src.indexOf("kind: 'deliverable_issuance'"));
     expect(rfiBlock).toContain('derivedDeadlineAt: responseDue');
     expect(rfiBlock).toContain('responseDue');
+  });
+});
+
+// ── N-01: the deterministic door is lifecycle-gated too ─────────────────────
+//
+// This module calls `ipc.scheduledIntent.create` DIRECTLY, not the tool
+// executor, so before N-01 a frozen/closed project could still have a Mission
+// persisted through onboarding. The evaluator deferred it and every UI surface
+// said "Saved", but the write had already happened. These cases replay that
+// bypass against the REAL function: the row count after a refusal is the proof.
+describe('project lifecycle authority on the deterministic monitoring door (N-01)', () => {
+  it.each(['frozen', 'closed', 'froze'])(
+    'refuses to arm a Mission on a %s project, before any row is written',
+    async (lifecycle) => {
+      projectLifecycle = lifecycle;
+      const result = await startRfiResolutionMonitoring({ projectId: PROJECT_A, rfi: rfi() });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.reason).toBe('project-not-writable');
+      expect(result.message).toMatch(/Nothing was changed\./);
+      if (lifecycle === 'frozen') expect(result.message).toMatch(/frozen/i);
+      if (lifecycle === 'closed') expect(result.message).toMatch(/closed/i);
+      if (lifecycle === 'froze') expect(result.message).toMatch(/unrecognised project state/i);
+      expect(created).toHaveLength(0);
+      expect(intents).toHaveLength(0);
+    },
+  );
+
+  it('a finished project status is refused too — the same authority the tool gate uses', async () => {
+    projectStatus = 'archived';
+    const result = await startRfiResolutionMonitoring({ projectId: PROJECT_A, rfi: rfi() });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('project-not-writable');
+    expect(created).toHaveLength(0);
+  });
+
+  it('an unreadable project state fails CLOSED and writes nothing', async () => {
+    projectReadFails = true;
+    const result = await startRfiResolutionMonitoring({ projectId: PROJECT_A, rfi: rfi() });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe('project-not-writable');
+      expect(result.message).toMatch(/could not read the project/i);
+    }
+    expect(created).toHaveLength(0);
+  });
+
+  it('an ACTIVE project still arms the Mission — the gate did not break the feature', async () => {
+    const result = await startRfiResolutionMonitoring({ projectId: PROJECT_A, rfi: rfi() });
+    expect(result.ok).toBe(true);
+    expect(created).toHaveLength(1);
+  });
+
+  it('a row that belongs to another project is never monitored through this project', async () => {
+    const result = await startRfiResolutionMonitoring({
+      projectId: PROJECT_A,
+      rfi: rfi({ projectId: PROJECT_B }),
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('target-project-mismatch');
+    expect(created).toHaveLength(0);
   });
 });

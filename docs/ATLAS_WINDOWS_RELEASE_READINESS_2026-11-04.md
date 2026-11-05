@@ -553,3 +553,32 @@ project (the evaluator defers it and every surface says Saved). `project_create`
 `lifecycle` value. Both belong to N-01 lifecycle authority. P1-03 remains a truthfulness correction,
 not an authority change. The release baseline still needs the version bump/provenance correction
 recorded above.
+
+---
+
+## N-01 addendum — lifecycle write authority (2026-11-05, uncommitted)
+
+The N-01 observation in the P1-03 section is now CORRECTED at the persistence boundary:
+
+- `startRfiResolutionMonitoring` / `startDeliverableIssuanceMonitoring` reuse
+  `blockMutationForProjectId` before `ipc.scheduledIntent.create`, and the Rust command itself
+  refuses a project-bound Mission/event Watch on a non-manageable project before the INSERT.
+- `project_create` accepts only `active|frozen|closed` (missing/empty = active) and refuses an
+  invalid value instead of storing it.
+- `update_project` / `update_project_profile` now earn the bounded UPDATE-only `project` chat grant
+  they were missing, and the container target is checked against the app-established binding for
+  both chat and trusted non-chat origins. A frozen page no longer denies an explicitly named
+  ACTIVE target; a model-supplied id without user authority is still refused.
+
+Full record: `docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/REPORT.md`.
+This does not change the release baseline/version correction recorded above: production remains
+v3.79.38-rc.1 and no installer, installation, push or production-data write was performed.
+### Second-context review closure (2026-11-05)
+
+The N-01 correction above was independently re-driven and one further defect was found and fixed: the
+native lifecycle check and the Mission INSERT were separate acquisitions, so a concurrent freeze could
+interleave (see `docs/ATLAS_RUNTIME_CURRENT_STATE.md` N-01 §"Second-context review"). They now run in
+one `BEGIN IMMEDIATE` transaction with a deterministic regression test. Native N-01 33/33, lifecycle
+UI all pass, P1-03 83/83, Rust 754/0. This is still not an independent certification, and it does not
+change the release baseline: production remains v3.79.38-rc.1 and no installer, installation, push or
+production-data write was performed.

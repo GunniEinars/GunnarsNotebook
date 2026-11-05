@@ -830,7 +830,9 @@ export function RfiLog() {
         if (result.reason === 'not-awaiting-response') {
           toast.error(t('project:atlasRfiMonitorNotPossible', { status: statusCfg(r.status, t).label }));
         } else {
-          toast.error(t('project:atlasMonitorFailed'));
+          // A lifecycle refusal states the project state and the way out —
+          // never a bare "failed" that hides why the write was blocked.
+          toast.error(t('project:atlasMonitorFailed'), result.message);
         }
         return;
       }

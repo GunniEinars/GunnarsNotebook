@@ -33,6 +33,7 @@
 
 import { ipc } from '../ipc';
 import { appError } from '../../store/useLogStore';
+import { blockMutationForProjectId } from '../projectAuthority';
 import { isAnsweredRfi, isOpenRfi } from '../rfiStatus';
 import { missionTargetLabel } from './missions';
 import type { ScheduledIntent } from '../bindings';
@@ -49,6 +50,8 @@ export const RFI_RESOLUTION_MISSION_KIND = 'rfi_resolution';
 /** The subset of an `Rfi` row this module needs. */
 export interface RfiResolutionTarget {
   id: string;
+  /** The row's canonical project — used to prove the Mission targets the same project. */
+  projectId?: string | null;
   rfiNo?: string | null;
   subject?: string | null;
   status?: string | null;
@@ -120,16 +123,20 @@ export type StartRfiMonitoringResult =
       alreadyMonitoring: boolean;
       label: string;
     }
-  | {
-      ok: false;
-      reason:
-        | 'missing-project'
-        | 'missing-target'
-        | 'not-awaiting-response'
-        | 'read-failed'
-        | 'create-failed';
-      label: string;
-    };
+   | {
+       ok: false;
+       reason:
+         | 'missing-project'
+         | 'missing-target'
+         | 'target-project-mismatch'
+         | 'project-not-writable'
+         | 'not-awaiting-response'
+         | 'read-failed'
+         | 'create-failed';
+       label: string;
+       /** The app-authored refusal sentence when a project/lifecycle rule blocked it. */
+       message?: string;
+     };
 
 /**
  * Start (or discover) the resolution Mission for ONE RFI.
@@ -147,6 +154,33 @@ export async function startRfiResolutionMonitoring(
 
   if (!projectId) return { ok: false, reason: 'missing-project', label };
   if (!targetId) return { ok: false, reason: 'missing-target', label };
+
+  // The row's OWN project must agree with the project the Mission is created
+  // in. A stale/forged candidate row could otherwise arm a Mission in project A
+  // that monitors a row in project B — the cross-project identity failure every
+  // canonical-id path in this codebase exists to prevent.
+  const targetProjectId = String(input.rfi?.projectId ?? '').trim();
+  if (targetProjectId && targetProjectId !== projectId) {
+    return {
+      ok: false,
+      reason: 'target-project-mismatch',
+      label,
+      message:
+        `That RFI belongs to a different project than the one this request is for, so nothing was created. ` +
+        `Nothing was changed.`,
+    };
+  }
+
+  // PROJECT LIFECYCLE — the authoritative gate this deterministic door used to
+  // bypass. `ipc.scheduledIntent.create` is a direct persistence command, not a
+  // tool-executor write, so a frozen/closed/unknown project could have a Mission
+  // armed on it. The evaluator then deferred it and the UI said "Saved", but the
+  // row had already been written. Reusing the ONE lifecycle policy here (and
+  // enforcing it again in Rust) means the refusal happens before persistence.
+  const lifecycleBlock = await blockMutationForProjectId(projectId);
+  if (lifecycleBlock) {
+    return { ok: false, reason: 'project-not-writable', label, message: lifecycleBlock.content };
+  }
 
   // Nothing left to resolve: answered / closed / rejected / cancelled.
   if (!isResolvableRfi(input.rfi)) return { ok: false, reason: 'not-awaiting-response', label };

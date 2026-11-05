@@ -1,0 +1,95 @@
+[fake-model-server] listening on http://127.0.0.1:18080
+[lifecycle-ui] session 1 — launching the built app on an isolated database …
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+node : [fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string inst
+ead of hanging.
+At line:4 char:8
++ $out = node .e2e-tauri/lifecycle-ui.mjs 2>&1 | Out-String; $out | Sel ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([fake-model-ser...ead of hanging.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of
+hanging.
+[lifecycle-ui]   ✓ seed: a new project starts Active
+[lifecycle-ui] step 1 — Lífsferill → Frysta verkefni
+[lifecycle-ui]   dialog present at +150ms: true, at +1650ms: true; mount log [{"mounted":true,"ms":150}]
+[lifecycle-ui]   ✓ 1-freeze: the confirmation dialog stays open after the menu closes
+[lifecycle-ui]   ✓ 2-freeze: the canonical row is frozen (got "frozen")
+[lifecycle-ui]   ✓ 2-freeze: the audit trio is stamped by the UI (ui / "Bið eftir verkkaupa")
+[lifecycle-ui]   ✓ 2-freeze: the page is still interactive after the dialog closed (no stuck pointer-events)
+[lifecycle-ui]   ✓ 3-no-revert: after 3 s the row is still frozen
+[lifecycle-ui]   ✓ 3-no-revert: the badge reads frozen ("Frozen")
+[lifecycle-ui]   ✓ 3-no-revert: the Atlas-consequence banner is shown
+[lifecycle-ui]   ✓ 4-navigate: the OTHER project shows no lifecycle badge (no state leakage)
+[lifecycle-ui]   ✓ 4-navigate: returning to the project still shows it frozen
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of
+hanging.
+[lifecycle-ui]   ✓ 4-navigate: a full page reload still shows it frozen
+[lifecycle-ui] step 4b — Tasks, RFIs and the Dashboard set the frozen project aside
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of
+hanging.
+[lifecycle-ui]   ✓ 4b-visibility: Tasks: the frozen project's row is set aside
+[lifecycle-ui]   ✓ 4b-visibility: Tasks: the notice says one row is hidden
+[lifecycle-ui]   ✓ 4b-visibility: Tasks: "show them" brings the row back
+[lifecycle-ui]   ✓ 4b-visibility: RFI log: the frozen project's row is set aside
+[lifecycle-ui]   ✓ 4b-visibility: RFI log: the notice says one row is hidden
+[lifecycle-ui]   ✓ 4b-visibility: RFI log: "show them" brings the row back
+[lifecycle-ui]   ✓ 4b-visibility: Dashboard: the frozen project's overdue task is not shown
+[lifecycle-ui]   ✓ 4b-visibility: Dashboard: the notice says items are set aside
+[lifecycle-ui] step 5 — Atlas on the frozen project
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=qwen3.5:4b
+[fake-model-server] chat/completions hit: stream=false nMsgs=2 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 5-atlas-read: Atlas could READ the frozen project (the task reached the follow-up turn)
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 5-atlas-write: Atlas's write was REFUSED — the task is still "todo"
+[lifecycle-ui]   reply: "\"E2E Lífsferill — Menningarhús\" is frozen — Atlas does not manage it and cannot change project state. Reactivate the project first. Nothing was changed."
+[lifecycle-ui]   ✓ 5-atlas-write: the reply states the project is frozen and that nothing was changed
+[lifecycle-ui] step 5b — a frozen project's own profile cannot be changed
+[fake-model-server] chat/completions hit: stream=true nMsgs=4 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 5b-container: a frozen project's PROFILE update was refused (no profile stored)
+[lifecycle-ui]   ✓ 5b-container: the profile refusal names the frozen state ("\"E2E Lífsferill — Menningarhús\" is frozen — Atlas does not manage it and cannot change project state. Reactivate the project first. Nothing was changed.")
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 5b-switch: authority follows the RESOLVED target — the ACTIVE project is still writable while the frozen one is refused
+[lifecycle-ui] step 6 — Virkja aftur
+[lifecycle-ui]   ✓ 6-reactivate: the reactivate dialog stays open
+[lifecycle-ui]   ✓ 6-reactivate: the row is Active again
+[lifecycle-ui]   ✓ 6-reactivate: the badge is gone (Active renders none)
+[lifecycle-ui] step 6b — a model that ignores "don't change anything" is still refused
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=qwen3.5:4b
+[fake-model-server] chat/completions hit: stream=true nMsgs=8 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 6b-no-write: a forbidden create_task on a "don't change anything" turn wrote nothing (tasks 1 → 1)
+[lifecycle-ui]   ✓ 6b-no-write: a forbidden create_rfi on a "don't create it yet" turn wrote nothing (RFIs 1 → 1)
+[lifecycle-ui] step 7 — Projects list card → Loka verkefni
+[lifecycle-ui]   ✓ 7-close: the close dialog opened from the card stays open
+[lifecycle-ui]   ✓ 7-close: the row is Closed
+[lifecycle-ui]   ✓ 7-close: confirming inside the card did not navigate into the project
+[lifecycle-ui]   ✓ 7-close: the page is still interactive
+[lifecycle-ui]   ✓ 7-close: the closed project is still visible on the list (selected view: "Closed1")
+[lifecycle-ui] restarting the application (same database) …
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 8-restart: after a full restart the row is still Closed
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of
+hanging.
+[lifecycle-ui]   ✓ 8-restart: the badge reads closed ("Closed")
+[fake-model-server] chat/completions hit: stream=true nMsgs=10 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 8-restart: Atlas's write on a CLOSED project was refused (task "todo")
+[lifecycle-ui]   reply: "\"E2E Lífsferill — Menningarhús\" is closed — Atlas does not manage it and cannot change project state. Reopen the project first. Nothing was changed."
+[lifecycle-ui]   ✓ 8-restart: the reply states the project is closed and that nothing was changed
+[lifecycle-ui] step 8b — a closed project's status cannot be changed by Atlas
+[fake-model-server] chat/completions hit: stream=true nMsgs=12 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 8b-container: a CLOSED project's status change was refused (status "active")
+[lifecycle-ui]   ✓ 8b-container: the status refusal names the closed state ("\"E2E Lífsferill — Menningarhús\" is closed — Atlas does not manage it and cannot change project state. Reopen the project first. Nothing was changed.")
+[lifecycle-ui] step 9 — Opna aftur, from the banner where the state is shown
+[lifecycle-ui]   ✓ 9-reopen: the closed banner offers "Reopen"
+[lifecycle-ui]   ✓ 9-reopen: the reopen dialog stays open
+[lifecycle-ui]   ✓ 9-reopen: the row is Active after reopening
+[fake-model-server] chat/completions hit: stream=true nMsgs=12 model=qwen3.5:4b
+[lifecycle-ui]   ✓ 9-reopen: Atlas's write applies once the project is Active (task "done")
+[lifecycle-ui]   ✓ 9-reopen: exactly one task row — nothing duplicated
+
+[lifecycle-ui] ✅ LIFECYCLE ACCEPTANCE PASSED — freeze / reactivate / close / reopen through the real controls, persisted across navigation, reload and a process restart, with Atlas refused on Frozen and Closed and applying exactly once when Active.

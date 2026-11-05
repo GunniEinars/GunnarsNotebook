@@ -17,6 +17,7 @@ let deliverables: any[] = [];
 let rfis: any[] = [];
 let intents: any[] = [];
 let created: any[] = [];
+let projectLifecycle = 'active';
 
 vi.mock('../lib/ipc', () => ({
   ipc: {
@@ -34,7 +35,18 @@ vi.mock('../lib/ipc', () => ({
 }));
 
 vi.mock('../lib/tauriAdapter', () => ({
-  tauriAdapter: { invoke: async (channel: string) => (channel === 'deliverable_list' ? deliverables : null) },
+  tauriAdapter: {
+    invoke: async (channel: string, args: any) => {
+      if (channel === 'deliverable_list') return deliverables;
+      if (channel === 'project:get') {
+        const id = typeof args === 'string' ? args : args?.id;
+        if (id !== 'proj-a' && id !== 'proj-b') return null;
+        return { id, name: `Project ${id}`, lifecycle: projectLifecycle, status: 'active' };
+      }
+      return null;
+    },
+    listen: async () => () => {},
+  },
 }));
 
 vi.mock('../store/useLogStore', () => ({ appLog: () => {}, appWarn: () => {}, appError: () => {} }));
@@ -69,6 +81,7 @@ const mkMission = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   deliverables = []; rfis = []; intents = []; created = [];
+  projectLifecycle = 'active';
 });
 
 describe('eligibility uses the workflow predicates', () => {
@@ -263,6 +276,48 @@ describe('monitorSelected reports the truth per row', () => {
     const outcome = await monitorSelected(PROJECT, []);
     expect(outcome).toEqual({ applied: [], skipped: [], failed: [] });
     expect(created).toHaveLength(0);
+  });
+
+  // ── N-01 — the onboarding bypass, replayed end to end ────────────────────
+  // P1-03 reproduced this natively: a Frozen project's "Monitor selected"
+  // called these functions, which wrote through `ipc.scheduledIntent.create`
+  // directly. The evaluator deferred the row and the UI truthfully said
+  // "Saved", but the write had already happened. A UI-disabled button is not
+  // protection; the row count is the proof.
+  it.each(['frozen', 'closed', 'froze'])(
+    'creates NO Mission on a %s project and reports the lifecycle reason',
+    async (lifecycle) => {
+      projectLifecycle = lifecycle;
+      deliverables = [mkDeliverable({ id: 'del-1' })];
+      rfis = [mkRfi({ id: 'rfi-1' })];
+      const c = await loadMonitoringCandidates(PROJECT, NOW);
+      const chosen = [...c.recommended];
+
+      const outcome = await monitorSelected(PROJECT, chosen);
+
+      expect(created).toHaveLength(0);
+      expect(intents).toHaveLength(0);
+      expect(outcome.applied).toHaveLength(0);
+      expect(outcome.failed.length).toBe(2);
+      for (const failure of outcome.failed) {
+        expect(failure.reason).toBe('project-not-writable');
+        expect(failure.message).toMatch(/Nothing was changed\./);
+      }
+      const messages = outcome.failed.map((f) => f.message || '').join(' ');
+      if (lifecycle === 'frozen') expect(messages).toMatch(/frozen/i);
+      if (lifecycle === 'closed') expect(messages).toMatch(/closed/i);
+      if (lifecycle === 'froze') expect(messages).toMatch(/unrecognised project state/i);
+    },
+  );
+
+  it('an ACTIVE project still applies every selected row', async () => {
+    deliverables = [mkDeliverable({ id: 'del-1' })];
+    rfis = [mkRfi({ id: 'rfi-1' })];
+    const c = await loadMonitoringCandidates(PROJECT, NOW);
+    const outcome = await monitorSelected(PROJECT, [...c.recommended]);
+    expect(outcome.failed).toHaveLength(0);
+    expect(outcome.applied).toHaveLength(2);
+    expect(created).toHaveLength(2);
   });
 });
 

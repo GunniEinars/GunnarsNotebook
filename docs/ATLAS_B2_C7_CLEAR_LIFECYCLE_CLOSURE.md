@@ -231,3 +231,21 @@ preserved unchanged.
 
 **This report does not declare final B2 acceptance.** An independent review, an installer decision
 and installation remain separate authorisations.
+
+---
+
+## N-01 addendum — write authority at the persistence boundary (2026-11-05, uncommitted)
+
+The lifecycle UI and its transitions were already correct; the remaining gap was that two
+deterministic doors wrote through `scheduledIntent.create` without the tool executor's gate, and
+`project_create` accepted a raw lifecycle string. Both are now enforced where the row is written
+(Rust), with the renderer policy reused in front of each door, and the project-container chat grant
+was restored so a refusal names the lifecycle state instead of "request authority". See
+`docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/REPORT.md`.
+### N-01 second-context review (2026-11-05)
+
+The lifecycle write path now holds its decision and its INSERT in one `BEGIN IMMEDIATE` transaction,
+closing a check-then-act race against a concurrent freeze. The historical `5b-container`,
+`5b-switch` and `8b-container` assertions pass on the corrected binary, and the P1-03 native fixture
+was updated because `project_create` now refuses an unrecognised lifecycle. See
+`docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/REPORT.md` §14.

@@ -33,6 +33,7 @@
 
 import { ipc } from '../ipc';
 import { appError } from '../../store/useLogStore';
+import { blockMutationForProjectId } from '../projectAuthority';
 import { isOpenDeliverable } from '../registerStatus';
 import type { ScheduledIntent } from '../bindings';
 import {
@@ -49,6 +50,8 @@ export const DELIVERABLE_ISSUANCE_MISSION_KIND = 'deliverable_issuance';
 /** The subset of a `ProjectDeliverable` row this module needs. */
 export interface DeliverableIssuanceTarget {
   id: string;
+  /** The row's canonical project — used to prove the Mission targets the same project. */
+  projectId?: string | null;
   code?: string | null;
   title?: string | null;
   status?: string | null;
@@ -129,8 +132,17 @@ export type StartDeliverableMonitoringResult =
     }
   | {
       ok: false;
-      reason: 'missing-project' | 'missing-target' | 'terminal-deliverable' | 'read-failed' | 'create-failed';
+      reason:
+        | 'missing-project'
+        | 'missing-target'
+        | 'target-project-mismatch'
+        | 'project-not-writable'
+        | 'terminal-deliverable'
+        | 'read-failed'
+        | 'create-failed';
       label: string;
+      /** The app-authored refusal sentence when a project/lifecycle rule blocked it. */
+      message?: string;
     };
 
 /**
@@ -149,6 +161,30 @@ export async function startDeliverableIssuanceMonitoring(
 
   if (!projectId) return { ok: false, reason: 'missing-project', label };
   if (!targetId) return { ok: false, reason: 'missing-target', label };
+
+  // Canonical identity: the row must belong to the project the Mission is
+  // created in. Canonical id and canonical project, both from the row.
+  const targetProjectId = String(input.deliverable?.projectId ?? '').trim();
+  if (targetProjectId && targetProjectId !== projectId) {
+    return {
+      ok: false,
+      reason: 'target-project-mismatch',
+      label,
+      message:
+        `That deliverable belongs to a different project than the one this request is for, so nothing was created. ` +
+        `Nothing was changed.`,
+    };
+  }
+
+  // PROJECT LIFECYCLE — the authoritative gate this deterministic door used to
+  // bypass. This module calls `ipc.scheduledIntent.create` directly, so the
+  // tool-executor lifecycle gate never ran and a Mission could be armed on a
+  // Frozen/Closed project. The row was persisted; only the evaluator deferred
+  // it. Reuse the ONE policy here, before persistence; Rust enforces it again.
+  const lifecycleBlock = await blockMutationForProjectId(projectId);
+  if (lifecycleBlock) {
+    return { ok: false, reason: 'project-not-writable', label, message: lifecycleBlock.content };
+  }
 
   // The deliverable's OWN status is the authority. No issuance is left to watch
   // once it is delivered, approved or cancelled. (Unknown status counts as open.)

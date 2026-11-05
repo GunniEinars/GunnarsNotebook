@@ -3491,3 +3491,66 @@ control (the Dashboard offers Resume while paused) and remains unit/integration-
 renderer lifecycle gate, so a Mission row can be stored on a Frozen project; the evaluator defers it
 and every P1-03 surface says Saved. `project_create` also stores a raw `lifecycle` value. Both are
 lifecycle-authority issues for N-01.
+
+---
+
+## N-01 — project lifecycle write authority at the persistence boundary (2026-11-05, uncommitted, native-accepted)
+
+The audit's N-01 finding and the P1-03 reproduction were the same authority gap seen from two
+ends: a Mission could be persisted on a project Atlas may not manage, and a legitimate project
+update was refused for the wrong reason or not at all.
+
+### Policy (canonical)
+
+- **Active** is manageable. **Frozen** and **Closed** are fully READABLE but not managed.
+  An **unrecognised** lifecycle value is `unknown` and fails closed for protected writes.
+  A finished project STATUS (`archived`, `completed`, `cancelled`) is also not manageable.
+- **Missing/empty lifecycle = Active** (schema v38 and `parseProjectLifecycle`), not a guess.
+- **Reminders/routines are still allowed** on a parked project: a commitment the user asked Atlas
+  to keep is not project management. A **Mission** or an **event Watch** is.
+- **Global/non-project intents** have no lifecycle to consult and are unaffected.
+- The governing lifecycle is the **VERIFIED TARGET project**. A frozen project on screen does not
+  deny a different, explicitly named ACTIVE project; a model-supplied id with no user-named target
+  is still refused.
+
+### Boundaries
+
+| Boundary | File | Enforcement |
+|---|---|---|
+| RFI monitoring door | `lib/autonomousAgent/rfiResolution.ts` | `blockMutationForProjectId` before `scheduledIntent.create`; row project must match |
+| Deliverable monitoring door | `lib/autonomousAgent/deliverableIssuance.ts` | same |
+| Native persistence | `src-tauri/src/commands/operator.rs::scheduled_intent_create` | `enforce_commitment_project_authority` before the INSERT; mission/event only |
+| Project creation | `src-tauri/src/commands/entities.rs::project_create` | canonical lifecycle only; missing/empty = active; invalid refused |
+| Tool-executor register/container writes | `lib/toolExecutor.ts` | existing lifecycle gate + handler re-check on the resolved project |
+| Chat authority | `lib/atlasRuntime/chatAuthority.ts` + `mutationAuthority.ts` | bounded UPDATE `project` grant; container target checked for both origins |
+| Deferred execution | `lib/autonomousAgent/intentRunner.ts` | Missions deferred on parked projects (existing); proposal apply revalidates |
+
+### Evidence
+
+Unit: `n01LifecycleWriteAuthority.test.ts`, `rfiResolution`/`deliverableIssuance`/
+`monitoringCandidates` N-01 cases; Rust: `n01_project_create_lifecycle_tests` and
+`n01_commitment_project_authority_tests`; native: `.e2e-tauri/n01-lifecycle-authority.mjs` on the
+unbundled changed-source build against an isolated data root (see
+`docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/`).
+
+### Limits
+
+- An unrecognised stored lifecycle is preserved (no automatic production rewrite); it fails closed
+  until corrected through the supported transition.
+- Plain reminders/routines intentionally remain available on parked projects.
+- The native harness uses a deterministic fixture model; live model quality is not claimed.
+- A direct out-of-band database edit can still write any value; the app never trusts it for
+  protected writes.
+### Second-context review — the check and the INSERT are now atomic (2026-11-05)
+
+A real time-of-check/time-of-use gap was found in the first correction and CLOSED. The project read
+and the Mission INSERT were separate mutex acquisitions, so a concurrent `project_lifecycle_set`
+committing `frozen` between them persisted the row anyway. `scheduled_intent_create` now runs
+`enforce_commitment_project_authority` and the INSERT inside ONE `database::with_transaction`
+(`BEGIN IMMEDIATE`), holding the write lock across the read; the guard is
+`commands::operator::n01_commitment_toctou_tests` (deterministic second-connection race, proved to
+fail against the pre-fix shape). Native register writes still rely on the renderer gate — unchanged
+architecture, and the reason this defect was an app-door bypass rather than a native-command bypass.
+Gates: Rust 754/0/11 ignored; native N-01 33/33, lifecycle UI all pass, P1-03 83/83; full renderer
+9,193 passed / 2 failed / 25 skipped (the known U+000C doc plus one load-sensitive assertion).
+Second-context builder review, not independent certification.

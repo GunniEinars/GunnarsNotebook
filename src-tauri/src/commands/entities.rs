@@ -56,6 +56,36 @@ pub fn project_create(data: serde_json::Value) -> Result<Project, String> {
     let now = chrono::Utc::now().timestamp_millis();
     let id = Uuid::new_v4().to_string();
 
+    // N-01 — a lifecycle supplied by an external/tool/UI payload must be one of
+    // the three canonical states. `project_create` used to store the raw string
+    // verbatim, so a typo (e.g. "froze") entered the authority column and every
+    // protected write then failed closed on an unexplained unknown state.
+    //
+    // Missing/empty uses the documented safe default (Active). An unrecognised
+    // value is REJECTED, never silently coerced to Active — coercion would
+    // grant management authority the caller never asked for.
+    let lifecycle = match data.get("lifecycle") {
+        None | Some(serde_json::Value::Null) => "active".to_string(),
+        Some(value) => {
+            let raw = value.as_str().ok_or_else(|| {
+                "lifecycle must be one of: active, frozen, closed".to_string()
+            })?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                "active".to_string()
+            } else {
+                let canonical = trimmed.to_lowercase();
+                if !["active", "frozen", "closed"].contains(&canonical.as_str()) {
+                    return Err(format!(
+                        "'{}' is not a project lifecycle state. Valid states: active, frozen, closed.",
+                        raw
+                    ));
+                }
+                canonical
+            }
+        }
+    };
+
     let project = Project {
         id: id.clone(),
         name: data
@@ -101,12 +131,9 @@ pub fn project_create(data: serde_json::Value) -> Result<Project, String> {
         // A new project is Active unless the caller says otherwise. Atlas
         // management is ON by default — an unmanageable-by-default project would
         // mean every existing workflow silently stopped, which is the opposite
-        // of the migration rule (existing projects become Active).
-        lifecycle: data
-            .get("lifecycle")
-            .and_then(|v| v.as_str())
-            .unwrap_or("active")
-            .to_string(),
+        // of the migration rule (existing projects become Active). The value has
+        // already been validated/canonicalised above.
+        lifecycle,
         lifecycle_changed_at: None,
         lifecycle_changed_by: String::new(),
         lifecycle_note: String::new(),
@@ -3509,6 +3536,91 @@ mod outlook_occurrence_tests {
         assert_eq!(rows, vec!["newer winner".to_string()]);
 
         drop(conn);
+        cleanup(&path);
+    }
+}
+
+// ── N-01 — project_create must not persist an unchecked lifecycle ───────────
+//
+// `project_create` used to store `data["lifecycle"]` verbatim, so a typo such
+// as `froze` entered the authority column. Every protected write then failed
+// closed on an "unrecognised project state" that nothing could explain. A
+// supplied value is now validated before the INSERT; missing/empty uses the
+// documented Active default, and nothing is silently coerced.
+#[cfg(test)]
+mod n01_project_create_lifecycle_tests {
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_n01_project_create_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn project_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn cleanup(path: &str) {
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_an_unknown_lifecycle_before_any_row_is_written() {
+        let path = init_test_db("reject_unknown");
+        let before = project_count();
+
+        let err = project_create(json!({ "name": "Typo project", "lifecycle": "froze" }))
+            .expect_err("an unknown lifecycle must be refused");
+
+        assert!(
+            err.contains("not a project lifecycle state"),
+            "the refusal must name the valid vocabulary: {err}"
+        );
+        assert_eq!(project_count(), before, "a refused create must write nothing");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn canonical_values_are_accepted_and_case_normalised() {
+        let path = init_test_db("canonical");
+        for (raw, expected) in [("active", "active"), ("FROZEN", "frozen"), ("Closed", "closed")] {
+            let created = project_create(json!({ "name": format!("P {raw}"), "lifecycle": raw }))
+                .unwrap_or_else(|e| panic!("{raw} must be accepted: {e}"));
+            assert_eq!(created.lifecycle, expected);
+        }
+        cleanup(&path);
+    }
+
+    #[test]
+    fn missing_or_null_lifecycle_uses_the_documented_active_default() {
+        let path = init_test_db("default_active");
+        let missing = project_create(json!({ "name": "No lifecycle" })).unwrap();
+        assert_eq!(missing.lifecycle, "active");
+        let explicit_null = project_create(json!({ "name": "Null lifecycle", "lifecycle": null })).unwrap();
+        assert_eq!(explicit_null.lifecycle, "active");
+        let empty = project_create(json!({ "name": "Empty lifecycle", "lifecycle": "  " })).unwrap();
+        assert_eq!(empty.lifecycle, "active");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_non_string_lifecycle_is_refused_rather_than_coerced() {
+        let path = init_test_db("non_string");
+        let before = project_count();
+        assert!(project_create(json!({ "name": "Number", "lifecycle": 7 })).is_err());
+        assert_eq!(project_count(), before);
         cleanup(&path);
     }
 }

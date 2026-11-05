@@ -6874,3 +6874,74 @@ it does not rewrite them and it does not make an ineligible (Frozen/Closed, paus
   verified-state status, duplicate "Already monitoring/watching" replies, and the onboarding card's
   "Already monitoring" group/chip labels). This is a builder acceptance, not an independent
   certification.
+
+---
+
+## N-01 — project lifecycle write authority at the persistence boundary (2026-11-05, uncommitted)
+
+The full-system audit's N-01 finding was confirmed and corrected. Two concrete defects:
+
+- `startRfiResolutionMonitoring` / `startDeliverableIssuanceMonitoring` call
+  `ipc.scheduledIntent.create` directly. They never passed through `toolExecutor`, so the ONE
+  lifecycle gate never ran and a Mission could be persisted on a FROZEN/CLOSED project. The
+  evaluator then deferred it and every P1-03 surface truthfully said Saved, but the write had
+  already happened.
+- `project_create` stored `data["lifecycle"]` verbatim. A typo such as `froze` entered the
+  authority column, and every protected write then failed closed on an unexplained unknown state.
+
+**Canonical policy (unchanged in meaning, now enforced at the boundaries that write):**
+
+- `active` is manageable; `frozen` and `closed` are READABLE but not managed; an unrecognised
+  value is `unknown` and fails closed for protected writes. A finished project STATUS
+  (`archived`/`completed`/`cancelled`) is also not manageable.
+- Missing/empty lifecycle means Active (schema v38 / `parseProjectLifecycle`), not a guess.
+- Plain reminders/routines are still allowed on a parked project: a commitment the user asked
+  Atlas to keep is not project management. A Mission or an event Watch IS.
+- Global/non-project intents have no lifecycle to consult and are unaffected.
+- Chat project-container writes (`update_project`, `update_project_profile`) now earn a bounded
+  UPDATE-only `project` grant. They were advertised and lifecycle-gated but unreachable, so a
+  frozen project's refusal named "request authority" instead of the state.
+- The governing lifecycle is the VERIFIED TARGET project. A frozen project on screen no longer
+  denies a different, explicitly named ACTIVE project; the same turn's named project is authority
+  evidence, and a model-supplied id with no such user authority is still refused.
+
+**Enforcement points:**
+
+- Renderer: `rfiResolution.ts` / `deliverableIssuance.ts` reuse `blockMutationForProjectId` before
+  `scheduledIntent.create`; `monitoringCandidates` carries the refusal text and the row surfaces
+  show it. Each checks the ROW's project agrees with the mission's project.
+- Rust: `commands/operator.rs::enforce_commitment_project_authority` re-checks the project at
+  `scheduled_intent_create`, and the check and the INSERT run in ONE `with_transaction` (`BEGIN IMMEDIATE`) so a concurrent freeze cannot interleave between them — the real persistence boundary. It applies only to
+  `commitment_kind='mission'` and `trigger_kind='event'`, so reminders and global intents are
+  untouched.
+- Rust: `commands/entities.rs::project_create` validates and canonicalises a supplied lifecycle
+  (`active|frozen|closed`), defaults missing/empty to active, and REFUSES anything else before the
+  INSERT — no silent coercion.
+- `atlasRuntime/mutationAuthority.ts` now checks the project-container target for BOTH origins,
+  before a chat grant is reserved; a non-UUID `id` is a project name (as the handlers resolve it).
+
+**Evidence:** `src/renderer/tests/n01LifecycleWriteAuthority.test.ts`, the N-01 cases in
+`rfiResolution`/`deliverableIssuance`/`monitoringCandidates`, Rust
+`commands::entities::n01_project_create_lifecycle_tests` and
+`commands::operator::n01_commitment_project_authority_tests`, and
+`.e2e-tauri/n01-lifecycle-authority.mjs` on the unbundled changed-source build. No schema
+migration, no second policy engine, no new cloud grant, no production-data rewrite.
+
+**Known limits:** the native harness uses a deterministic fixture model; the renderer-side
+corrupted-stored-state path is unit/Rust-proven, not native. An unrecognised stored lifecycle is
+preserved until corrected through a supported transition; the app never rewrites it automatically.
+**Second-context review (2026-11-05) — check-then-act corrected.** The first pass read the project
+and then inserted in a second mutex acquisition, so a concurrent `project_lifecycle_set` committing
+`frozen` between them persisted the Mission anyway. Reproduced deterministically with a second real
+SQLite connection holding an uncommitted `BEGIN IMMEDIATE`; the regression test failed against the
+pre-fix shape. `scheduled_intent_create` now runs the check and the INSERT inside ONE
+`database::with_transaction` (`BEGIN IMMEDIATE`), holding the write lock across the read.
+`commands::operator::n01_commitment_toctou_tests` is the guard. Also corrected: the P1-03 native
+fixture that seeded `project_create { lifecycle: 'froze' }` (the policy now refuses it) — it corrupts
+the stored value out-of-band and asserts both the fail-closed projection and the command-boundary
+refusal. Gates: Rust **754/0/11 ignored**; native N-01 **33/33**, lifecycle UI **all pass**, P1-03
+**83/83**, launch guard **16/16**; full renderer **9,193 passed / 2 failed / 25 skipped** (the known
+U+000C historical doc plus one load-sensitive assertion that passes 8/8 alone). Native register
+writes still rely on the renderer gate (unchanged architecture). This is a second-context builder
+review, not independent certification. Full record:
+`docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/REPORT.md` §14.

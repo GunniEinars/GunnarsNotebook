@@ -137,7 +137,9 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
       }
       if (result.failed.length > 0) {
         lines.push(t('project:setupFailed', { n: result.failed.length }));
-        lines.push(...result.failed.map((f) => `• ${f.label}`));
+        // A refused row says WHY, in the application's own words. A bare
+        // "failed" line hides the lifecycle state that actually blocked it.
+        lines.push(...result.failed.map((f) => `• ${f.label}${f.message ? ` — ${f.message}` : ''}`));
       }
       setOutcome(lines);
       setSelected(new Set());

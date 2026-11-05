@@ -345,7 +345,9 @@ export function RFITracker({ project }: RFITrackerProps) {
         if (result.reason === 'not-awaiting-response') {
           toast.error(t('project:atlasRfiMonitorNotPossible', { status: t(STATUS_CONFIG[r.status].labelKey) }));
         } else {
-          toast.error(t('project:atlasMonitorFailed'));
+          // A lifecycle refusal states the project state and the way out —
+          // never a bare "failed" that hides why the write was blocked.
+          toast.error(t('project:atlasMonitorFailed'), result.message);
         }
         return;
       }
