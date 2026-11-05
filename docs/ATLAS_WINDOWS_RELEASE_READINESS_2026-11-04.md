@@ -518,3 +518,37 @@ follow-up (the unused `call_ai_chat` helper was removed).
 Source vs installed: the current source still declares 3.79.38-rc.1 and no installer was built or
 installed by this increment. The installed production build is unchanged. The release-baseline
 correction recorded above still applies before any new package.
+
+## Addendum 2026-11-04 - P1-03 commitment truthfulness
+
+The P1-03 release-readiness concern — "Missions/Watches are created and promised while proactive
+monitoring is off (default, fail-closed)" — is corrected in the working tree for every audited
+source surface.
+
+- `src/renderer/lib/autonomousAgent/commitmentStatus.ts` is the ONE projection separating a stored
+  row from the runtime that can evaluate it.
+- `create_mission` / `watch_for_event` now say **saved** (with the reason) when the evaluator is not
+  live, and emit the original monitoring promise only when it is. `list_reminders`, the Commitments
+  panel, JARVIS's verified-state block, the Morning Brief, project briefing/Pulse, register badges
+  and the onboarding toasts use the same projection.
+- A manual pause now stops the semantic event layer; resume restarts it. An automatic pause keeps
+  event triggers registered deliberately.
+- No scheduler, executor, approval path, cloud egress, register-write authority or schema
+  migration was added. No autonomous execution was enabled.
+
+Evidence: `docs/acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md` and
+`docs/acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`.
+`tsc` 0; focused suites green; changed-file ESLint 0 errors. **Native WebView2 acceptance PASSED
+77/77** on the unbundled changed-source build (SHA-256
+`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`), against an isolated data root
+and a deterministic localhost provider. That run corrected three further presentation defects: the
+onboarding "Monitor selected" outcome for a Frozen project (previously "Atlas is now monitoring"),
+the unrecognised-lifecycle label, and a trimmable JARVIS verified-state status. No installer was
+built or executed and production was not modified.
+
+**N-01 observation recorded, not changed:** the onboarding Mission-creation path
+(`ipc.scheduledIntent.create`) is not lifecycle-gated, so a Mission row can be stored on a Frozen
+project (the evaluator defers it and every surface says Saved). `project_create` also stores a raw
+`lifecycle` value. Both belong to N-01 lifecycle authority. P1-03 remains a truthfulness correction,
+not an authority change. The release baseline still needs the version bump/provenance correction
+recorded above.

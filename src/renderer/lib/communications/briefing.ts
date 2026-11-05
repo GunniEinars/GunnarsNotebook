@@ -201,7 +201,14 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
   let responsibilities = { needsAttention: 0, monitoring: 0 };
   try {
     const intents = (await ipc.scheduledIntent.list()) || [];
-    const missions = intents.filter((i) => i.commitmentKind === 'mission');
+    // A Mission on a Frozen/Closed project is DEFERRED by the evaluator. It is
+    // still stored (and is counted when the project is reactivated), but it is
+    // not "ongoing" work on the Dashboard.
+    const missions = intents.filter(
+      (i) =>
+        i.commitmentKind === 'mission' &&
+        (!i.projectId || manageable.has(String(i.projectId))),
+    );
     responsibilities = {
       needsAttention: missions.filter((m) => m.missionStatus === 'needs_attention').length,
       monitoring: missions.filter((m) => m.missionStatus === 'active').length,

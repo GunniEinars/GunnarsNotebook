@@ -20,6 +20,7 @@ import { Button } from '../ui/button';
 import { useToast } from '../ui/toast';
 import { appError } from '../../store/useLogStore';
 import { DATA_CHANGED_EVENT, emitDataChanged } from '../../lib/toolExecutor';
+import { missionRuntimeIsLive, readCommitmentRuntimeSnapshot } from '../../lib/autonomousAgent/commitmentStatus';
 import {
   loadMonitoringCandidates,
   monitorSelected,
@@ -111,10 +112,23 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
     try {
       const chosen = [...state.recommended, ...state.other].filter((c) => selected.has(keyOf(c)));
       const result = await monitorSelected(projectId, chosen);
+      // P1-03 — a saved responsibility is not a running one. The SAME truth the
+      // Commitments panel and the register badge use decides the toast: the loop
+      // must be live AND the project manageable. A Frozen/Closed project defers
+      // its Missions, so "Atlas is now monitoring" would be false there even
+      // with proactive monitoring switched on.
+      const runtime = await readCommitmentRuntimeSnapshot();
+      const projectManageable =
+        runtime.projectLifecycleKnown && runtime.manageableProjectIds.has(projectId);
+      const monitoringLive = missionRuntimeIsLive(runtime) && projectManageable;
 
       const lines: string[] = [];
       if (result.applied.length > 0) {
-        lines.push(t('project:setupApplied', { n: result.applied.length }));
+        lines.push(
+          t(monitoringLive ? 'project:setupApplied' : 'project:setupSaved', {
+            n: result.applied.length,
+          }),
+        );
         lines.push(...result.applied.map((label) => `• ${label}`));
       }
       if (result.skipped.length > 0) {
@@ -132,7 +146,11 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
         // The row badges, Commitments and the Pulse counts all refresh from this
         // one change boundary — no manual reload anywhere.
         emitDataChanged({ type: 'all', action: 'update', id: projectId, projectId });
-        toast.success(t('project:setupApplied', { n: result.applied.length }));
+        if (monitoringLive) {
+          toast.success(t('project:setupApplied', { n: result.applied.length }));
+        } else {
+          toast.info(t('project:setupSaved', { n: result.applied.length }));
+        }
       }
       if (result.failed.length > 0 && result.applied.length === 0) {
         toast.error(t('project:setupFailed', { n: result.failed.length }));

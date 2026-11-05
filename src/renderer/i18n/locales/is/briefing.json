@@ -20,6 +20,8 @@
   "moreItems": "{{n}} fleiri",
   "responsibilities": "Ábyrgð Atlas",
   "responsibilityMonitoring": "{{n}} í gangi",
+  "responsibilitySaved": "{{n}} vistaðar — eftirlit slökkt",
+  "responsibilityPaused": "{{n}} vistaðar — eftirlit í bið",
   "activeProjectsOne": "{{n}} virkt verkefni",
   "activeProjectsOther": "{{n}} virk verkefni",
   "openTasksOne": "{{n}} opið verkefni",

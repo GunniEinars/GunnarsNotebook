@@ -6811,3 +6811,116 @@ grant. That default is removed.
 
 Verdict: `P1-02 CLOUD EGRESS CONSENT CLOSED` for the audited application scope; see
 `docs/acceptance-evidence/2026-11-04-p1-02-vision-import/REPORT.md`.
+
+---
+
+## P1-03 — Mission and Watch commitment truthfulness (native-accepted, committed locally 2026-11-05)
+
+**Status: NATIVE-ACCEPTED and CLOSED. Committed locally. Installed production remains
+v3.79.38-rc.1; no installer, installation or push.** Native WebView2 acceptance ran on an unbundled
+changed-source build (SHA-256 `AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`)
+against an isolated data root and a deterministic localhost provider: **77/77 checks**. Full evidence:
+`docs/acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md` and
+`docs/acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`.
+
+A stored Mission or event Watch is a **record of intent**, never proof that a background evaluator
+is running. The old `create_mission` reply ("I'll keep on …") and `watch_for_event` reply
+("Watching … I'll let you know …") were unconditional, while proactive monitoring is OFF by
+default and evaluates neither. The Commitments panel, JARVIS's verified-state block, the Morning
+Brief, register badges and the row-level "Monitor" toasts repeated the same persisted-only claim.
+
+### One authoritative projection
+
+[`src/renderer/lib/autonomousAgent/commitmentStatus.ts`](src/renderer/lib/autonomousAgent/commitmentStatus.ts)
+is the ONE truthful decision. It separates the persisted row from the runtime that evaluates it:
+
+- `readCommitmentRuntimeSnapshot()` reads `autonomousAgentEnabled`, the loop state, the event-trigger
+  subscription and the commitment-runtime heartbeat. Missing input fails closed (not running).
+- `deriveCommitmentTruth(row, runtime)` returns `monitoring` only when that row's evaluator is live;
+  otherwise `saved` with a reason. Terminal/paused lifecycle states are reported as themselves.
+- Missions need the loop's sweep; event Watches need the semantic event subscription; time-based
+  reminders run on the app heartbeat independently of proactive monitoring (the established M1
+  behaviour). The confirmation, `list_reminders`, the Commitments panel, JARVIS, the Morning Brief,
+  the project briefing, Project Pulse and the register badges all use this one projection.
+
+### State contract
+
+| Persisted row | Runtime | User-facing state |
+|---|---|---|
+| Mission pending | monitoring OFF / loop stopped | **Saved — monitoring off**; not evaluated |
+| Watch pending | monitoring OFF / event triggers not running | **Saved — monitoring off**; no notification |
+| Mission pending | enabled, loop running | **Monitoring**; fallback sweep + target events |
+| Watch pending | enabled, event triggers running | **Watching**; fires on the bound event |
+| Time reminder/routine pending | commitment runtime running | **Scheduled**; fires while the app is open (startup recovery after a closed app) |
+| Any row paused | — | **Paused**; not evaluated |
+| Cancelled / expired / fired / completed / blocked | — | their own terminal label |
+| Enabled but loop stopped | — | **Saved — monitoring not running** |
+| Manual pause | — | event triggers stop too, so Watches are **Saved** |
+| Automatic pause (interactive turn) | — | event triggers stay registered (a short pause must not drop a notification); Missions read **Saved** because the sweep is paused |
+| Frozen / Closed project | Mission deferred | **Saved — project parked** (creation through the onboarding IPC path is not lifecycle-gated — N-01, recorded) |
+| Unrecognised lifecycle value | never manageable | **Saved — project state unknown** |
+| Project read failure | unknown authority | **Saved — project state unknown** (fail-closed) |
+
+`Manual pause` now actually stops the semantic event layer and `resume` restarts it; an automatic
+pause deliberately leaves it registered. Refusals and read failures never become a success claim.
+
+### Where it is enforced
+
+- `toolExecutor`: `create_mission`, `watch_for_event`, `schedule_reminder` and `list_reminders`.
+  A saved-but-inert creation says so and promises no notification/action.
+- `commitmentsDisplay.ts` + `AtlasCommitmentsSection.tsx`: runtime-aware chips and a "monitoring is
+  off — saved, not evaluated" notice; `data-activation` / `data-active-now` expose the truth.
+- `assistant/stateEvidence.ts` + `atlasRuntime/stateQuestion.ts` + `atlas_behaviour.md`: JARVIS's
+  current-state facts carry the activation and the prompt forbids calling a saved commitment armed.
+- `MorningBriefingCard`, `projectIntelligence/briefing.ts` + `render.ts`,
+  `skills/projectPulse.ts` + `ProjectPulseCard.tsx` (a STORED review is overlaid with the live
+  runtime; paused/parked/unknown are distinguished from off).
+- RFI / Deliverable register badges and the onboarding "Monitor selected" outcome/toasts. The setup
+  card reports "now monitoring" only when the loop is live **and** the project is manageable; the
+  native run caught this surface saying "Atlas is now monitoring" for a Frozen project.
+- **Project lifecycle is part of the projection.** `readCommitmentRuntimeSnapshot` also reads
+  manageability and the unrecognised-lifecycle set; a Mission on a Frozen/Closed project is
+  `Saved — project parked`; a present-but-unrecognised lifecycle value is `Saved — project state
+  unknown`; an unreadable project state is also `Saved — project state unknown` (fail-closed). None
+  of them is ever `Monitoring`.
+- **The JARVIS verified-state compact LEAD line carries the activation**, so a context-budget trim
+  cannot leave `Missions (1): "…"` without its status.
+
+### Explicitly unchanged
+
+No scheduler, agent, executor, approval path, cloud-egress policy or register-write authority was
+added. No schema migration. Missions are still created through the existing CREATE-ONLY grant and
+the tool executor's lifecycle gate; **the onboarding IPC path
+(`ipc.scheduledIntent.create`) is not lifecycle-gated** — the evaluator defers a parked project's
+Mission and every surface says Saved, but that authority gap belongs to N-01. A Watch is still
+notification-only and stays armed after a fire. Turning monitoring ON makes historical rows eligible;
+it does not rewrite them and it does not make an ineligible (Frozen/Closed, paused, cancelled) row run.
+
+### Limitations
+
+- **Native WebView2 acceptance PASSED — 77/77** on the unbundled changed-source build, against an
+  isolated synthetic database and a deterministic localhost provider. Live model quality is NOT
+  verified and the installer/installed app were not used.
+- **Auto→manual pause upgrade has no supported UI control.** While auto-paused the Dashboard offers
+  Resume only, so no UI path issues `pause('manual')` from that state. The reason-upgrade and
+  event-trigger stop remain unit/integration-verified (`atlasAutoPause.test.ts` G2).
+- **N-01 observation (pre-existing, not changed by P1-03):** the onboarding Mission-creation path
+  calls `ipc.scheduledIntent.create` directly, bypassing the renderer lifecycle gate, so a Mission
+  row can be stored on a Frozen project (the evaluator defers it; every surface says Saved).
+  `project_create` also stores a raw `lifecycle` value verbatim, which is how an unrecognised state
+  can enter. Both are lifecycle-authority issues for N-01.
+- Event occurrences while the app is closed are ephemeral and are **not replayed**; a time reminder
+  due during the closure is evaluated by startup recovery on the next launch.
+- An automatic pause keeps event Watches armed by design; a Mission's scheduled sweep is paused and
+  is labelled saved during that window (proved natively: a watched completion fired during the pause).
+- Cloud/provider unavailability does not change the commitment state: Mission evaluation is
+  deterministic, and an optional impact-analysis Skill may be unavailable without inverting the
+  Mission's own outcome. The projection makes no cloud call.
+- A stored Pulse's arbitrary model-authored prose is only partially neutralised (the known
+  present-tense "Atlas is monitoring"/"actively tracking" phrases are rewritten, and the live
+  summary line + stale notice do not depend on it).
+- **Independent adversarial review:** three passes over the source diff; the first two found real
+  remaining claims (Pulse, briefing, badges, fail-open project read, auto→manual pause upgrade), all
+  corrected; the final pass found no BLOCKER/HIGH. The native pass then found and corrected three
+  further presentation defects (Frozen-project setup toast, unrecognised-lifecycle label, trimmable
+  verified-state status). This is a builder acceptance, not an independent certification.

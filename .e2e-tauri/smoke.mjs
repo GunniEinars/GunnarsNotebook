@@ -827,12 +827,17 @@ async function main() {
 
     // The register shows Atlas as responsible — in its OWN cell, never as the
     // deliverable's status.
+    // P1-03 — this smoke run keeps proactive monitoring OFF (the fail-closed
+    // default), so the row is SAVED, not "monitoring". The badge must say so;
+    // accepting either state keeps this assertion true when a future run enables
+    // the loop, while still failing if no badge appears at all.
     await driver.wait(async () => {
       const els = await driver.findElements(
-        By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-atlas"][data-atlas-state="monitoring"]`),
+        By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-atlas"]`),
       );
-      return els.length > 0;
-    }, 20000, 'the Atlas monitoring badge did not appear on the deliverable row');
+      const state = els.length > 0 ? await els[0].getAttribute('data-atlas-state') : '';
+      return state === 'saved' || state === 'monitoring';
+    }, 20000, 'the Atlas responsibility badge did not appear on the deliverable row');
 
     let mission = (await afMissions())[0];
     if (!mission) throw new Error('clicking Monitor created no Mission');

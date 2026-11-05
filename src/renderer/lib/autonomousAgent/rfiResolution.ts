@@ -92,8 +92,9 @@ export function findActiveRfiResolutionMission(
 /** Register badge state, or null when Atlas holds no responsibility for this RFI. */
 export function rfiResolutionMonitoringState(
   intent: ScheduledIntent | null | undefined,
+  runtimeActive = false,
 ): MissionMonitoringState | null {
-  return missionMonitoringState(intent, RFI_RESOLUTION_MISSION_KIND);
+  return missionMonitoringState(intent, RFI_RESOLUTION_MISSION_KIND, runtimeActive);
 }
 
 /** The Mission to display for an RFI — attention first, live over history. */

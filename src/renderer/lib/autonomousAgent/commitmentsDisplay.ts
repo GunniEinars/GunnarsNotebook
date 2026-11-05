@@ -18,6 +18,12 @@ import type { ScheduledIntent } from '../bindings';
 import { describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
 import { domainEventLabel } from './domainEvents';
 import { humanizeMissionStatus, isMission, isTerminalMissionStatus } from './missions';
+import {
+  deriveCommitmentTruth,
+  type CommitmentActivation,
+  type CommitmentDormancyReason,
+  type CommitmentRuntimeSnapshot,
+} from './commitmentStatus';
 
 export interface CommitmentProjectInfo {
   id: string | null;
@@ -36,6 +42,16 @@ export interface DisplayCommitment {
   actionLabel: string;
   statusLabel: string;
   statusTone: CommitmentTone;
+  /**
+   * The truthful activation for this row, when the caller supplied the live
+   * runtime. `null` means the caller did not (pure display tests, or a surface
+   * that genuinely has no runtime facts); the UI must pass runtime.
+   */
+  activation: CommitmentActivation | null;
+  /** True only when the runtime that evaluates this row is live. */
+  activeNow: boolean | null;
+  /** Why it is saved but not running, when that is the case. */
+  dormancyReason?: CommitmentDormancyReason;
   /** ATLAS_EVOLUTION_PLAN.md Delivery 2 — null for a `deferred` (one-shot) commitment. */
   recurrenceLabel: string | null;
   /**
@@ -158,6 +174,31 @@ function parseRecurrenceRule(raw: string | null): RoutineRecurrenceRule | null {
   }
 }
 
+function toneForActivation(
+  activation: CommitmentActivation,
+  missionStatus: string | null | undefined,
+): CommitmentTone {
+  switch (activation) {
+    case 'monitoring':
+      return 'active';
+    case 'needs-attention':
+      return 'paused';
+    case 'saved':
+    case 'paused':
+    case 'delivery-unconfirmed':
+      return 'paused';
+    case 'completed':
+    case 'fired':
+      return 'done';
+    case 'blocked':
+    case 'cancelled':
+    case 'expired':
+      return 'cancelled';
+    default:
+      return missionStatus === 'completed' ? 'done' : 'cancelled';
+  }
+}
+
 export function buildDisplayCommitments(
   intents: ScheduledIntent[],
   projects: Array<{ id: string; name: string }>,
@@ -167,24 +208,36 @@ export function buildDisplayCommitments(
    * Optional so every existing caller and test is unaffected.
    */
   targetDeadlines?: Record<string, number>,
+  /**
+   * P1-03 — the live runtime facts. Supplied by every user-facing surface so a
+   * pending row with monitoring OFF reads "Saved", never "Monitoring". Omitted
+   * only by pure display tests, which then keep the persisted labels.
+   */
+  runtime?: CommitmentRuntimeSnapshot,
 ): DisplayCommitment[] {
   return intents.map((intent) => {
     const mission = isMission(intent);
-    // A Mission's visible state is its OUTCOME ("Monitoring" / "Needs your
-    // attention" / "Completed" / "Blocked"), never the lifecycle word "Watching"
-    // — the user asked Atlas to own a result, not to keep an eye on a row.
-    const { label, tone } = mission
+    const truth = runtime ? deriveCommitmentTruth(intent, runtime) : null;
+    // When the live runtime is available it owns the label: a saved watch with
+    // monitoring off is NOT "Watching". Without it, the persisted outcome is the
+    // only honest thing to render.
+    const { label, tone } = truth
       ? {
-          label: humanizeMissionStatus(intent.missionStatus),
-          tone: (intent.missionStatus === 'completed'
-            ? 'done'
-            : intent.missionStatus === 'blocked'
-              ? 'cancelled'
-              : intent.missionStatus === 'needs_attention'
-                ? 'paused'
-                : 'active') as CommitmentTone,
+          label: truth.label,
+          tone: toneForActivation(truth.activation, intent.missionStatus),
         }
-      : humanizeStatus(intent.status);
+      : mission
+        ? {
+            label: humanizeMissionStatus(intent.missionStatus),
+            tone: (intent.missionStatus === 'completed'
+              ? 'done'
+              : intent.missionStatus === 'blocked'
+                ? 'cancelled'
+                : intent.missionStatus === 'needs_attention'
+                  ? 'paused'
+                  : 'active') as CommitmentTone,
+          }
+        : humanizeStatus(intent.status);
     const isEvent = intent.triggerKind === 'event';
     const rule = intent.commitmentKind === 'routine' && !isEvent ? parseRecurrenceRule(intent.recurrenceRule) : null;
     // An explicit Mission deadline wins; otherwise the caller's view of the live
@@ -203,6 +256,9 @@ export function buildDisplayCommitments(
       actionLabel: humanizeAction(intent.action),
       statusLabel: label,
       statusTone: tone,
+      activation: truth?.activation ?? null,
+      activeNow: truth?.active ?? null,
+      dormancyReason: truth?.reason,
       // An event watch has no cadence — showing "recurring" for it would be a lie.
       recurrenceLabel:
         intent.commitmentKind === 'routine' && !isEvent ? (rule ? describeRecurrence(rule) : 'recurring') : null,

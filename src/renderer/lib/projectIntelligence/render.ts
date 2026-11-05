@@ -365,6 +365,30 @@ function nextLine(language: L, item: NextLookItem, index: number): string {
 // ── Briefing extras (present ONLY in briefing mode) ─────────────────────────
 
 function commitmentStatusLabel(language: L, commitment: BriefingCommitment): string {
+  // P1-03 — the runtime-aware label wins. Without this, an Icelandic briefing
+  // ignored `statusLabel` entirely and rendered a saved Mission as "Bíður".
+  if (commitment.activation === 'delivery-unconfirmed') {
+    return dt(language, 'commitmentStatusDeliveryUnconfirmed');
+  }
+  if (commitment.activation === 'paused') {
+    return dt(language, 'commitmentStatusPaused');
+  }
+  if (commitment.activation === 'saved') {
+    if (commitment.dormancyReason === 'project-parked') {
+      return dt(language, 'commitmentStatusParked');
+    }
+    if (commitment.dormancyReason === 'project-state-unknown') {
+      return dt(language, 'commitmentStatusUnknown');
+    }
+    if (commitment.dormancyReason === 'loop-paused') {
+      return dt(language, 'commitmentStatusPaused');
+    }
+    return dt(language, 'commitmentStatusSaved');
+  }
+  // A Mission's visible status is its OUTCOME, not the lifecycle word `pending`.
+  if (language !== 'en' && commitment.missionStatusLabel) {
+    return localizedMissionOutcome(language, commitment.missionStatusLabel) ?? commitment.statusLabel;
+  }
   if (language === 'en') return commitment.statusLabel;
   const status = commitment.status.toLowerCase();
   const key: Record<string, string> = {
@@ -406,6 +430,17 @@ function commitmentConditionLabel(language: L, commitment: BriefingCommitment): 
   return key[commitment.conditionType] ? dt(language, key[commitment.conditionType]) : commitment.conditionLabel;
 }
 
+function localizedMissionOutcome(language: L, label: string | null): string | null {
+  if (!label || language === 'en') return label;
+  const key: Record<string, string> = {
+    Monitoring: 'missionOutcomeMonitoring',
+    'Needs your attention': 'missionOutcomeNeedsAttention',
+    Completed: 'missionOutcomeCompleted',
+    Blocked: 'missionOutcomeBlocked',
+  };
+  return key[label] ? dt(language, key[label]) : label;
+}
+
 function commitmentLine(language: L, commitment: BriefingCommitment): string {
   const schedule =
     commitment.scheduledAt === null
@@ -413,8 +448,10 @@ function commitmentLine(language: L, commitment: BriefingCommitment): string {
       : commitment.scheduledIsEvaluation
         ? dt(language, 'commitmentEvaluation', { at: formatDateTime(commitment.scheduledAt) })
         : dt(language, 'commitmentScheduled', { at: formatDateTime(commitment.scheduledAt) });
+  const statusLabel = commitmentStatusLabel(language, commitment);
+  const missionOutcome = localizedMissionOutcome(language, commitment.missionStatusLabel);
   const bits = [
-    `[${commitmentStatusLabel(language, commitment)}${
+    `[${statusLabel}${
       commitment.status ? dt(language, 'commitmentPersistedStatus', { status: commitment.status }) : ''
     }]`,
     commitment.title,
@@ -422,10 +459,10 @@ function commitmentLine(language: L, commitment: BriefingCommitment): string {
     commitmentConditionLabel(language, commitment),
     commitmentKindLabel(language, commitment),
   ];
-  if (commitment.missionStatusLabel) {
+  if (missionOutcome && missionOutcome !== statusLabel) {
     bits.push(
       dt(language, 'commitmentMissionOutcome', {
-        label: commitment.missionStatusLabel,
+        label: missionOutcome,
       })
     );
   }

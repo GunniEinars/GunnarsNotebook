@@ -76,7 +76,7 @@ function sawToolResult(body) {
   for (let i = 0; i < messages.length; i++) if (messages[i]?.role === 'user') lastUser = i;
   return messages
     .slice(lastUser + 1)
-    .some((m) => m?.role === 'tool' || /Updated RFI|Updated deliverable|Watching|Already watching|Nothing was changed|not covered|not applied|no trusted mutation/i.test(String(m?.content ?? '')));
+    .some((m) => m?.role === 'tool' || /Updated RFI|Updated deliverable|Watching|Watch saved|Already watching|Nothing was changed|not covered|not applied|no trusted mutation/i.test(String(m?.content ?? '')));
 }
 
 /**
@@ -565,7 +565,23 @@ async function main() {
     check('watch-action-notify', active?.action === 'notify', `action=${active?.action}`);
     check('watch-project-bound', active?.projectId === project.id, `projectId=${active?.projectId}`);
     check('watch-stored-event-trigger', active?.triggerKind === 'event', `triggerKind=${active?.triggerKind}`);
-    check('watch-chat-confirmation', /Watching/i.test(await chatText()), 'the user was told what is being watched');
+    // P1-03 — proactive monitoring is OFF in this harness, so the truthful
+    // confirmation is "Watch saved … No notification will run", never an armed
+    // promise. Accept "Watching" only because a future run may enable the loop.
+    const watchConfirmation = await chatText();
+    // This harness runs with proactive monitoring explicitly OFF, so the
+    // truthful confirmation is a saved watch with NO future-notification claim.
+    check(
+      'watch-chat-confirmation',
+      /Watch saved/i.test(watchConfirmation) && !/I'll let you know/i.test(watchConfirmation),
+      'a dormant watch is not described as armed'
+    );
+    check(
+      'watch-no-false-armed-promise',
+      /proactive monitoring is currently OFF/i.test(watchConfirmation) &&
+        /No notification will run/i.test(watchConfirmation),
+      'a dormant watch explains why it cannot notify'
+    );
     check('watch-no-task-created', (await taskRows(driver, project.id)).length === baseTasks,
       `task count unchanged (${(await taskRows(driver, project.id)).length})`);
 

@@ -20,6 +20,8 @@
   "moreItems": "{{n}} more",
   "responsibilities": "Atlas responsibilities",
   "responsibilityMonitoring": "{{n}} ongoing",
+  "responsibilitySaved": "{{n}} saved — monitoring off",
+  "responsibilityPaused": "{{n}} saved — monitoring paused",
   "activeProjectsOne": "{{n}} active project",
   "activeProjectsOther": "{{n}} active projects",
   "openTasksOne": "{{n}} open task",

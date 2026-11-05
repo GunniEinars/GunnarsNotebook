@@ -25,8 +25,21 @@
 import type { ScheduledIntent } from '../bindings';
 import { isTerminalMissionStatus } from './missions';
 
-/** A Mission's OUTCOME from the PM's point of view — never the lifecycle word. */
-export type MissionMonitoringState = 'monitoring' | 'needs_attention' | 'completed' | 'blocked';
+/**
+ * A Mission's OUTCOME from the PM's point of view — never the lifecycle word.
+ *
+ * `saved` is the P1-03 addition: the responsibility is recorded, but the runtime
+ * that would evaluate it is not running, so the register must not claim
+ * "Monitoring". It is a runtime state, not an outcome, but it belongs in the
+ * same badge vocabulary so no caller can accidentally render "Monitoring" from
+ * the persisted row alone.
+ */
+export type MissionMonitoringState =
+  | 'monitoring'
+  | 'saved'
+  | 'needs_attention'
+  | 'completed'
+  | 'blocked';
 
 /**
  * Is this Mission still RESPONSIBLE for its target?
@@ -74,13 +87,20 @@ export function findActiveMission(
 export function missionMonitoringState(
   intent: ScheduledIntent | null | undefined,
   missionKind: string,
+  /**
+   * P1-03 — whether the runtime that evaluates Missions is live right now.
+   * FAIL CLOSED: a caller that has no runtime facts must not be handed the old
+   * "Monitoring" answer. Every user-facing surface passes the real value; a
+   * pure test that wants the active state says so explicitly.
+   */
+  runtimeActive = false,
 ): MissionMonitoringState | null {
   if (!intent || intent.commitmentKind !== 'mission') return null;
   if (intent.missionKind !== missionKind) return null;
   if (intent.status !== 'pending' && intent.status !== 'paused') return null;
   switch (intent.missionStatus) {
     case 'active':
-      return 'monitoring';
+      return runtimeActive ? 'monitoring' : 'saved';
     case 'needs_attention':
       return 'needs_attention';
     case 'completed':
@@ -95,8 +115,9 @@ export function missionMonitoringState(
 const STATE_PRIORITY: Record<MissionMonitoringState, number> = {
   needs_attention: 0,
   monitoring: 1,
-  blocked: 2,
-  completed: 3,
+  saved: 2,
+  blocked: 3,
+  completed: 4,
 };
 
 /**

@@ -34,6 +34,27 @@ vi.mock('../lib/ipc', () => ({
   },
 }));
 
+const runtimeState = vi.hoisted(() => ({
+  snapshot: {
+    monitoringEnabled: false,
+    loopState: 'stopped',
+    pauseReason: null as string | null,
+    eventTriggersRunning: false,
+    commitmentRuntimeRunning: false,
+    projectLifecycleKnown: true,
+    manageableProjectIds: new Set<string>(),
+    unrecognisedProjectIds: new Set<string>(),
+  },
+}));
+
+vi.mock('../lib/autonomousAgent/commitmentStatus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/autonomousAgent/commitmentStatus')>();
+  return {
+    ...actual,
+    readCommitmentRuntimeSnapshot: async () => runtimeState.snapshot,
+  };
+});
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: async (channel: string) => {
@@ -129,6 +150,42 @@ beforeEach(() => {
   cloudAvailableValue = false;
   chatCalls = 0;
   cloudChatImpl = async () => ({ response: '', model: 'fake' });
+  runtimeState.snapshot = {
+    monitoringEnabled: false,
+    loopState: 'stopped',
+    pauseReason: null,
+    eventTriggersRunning: false,
+    commitmentRuntimeRunning: false,
+    projectLifecycleKnown: true,
+    manageableProjectIds: new Set<string>(),
+    unrecognisedProjectIds: new Set<string>(),
+  };
+});
+
+describe('P1-03 runtime truth in the snapshot', () => {
+  it('a PAUSED loop is reported as paused, never as "off"', async () => {
+    project = { id: PROJECT_A, name: 'Hafnarbakki', lifecycle: 'active', status: 'active' };
+    runtimeState.snapshot = {
+      ...runtimeState.snapshot,
+      monitoringEnabled: true,
+      loopState: 'paused',
+    };
+    const snapshot = await buildPulseSnapshot(PROJECT_A, NOW, 7);
+    expect(snapshot.atlasMonitoringActive).toBe(false);
+    expect(snapshot.atlasMonitoringPaused).toBe(true);
+  });
+
+  it('a Frozen project is not live even when the loop is running', async () => {
+    project = { id: PROJECT_A, name: 'Hafnarbakki', lifecycle: 'frozen', status: 'active' };
+    runtimeState.snapshot = {
+      ...runtimeState.snapshot,
+      monitoringEnabled: true,
+      loopState: 'idle',
+      eventTriggersRunning: true,
+    };
+    const snapshot = await buildPulseSnapshot(PROJECT_A, NOW, 7);
+    expect(snapshot.atlasMonitoringActive).toBe(false);
+  });
 });
 
 describe('the snapshot is project-scoped', () => {
@@ -231,7 +288,10 @@ describe('one problem is one item', () => {
     const rfiCandidates = snap.candidates.filter((c) => c.entityId === 'rfi-1');
     expect(rfiCandidates).toHaveLength(1);
     expect(rfiCandidates[0].facts.join(' ')).toMatch(/response overdue/i);
-    expect(rfiCandidates[0].facts.join(' ')).toMatch(/Atlas is monitoring/i);
+    // P1-03 — this fixture runs with the fail-closed default, so the persisted
+    // Mission is a SAVED responsibility, never "Atlas is monitoring".
+    expect(rfiCandidates[0].facts.join(' ')).toMatch(/saved responsibility/i);
+    expect(rfiCandidates[0].facts.join(' ')).not.toMatch(/Atlas is monitoring/i);
     expect(rfiCandidates[0].suggested).toBe('priority');
   });
 

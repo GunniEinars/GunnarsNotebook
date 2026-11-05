@@ -232,6 +232,26 @@ describe('proactive automatic pause and resume', () => {
     expect(agent.getRuntimeStatus()).toBe('stopped');
   });
 
+  it('G2 — a manual pause stops event triggers, including when it upgrades an automatic pause', async () => {
+    const { isEventTriggersRunning } = await import('../lib/autonomousAgent/eventTriggers');
+    expect(isEventTriggersRunning()).toBe(true);
+
+    // An operator turn auto-pauses the loop but MUST keep the event layer: a
+    // short interactive pause must not drop a watch notification.
+    notify('global_chat');
+    expect(agent.getPauseReason()).toBe('automatic');
+    expect(isEventTriggersRunning()).toBe(true);
+
+    // Clicking Pause while auto-paused is a manual decision. It must now stop
+    // the event layer too, or a Watch could fire while the UI says "Paused".
+    agent.pause('manual');
+    expect(agent.getPauseReason()).toBe('manual');
+    expect(isEventTriggersRunning()).toBe(false);
+
+    agent.resume('manual');
+    expect(isEventTriggersRunning()).toBe(true);
+  });
+
   it('H. background messages are not operator activity and never pause the loop', () => {
     for (const type of [
       'ai:notification',

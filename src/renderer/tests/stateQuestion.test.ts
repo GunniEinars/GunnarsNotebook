@@ -276,6 +276,24 @@ describe('renderStateEvidenceForPrompt', () => {
     expect(block).not.toContain('Reminders (');
   });
 
+  it('puts the activation on the LEAD line, so a trimmed block still cannot read as armed', () => {
+    const block = renderStateEvidenceForPrompt(
+      evidence({
+        matches: [
+          {
+            kind: 'mission',
+            label: 'RFI-901 — Steypa',
+            status: 'Saved — monitoring off',
+            detail: 'proactive monitoring is currently OFF',
+          },
+        ],
+      }),
+    );
+    const lead = block.split('\n')[1];
+    expect(lead).toContain('APP STATE');
+    expect(lead).toContain('Saved — monitoring off');
+  });
+
   it('renders a failed read as a failure, not as an empty result', () => {
     const block = renderStateEvidenceForPrompt(
       evidence({ ok: false, matches: [], total: 0, reason: 'database is locked', scope: 'unknown' }),

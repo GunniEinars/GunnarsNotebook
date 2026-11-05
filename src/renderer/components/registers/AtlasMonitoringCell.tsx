@@ -28,6 +28,9 @@ import type { MissionMonitoringState } from '../../lib/autonomousAgent/missionMo
  */
 const STATE_CLASS: Record<MissionMonitoringState, string> = {
   monitoring: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  // P1-03 — recorded, but the runtime that evaluates it is not running. It must
+  // not look like an active watch.
+  saved: 'border-slate-400/40 bg-slate-400/10 text-slate-600 dark:text-slate-300',
   needs_attention: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   completed: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   blocked: 'border-slate-400/40 bg-slate-400/10 text-slate-600 dark:text-slate-300',

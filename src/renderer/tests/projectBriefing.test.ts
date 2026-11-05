@@ -212,6 +212,26 @@ describe('briefing gather — commitments', () => {
     expect(briefing.commitments.map((c) => c.title).join(' ')).not.toContain('DECOY');
   });
 
+  it('a paused Mission is never given a "Monitoring" outcome label', async () => {
+    state.intents = [
+      intent({
+        id: 'mission-paused',
+        title: 'Resolve RFI-031',
+        status: 'paused',
+        commitmentKind: 'mission',
+        triggerKind: 'mission',
+        missionKind: 'rfi_resolution',
+        missionStatus: 'active',
+        missionTargetType: 'rfi',
+        missionTargetId: 'rfi-1',
+      }),
+    ];
+    const briefing = await gatherProjectBriefing(briefingOptions());
+    const commitment = briefing.commitments.find((c) => c.id === 'mission-paused');
+    expect(commitment?.activation).toBe('paused');
+    expect(commitment?.missionStatusLabel).toBeNull();
+  });
+
   it('marks a conditional schedule as an evaluation time, not a deadline', async () => {
     state.intents = [
       intent({ id: 'conditional', conditionType: 'task_open' }),

@@ -256,10 +256,22 @@ describe('busy day', () => {
     expect(attention?.textContent).toMatch(/Overdue tasks/);
     expect(attention?.textContent).toMatch(/Steypa/);
     expect(attention?.textContent).toMatch(/Atlas responsibilities/);
-    expect(attention?.textContent).toMatch(/2 ongoing/);
+    // P1-03 — this fixture runs with proactive monitoring OFF, so a persisted
+    // active Mission is SAVED, never "ongoing".
+    expect(attention?.textContent).toMatch(/2 saved — monitoring off/);
+    expect(attention?.textContent).not.toMatch(/2 ongoing/);
     expect(attention?.textContent).toMatch(/Proposed updates/);
     expect(attention?.textContent).toMatch(/Messages to classify/);
     expect(container.textContent).not.toMatch(/Nothing needs your attention right now/);
+  });
+
+  it('calls a saved Mission "ongoing" only when the runtime is live', async () => {
+    agentState = { isEnabled: true, loopState: 'observing', pauseReason: null };
+    buildMorningBriefing.mockResolvedValue(
+      briefing({ responsibilities: { needsAttention: 0, monitoring: 2 } }),
+    );
+    await renderCard();
+    expect(container.textContent).toMatch(/2 ongoing/);
   });
 
   it('shows monitoring as OFF when proactive monitoring is disabled', async () => {

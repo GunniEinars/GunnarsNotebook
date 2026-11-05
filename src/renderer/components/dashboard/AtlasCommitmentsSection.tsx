@@ -20,6 +20,10 @@ import {
   splitCommitments,
   type DisplayCommitment,
 } from '../../lib/autonomousAgent/commitmentsDisplay';
+import {
+  readCommitmentRuntimeSnapshot,
+  type CommitmentRuntimeSnapshot,
+} from '../../lib/autonomousAgent/commitmentStatus';
 import { formatDate } from '../../lib/dateFormat';
 import { useToast } from '../ui/toast';
 import { appError, appLog } from '../../store/useLogStore';
@@ -41,6 +45,7 @@ export function AtlasCommitmentsSection() {
   const toast = useToast();
   const [state, setState] = useState<LoadState>('loading');
   const [items, setItems] = useState<DisplayCommitment[]>([]);
+  const [runtime, setRuntime] = useState<CommitmentRuntimeSnapshot | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
 
@@ -100,7 +105,13 @@ export function AtlasCommitmentsSection() {
           }
         }),
       );
-      setItems(buildDisplayCommitments(rows, projects ?? [], targetDeadlines));
+      // P1-03 — the row's persisted status is not a claim that anything is
+      // running. The same runtime snapshot the confirmations use decides the
+      // label, so a saved watch can never render as "Watching" while monitoring
+      // is off.
+      const liveRuntime = await readCommitmentRuntimeSnapshot();
+      setRuntime(liveRuntime);
+      setItems(buildDisplayCommitments(rows, projects ?? [], targetDeadlines, liveRuntime));
       setState('ready');
     } catch (err) {
       // A load failure must be visible, not indistinguishable from "nothing
@@ -140,16 +151,65 @@ export function AtlasCommitmentsSection() {
   );
 
   const { missions, watching, routines, deferred, unconfirmed, resolved } = splitCommitments(items);
-  const activeCount = routines.length + deferred.length + watching.length + missions.length + unconfirmed.length;
+  const savedCount =
+    routines.length + deferred.length + watching.length + missions.length + unconfirmed.length;
+  const activeCount = items.filter((item) => item.activeNow === true).length;
+  // The banner must key on rows that are ACTUALLY saved-inert. A time reminder
+  // can be active with monitoring off (M1), and a routine in the group list must
+  // not make the panel claim everything is dormant.
+  const hasSavedRows = items.some((item) => item.activation === 'saved');
+  const dormant = runtime !== null && !runtime.monitoringEnabled && hasSavedRows;
+  const runnerNotRunning =
+    runtime !== null &&
+    runtime.monitoringEnabled &&
+    runtime.loopState === 'stopped' &&
+    hasSavedRows;
+  const paused =
+    runtime !== null &&
+    runtime.monitoringEnabled &&
+    runtime.loopState === 'paused' &&
+    hasSavedRows;
 
   return (
     <div data-testid="atlas-commitments-section">
       <div className="flex items-center gap-1.5 mb-2">
         <CalendarClock className="h-3.5 w-3.5 text-sky-400/80" />
         <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60">
-          Atlas Commitments{activeCount > 0 ? ` (${activeCount})` : ''}
+          Atlas Commitments{activeCount > 0 ? ` (${activeCount})` : savedCount > 0 ? ` (${savedCount} saved)` : ''}
         </p>
       </div>
+
+      {state === 'ready' && dormant && (
+        <p
+          className="text-[11px] text-amber-400/80 py-1.5"
+          data-testid="atlas-commitments-dormant"
+        >
+          Proactive monitoring is off — some commitments are saved, but Atlas is not evaluating
+          them. Enable it in Settings → AI. (Time-based reminders still run while the app is open.)
+        </p>
+      )}
+
+      {state === 'ready' && runnerNotRunning && (
+        <p
+          className="text-[11px] text-amber-400/80 py-1.5"
+          data-testid="atlas-commitments-dormant"
+        >
+          Proactive monitoring is enabled but not running — Missions and Watches are saved and not
+          being evaluated. (Time-based reminders still run while the app is open.)
+        </p>
+      )}
+
+      {state === 'ready' && paused && (
+        <p
+          className="text-[11px] text-amber-400/80 py-1.5"
+          data-testid="atlas-commitments-dormant"
+        >
+          Proactive monitoring is paused — saved Missions are not being evaluated by the sweep.
+          {runtime?.eventTriggersRunning
+            ? ' Event watches remain registered during an automatic pause.'
+            : ' Event watches are stopped while paused manually.'}
+        </p>
+      )}
 
       {state === 'loading' && (
         <p className="text-xs text-muted-foreground/50 py-2">Loading commitments…</p>
@@ -162,7 +222,7 @@ export function AtlasCommitmentsSection() {
         </div>
       )}
 
-      {state === 'ready' && activeCount === 0 && resolved.length === 0 && (
+      {state === 'ready' && savedCount === 0 && resolved.length === 0 && (
         <p className="text-xs text-muted-foreground/50 py-2">
           Atlas has nothing scheduled right now.
         </p>
@@ -308,6 +368,8 @@ function CommitmentRow({
       data-intent-id={intent.id}
       data-status={intent.status}
       data-commitment-kind={intent.commitmentKind}
+      data-activation={commitment.activation ?? ''}
+      data-active-now={commitment.activeNow === null ? '' : String(commitment.activeNow)}
       className="rounded-lg border border-border/40 bg-muted/10 p-2.5 text-xs"
     >
       <div className="flex items-start justify-between gap-2">

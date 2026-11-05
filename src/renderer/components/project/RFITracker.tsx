@@ -32,6 +32,9 @@ import {
   startRfiResolutionMonitoring,
 } from '../../lib/autonomousAgent/rfiResolution';
 import type { MissionMonitoringState } from '../../lib/autonomousAgent/missionMonitoring';
+import { missionRuntimeIsLive } from '../../lib/autonomousAgent/commitmentStatus';
+import { isManageableProject } from '../../lib/projectLifecycle';
+import { useCommitmentRuntimeSnapshot } from '../../lib/useCommitmentRuntime';
 import type { ScheduledIntent } from '../../lib/bindings';
 
 /**
@@ -41,6 +44,7 @@ import type { ScheduledIntent } from '../../lib/bindings';
  */
 const ATLAS_STATE_LABEL_KEY: Record<MissionMonitoringState, string> = {
   monitoring: 'project:atlasStateMonitoring',
+  saved: 'project:atlasStateSaved',
   needs_attention: 'project:atlasStateNeedsAttention',
   completed: 'project:atlasStateCompleted',
   blocked: 'project:atlasStateBlocked',
@@ -280,6 +284,9 @@ export function RFITracker({ project }: RFITrackerProps) {
   const [statusFilter, setStatusFilter] = useState<RfiStatus | 'all'>('all');
   const [missions, setMissions] = useState<ScheduledIntent[]>([]);
   const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
+  const commitmentRuntime = useCommitmentRuntimeSnapshot();
+  const missionRuntimeActive =
+    missionRuntimeIsLive(commitmentRuntime) && isManageableProject(project);
 
   const load = useCallback(async () => {
     try {
@@ -346,10 +353,18 @@ export function RFITracker({ project }: RFITrackerProps) {
         toast.info(t('project:atlasAlreadyMonitoring', { label: result.label }));
       } else {
         emitDataChanged({ type: 'event', action: 'create', id: result.mission.id, projectId: project.id });
-        toast.success(
-          t('project:atlasRfiMonitoringStarted', { label: result.label }),
-          r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
-        );
+        if (!missionRuntimeActive) {
+          // P1-03 — saved, not monitored.
+          toast.info(
+            t('project:atlasRfiMonitoringSavedOff', { label: result.label }),
+            r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
+          );
+        } else {
+          toast.success(
+            t('project:atlasRfiMonitoringStarted', { label: result.label }),
+            r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
+          );
+        }
       }
       await load();
     } catch (error) {
@@ -441,7 +456,10 @@ export function RFITracker({ project }: RFITrackerProps) {
                           status. The wrapper stops the click from toggling the row. */}
                       <span onClick={(e) => e.stopPropagation()} data-testid="rfi-atlas-cell">
                         <AtlasMonitoringCell
-                          state={rfiResolutionMonitoringState(pickRfiResolutionMission(missions, r.id))}
+                          state={rfiResolutionMonitoringState(
+                    pickRfiResolutionMission(missions, r.id),
+                    missionRuntimeActive,
+                  )}
                           stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
                           monitorLabel={t('project:monitorResolutionButton')}
                           monitorTitle={t('project:monitorResolutionHint')}

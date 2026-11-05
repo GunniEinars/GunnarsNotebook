@@ -369,14 +369,29 @@ export function renderStateEvidenceForPrompt(evidence: StateEvidence): string {
     const count = (kind: 'mission' | 'watch' | 'reminder') =>
       evidence.matches.filter((r) => r.kind === kind);
     const name = { mission: 'Missions', watch: 'Watches', reminder: 'Reminders' } as const;
+    // The LEAD line is the one canonical_state candidate most likely to survive
+    // the bundle's ceiling, and a saved row must never lose its activation there.
+    // The detailed per-family facts below carry it too; this is the guarantee
+    // that a TRIMMED block still cannot read as armed.
+    const statusText = (rows: StateFact[]): string => {
+      if (rows.length === 0) return '';
+      const counts = new Map<string, number>();
+      for (const r of rows) counts.set(String(r.status), (counts.get(String(r.status)) ?? 0) + 1);
+      return [...counts.entries()]
+        .map(([status, n]) => (n === rows.length ? status : `${n}× ${status}`))
+        .join(' / ')
+        .slice(0, 90);
+    };
     if (wanted === 'any') {
+      const status = statusText(evidence.matches);
       compact =
         `Missions ${count('mission').length}, Watches ${count('watch').length}, ` +
-        `Reminders ${count('reminder').length}.`;
+        `Reminders ${count('reminder').length}${status ? ` — ${status}` : ''}.`;
     } else {
       const rows = count(wanted);
+      const status = statusText(rows);
       compact = rows.length
-        ? `${name[wanted]} (${rows.length})${one(rows)}.`
+        ? `${name[wanted]} (${rows.length})${one(rows)}${status ? ` — ${status}` : ''}.`
         : `${name[wanted]}: none in this scope.`;
     }
   } else if (evidence.domain === 'tasks') {
@@ -422,7 +437,10 @@ export function renderStateEvidenceForPrompt(evidence: StateEvidence): string {
   lines.push(
     'This is what the application records NOW. Answer existence questions from this block. ' +
       'Never say a record does not exist unless this block, or a successful list tool result, says it does not. ' +
-      'If a cancelled or completed record is listed, never describe it as active. Model memory is not evidence.',
+      'If a cancelled or completed record is listed, never describe it as active. ' +
+      (evidence.domain === 'commitments'
+        ? 'A saved commitment is NOT proof that proactive monitoring is running: never call a row armed, actively watching, or certain to notify unless its state here says it is monitoring. Model memory is not evidence.'
+        : 'Model memory is not evidence.'),
   );
   return lines.join('\n');
 }

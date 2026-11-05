@@ -24,6 +24,11 @@
 import { tauriAdapter } from '../tauriAdapter';
 import { ipc } from '../ipc';
 import { isMission, isTerminalMissionStatus } from '../autonomousAgent/missions';
+import {
+  deriveCommitmentTruth,
+  readCommitmentRuntimeSnapshot,
+  type CommitmentRuntimeSnapshot,
+} from '../autonomousAgent/commitmentStatus';
 import { isCompletedTask, isOpenTask, isOverdueTask } from '../taskStatus';
 import type { ScheduledIntent } from '../bindings';
 import {
@@ -110,36 +115,57 @@ export function filterCommitmentsForQualifier(
 }
 
 /** Pure and exported for the guard tests: one row → one fact, never re-labelled. */
-export function commitmentFact(row: ScheduledIntent): StateFact {
+export function commitmentFact(
+  row: ScheduledIntent,
+  runtime?: CommitmentRuntimeSnapshot,
+): StateFact {
+  const truth = runtime ? deriveCommitmentTruth(row, runtime) : null;
+  // Only a SAVED row needs the dormancy explanation. A terminal row's status is
+  // already the whole truth, and repeating "the Mission completed" beside
+  // "Completed" is noise.
+  const inactiveNote =
+    truth && truth.activation === 'saved' ? truth.reasonSentence : '';
+
   if (commitmentKindOf(row) === 'mission') {
     const lifecycle = String(row.status ?? '');
     // A cancelled/paused Mission can still carry `missionStatus: 'active'` (the
     // outcome state and the lifecycle are separate columns). The visible status
     // must be the lifecycle one, so a cancelled Mission is never described as
     // active — the exact conflation this block exists to prevent.
-    const status =
+    const persistedStatus =
       lifecycle === 'cancelled' || lifecycle === 'expired' || lifecycle === 'paused'
         ? lifecycle
         : String(row.missionStatus || lifecycle || 'active');
+    // P1-03 — pending is not the same as being evaluated. When the live runtime
+    // says this Mission is not running, the FACT must say so; otherwise JARVIS
+    // reads "active" and tells the user it is being monitored.
+    const status = truth && !truth.active ? truth.label : persistedStatus;
+    const detail = [
+      labelOf(row.missionObjective, 80) || labelOf(row.missionKind, 40),
+      inactiveNote,
+    ]
+      .filter(Boolean)
+      .join(' — ');
     return {
       kind: 'mission',
       label: labelOf(row.title) || labelOf(row.missionObjective) || 'Untitled Mission',
       status,
-      detail: labelOf(row.missionObjective, 80) || labelOf(row.missionKind, 40),
+      detail: detail || undefined,
     };
   }
   if (commitmentKindOf(row) === 'watch') {
     return {
       kind: 'watch',
       label: labelOf(row.title) || 'Untitled watch',
-      status: String(row.status ?? 'pending'),
-      detail: labelOf(row.eventType, 60) || 'event',
+      status: truth && !truth.active ? truth.label : String(row.status ?? 'pending'),
+      detail: [labelOf(row.eventType, 60) || 'event', inactiveNote].filter(Boolean).join(' — '),
     };
   }
   return {
     kind: 'reminder',
     label: labelOf(row.title) || 'Untitled reminder',
-    status: String(row.status ?? 'pending'),
+    status: truth && !truth.active ? truth.label : String(row.status ?? 'pending'),
+    detail: inactiveNote || undefined,
   };
 }
 
@@ -184,6 +210,10 @@ export async function loadStateEvidence(
       const matching = filterCommitmentsForQualifier(rows, question.qualifier).filter(
         (row) => !kind || kind === 'any' || commitmentKindOf(row) === kind,
       );
+      // The live runtime is part of the FACT: a pending Mission with monitoring
+      // OFF is saved, not active. Reading it here keeps the prompt and the guard
+      // on the same evidence.
+      const runtime = await readCommitmentRuntimeSnapshot();
       return {
         domain,
         kind,
@@ -191,7 +221,7 @@ export async function loadStateEvidence(
         scope,
         projectId,
         readAt,
-        matches: matching.slice(0, 12).map(commitmentFact),
+        matches: matching.slice(0, 12).map((row) => commitmentFact(row, runtime)),
         total: rows.length,
         qualifier: question.qualifier,
       };

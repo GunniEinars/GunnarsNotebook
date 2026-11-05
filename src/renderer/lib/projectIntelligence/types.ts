@@ -79,6 +79,12 @@ export interface BriefingCommitment {
   recurrenceLabel: string | null;
   missionStatus: string | null;
   missionStatusLabel: string | null;
+  /**
+   * P1-03 — the runtime-aware activation (`monitoring`, `saved`, `paused`, …),
+   * or null when the caller had no runtime facts.
+   */
+  activation: string | null;
+  dormancyReason: string | null;
   evidence: BriefingEvidenceRef;
 }
 

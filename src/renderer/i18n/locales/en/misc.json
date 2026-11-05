@@ -450,7 +450,7 @@
   "atlasActivityWhy": "Why",
   "atlasActivitySnoozed": "snoozed",
   "atlasActivitySnoozeLabel": "Snooze:",
-  "atlasActivityMonitoring": "Atlas is monitoring your projects.",
+  "atlasActivityMonitoring": "Atlas records here what it does on your projects.",
   "atlasActivityWillAppear": "Actions will appear here.",
   "atlasActivityNoMatchFilter": "No entries match this filter.",
   "atlasActivityMoreCount": "+{{n}} more — view all in",

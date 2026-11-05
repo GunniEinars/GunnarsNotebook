@@ -352,7 +352,11 @@ class AutonomousAgent {
         return;
       }
       // Upgrading an automatic pause to a manual one is an operator decision.
+      // Stop the event layer here too: the fresh-pause branch below does, and a
+      // manual pause must mean "nothing background runs" whatever order the
+      // pause arrived in.
       this.pauseReason = 'manual';
+      stopEventTriggers();
       this.cancelAutoResume();
       eventBus.emit('agent:loop_state_changed', {
         state: this.loopState,
@@ -369,6 +373,12 @@ class AutonomousAgent {
     // cycle may start.
     this.cycleCancellation?.cancel(reason === 'manual' ? 'manual-pause' : 'auto-pause');
     if (reason === 'manual') {
+      // A MANUAL pause is the operator saying "stop background work". Event
+      // triggers are part of that commitment layer, so they stop too — otherwise
+      // a Watch would still fire while every surface says monitoring is paused.
+      // An AUTOMATIC pause (an interactive turn) deliberately keeps them: a
+      // short pause must not drop a watch notification.
+      stopEventTriggers();
       this.cancelAutoResume();
       appLog('[AutonomousAgent]', 'Paused manually — will stay paused until resumed');
     } else {
@@ -421,6 +431,9 @@ class AutonomousAgent {
     this.pauseReason = null;
     this.loopState = 'idle';
     this.beginCancellationRun();
+    // Restore the event layer a manual pause stopped. Idempotent, and harmless
+    // for an automatic resume where it never stopped.
+    startEventTriggers();
     this.cancelAutoResume();
     appLog(
       '[AutonomousAgent]',

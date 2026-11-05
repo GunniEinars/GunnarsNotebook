@@ -65,6 +65,8 @@ import {
 import { isOpenRisk, RISK_LEVEL_LABEL, riskLevel, riskScoreOf } from '../riskStatus';
 import { isMission, missionTargetLabel } from '../autonomousAgent/missions';
 import { humanizeDeliverableStatus } from '../autonomousAgent/missionAttentionText';
+import { loopIsLive, readCommitmentRuntimeSnapshot } from '../autonomousAgent/commitmentStatus';
+import { isManageableProject } from '../projectLifecycle';
 import { rfiLabel } from './deadlineReview';
 import type { Task, Rfi, Deliverable, ProjectRisk } from '../bindings';
 
@@ -155,6 +157,12 @@ const outputSchema = z.object({
     risks: z.number(),
     events: z.number(),
   }),
+  /** P1-03 — whether proactive monitoring is actually live for this review. */
+  atlasMonitoringActive: z.boolean(),
+  /** P1-03 — paused is not the same as off; the wording must not lie. */
+  atlasMonitoringPaused: z.boolean().optional(),
+  /** P1-03 — a Frozen/Closed project defers its Missions; not "monitoring off". */
+  atlasMonitoringParked: z.boolean().optional(),
 });
 export type ProjectPulseOutput = z.infer<typeof outputSchema>;
 
@@ -191,6 +199,14 @@ export interface PulseSnapshot {
   candidates: PulseCandidate[];
   candidateTotals: ProjectPulseOutput['candidateTotals'];
   truncated: boolean;
+  /**
+   * P1-03 — whether proactive monitoring is live. A Mission count is a record
+   * of responsibility, not proof that anything evaluates it; the evidence
+   * packet must say which one it is.
+   */
+  atlasMonitoringActive: boolean;
+  atlasMonitoringPaused: boolean;
+  atlasMonitoringParked: boolean;
 }
 
 function taskLabel(t: Task): string {
@@ -247,6 +263,20 @@ export async function buildPulseSnapshot(
     (ipc.scheduledIntent.list(projectId).catch(() => [])) as Promise<any[]>,
     (ipc.atlasActivity.list(projectId, true, false, 50).catch(() => [])) as Promise<any[]>,
   ]);
+
+  // P1-03 — read the runtime BEFORE any Mission fact is composed. A persisted
+  // `missionStatus: 'active'` is not "monitoring normally" while the loop is off
+  // or paused.
+  const commitmentRuntime = await readCommitmentRuntimeSnapshot();
+  // A Frozen/Closed project's Mission is DEFERRED, so global loop state alone
+  // would over-claim. The project row is already loaded above.
+  const projectManageable = isManageableProject(project);
+  const atlasMonitoringActive = loopIsLive(commitmentRuntime) && projectManageable;
+  const atlasMonitoringPaused =
+    commitmentRuntime.monitoringEnabled &&
+    commitmentRuntime.loopState === 'paused' &&
+    projectManageable;
+  const atlasMonitoringParked = !!project && !projectManageable;
 
   const candidates = new Map<string, PulseCandidate>();
   const totals = { tasks: 0, rfis: 0, deliverables: 0, risks: 0, events: 0 };
@@ -512,9 +542,13 @@ export async function buildPulseSnapshot(
       entityId: targetId,
       label,
       facts: [
-        m.missionLastImpact === 'material'
-          ? 'Atlas is monitoring this and found it may affect upcoming work'
-          : 'Atlas is monitoring this and needs your attention',
+        atlasMonitoringActive
+          ? m.missionLastImpact === 'material'
+            ? 'Atlas is monitoring this and found it may affect upcoming work'
+            : 'Atlas is monitoring this and needs your attention'
+          : m.missionLastImpact === 'material'
+            ? 'Atlas has a saved responsibility for this and found it may affect upcoming work'
+            : 'Atlas has a saved responsibility for this and needs your attention',
       ],
       severity: 88,
       suggested: 'priority',
@@ -548,6 +582,9 @@ export async function buildPulseSnapshot(
     windowDays,
     counts,
     candidates: bounded,
+    atlasMonitoringActive,
+    atlasMonitoringPaused,
+    atlasMonitoringParked,
     candidateTotals: totals,
     // True when the bounded packet carried fewer rows than the project has
     // candidate-bearing ones. The COUNTS above are never truncated, so "14
@@ -618,7 +655,13 @@ export function renderPulseEvidence(snapshot: PulseSnapshot): string {
     `- RFIs: ${c.rfis.awaiting} awaiting a response, ${c.rfis.overdue} overdue, ${c.rfis.dueSoon} due inside the window, ${c.rfis.answeredThisWindow} answered in this window`,
     `- deliverables: ${c.deliverables.open} open, ${c.deliverables.overdue} overdue, ${c.deliverables.dueSoon} due inside the window, ${c.deliverables.issuedThisWindow} issued in this window`,
     `- risks: ${c.risks.open} open (${c.risks.critical} critical, ${c.risks.high} high)`,
-    `- Atlas: ${c.atlas.missionsMonitoring} responsibilities monitoring normally, ${c.atlas.missionsNeedingAttention} needing attention, ${c.atlas.missionsCompletedThisWindow} completed in this window, ${c.atlas.attentionUnresolved} unresolved attention items`,
+    snapshot.atlasMonitoringActive
+      ? `- Atlas: ${c.atlas.missionsMonitoring} responsibilities monitoring normally, ${c.atlas.missionsNeedingAttention} needing attention, ${c.atlas.missionsCompletedThisWindow} completed in this window, ${c.atlas.attentionUnresolved} unresolved attention items`
+      : snapshot.atlasMonitoringPaused
+        ? `- Atlas: proactive monitoring is PAUSED — ${c.atlas.missionsMonitoring} responsibilities are saved but not being evaluated right now, ${c.atlas.missionsNeedingAttention} need attention, ${c.atlas.missionsCompletedThisWindow} completed in this window, ${c.atlas.attentionUnresolved} unresolved attention items`
+        : snapshot.atlasMonitoringParked
+          ? `- Atlas: this project is FROZEN, CLOSED or in an unrecognised state — ${c.atlas.missionsMonitoring} responsibilities are saved but deferred, ${c.atlas.missionsNeedingAttention} need attention, ${c.atlas.missionsCompletedThisWindow} completed in this window, ${c.atlas.attentionUnresolved} unresolved attention items`
+          : `- Atlas: proactive monitoring is OFF — ${c.atlas.missionsMonitoring} responsibilities are saved but not being evaluated, ${c.atlas.missionsNeedingAttention} need attention, ${c.atlas.missionsCompletedThisWindow} completed in this window, ${c.atlas.attentionUnresolved} unresolved attention items`,
     `- upcoming project events: ${c.eventsUpcoming}`,
     '',
     'CANDIDATES (reference ONLY these keys):',
@@ -786,6 +829,9 @@ async function execute(input: ProjectPulseInput, context: SkillExecutionContext)
     generatedAt: snapshot.generatedAt,
     truncated: snapshot.truncated,
     candidateTotals: snapshot.candidateTotals,
+    atlasMonitoringActive: snapshot.atlasMonitoringActive,
+    atlasMonitoringPaused: snapshot.atlasMonitoringPaused,
+    atlasMonitoringParked: snapshot.atlasMonitoringParked,
   };
 }
 
@@ -831,7 +877,7 @@ export function renderProjectPulse(output: ProjectPulseOutput): string {
   lines.push(
     '',
     'Atlas responsibilities',
-    `  • ${c.atlas.missionsNeedingAttention} needing attention, ${c.atlas.missionsMonitoring} monitoring normally`,
+    `  • ${c.atlas.missionsNeedingAttention} needing attention, ${c.atlas.missionsMonitoring} responsibilities on record`,
   );
   if (c.tasks.overdue + c.rfis.overdue + c.deliverables.overdue > 0) {
     lines.push(

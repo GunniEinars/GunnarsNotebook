@@ -31,6 +31,8 @@ import {
     type DeliverableMonitoringState,
 } from '../../lib/autonomousAgent/deliverableIssuance';
 import { isOpenDeliverable } from '../../lib/registerStatus';
+import { missionRuntimeIsLive } from '../../lib/autonomousAgent/commitmentStatus';
+import { useCommitmentRuntimeSnapshot } from '../../lib/useCommitmentRuntime';
 import { AtlasMonitoringCell } from '../registers/AtlasMonitoringCell';
 import type { ScheduledIntent } from '../../lib/bindings';
 
@@ -111,6 +113,7 @@ const STATUS_LABEL_KEY: Record<DeliverableStatus, string> = {
  */
 const ATLAS_STATE_LABEL_KEY: Record<DeliverableMonitoringState, string> = {
     monitoring: 'project:atlasStateMonitoring',
+    saved: 'project:atlasStateSaved',
     needs_attention: 'project:atlasStateNeedsAttention',
     completed: 'project:atlasStateCompleted',
     blocked: 'project:atlasStateBlocked',
@@ -164,6 +167,13 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
     const loadedIdRef = useRef<string | null>(null);
     const [missions, setMissions] = useState<ScheduledIntent[]>([]);
     const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
+    const commitmentRuntime = useCommitmentRuntimeSnapshot();
+    // The Mission evaluator defers a Frozen/Closed project, so a live loop is
+    // not enough for the badge. Unknown project facts fail closed.
+    const projectManageable =
+      commitmentRuntime.projectLifecycleKnown &&
+      commitmentRuntime.manageableProjectIds.has(projectId);
+    const missionRuntimeActive = missionRuntimeIsLive(commitmentRuntime) && projectManageable;
 
     // Load data
     const loadData = useCallback(async () => {
@@ -322,10 +332,19 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                 // stays IPC-only and free of the tool executor, so no import cycle).
                 emitDataChanged({ type: 'event', action: 'create', id: result.mission.id, projectId });
                 const due = item.plannedDue && item.plannedDue > 0 ? item.plannedDue : null;
-                toast.success(
-                    t('project:atlasMonitoringStarted', { label: result.label }),
-                    due ? t('project:atlasMonitoringStartedDue', { date: formatDate(due) }) : undefined,
-                );
+                if (!missionRuntimeActive) {
+                    // P1-03 — saved, not monitored. The register badge says the
+                    // same thing, and enabling monitoring later changes both.
+                    toast.info(
+                        t('project:atlasMonitoringSavedOff', { label: result.label }),
+                        due ? t('project:atlasMonitoringStartedDue', { date: formatDate(due) }) : undefined,
+                    );
+                } else {
+                    toast.success(
+                        t('project:atlasMonitoringStarted', { label: result.label }),
+                        due ? t('project:atlasMonitoringStartedDue', { date: formatDate(due) }) : undefined,
+                    );
+                }
             }
             await loadData();
         } catch (error) {
@@ -442,7 +461,10 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                         </TableCell>
                                         <TableCell>
                                             <AtlasMonitoringCell
-                                                state={deliverableMonitoringState(pickDeliverableMission(missions, item.id))}
+                                                state={deliverableMonitoringState(
+                        pickDeliverableMission(missions, item.id),
+                        missionRuntimeActive,
+                    )}
                                                 stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
                                                 monitorLabel={t('project:monitorIssuanceButton')}
                                                 monitorTitle={t('project:monitorIssuanceHint')}

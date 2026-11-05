@@ -49,6 +49,11 @@ import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 import { emitDomainEventForMutation, isDomainEventType, domainEventEntry, parseEventFilter } from './autonomousAgent/domainEvents';
 import { isMissionKind, missionEntry } from './autonomousAgent/missions';
 import { findActiveMission } from './autonomousAgent/missionMonitoring';
+import {
+  deriveCommitmentTruth,
+  describeCommitmentDormancy,
+  readCommitmentRuntimeSnapshot,
+} from './autonomousAgent/commitmentStatus';
 import { runSkill, getSkill, renderSkillResult } from './skills';
 import { getChatTools } from './toolSchemas';
 
@@ -12537,17 +12542,41 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // §21: the confirmation is built from the SAVED canonical record
           // (srIntent, what actually landed), never echoed from the
           // request's own arguments.
+          //
+          // P1-03 — time-based commitments run on the app heartbeat, NOT on the
+          // proactive AI loop, so they stay truthful with monitoring OFF. They
+          // cannot run after the app closes, however, and the confirmation must
+          // not imply otherwise.
+          const srRuntime = await readCommitmentRuntimeSnapshot();
+          const srTruth = deriveCommitmentTruth(srIntent, srRuntime);
+          if (!srTruth.active) {
+            if (rule) {
+              // A recurring Routine still has a cadence and a first check; keep
+              // those facts (a generic dormancy sentence loses them) and add the
+              // truthful runner caveat.
+              return {
+                content: srSkillName
+                  ? `Routine saved — I'll run "${srSkillName}" ${describeRecurrence(rule)}${condNote} while Gunnars Notebook is running, but the reminder runner is not active right now (normally shortly after launch). First check: ${formatDate(srIntent.fireAt)}.`
+                  : `Routine saved — I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote} while Gunnars Notebook is running, but the reminder runner is not active right now (normally shortly after launch). First check: ${formatDate(srIntent.fireAt)}.`,
+              };
+            }
+            return {
+              content:
+                `Reminder saved for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote} — but ` +
+                `${describeCommitmentDormancy(srTruth)}. It will not fire until the reminder runner is active (normally shortly after launch).`,
+            };
+          }
           if (rule) {
             return {
               content: srSkillName
-                ? `I'll run "${srSkillName}" ${describeRecurrence(rule)}${condNote}. First check: ${formatDate(srIntent.fireAt)}. You'll only hear from me if it finds something worth reporting.`
-                : `I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote}. First check: ${formatDate(srIntent.fireAt)}.`,
+                ? `I'll run "${srSkillName}" ${describeRecurrence(rule)}${condNote} while Gunnars Notebook is running. First check: ${formatDate(srIntent.fireAt)}. You'll only hear from me if it finds something worth reporting.`
+                : `I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote} while Gunnars Notebook is running. First check: ${formatDate(srIntent.fireAt)}.`,
             };
           }
           return {
             content: srSkillName
-              ? `I'll run "${srSkillName}" on ${formatDate(srIntent.fireAt)}. You'll only hear from me if it finds something worth reporting.`
-              : `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}.`,
+              ? `I'll run "${srSkillName}" on ${formatDate(srIntent.fireAt)} while Gunnars Notebook is running. You'll only hear from me if it finds something worth reporting.`
+              : `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}. It fires while Gunnars Notebook is running, or at the next launch if it was closed.`,
           };
         }
 
@@ -12564,21 +12593,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // live model correctly refused to guess the event or the objective and
           // the user was told the app could not say. These fields are stored on
           // the same row and are safe to read; nothing here mutates.
-          let monitoring: string;
-          try {
-            // Dynamic import: `useAutonomousAgentStore` statically imports the
-            // loop, which imports this module (DATA_CHANGED_EVENT). A static
-            // import here would be a cycle.
-            const { useAutonomousAgentStore } = await import('../store/useAutonomousAgentStore');
-            const s = useAutonomousAgentStore.getState();
-            monitoring = !s.isEnabled
-              ? 'OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI'
-              : s.loopState === 'paused'
-                ? `enabled but PAUSED (${s.pauseReason ?? 'paused'}) — nothing is evaluated while it is paused`
-                : 'enabled';
-          } catch {
-            monitoring = 'unknown (the runtime status could not be read)';
-          }
+          // ONE projection for the whole read: the same facts the confirmations,
+          // Dashboard and verified current-state block use. Never `isEnabled`
+          // from the UI store — the permission is `autonomousAgentEnabled`.
+          const lrRuntime = await readCommitmentRuntimeSnapshot();
+          const monitoring = !lrRuntime.monitoringEnabled
+            ? 'OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI'
+            : lrRuntime.loopState === 'stopped'
+              ? 'enabled but NOT RUNNING — event watches and Missions are not evaluated'
+              : lrRuntime.loopState === 'paused'
+                ? lrRuntime.eventTriggersRunning
+                  ? `enabled but PAUSED (${lrRuntime.pauseReason ?? 'paused'}) — the scheduled Mission sweep is paused; event watches remain registered`
+                  : `enabled but PAUSED (${lrRuntime.pauseReason ?? 'paused'}) — no commitment is being evaluated`
+                : 'enabled and running';
           const eventTarget = (filter: string): string => {
             try {
               const f = JSON.parse(filter || '{}');
@@ -12595,6 +12622,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               lrRows
                 .map((r) => {
                   const condition = r.conditionType !== 'always' ? ` (only if ${r.conditionType.replace(/_/g, ' ')})` : '';
+                  // Persisted status and live activation are DIFFERENT facts: a
+                  // pending watch with monitoring OFF is saved, not watching.
+                  const truth = deriveCommitmentTruth(r, lrRuntime);
                   if (r.commitmentKind === 'routine') {
                     let rule: ReturnType<typeof JSON.parse> | null = null;
                     try {
@@ -12603,7 +12633,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                       rule = null;
                     }
                     const cadence = rule ? describeRecurrence(rule) : 'recurring';
-                    return `• ROUTINE — ${cadence} — "${r.title}" [${r.status}], next ${formatDate(r.fireAt)}${condition}`;
+                    return `• ROUTINE — ${cadence} — "${r.title}" [${r.status}], next ${formatDate(r.fireAt)}${condition} — activation: ${truth.label}`;
                   }
                   if (r.commitmentKind === 'mission') {
                     const target =
@@ -12616,12 +12646,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                         : r.triggerKind === 'event'
                           ? `event trigger ${r.eventType || '(no event type)'}${eventTarget(r.eventFilter)}`
                           : `scheduled ${formatDate(r.fireAt)}`;
-                    return `• MISSION [${r.missionStatus || 'active'}] — "${r.title}" — objective: ${r.missionObjective || '(not recorded)'} — target: ${target} — ${trigger}${condition}`;
+                    return `• MISSION [${r.missionStatus || 'active'}] — "${r.title}" — objective: ${r.missionObjective || '(not recorded)'} — target: ${target} — ${trigger}${condition} — activation: ${truth.label}`;
                   }
                   if (r.triggerKind === 'event') {
-                    return `• WATCH — "${r.title}" [${r.status}] — event trigger ${r.eventType || '(no event type)'}${eventTarget(r.eventFilter)} — action ${r.action || 'notify'}${condition}`;
+                    return `• WATCH — "${r.title}" [${r.status}] — event trigger ${r.eventType || '(no event type)'}${eventTarget(r.eventFilter)} — action ${r.action || 'notify'}${condition} — activation: ${truth.label}`;
                   }
-                  return `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]${condition}`;
+                  return `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]${condition} — activation: ${truth.label}`;
                 })
                 .join('\n') +
               `\n\nProactive monitoring: ${monitoring}.`,
@@ -12769,6 +12799,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           emitDataChanged({ type: 'event', action: 'create', id: mission.id, projectId: mProjRes.id });
+          // P1-03 — the saved row is not proof that anything evaluates it. The
+          // confirmation is composed from the SAME projection the Dashboard and
+          // JARVIS use, so it can never promise monitoring the runtime cannot do.
+          const runtime = await readCommitmentRuntimeSnapshot();
+          const truth = deriveCommitmentTruth(verified, runtime);
+          if (!truth.active) {
+            const enableHint =
+              truth.reason === 'monitoring-off'
+                ? ' Enable proactive monitoring in Settings → AI to let it run.'
+                : '';
+            return {
+              content: `Mission created — but ${describeCommitmentDormancy(truth)}. It is saved.${enableHint}`,
+            };
+          }
           return {
             content: `Mission created — I'll keep on ${missionTarget.label} until it's resolved${
               monitorImpact ? ', and tell you if it starts affecting upcoming work' : ''
@@ -12894,6 +12938,21 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           emitDataChanged({ type: 'event', action: 'create', id: intent.id, projectId: wProjRes.id });
+          // P1-03 — the same truth rule as `create_mission`. A saved watch is
+          // not an armed observer; only a live event subscription can notify.
+          const runtime = await readCommitmentRuntimeSnapshot();
+          const truth = deriveCommitmentTruth(storedWatch, runtime);
+          if (!truth.active) {
+            const enableHint =
+              truth.reason === 'monitoring-off'
+                ? ' Enable proactive monitoring in Settings → AI to arm it.'
+                : '';
+            return {
+              content:
+                `Watch saved for "${watched.label}" — but ${describeCommitmentDormancy(truth)}. ` +
+                `No ${wAction === 'run_skill' ? 'action' : 'notification'} will run until it becomes eligible.${enableHint}`,
+            };
+          }
           return {
             content: `Watching "${watched.label}". I'll ${
               wAction === 'run_skill' ? `run ${wArgs.skillId}` : 'let you know'

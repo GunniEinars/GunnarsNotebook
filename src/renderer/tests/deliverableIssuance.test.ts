@@ -233,7 +233,11 @@ describe('register display state', () => {
     ['blocked', 'blocked'],
     ['', null],
   ])('missionStatus %s renders as %s', (missionStatus, expected) => {
-    expect(deliverableMonitoringState(missionRow({ missionStatus }))).toBe(expected);
+    expect(deliverableMonitoringState(missionRow({ missionStatus }), true)).toBe(expected);
+  });
+
+  it('a caller with no runtime facts gets the fail-closed `saved`, never `monitoring`', () => {
+    expect(deliverableMonitoringState(missionRow({ missionStatus: 'active' }))).toBe('saved');
   });
 
   it('a cancelled LIFECYCLE disappears (the user stopped it) while a terminal OUTCOME is still reported', () => {

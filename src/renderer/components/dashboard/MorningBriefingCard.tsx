@@ -199,6 +199,13 @@ export function MorningBriefingCard() {
           : 'dashboard:loopStatePaused'
       : LOOP_LABEL_KEY[loopState] ?? 'dashboard:loopStateStopped';
   const monitoringLive = monitoringEnabled && loopState !== 'paused' && loopState !== 'stopped';
+  // P1-03 — a persisted "active" Mission is not proof it is being evaluated.
+  // The count is real; the WORD must match the runtime, not the row status.
+  const responsibilityCountKey = monitoringLive
+    ? 'briefing:responsibilityMonitoring'
+    : monitoringEnabled && loopState === 'paused'
+      ? 'briefing:responsibilityPaused'
+      : 'briefing:responsibilitySaved';
 
   const header = (
     <div className="flex items-start justify-between gap-4">
@@ -326,7 +333,7 @@ export function MorningBriefingCard() {
       title: t('briefing:responsibilities'),
       detail:
         briefing.responsibilities.monitoring > 0
-          ? t('briefing:responsibilityMonitoring', { n: briefing.responsibilities.monitoring })
+          ? t(responsibilityCountKey, { n: briefing.responsibilities.monitoring })
           : undefined,
       count: briefing.responsibilities.needsAttention,
       onClick: () => navigate('/activity'),
@@ -678,7 +685,7 @@ export function MorningBriefingCard() {
         {briefing.responsibilities.monitoring > 0 && briefing.responsibilities.needsAttention === 0 && !degraded.includes('missions') ? (
           <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="briefing-responsibilities">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('briefing:responsibilityMonitoring', { n: briefing.responsibilities.monitoring })}
+            {t(responsibilityCountKey, { n: briefing.responsibilities.monitoring })}
           </p>
         ) : null}
 

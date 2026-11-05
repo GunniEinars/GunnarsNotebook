@@ -96,8 +96,9 @@ export function findActiveDeliverableIssuanceMission(
  */
 export function deliverableMonitoringState(
   intent: ScheduledIntent | null | undefined,
+  runtimeActive = false,
 ): DeliverableMonitoringState | null {
-  return missionMonitoringState(intent, DELIVERABLE_ISSUANCE_MISSION_KIND);
+  return missionMonitoringState(intent, DELIVERABLE_ISSUANCE_MISSION_KIND, runtimeActive);
 }
 
 /**

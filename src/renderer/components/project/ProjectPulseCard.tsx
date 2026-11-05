@@ -36,6 +36,8 @@ import { toolExecutor } from '../../lib/toolExecutor';
 import { createSystemAuthority } from '../../lib/atlasRuntime/mutationAuthority';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { loadLatestProjectPulse, saveLatestProjectPulse } from '../../lib/pulseStore';
+import { loopIsLive } from '../../lib/autonomousAgent/commitmentStatus';
+import { useCommitmentRuntimeSnapshot } from '../../lib/useCommitmentRuntime';
 
 /** Entity type → the project tab that shows that record. The app's existing routes. */
 const ENTITY_TAB: Record<string, string> = {
@@ -65,6 +67,28 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
   const [running, setRunning] = React.useState(false);
   const [result, setResult] = React.useState<ProjectPulseOutput | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const runtime = useCommitmentRuntimeSnapshot();
+  // A stored review is a SNAPSHOT. Its responsibility sentence is present tense,
+  // so the current runtime decides whether it may still be shown as live.
+  const projectManageable =
+    runtime.projectLifecycleKnown && runtime.manageableProjectIds.has(projectId);
+  const monitoringLiveNow = loopIsLive(runtime) && projectManageable;
+  const monitoringPausedNow =
+    runtime.monitoringEnabled && runtime.loopState === 'paused' && projectManageable;
+  const atlasLineKey =
+    result?.atlasMonitoringActive === undefined
+      ? 'project:pulseAtlasLineUnknown'
+      : !runtime.projectLifecycleKnown
+        ? 'project:pulseAtlasLineProjectUnknown'
+        : !projectManageable
+          ? 'project:pulseAtlasLineParked'
+          : monitoringLiveNow
+            ? 'project:pulseAtlasLine'
+            : monitoringPausedNow
+              ? 'project:pulseAtlasLinePaused'
+              : 'project:pulseAtlasLineSaved';
+  const pulseMonitoringStale =
+    result?.atlasMonitoringActive === true && !monitoringLiveNow;
 
   const [weekday, setWeekday] = React.useState(String(new Date().getDay()));
   const [scheduling, setScheduling] = React.useState(false);
@@ -192,6 +216,22 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
     navigate(`/projects/${projectId}?tab=${tab}`);
   };
 
+  // A stored review's item reasons were written while a particular runtime was
+  // live. If monitoring is not live NOW, a present-tense "Atlas is monitoring"
+  // must not survive into the card; say when it was true instead.
+  const reviewTextForDisplay = (text: string): string => {
+    if (monitoringLiveNow && result?.atlasMonitoringActive === true) return text;
+    return text
+      .replace(
+        /Atlas is monitoring/gi,
+        'Atlas was monitoring when this review was generated',
+      )
+      .replace(
+        /Atlas is actively (tracking|watching)/gi,
+        'Atlas was actively $1 when this review was generated',
+      );
+  };
+
   const renderItems = (items: PulseItem[], numbered: boolean) => (
     <ul className="space-y-1.5">
       {items.map((item, index) => (
@@ -200,7 +240,9 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
           {!numbered && <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/50" />}
           <span className="flex-1 min-w-0">
             <span className="font-medium">{item.label}</span>
-            {item.reason && <span className="text-muted-foreground"> — {item.reason}</span>}
+            {item.reason && (
+              <span className="text-muted-foreground"> — {reviewTextForDisplay(item.reason)}</span>
+            )}
           </span>
           <button
             type="button"
@@ -267,7 +309,7 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
         {result && (
           <div className="space-y-3" data-testid="project-pulse-result">
             <p className="text-xs font-medium leading-relaxed" data-testid="project-pulse-headline">
-              {result.headline}
+              {reviewTextForDisplay(result.headline)}
             </p>
 
             {result.synthesis === 'deterministic' && (
@@ -314,10 +356,18 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
             {/* The deterministic register summary — always present, so a failed
                 written review still leaves the PM with the facts (brief §29). */}
             <div className="rounded-lg border bg-muted/20 px-3 py-2 text-[11px] space-y-0.5" data-testid="project-pulse-counts">
-              <p className="font-medium">{t('project:pulseAtlasLine', {
+              <p className="font-medium">{t(atlasLineKey, {
                 attention: c!.atlas.missionsNeedingAttention,
                 monitoring: c!.atlas.missionsMonitoring,
               })}</p>
+              {pulseMonitoringStale && (
+                <p
+                  className="text-[10px] text-amber-600 dark:text-amber-400"
+                  data-testid="project-pulse-monitoring-stale"
+                >
+                  {t('project:pulseMonitoringStale')}
+                </p>
+              )}
               {/* A project where Atlas owns nothing is the one place the review
                   has an obvious next action. It links to the setup card on this
                   same tab — no routing, and nothing is created by following it. */}

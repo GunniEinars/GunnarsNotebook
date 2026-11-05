@@ -70,10 +70,14 @@ import {
   startRfiResolutionMonitoring,
 } from '../lib/autonomousAgent/rfiResolution';
 import type { MissionMonitoringState } from '../lib/autonomousAgent/missionMonitoring';
+import { missionRuntimeIsLive } from '../lib/autonomousAgent/commitmentStatus';
+import { isManageableProject } from '../lib/projectLifecycle';
+import { useCommitmentRuntimeSnapshot } from '../lib/useCommitmentRuntime';
 
 /** Atlas monitoring state → label key; the RFI's own status stays authoritative. */
 const ATLAS_STATE_LABEL_KEY: Record<MissionMonitoringState, string> = {
   monitoring: 'project:atlasStateMonitoring',
+  saved: 'project:atlasStateSaved',
   needs_attention: 'project:atlasStateNeedsAttention',
   completed: 'project:atlasStateCompleted',
   blocked: 'project:atlasStateBlocked',
@@ -673,6 +677,15 @@ export function RfiLog() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [missions, setMissions] = useState<ScheduledIntent[]>([]);
   const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
+  const commitmentRuntime = useCommitmentRuntimeSnapshot();
+  const missionRuntimeActive = missionRuntimeIsLive(commitmentRuntime);
+  // A Mission on a Frozen/Closed project is DEFERRED, so the loop being live is
+  // not enough for a per-row "Monitoring" badge. An unknown project fails
+  // closed for the badge (it does not hide the RFI itself).
+  const missionActiveForProject = (projectId: string): boolean => {
+    const project = projects.find((p) => p.id === projectId);
+    return missionRuntimeActive && !!project && isManageableProject(project);
+  };
   const [loading, setLoading] = useState(true);
   /** The register read failed — shown as a failure, never as "no RFIs". */
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -825,10 +838,18 @@ export function RfiLog() {
         toast.info(t('project:atlasAlreadyMonitoring', { label: result.label }));
       } else {
         emitDataChanged({ type: 'event', action: 'create', id: result.mission.id, projectId: r.projectId });
-        toast.success(
-          t('project:atlasRfiMonitoringStarted', { label: result.label }),
-          r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
-        );
+        if (!missionRuntimeActive) {
+          // P1-03 — the Mission is saved; it is not being monitored.
+          toast.info(
+            t('project:atlasRfiMonitoringSavedOff', { label: result.label }),
+            r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
+          );
+        } else {
+          toast.success(
+            t('project:atlasRfiMonitoringStarted', { label: result.label }),
+            r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
+          );
+        }
       }
       await load();
     } catch (error) {
@@ -1281,7 +1302,10 @@ export function RfiLog() {
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`} onClick={(e) => e.stopPropagation()} data-testid="rfi-atlas-cell">
                           <AtlasMonitoringCell
-                            state={rfiResolutionMonitoringState(pickRfiResolutionMission(missions, r.id))}
+                                      state={rfiResolutionMonitoringState(
+                                        pickRfiResolutionMission(missions, r.id),
+                                        missionActiveForProject(r.projectId),
+                                      )}
                             stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
                             monitorLabel={t('project:monitorResolutionButton')}
                             monitorTitle={t('project:monitorResolutionHint')}

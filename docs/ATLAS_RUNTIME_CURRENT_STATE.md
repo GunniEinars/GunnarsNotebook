@@ -3408,3 +3408,84 @@ unchanged. Installed production remains **v3.79.38-rc.1**; no installer was buil
 
 Record and acceptance evidence: [`ONE_ATLAS_BRANDING.md`](ONE_ATLAS_BRANDING.md) and
 [`acceptance-evidence/2026-11-04-one-atlas-logo-replacement/`](acceptance-evidence/2026-11-04-one-atlas-logo-replacement/).
+
+---
+
+## 39. P1-03 — Mission and Watch commitment truthfulness (native-accepted, committed locally 2026-11-05)
+
+**Status: NATIVE-ACCEPTED and CLOSED. Committed locally; NOT installed, NOT pushed, NOT tagged.
+Installed production v3.79.38-rc.1 is unchanged and was not launched or modified.** Native WebView2
+acceptance ran on an unbundled changed-source build (SHA-256
+`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`, 28,490,091 bytes) against an
+isolated data root and a deterministic localhost provider: **77/77 checks**. Evidence:
+[`acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md`](acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md)
+and
+[`acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`](acceptance-evidence/2026-11-04-p1-03-native/REPORT.md).
+
+A `scheduled_intents` row is a RECORD OF INTENT. It is not proof that anything evaluates it.
+`autonomousAgentEnabled` is OFF by default, Missions run only from the loop's sweep / target events,
+and event Watches run only while the semantic event subscription is registered. Time reminders are
+the exception: `commitmentRuntime` evaluates them on the app heartbeat independently of proactive
+monitoring (M1).
+
+### ONE projection
+
+`src/renderer/lib/autonomousAgent/commitmentStatus.ts`:
+
+- `readCommitmentRuntimeSnapshot()` reads `autonomousAgentEnabled`, the loop state, the pause reason,
+  `isEventTriggersRunning()` and `isCommitmentRuntimeRunning()`.
+- `deriveCommitmentTruth(row, runtime)` returns `monitoring` only when that row's evaluator is live;
+  otherwise `saved` with a reason. Terminal/paused rows keep their own labels.
+- `describeCommitmentDormancy()` produces the truthful confirmation fragment.
+
+**Consumers:** `create_mission`, `watch_for_event`, `schedule_reminder`, `list_reminders`,
+`commitmentsDisplay` / the Atlas Commitments panel, `assistant/stateEvidence` + the verified-state
+prompt rule, `MorningBriefingCard`, `projectIntelligence/briefing`, `projectPulse` evidence, and the
+RFI/Deliverable register badge + creation toasts and the onboarding hand-over.
+
+### State contract
+
+| Persisted | Runtime | User-facing |
+|---|---|---|
+| Mission/Watch pending | monitoring OFF or loop stopped | **Saved — monitoring off**; no evaluation/notification |
+| Mission pending | loop running | **Monitoring**; sweep + target events |
+| Watch pending | event triggers registered | **Watching**; fires on the event |
+| Time reminder pending | commitment runtime running | **Scheduled**; fires while the app is open |
+| Persisted paused | — | **Paused** |
+| Cancelled/expired/fired/completed/blocked | — | terminal label |
+| Manual pause | event triggers stopped | **Saved** (not armed) |
+| Automatic pause | event triggers remain registered | Watches **Watching**; Missions **Saved** (sweep paused) |
+| Frozen/Closed project | Mission deferral | **Saved — project parked** (creation through the onboarding IPC path is not lifecycle-gated — N-01, recorded) |
+| Unrecognised lifecycle value | never manageable | **Saved — project state unknown** |
+| Project read failure | unknown authority | **Saved — project state unknown** (fail-closed) |
+
+The old unconditional strings — `"Mission created — I'll keep on …"` and
+`"Watching … I'll let you know …"` — are now emitted only when the projection is actually live.
+A dormant creation says it is saved and that no notification/action will run until monitoring is
+enabled and running.
+
+**Native corrections after the first changed-source run:** the onboarding "Monitor selected" outcome
+now requires the loop live **and** the project manageable (a Frozen project previously said "Atlas is
+now monitoring 1 new item(s)"); an unrecognised lifecycle reports the real "state unknown" distinction
+rather than "parked"; and the verified-state compact LEAD line carries the activation so a
+context-budget trim cannot drop the status.
+
+### Unchanged
+
+No scheduler, agent, executor, approval path, cloud egress, register-write authority or schema
+migration. No autonomous execution was enabled to make a test pass.
+
+### Limitations
+
+**Native WebView2 acceptance PASSED** (77/77) on the unbundled changed-source build, with an isolated
+synthetic database and a deterministic localhost provider — live model quality is NOT verified.
+Event occurrences while the app is closed are not replayed; a due time reminder recovers on next
+launch. An automatic pause keeps event Watches armed by design (proved natively: a watched task
+completed during the automatic pause fired). The auto→manual pause upgrade has no supported UI
+control (the Dashboard offers Resume while paused) and remains unit/integration-verified.
+
+**N-01 observation (pre-existing, not changed here):** `startRfiResolutionMonitoring` /
+`startDeliverableIssuanceMonitoring` persist through `ipc.scheduledIntent.create`, bypassing the
+renderer lifecycle gate, so a Mission row can be stored on a Frozen project; the evaluator defers it
+and every P1-03 surface says Saved. `project_create` also stores a raw `lifecycle` value. Both are
+lifecycle-authority issues for N-01.

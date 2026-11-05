@@ -235,7 +235,13 @@ describe('an explicit watch request binds ONE row and ONE supported event', () =
 
     const res = await ex.execute(watchCall(baseArgs()), ctx(message, auth) as any);
     expect(res.metadata?.notApplied).toBeUndefined();
-    expect(res.content).toContain('Watching');
+    // P1-03 — the confirmation is truthful about the runtime. This suite runs
+    // with the fail-closed default (proactive monitoring OFF), so the row is
+    // saved and NOT promised as an armed watch.
+    expect(res.content).toMatch(/Watch saved/i);
+    expect(res.content).toMatch(/proactive monitoring is currently OFF/i);
+    expect(res.content).toMatch(/No notification will run/i);
+    expect(res.content).not.toMatch(/I'll let you know/i);
     expect(res.content).toContain(TASK_TITLE);
 
     expect(intents).toHaveLength(1);

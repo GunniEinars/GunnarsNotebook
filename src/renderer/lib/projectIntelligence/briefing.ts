@@ -33,6 +33,10 @@ import {
   humanizeStatus,
 } from '../autonomousAgent/commitmentsDisplay';
 import { humanizeMissionStatus, isMission, isTerminalMissionStatus } from '../autonomousAgent/missions';
+import {
+  readCommitmentRuntimeSnapshot,
+  type CommitmentRuntimeSnapshot,
+} from '../autonomousAgent/commitmentStatus';
 import { dt } from '../deterministicText';
 import type { OutputLanguage } from '../outputLanguage';
 import type {
@@ -108,10 +112,17 @@ function commitmentLabel(intent: ScheduledIntent): string {
   return detail || '(untitled commitment)';
 }
 
-function mapCommitment(intent: ScheduledIntent, projectName: string): BriefingCommitment {
-  const display = buildDisplayCommitments([intent], [
-    { id: String(intent.projectId ?? ''), name: projectName },
-  ])[0];
+function mapCommitment(
+  intent: ScheduledIntent,
+  projectName: string,
+  runtime?: CommitmentRuntimeSnapshot,
+): BriefingCommitment {
+  const display = buildDisplayCommitments(
+    [intent],
+    [{ id: String(intent.projectId ?? ''), name: projectName }],
+    undefined,
+    runtime,
+  )[0];
   const conditionType = String(intent.conditionType ?? '');
   const triggerKind = String(intent.triggerKind ?? 'schedule');
   return {
@@ -131,9 +142,19 @@ function mapCommitment(intent: ScheduledIntent, projectName: string): BriefingCo
     scheduledIsEvaluation: triggerKind === 'event' || conditionType !== 'always',
     recurrenceLabel: display?.recurrenceLabel ?? null,
     missionStatus: isMission(intent) ? String(intent.missionStatus ?? '') : null,
-    missionStatusLabel: isMission(intent)
-      ? humanizeMissionStatus(String(intent.missionStatus ?? ''))
-      : null,
+    // A saved Mission's status label already carries the runtime truth. Adding
+    // "Mission outcome: Monitoring" beside it would contradict it, so the
+    // outcome label is omitted when the row is not being evaluated.
+    // Only a Mission the runtime is actually evaluating may carry the outcome
+    // word ("Monitoring"/"Needs your attention"). A paused, parked, unknown or
+    // unconfirmed Mission must not read as monitored.
+    missionStatusLabel:
+      isMission(intent) &&
+      (display?.activation === 'monitoring' || display?.activation === 'needs-attention')
+        ? humanizeMissionStatus(String(intent.missionStatus ?? ''))
+        : null,
+    activation: display?.activation ?? null,
+    dormancyReason: display?.dormancyReason ?? null,
     evidence: {
       source: 'commitments',
       id: intent.id,
@@ -166,7 +187,8 @@ function mapCommunication(row: Communication): BriefingCommunication {
 
 async function readCommitments(
   projectId: string,
-  projectName: string
+  projectName: string,
+  runtime?: CommitmentRuntimeSnapshot,
 ): Promise<{
   rows: BriefingCommitment[];
   failure?: BriefingSourceStatus;
@@ -196,7 +218,7 @@ async function readCommitments(
       const byTitle = commitmentLabel(a).localeCompare(commitmentLabel(b));
       return byTitle !== 0 ? byTitle : String(a.id).localeCompare(String(b.id));
     });
-    return { rows: rows.map((intent) => mapCommitment(intent, projectName)), foreign };
+    return { rows: rows.map((intent) => mapCommitment(intent, projectName, runtime)), foreign };
   } catch (error) {
     return {
       rows: [],
@@ -422,8 +444,11 @@ export async function gatherProjectBriefing(
   const L = (key: string, vars?: Record<string, unknown>): string => dt(language, key, vars);
   const projectId = String(options.projectId ?? '').trim();
   const projectName = String(options.project.name ?? '').trim() || projectId;
+  // P1-03 — the same live runtime decides whether a saved responsibility is
+  // being evaluated. The briefing must not call a stored Mission "Monitoring".
+  const runtime = await readCommitmentRuntimeSnapshot();
   const [commitments, communications, mailbox] = await Promise.all([
-    readCommitments(projectId, projectName),
+    readCommitments(projectId, projectName, runtime),
     readCommunications(projectId),
     readMailboxState(),
   ]);

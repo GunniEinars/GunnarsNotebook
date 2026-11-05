@@ -247,7 +247,11 @@ describe('register display state', () => {
     ['blocked', 'blocked'],
     ['', null],
   ])('missionStatus %s renders as %s', (missionStatus, expected) => {
-    expect(rfiResolutionMonitoringState(missionRow({ missionStatus }))).toBe(expected);
+    expect(rfiResolutionMonitoringState(missionRow({ missionStatus }), true)).toBe(expected);
+  });
+
+  it('a caller with no runtime facts gets the fail-closed `saved`, never `monitoring`', () => {
+    expect(rfiResolutionMonitoringState(missionRow({ missionStatus: 'active' }))).toBe('saved');
   });
 
   it('a cancelled LIFECYCLE disappears while a terminal OUTCOME is still reported', () => {
