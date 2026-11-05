@@ -13,8 +13,8 @@ start only inside `AutonomousAgent.start()`. The commitment was persisted and si
 ## Correction status
 
 `P1-03 COMMITMENT TRUTHFULNESS ACCEPTED`, and **CLOSED** after native acceptance on the
-changed-source Windows build: **77/77** native checks on SHA-256
-`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728` (isolated data root and
+changed-source Windows build: **81/81** native checks on SHA-256
+`A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0` (isolated data root and
 WebView2 profile, deterministic localhost provider). Committed locally; not installed, pushed or
 tagged. Production remains v3.79.38-rc.1.
 
@@ -44,7 +44,10 @@ Implemented in the development tree:
   label; Icelandic outcomes are localized.
 - `AtlasMonitoringSetup` reports "now monitoring" only when the loop is live **and** the project is
   manageable; otherwise the saved wording is reason-neutral. Reproduced natively: a Frozen project
-  previously produced `Atlas is now monitoring 1 new item(s):`.
+  previously produced `Atlas is now monitoring 1 new item(s):`. Its existing-responsibility group and
+  chip now read **Already saved** / **Saved — resolution**, never "Already monitoring".
+- Duplicate Mission/Watch requests (the real executor) now say the responsibility **is already
+  saved** plus the runtime reason, never `Already monitoring` / `Already watching`.
 - JARVIS's verified current-state block carries the activation on its compact LEAD line, so a context
   budget trim cannot leave the model a count with no status.
 - Regression: `src/renderer/tests/commitmentTruthfulness.test.ts` (16 cases) drives the REAL
@@ -81,9 +84,9 @@ migration. No autonomous execution was enabled to make a test pass.
 | Focused commitment suite | PASS — 16/16 |
 | Focused P1-03 suites (12 files) | PASS — 225/225 |
 | Guard suite (`atlasPrompt`, `i18nDiscipline`, `sourceEncoding`, `commitmentRuntime`, `atlasCapability`, `toolInvariant`, `sandboxEnforcement`) | PASS — 93/93 |
-| Full renderer suite | 9,162 passed / 25 skipped / 4 failed — 3 are a load-sensitive `acceptanceIsolation` hook timeout that passes 44/44 alone; the 4th is the known unrelated U+000C in `RELEASE_GO_NO_GO.md` (not rewritten) |
+| Full renderer suite | 9,154 passed / 25 skipped / 12 failed — 11 are load-sensitive 30 s timeouts across four files (`acceptanceIsolation`, `jarvisPhaseB`, `workdayCommitmentsReadTool`, `workingSetProjectIsolation`) that pass 77/77 together when re-run; the 12th is the known unrelated U+000C in `RELEASE_GO_NO_GO.md` (not rewritten) |
 | Changed-file ESLint (32 files) | 0 errors |
-| **Native WebView2 (unbundled changed-source)** | **PASS — 77/77** |
+| **Native WebView2 (unbundled changed-source)** | **PASS — 81/81** |
 | Installer / installation / live provider | NOT RUN |
 
 ## Independent review
@@ -95,7 +98,7 @@ upgrade; all were corrected. The final pass found **no remaining BLOCKER/HIGH** 
 
 ## Remaining limitations
 
-- **Native WebView2 acceptance PASSED** for the unbundled changed-source build (77/77). It used an
+- **Native WebView2 acceptance PASSED** for the unbundled changed-source build (81/81). It used an
   isolated synthetic database and a deterministic localhost provider; live model quality is NOT
   verified and the installer/installed app were not used.
 - **Auto→manual pause upgrade is not reachable through a supported UI control.** While auto-paused

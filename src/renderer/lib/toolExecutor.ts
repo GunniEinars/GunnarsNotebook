@@ -12732,9 +12732,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // canonical target id, so a same-coded row in another project cannot
           // match and a second responsibility is never created silently.
           const existingIntents = (await ipc.scheduledIntent.list(mProjRes.id).catch(() => [])) || [];
-          if (findActiveMission(existingIntents, missionKind, missionTarget.id)) {
+          const existingMission = findActiveMission(existingIntents, missionKind, missionTarget.id);
+          if (existingMission) {
+            // P1-03 — the row exists, but "already monitoring" is only true when
+            // its evaluator is live. The projection decides the sentence.
+            const dupRuntime = await readCommitmentRuntimeSnapshot();
+            const dupTruth = deriveCommitmentTruth(existingMission, dupRuntime);
+            const dupReason = describeCommitmentDormancy(dupTruth);
             return {
-              content: `Already monitoring ${missionTarget.label} — no second responsibility was created.`,
+              content: `A responsibility for ${missionTarget.label} is already saved — no second one was created. ${
+                dupTruth.active
+                  ? 'It is monitoring.'
+                  : `${dupReason.charAt(0).toUpperCase()}${dupReason.slice(1)}.`
+              }`,
               metadata: { notApplied: true },
             };
           }
@@ -12891,8 +12901,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
           const alreadyWatching = existingWatches.find(isSameWatch);
           if (alreadyWatching) {
+            // P1-03 — an existing watch is not proof the event layer is running.
+            const dupRuntime = await readCommitmentRuntimeSnapshot();
+            const dupTruth = deriveCommitmentTruth(alreadyWatching, dupRuntime);
+            const dupReason = describeCommitmentDormancy(dupTruth);
             return {
-              content: `Already watching "${watched.label}" for ${entry.label.toLowerCase()} — nothing new was created.`,
+              content: `A watch on "${watched.label}" for ${entry.label.toLowerCase()} is already saved — nothing new was created. ${
+                dupTruth.active
+                  ? 'It is watching.'
+                  : `${dupReason.charAt(0).toUpperCase()}${dupReason.slice(1)}.`
+              }`,
               metadata: { notApplied: true },
             };
           }

@@ -3416,8 +3416,8 @@ Record and acceptance evidence: [`ONE_ATLAS_BRANDING.md`](ONE_ATLAS_BRANDING.md)
 **Status: NATIVE-ACCEPTED and CLOSED. Committed locally; NOT installed, NOT pushed, NOT tagged.
 Installed production v3.79.38-rc.1 is unchanged and was not launched or modified.** Native WebView2
 acceptance ran on an unbundled changed-source build (SHA-256
-`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`, 28,490,091 bytes) against an
-isolated data root and a deterministic localhost provider: **77/77 checks**. Evidence:
+`A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0`, 28,490,091 bytes) against an
+isolated data root and a deterministic localhost provider: **81/81 checks**. Evidence:
 [`acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md`](acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md)
 and
 [`acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`](acceptance-evidence/2026-11-04-p1-03-native/REPORT.md).
@@ -3467,8 +3467,10 @@ enabled and running.
 **Native corrections after the first changed-source run:** the onboarding "Monitor selected" outcome
 now requires the loop live **and** the project manageable (a Frozen project previously said "Atlas is
 now monitoring 1 new item(s)"); an unrecognised lifecycle reports the real "state unknown" distinction
-rather than "parked"; and the verified-state compact LEAD line carries the activation so a
-context-budget trim cannot drop the status.
+rather than "parked"; the verified-state compact LEAD line carries the activation so a
+context-budget trim cannot drop the status; duplicate Mission/Watch requests say the responsibility
+**is already saved** (never "Already monitoring/watching"); and the onboarding card's existing-item
+group/chip reads **Already saved** / **Saved — resolution**, not "Already monitoring".
 
 ### Unchanged
 
@@ -3477,7 +3479,7 @@ migration. No autonomous execution was enabled to make a test pass.
 
 ### Limitations
 
-**Native WebView2 acceptance PASSED** (77/77) on the unbundled changed-source build, with an isolated
+**Native WebView2 acceptance PASSED** (81/81) on the unbundled changed-source build, with an isolated
 synthetic database and a deterministic localhost provider — live model quality is NOT verified.
 Event occurrences while the app is closed are not replayed; a due time reminder recovers on next
 launch. An automatic pause keeps event Watches armed by design (proved natively: a watched task

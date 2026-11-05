@@ -440,7 +440,11 @@ describe('the grant is bound to ONE row, ONE event, ONE use', () => {
       ctx(message, authorityFor(message, [taskEntity()])) as any
     );
     expect(second.metadata?.notApplied).toBe(true);
-    expect(second.content).toContain('Already watching');
+    // P1-03 — the row exists, but the reply may not claim an armed watch when
+    // the event layer is not running.
+    expect(second.content).toContain('is already saved');
+    expect(second.content).not.toContain('Already watching');
+    expect(second.content).not.toContain('It is watching');
     expect(intents).toHaveLength(1);
   });
 

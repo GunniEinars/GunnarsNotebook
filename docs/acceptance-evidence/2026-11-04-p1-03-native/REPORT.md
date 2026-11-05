@@ -1,6 +1,6 @@
 # P1-03 — Native commitment-truthfulness acceptance (Windows / WebView2)
 
-**Status: PASSED — 77/77 native checks on the changed-source, UNBUNDLED Windows binary.
+**Status: PASSED — 81/81 native checks on the changed-source, UNBUNDLED Windows binary.
 Not installed, not pushed, not tagged. Installed production v3.79.38-rc.1 was not launched or
 modified.** Committed locally as `a6f582310746b2156a6a6584f1ab755d1c8c0443` (tree
 `422078483ca9107c986cd0d331c0122a1f6354a4`).
@@ -27,8 +27,8 @@ behaviour around the shared commitment-state projection; it is **not** a model-q
 | Build | `npx tauri build --target x86_64-pc-windows-gnu --no-bundle` (unbundled; **no NSIS**) |
 | Path | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` |
 | Declared version | `3.79.38-rc.1` |
-| Bytes | 28,490,091 |
-| SHA-256 | `AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728` |
+| Bytes | 28,490,603 |
+| SHA-256 | `A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0` |
 | Built | 2026-11-05T00:33:57Z |
 | Launcher | `.e2e-tauri/lib/tauri-session.mjs` → `lib/test-launch-guard.mjs` / `lib/launch-isolated-app.mjs` (fail-closed) |
 | Data root | `%TEMP%\gn_p103_16524_1793838950368` (`GUNNARS_DATA_DIR`) |
@@ -65,12 +65,14 @@ production database and WebView2 profile were never opened.
 |---|---|---|
 | Isolation, default permission | 2 | PASS |
 | Monitoring OFF — Mission creation through the real chat tool path | 5 | PASS |
+| Monitoring OFF — duplicate Mission request (no second row, truthful reply) | 2 | PASS |
 | Monitoring OFF — three event Watches | 5 | PASS |
+| Monitoring OFF — duplicate Watch request (no second row, truthful reply) | 2 | PASS |
 | Monitoring OFF — no background provider dispatch | 1 | PASS |
 | Commitments panel (dormant, saved, no `Watching`) | 5 | PASS |
 | Morning Brief (saved; not “ongoing”; monitoring off) | 4 | PASS |
 | RFI register badge (`Saved`) | 3 | PASS |
-| Project Pulse (deterministic; saved wording; no monitoring claim) | 2 | PASS |
+| Project Pulse (deterministic; saved wording; no monitoring claim) | 3 | PASS |
 | JARVIS verified current state | 3 | PASS |
 | Monitoring ON (loop running; Monitoring/Watching; no dormant notice) | 4 | PASS |
 | Morning Brief + register badge while ON | 2 | PASS |
@@ -83,7 +85,7 @@ production database and WebView2 profile were never opened.
 | No duplicate rows / no proposal / no approval / no extra writes | 6 | PASS |
 | Frozen project “Monitor selected” | 3 | PASS |
 | Restart (rows, ids, permission, projection) | 5 | PASS |
-| **Total** | **77** | **PASS** |
+| **Total** | **81** | **PASS** |
 
 Screenshots (in this directory): `phase-a-monitoring-off-dashboard.png`,
 `phase-b-monitoring-on-dashboard.png`, `phase-c-automatic-pause.png`,
@@ -168,6 +170,15 @@ Screenshots (in this directory): `phase-a-monitoring-off-dashboard.png`,
    The detailed per-family fact line is a later canonical_state candidate; the compact lead carried
    labels only. The LEAD now carries the activation, so a budget trim cannot leave
    `Missions (1): "…"` with no status.
+4. **Duplicate Mission/Watch replies claimed an armed responsibility.**
+   The real executor returned `Already monitoring …` / `Already watching …` whenever a row existed,
+   even with the evaluator off. Both now say the responsibility/watch **is already saved** and add
+   the projection’s reason. Re-verified natively: two duplicate turns created no second row and the
+   replies contained `already saved`, never `Already monitoring` / `Already watching`.
+5. **The onboarding card labelled an existing saved responsibility “Already monitoring”.**
+   The `alreadyMonitored` group heading and its chip said `Already monitoring` / `Already monitoring
+   resolution` while monitoring was OFF. They now say `Already saved` / `Saved — resolution`
+   (EN/IS). This was caught by the native duplicate check, which reads the whole rendered page.
 
 ## 7. Observed, NOT changed in P1-03 (recorded blocker)
 
@@ -185,10 +196,10 @@ defect; P1-03 deliberately does not change lifecycle authority. It must be fixed
 |---|---|
 | `npx tsc --noEmit` | **0 errors** |
 | Focused P1-03 suites (12 files) | **225/225 passed** |
-| Full renderer suite | **9,162 passed / 25 skipped / 4 failed** — 3 are a load-sensitive `acceptanceIsolation` hook timeout that passes **44/44 alone**; the 4th is the pre-existing **U+000C** in `docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md` (tracked, deliberately not rewritten) |
+| Full renderer suite | **9,154 passed / 25 skipped / 12 failed** — 11 are load-sensitive 30 s timeouts across four files (`acceptanceIsolation`, `jarvisPhaseB`, `workdayCommitmentsReadTool`, `workingSetProjectIsolation`) that pass **77/77 together** when re-run; the 12th is the pre-existing **U+000C** in `docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md` (tracked, deliberately not rewritten) |
 | Changed-file ESLint (32 files) | **0 errors**, 653 standing `no-explicit-any` warnings |
 | `sourceEncoding` + `i18nDiscipline` | **10/10 passed** |
-| Native WebView2 (this harness) | **77/77 passed** |
+| Native WebView2 (this harness) | **81/81 passed** |
 | Rust | **NOT RUN** — no Rust source changed |
 | Installer / installation / production launch | **NOT RUN / NOT PERFORMED** |
 

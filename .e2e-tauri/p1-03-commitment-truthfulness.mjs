@@ -776,6 +776,20 @@ async function main() {
     check('mission-confirmation-no-promise', !/I'll keep on/i.test(text), 'Mission confirmation does not promise ongoing work');
     result.phases.missionOff = { id: mission?.id, status: mission?.status, missionStatus: mission?.missionStatus };
 
+    // A SECOND request for the same responsibility must refuse truthfully: the
+    // row exists, but "already monitoring" is false while the evaluator is off.
+    await sendChatMessage(driver, `Fylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION-DUP ${ids})`);
+    rows = await intentRows(driver, project.id);
+    check(
+      'mission-duplicate-no-second-row',
+      rows.filter((r) => r.commitmentKind === 'mission').length === 1,
+      `missions=${rows.filter((r) => r.commitmentKind === 'mission').length}`,
+    );
+    text = await bodyText(driver);
+    const dupMissionText = text.slice(-1600);
+    check('mission-duplicate-truthful', /already saved/i.test(text) && !/Already monitoring/i.test(text), dupMissionText);
+    result.phases.dupMissionText = dupMissionText;
+
     const beforeWatchRequests = chatRequests().length;
     await sendChatMessage(driver, `Segðu mér þegar ${T1} er lokið. (P103-WATCH1 ${ids})`);
     await sendChatMessage(driver, `Segðu mér þegar ${T2} er lokið. (P103-WATCH2 ${ids})`);
@@ -793,6 +807,26 @@ async function main() {
     check('watch-confirmation-no-promise', !/I'll let you know/i.test(text), 'Watch confirmation does not promise a notification');
     result.phases.watchesOff = { ids: [w1?.id, w2?.id, w3?.id], count: watches.length };
     result.phases.watchRequestCount = chatRequests().length - beforeWatchRequests;
+
+    // The same duplicate check for a Watch.
+    await sendChatMessage(driver, `Segðu mér þegar ${T1} er lokið. (P103-WATCH1-DUP ${ids})`);
+    rows = await intentRows(driver, project.id);
+    check(
+      'watch-duplicate-no-second-row',
+      rows.filter((r) => r.triggerKind === 'event' && String(r.title).includes('T1')).length === 1,
+      `T1 watches=${rows.filter((r) => r.triggerKind === 'event' && String(r.title).includes('T1')).length}`,
+    );
+    text = await bodyText(driver);
+    check('watch-duplicate-truthful', /already saved/i.test(text) && !/Already watching/i.test(text), 'the duplicate reply does not claim an armed watch');
+
+    if (process.env.P103_FAST === '1') {
+      result.finishedAt = new Date().toISOString();
+      result.checks = checks;
+      result.failures = failures;
+      writeFileSync(REPORT, JSON.stringify(result, null, 2));
+      console.log(`${TAG} FAST stop — duplicate diagnostics written`);
+      return;
+    }
 
     // No background dispatch once the creation turns have ended. Only the
     // header health check ("Say OK") is an allowed recurring request.

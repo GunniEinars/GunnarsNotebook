@@ -6818,8 +6818,8 @@ Verdict: `P1-02 CLOUD EGRESS CONSENT CLOSED` for the audited application scope; 
 
 **Status: NATIVE-ACCEPTED and CLOSED. Committed locally. Installed production remains
 v3.79.38-rc.1; no installer, installation or push.** Native WebView2 acceptance ran on an unbundled
-changed-source build (SHA-256 `AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`)
-against an isolated data root and a deterministic localhost provider: **77/77 checks**. Full evidence:
+changed-source build (SHA-256 `A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0`)
+against an isolated data root and a deterministic localhost provider: **81/81 checks**. Full evidence:
 `docs/acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md` and
 `docs/acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`.
 
@@ -6898,7 +6898,7 @@ it does not rewrite them and it does not make an ineligible (Frozen/Closed, paus
 
 ### Limitations
 
-- **Native WebView2 acceptance PASSED — 77/77** on the unbundled changed-source build, against an
+- **Native WebView2 acceptance PASSED — 81/81** on the unbundled changed-source build, against an
   isolated synthetic database and a deterministic localhost provider. Live model quality is NOT
   verified and the installer/installed app were not used.
 - **Auto→manual pause upgrade has no supported UI control.** While auto-paused the Dashboard offers
@@ -6921,6 +6921,8 @@ it does not rewrite them and it does not make an ineligible (Frozen/Closed, paus
   summary line + stale notice do not depend on it).
 - **Independent adversarial review:** three passes over the source diff; the first two found real
   remaining claims (Pulse, briefing, badges, fail-open project read, auto→manual pause upgrade), all
-  corrected; the final pass found no BLOCKER/HIGH. The native pass then found and corrected three
+  corrected; the final pass found no BLOCKER/HIGH. The native pass then found and corrected five
   further presentation defects (Frozen-project setup toast, unrecognised-lifecycle label, trimmable
-  verified-state status). This is a builder acceptance, not an independent certification.
+  verified-state status, duplicate "Already monitoring/watching" replies, and the onboarding card's
+  "Already monitoring" group/chip labels). This is a builder acceptance, not an independent
+  certification.

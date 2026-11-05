@@ -4,8 +4,8 @@
 `a6f582310746b2156a6a6584f1ab755d1c8c0443` (tree `422078483ca9107c986cd0d331c0122a1f6354a4`).
 NOT installed, NOT pushed, NOT tagged. Installed production remains v3.79.38-rc.1.**
 Native WebView2 acceptance ran on an isolated, guarded data root and a deterministic localhost
-provider: **77/77 checks passed** on binary SHA-256
-`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`. Evidence:
+provider: **81/81 checks passed** on binary SHA-256
+`A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0`. Evidence:
 [`../2026-11-04-p1-03-native/REPORT.md`](../2026-11-04-p1-03-native/REPORT.md) and its
 `p1-03-native-report.json` + screenshots.
 
@@ -92,7 +92,7 @@ register "Atlas" badge plus the row-level `Monitor` toasts.
 
 | File | Change |
 |---|---|
-| `lib/toolExecutor.ts` | `create_mission`, `watch_for_event`, `schedule_reminder` confirmations use the projection; `list_reminders` prints per-row activation and a precise runtime line. |
+| `lib/toolExecutor.ts` | `create_mission`, `watch_for_event`, `schedule_reminder` confirmations use the projection; a duplicate Mission/Watch says the responsibility **is already saved** with the runtime reason, never "Already monitoring"; `list_reminders` prints per-row activation and a precise runtime line. |
 | `lib/autonomousAgent/commitmentsDisplay.ts` | Optional runtime input; `activation`, `activeNow`, `dormancyReason`; truthful chip labels/tones. |
 | `components/dashboard/AtlasCommitmentsSection.tsx` | Reads the live snapshot; "monitoring is off — saved, not evaluated" notice; active count vs saved count; `data-activation`/`data-active-now`. |
 | `lib/assistant/stateEvidence.ts` | `commitmentFact()` carries the activation; a pending row with monitoring OFF is `Saved — monitoring off`, not `active`. |
@@ -102,7 +102,7 @@ register "Atlas" badge plus the row-level `Monitor` toasts.
 | `components/project/ProjectPulseCard.tsx` | A STORED review is overlaid with the live runtime: live/paused/parked/unknown lines, a stale notice, and present-tense model prose rewritten to "was monitoring when this review was generated". |
 | `lib/autonomousAgent/missionMonitoring.ts`, `rfiResolution.ts`, `deliverableIssuance.ts` | New `saved` register state; wrappers accept the runtime. |
 | `components/registers/AtlasMonitoringCell.tsx`, `pages/RfiLog.tsx`, `components/project/RFITracker.tsx`, `components/project/DeliverablesTracker.tsx` | Register badge shows **Saved** when the Mission is not being evaluated; creation toast says saved, not "now monitoring". |
-| `components/project/AtlasMonitoringSetup.tsx` | "Monitor selected" outcome/toast reports "now monitoring" only when the loop is live **and the project is manageable**; otherwise the wording is saved and reason-neutral. |
+| `components/project/AtlasMonitoringSetup.tsx` | "Monitor selected" outcome/toast reports "now monitoring" only when the loop is live **and the project is manageable**; otherwise the wording is saved and reason-neutral. The existing-responsibility group/chip reads **Already saved** / **Saved — resolution**, not "Already monitoring". |
 | `lib/autonomousAgent/AutonomousAgent.ts` | A MANUAL pause stops event triggers; resume restarts them. An automatic (interactive) pause deliberately leaves them registered. |
 | `lib/useCommitmentRuntime.ts` | React subscription to the ONE permission + loop state for the register pages. |
 | `i18n/locales/en|is/project.json`, `briefing.json` | New truthful keys: `atlasStateSaved`, `atlasMonitoringSavedOff`, `atlasRfiMonitoringSavedOff`, `setupSaved`, `responsibilitySaved`. |
@@ -145,11 +145,11 @@ unconditional). The `event-watch-authority` test's confirmation assertion was up
 | Focused P1-03 suite (12 files) | **PASS** — 225 tests |
 | Earlier focused unit/integration suite (22 files) | **PASS** — 387 tests |
 | Focused guard suite (`atlasPrompt`, `i18nDiscipline`, `sourceEncoding`, `commitmentRuntime`, `atlasCapability`, `toolInvariant`, `sandboxEnforcement`) | **PASS** — 93 tests |
-| Full renderer suite | **9,162 passed / 25 skipped / 4 failed** — 3 are a load-sensitive `acceptanceIsolation` hook timeout that passes **44/44 alone**; the 4th is the pre-existing unrelated **U+000C** in `docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md` (tracked; deliberately not rewritten) |
+| Full renderer suite | **9,154 passed / 25 skipped / 12 failed** — 11 are load-sensitive 30 s timeouts across four files (`acceptanceIsolation`, `jarvisPhaseB`, `workdayCommitmentsReadTool`, `workingSetProjectIsolation`) that pass **77/77 together** when re-run; the 12th is the pre-existing unrelated **U+000C** in `docs/acceptance-evidence/2026-11-04-full-system-audit/RELEASE_GO_NO_GO.md` (tracked; deliberately not rewritten) |
 | Changed-file ESLint (32 files) | **0 errors**; 653 standing `no-explicit-any` warnings |
 | `sourceEncoding` + `i18nDiscipline` | **PASS** — 10 tests |
 | Rust suite | **NOT RUN** (no Rust source changed) |
-| **Native WebView2, unbundled changed-source binary** | **PASS — 77/77** on SHA-256 `AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728` |
+| **Native WebView2, unbundled changed-source binary** | **PASS — 81/81** on SHA-256 `A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0` |
 | Installer / installation / live provider | **NOT RUN** |
 
 ## 8. No-execution / no-egress assertions
@@ -169,7 +169,7 @@ unconditional). The `event-watch-authority` test's confirmation assertion was up
 
 ## 9. Remaining limitations
 
-- **Native acceptance is complete for the changed-source Windows build** (77/77). It used an
+- **Native acceptance is complete for the changed-source Windows build** (81/81). It used an
   isolated synthetic database and a deterministic localhost provider: live model quality is NOT
   verified, and the installer/installed app were not used.
 - **Auto→manual pause upgrade is not reachable through a supported control.** While auto-paused the
@@ -203,19 +203,21 @@ unconditional). The `event-watch-authority` test's confirmation assertion was up
 ## 10. Verdict
 
 `P1-03 COMMITMENT TRUTHFULNESS ACCEPTED`, and **CLOSED** after native acceptance on the changed-source
-Windows build: **77/77** native checks, plus tsc 0, 225 focused tests, changed-file ESLint 0 errors,
-and the full renderer suite at 9,162 passed with only the known U+000C document defect and a
-load-sensitive flake that passes alone.
+Windows build: **81/81** native checks, plus tsc 0, 225 focused tests, changed-file ESLint 0 errors,
+and the full renderer suite at 9,154 passed with only the known U+000C document defect and
+load-sensitive timeouts that pass 77/77 together when re-run.
 
 An earlier INDEPENDENT ADVERSARIAL REVIEW ran three passes over the source diff. Its first two passes
 found real remaining claims (Project Pulse, project briefing, register badges, a fail-open project
 read and a manual-pause upgrade path); every BLOCKER/HIGH was corrected and re-verified. The final
 pass found **no remaining BLOCKER/HIGH**.
 
-The native pass then found and corrected three further presentation defects (the Frozen-project
-“now monitoring” setup toast, the unrecognised-lifecycle “parked” label, and a trimmable
-verified-state status) before this verdict. The remaining N-01 lifecycle-authority observation in §9
-is a separate, pre-existing blocker, not a P1-03 truthfulness failure.
+The native pass then found and corrected five further presentation defects (the Frozen-project
+“now monitoring” setup toast, the unrecognised-lifecycle “parked” label, a trimmable
+verified-state status, duplicate Mission/Watch replies that said “Already monitoring/watching”, and
+the onboarding card’s “Already monitoring” group/chip labels) before this verdict. The remaining
+N-01 lifecycle-authority observation in §9 is a separate, pre-existing blocker, not a P1-03
+truthfulness failure.
 
 This is a builder acceptance. It is not an independent review, and it does not certify the installer
 or production installation.

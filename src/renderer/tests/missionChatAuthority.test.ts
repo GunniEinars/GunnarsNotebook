@@ -390,7 +390,9 @@ describe('the grant is bound to the project, the target, ONE kind and ONE use', 
     // Fresh authority (a new process would build exactly this), same durable row.
     const second = await ex.execute(createMission(), ctx(message, authorityFor(message, [entity()])) as any);
     expect(second.metadata?.notApplied).toBe(true);
-    expect(second.content).toMatch(/Already monitoring/i);
+    // P1-03 — the row exists, but the reply may not claim active monitoring.
+    expect(second.content).toMatch(/is already saved/i);
+    expect(second.content).not.toMatch(/Already monitoring/i);
     expect(intents).toHaveLength(1);
   });
 

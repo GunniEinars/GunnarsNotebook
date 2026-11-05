@@ -539,12 +539,13 @@ source surface.
 Evidence: `docs/acceptance-evidence/2026-11-04-p1-03-commitment-truthfulness/REPORT.md` and
 `docs/acceptance-evidence/2026-11-04-p1-03-native/REPORT.md`.
 `tsc` 0; focused suites green; changed-file ESLint 0 errors. **Native WebView2 acceptance PASSED
-77/77** on the unbundled changed-source build (SHA-256
-`AAD911E037403194C86B5A1DC2B644DAE36E9BFD3D02E63AE50D8D725C584728`), against an isolated data root
-and a deterministic localhost provider. That run corrected three further presentation defects: the
+81/81** on the unbundled changed-source build (SHA-256
+`A492A944C3240B1E56C6110F9193AE093200611C74B2A904F0F951F4BF94E1D0`), against an isolated data root
+and a deterministic localhost provider. That run corrected five further presentation defects: the
 onboarding "Monitor selected" outcome for a Frozen project (previously "Atlas is now monitoring"),
-the unrecognised-lifecycle label, and a trimmable JARVIS verified-state status. No installer was
-built or executed and production was not modified.
+the unrecognised-lifecycle label, a trimmable JARVIS verified-state status, duplicate
+Mission/Watch replies that said "Already monitoring/watching", and the onboarding card's "Already
+monitoring" group/chip labels. No installer was built or executed and production was not modified.
 
 **N-01 observation recorded, not changed:** the onboarding Mission-creation path
 (`ipc.scheduledIntent.create`) is not lifecycle-gated, so a Mission row can be stored on a Frozen

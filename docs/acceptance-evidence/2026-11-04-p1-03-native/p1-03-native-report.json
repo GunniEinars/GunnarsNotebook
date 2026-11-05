@@ -1,18 +1,19 @@
 {
-  "startedAt": "2026-11-05T00:35:50.386Z",
+  "startedAt": "2026-11-05T01:28:07.904Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p103_16524_1793838950368",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_p103_39144_1793842087883",
   "phases": {
     "missionOff": {
-      "id": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+      "id": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
       "status": "pending",
       "missionStatus": "active"
     },
+    "dupMissionText": " are issued or resolved.\n\nALREADY SAVED(1 of 1)\n\nRFI-901 — P103 — Steypa í kjallara — Open, no response date · Still Under review\nSaved — resolution\nMonitor selected (0)\nNothing is created until you press this button.\nAll Clear\nRefresh\n\nNo outstanding issues\n\nAll tasks on track · No overdue RFIs · No unmitigated critical risks\n\n0/3\n\n0 active\n\nTASKS\n\n1 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 05.11.2026\nAI Refresh\nAtlas\nAtlas\nCLOUD AI LIVE\nCUSTOM ENDPOINT\nClear\nCloud access active\n·\n30 min left\n·\nCUSTOM ENDPOINT · mock-atlas · this project · http://127.0.0.1:54320/v1\nRevoke\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n01:28\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION projectId=80c87bd2-b4fe-44fa-83f5-3a5038f70835)\n\n01:28\n\nMission created — but proactive monitoring is currently OFF, so Atlas will not evaluate it. It is saved. Enable proactive monitoring in Settings → AI to let it run.\n\n✓ Mission created\nAction: create_mission\n01:28\nAtlas\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION-DUP projectId=80c87bd2-b4fe-44fa-83f5-3a5038f70835)\n\n01:28\n\nA responsibility for RFI-901 — P103 — Steypa í kjallara is already saved — no second one was created. Proactive monitoring is currently OFF, so Atlas will not evaluate it.\n\nAction: create_mission\n01:28\nAtlas\n\nPress Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)\n\n0",
     "watchesOff": {
       "ids": [
-        "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
-        "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
-        "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6"
+        "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
+        "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
+        "si_1793842144772_5c34785a04a049ab82cee1883ad86053"
       ],
       "count": 3
     },
@@ -25,7 +26,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+          "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
           "kind": "mission",
           "status": "pending",
           "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -33,7 +34,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
+          "intentId": "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -41,7 +42,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
+          "intentId": "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -49,7 +50,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6",
+          "intentId": "si_1793842144772_5c34785a04a049ab82cee1883ad86053",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -89,7 +90,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+          "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
           "kind": "mission",
           "status": "pending",
           "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nMonitoring\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -97,7 +98,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
+          "intentId": "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -105,7 +106,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
+          "intentId": "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -113,7 +114,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6",
+          "intentId": "si_1793842144772_5c34785a04a049ab82cee1883ad86053",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -139,7 +140,7 @@
       "mission": {
         "activation": "saved",
         "activeNow": "false",
-        "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+        "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
         "kind": "mission",
         "status": "pending",
         "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring paused\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -148,7 +149,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
+          "intentId": "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -156,7 +157,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
+          "intentId": "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -164,7 +165,7 @@
         {
           "activation": "monitoring",
           "activeNow": "true",
-          "intentId": "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6",
+          "intentId": "si_1793842144772_5c34785a04a049ab82cee1883ad86053",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nWatching\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -176,13 +177,13 @@
         "commitmentKind": "routine",
         "conditionTargetId": "",
         "conditionType": "always",
-        "createdAt": 1793838968456,
+        "createdAt": 1793842117731,
         "detail": "Watching task completed: P103-T1 — Steypa í kjallara",
-        "eventFilter": "{\"entityId\":\"e57721b8-9381-44f2-a831-c33bf1054778\",\"entityType\":\"task\"}",
+        "eventFilter": "{\"entityId\":\"2fcd8fe8-a109-4344-8f6a-3f790879a338\",\"entityType\":\"task\"}",
         "eventType": "task.completed",
-        "fireAt": 1793838968453,
-        "firedAt": 1793839055342,
-        "id": "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
+        "fireAt": 1793842117729,
+        "firedAt": 1793842218311,
+        "id": "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
         "kind": "reminder",
         "missionDeadlineAt": null,
         "missionKind": "",
@@ -193,13 +194,13 @@
         "missionStatus": "",
         "missionTargetId": "",
         "missionTargetType": "",
-        "projectId": "add894b1-67ee-404d-86e4-3f76cf5fa704",
+        "projectId": "80c87bd2-b4fe-44fa-83f5-3a5038f70835",
         "recurrenceRule": null,
         "resultSummary": "🔔 Task completed — Fylgjast med T1",
         "status": "pending",
         "title": "Fylgjast med T1",
         "triggerKind": "event",
-        "updatedAt": 1793839055342
+        "updatedAt": 1793842218311
       }
     },
     "manualPause": {
@@ -209,13 +210,13 @@
         "commitmentKind": "routine",
         "conditionTargetId": "",
         "conditionType": "always",
-        "createdAt": 1793838981783,
+        "createdAt": 1793842131317,
         "detail": "Watching task completed: P103-T2 — Járnbending",
-        "eventFilter": "{\"entityId\":\"eafa13a0-7dee-4f36-9955-2e6cef957de9\",\"entityType\":\"task\"}",
+        "eventFilter": "{\"entityId\":\"fc0ab309-c709-48de-bd48-046a9a6e7a17\",\"entityType\":\"task\"}",
         "eventType": "task.completed",
-        "fireAt": 1793838981780,
+        "fireAt": 1793842131314,
         "firedAt": null,
-        "id": "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
+        "id": "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
         "kind": "reminder",
         "missionDeadlineAt": null,
         "missionKind": "",
@@ -226,13 +227,13 @@
         "missionStatus": "",
         "missionTargetId": "",
         "missionTargetType": "",
-        "projectId": "add894b1-67ee-404d-86e4-3f76cf5fa704",
+        "projectId": "80c87bd2-b4fe-44fa-83f5-3a5038f70835",
         "recurrenceRule": null,
         "resultSummary": "",
         "status": "pending",
         "title": "Fylgjast med T2",
         "triggerKind": "event",
-        "updatedAt": 1793838981783
+        "updatedAt": 1793842131317
       },
       "firedAfterResume": {
         "action": "notify",
@@ -240,13 +241,13 @@
         "commitmentKind": "routine",
         "conditionTargetId": "",
         "conditionType": "always",
-        "createdAt": 1793838995338,
+        "createdAt": 1793842144772,
         "detail": "Watching task completed: P103-T3 — Mótavinna",
-        "eventFilter": "{\"entityId\":\"133b8182-3497-4e37-a661-fd1b6d11b39a\",\"entityType\":\"task\"}",
+        "eventFilter": "{\"entityId\":\"4bd9e4e0-9fc5-4352-acee-2383b596b08e\",\"entityType\":\"task\"}",
         "eventType": "task.completed",
-        "fireAt": 1793838995334,
-        "firedAt": 1793839118700,
-        "id": "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6",
+        "fireAt": 1793842144769,
+        "firedAt": 1793842281361,
+        "id": "si_1793842144772_5c34785a04a049ab82cee1883ad86053",
         "kind": "reminder",
         "missionDeadlineAt": null,
         "missionKind": "",
@@ -257,20 +258,20 @@
         "missionStatus": "",
         "missionTargetId": "",
         "missionTargetType": "",
-        "projectId": "add894b1-67ee-404d-86e4-3f76cf5fa704",
+        "projectId": "80c87bd2-b4fe-44fa-83f5-3a5038f70835",
         "recurrenceRule": null,
         "resultSummary": "🔔 Task completed — Fylgjast med T3",
         "status": "pending",
         "title": "Fylgjast med T3",
         "triggerKind": "event",
-        "updatedAt": 1793839118700
+        "updatedAt": 1793842281361
       }
     },
     "lifecycle": {
       "frozen": {
         "activation": "saved",
         "activeNow": "false",
-        "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+        "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
         "kind": "mission",
         "status": "pending",
         "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — project parked\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -278,7 +279,7 @@
       "closed": {
         "activation": "saved",
         "activeNow": "false",
-        "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+        "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
         "kind": "mission",
         "status": "pending",
         "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — project parked\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -286,7 +287,7 @@
       "reopened": {
         "activation": "monitoring",
         "activeNow": "true",
-        "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+        "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
         "kind": "mission",
         "status": "pending",
         "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nMonitoring\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -295,7 +296,7 @@
     "unknownLifecycle": {
       "activation": "saved",
       "activeNow": "false",
-      "intentId": "si_1793839152028_cc38c420d829425289232ec1a9f218b1",
+      "intentId": "si_1793842314710_f1ceba097c984d0b81282c63624e390c",
       "kind": "mission",
       "status": "pending",
       "text": "P103-UNKNOWN — seeded Mission\n\nSaved — project state unknown\nP1-03 Unknown Lifecycle\n·\nNo due date\nCancel"
@@ -307,13 +308,13 @@
         "commitmentKind": "deferred",
         "conditionTargetId": "",
         "conditionType": "always",
-        "createdAt": 1793839161421,
+        "createdAt": 1793842324112,
         "detail": "P1-03 native reminder distinction.",
         "eventFilter": "{}",
         "eventType": "",
         "fireAt": 1794009599999,
         "firedAt": null,
-        "id": "si_1793839161421_7caaee00fc5f4cea805cecd65cecf610",
+        "id": "si_1793842324112_0dcb16bc1c794ea4b4868eab3c7641ed",
         "kind": "reminder",
         "missionDeadlineAt": null,
         "missionKind": "",
@@ -324,15 +325,15 @@
         "missionStatus": "",
         "missionTargetId": "",
         "missionTargetType": "",
-        "projectId": "add894b1-67ee-404d-86e4-3f76cf5fa704",
+        "projectId": "80c87bd2-b4fe-44fa-83f5-3a5038f70835",
         "recurrenceRule": null,
         "resultSummary": "",
         "status": "pending",
         "title": "P103-FUTURE — remidner runtime",
         "triggerKind": "schedule",
-        "updatedAt": 1793839161421
+        "updatedAt": 1793842324112
       },
-      "listCaptured": "d-state-2]\nBased on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.\nDo NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.\n\nTool results so far:\n5 reminder(s):\n• MISSION [active] — \"RFI-901 svarad fyrir steypu\" — objective: RFI-901 svarad fyrir steypu — target: rfi 505538da-8329-4bc4-be2a-48e21eb1f500 — evaluated by the Mission sweep — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T1\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T2\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T3\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• 06.11.2026 — \"P103-FUTURE — remidner runtime\" [pending] — activation: Scheduled\n\nProactive monitoring: OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI.\n\nUser's original request: \"Hvaða áminningar eru virkar? (P103-LIST projectId=add894b1-67ee-404d-86e4-3f76cf5fa704)\""
+      "listCaptured": "d-state-2]\nBased on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.\nDo NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.\n\nTool results so far:\n5 reminder(s):\n• MISSION [active] — \"RFI-901 svarad fyrir steypu\" — objective: RFI-901 svarad fyrir steypu — target: rfi 6ad64c9b-cb91-415d-b71a-aeb8eecbceec — evaluated by the Mission sweep — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T1\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T2\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• ROUTINE — recurring — \"Fylgjast med T3\" [pending], next 05.11.2026 — activation: Saved — monitoring off\n• 06.11.2026 — \"P103-FUTURE — remidner runtime\" [pending] — activation: Scheduled\n\nProactive monitoring: OFF — event watches and Missions are not evaluated until proactive monitoring is enabled in Settings → AI.\n\nUser's original request: \"Hvaða áminningar eru virkar? (P103-LIST projectId=80c87bd2-b4fe-44fa-83f5-3a5038f70835)\""
     },
     "noExpansion": {
       "intents": 6,
@@ -350,7 +351,7 @@
       "mission": {
         "activation": "saved",
         "activeNow": "false",
-        "intentId": "si_1793838966078_c893f9fe77b14ad295ce5bd043a10eed",
+        "intentId": "si_1793842102198_aea8d58461b643e985d178c2fe8eff90",
         "kind": "mission",
         "status": "pending",
         "text": "RFI-901 svarad fyrir steypu\n\nMonitoring RFI-901 — P103 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nNo due date\nCancel"
@@ -359,7 +360,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838968456_048082215fcb4b1c93a6e9dc1ef8ab7c",
+          "intentId": "si_1793842117731_125e03f005ab444e94bfe9cedfdbe8a8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T1\n\nWatching task completed: P103-T1 — Steypa í kjallara\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -367,7 +368,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838981783_85d4382928ca4edfb5af55fc500552b4",
+          "intentId": "si_1793842131317_78cb6c634d2b4e9f8723b68584b01cc8",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T2\n\nWatching task completed: P103-T2 — Járnbending\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -375,7 +376,7 @@
         {
           "activation": "saved",
           "activeNow": "false",
-          "intentId": "si_1793838995338_9e63ef4701b54c6baa63104685fb83b6",
+          "intentId": "si_1793842144772_5c34785a04a049ab82cee1883ad86053",
           "kind": "routine",
           "status": "pending",
           "text": "Fylgjast med T3\n\nWatching task completed: P103-T3 — Mótavinna\n\nSaved — monitoring off\nP1-03 Commitment Truthfulness\n·\nWhen task completed\n·\nnotify you\n·\nNo condition — fires as scheduled\n\nAction: Notify you\n\nPause\nCancel"
@@ -383,13 +384,13 @@
       ]
     }
   },
-  "appExeBytes": 28490091,
-  "finishedAt": "2026-11-05T00:40:21.714Z",
+  "appExeBytes": 28490603,
+  "finishedAt": "2026-11-05T01:33:37.530Z",
   "checks": [
     {
       "step": "isolated-root",
       "ok": true,
-      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_p103_16524_1793838950368\"}"
+      "message": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_p103_39144_1793842087883\"}"
     },
     {
       "step": "off-default",
@@ -409,7 +410,7 @@
     {
       "step": "mission-target",
       "ok": true,
-      "message": "missionTargetId=505538da-8329-4bc4-be2a-48e21eb1f500"
+      "message": "missionTargetId=6ad64c9b-cb91-415d-b71a-aeb8eecbceec"
     },
     {
       "step": "mission-confirmation-saved",
@@ -420,6 +421,16 @@
       "step": "mission-confirmation-no-promise",
       "ok": true,
       "message": "Mission confirmation does not promise ongoing work"
+    },
+    {
+      "step": "mission-duplicate-no-second-row",
+      "ok": true,
+      "message": "missions=1"
+    },
+    {
+      "step": "mission-duplicate-truthful",
+      "ok": true,
+      "message": " are issued or resolved.\n\nALREADY SAVED(1 of 1)\n\nRFI-901 — P103 — Steypa í kjallara — Open, no response date · Still Under review\nSaved — resolution\nMonitor selected (0)\nNothing is created until you press this button.\nAll Clear\nRefresh\n\nNo outstanding issues\n\nAll tasks on track · No overdue RFIs · No unmitigated critical risks\n\n0/3\n\n0 active\n\nTASKS\n\n1 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 05.11.2026\nAI Refresh\nAtlas\nAtlas\nCLOUD AI LIVE\nCUSTOM ENDPOINT\nClear\nCloud access active\n·\n30 min left\n·\nCUSTOM ENDPOINT · mock-atlas · this project · http://127.0.0.1:54320/v1\nRevoke\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n01:28\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION projectId=80c87bd2-b4fe-44fa-83f5-3a5038f70835)\n\n01:28\n\nMission created — but proactive monitoring is currently OFF, so Atlas will not evaluate it. It is saved. Enable proactive monitoring in Settings → AI to let it run.\n\n✓ Mission created\nAction: create_mission\n01:28\nAtlas\n\nFylgdu RFI-901 eftir þar til henni er svarað. (P103-MISSION-DUP projectId=80c87bd2-b4fe-44fa-83f5-3a5038f70835)\n\n01:28\n\nA responsibility for RFI-901 — P103 — Steypa í kjallara is already saved — no second one was created. Proactive monitoring is currently OFF, so Atlas will not evaluate it.\n\nAction: create_mission\n01:28\nAtlas\n\nPress Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)\n\n0"
     },
     {
       "step": "watch-three-rows",
@@ -445,6 +456,16 @@
       "step": "watch-confirmation-no-promise",
       "ok": true,
       "message": "Watch confirmation does not promise a notification"
+    },
+    {
+      "step": "watch-duplicate-no-second-row",
+      "ok": true,
+      "message": "T1 watches=1"
+    },
+    {
+      "step": "watch-duplicate-truthful",
+      "ok": true,
+      "message": "the duplicate reply does not claim an armed watch"
     },
     {
       "step": "off-no-background-dispatch",
@@ -529,7 +550,7 @@
     {
       "step": "state-request-carried-verified-block",
       "ok": true,
-      "message": "promptLength=42255"
+      "message": "promptLength=42559"
     },
     {
       "step": "state-block-truthful",
@@ -579,7 +600,7 @@
     {
       "step": "auto-pause-watch-fired",
       "ok": true,
-      "message": "firedAt=1793839055342"
+      "message": "firedAt=1793842218311"
     },
     {
       "step": "auto-pause-watch-still-armed",
@@ -629,7 +650,7 @@
     {
       "step": "manual-resume-watch-fired",
       "ok": true,
-      "message": "firedAt=1793839118700"
+      "message": "firedAt=1793842281361"
     },
     {
       "step": "lifecycle-loop-running",
@@ -689,12 +710,12 @@
     {
       "step": "due-reminder-created",
       "ok": true,
-      "message": "status=fired"
+      "message": "status=pending"
     },
     {
       "step": "due-reminder-fired-with-monitoring-off",
       "ok": true,
-      "message": "firedAt=1793839199537"
+      "message": "firedAt=1793842397308"
     },
     {
       "step": "due-reminder-fires-once",
