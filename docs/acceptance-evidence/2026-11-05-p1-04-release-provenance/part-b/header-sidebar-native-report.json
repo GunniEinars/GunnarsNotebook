@@ -1,0 +1,96 @@
+{
+  "kind": "header-avatar-removal",
+  "startedAt": "2026-11-05T11:38:51.236Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_header_avatar_18320_1793878676599",
+  "checks": [
+    {
+      "name": "header-present",
+      "ok": true,
+      "detail": "header element found"
+    },
+    {
+      "name": "avatar-removed",
+      "ok": true,
+      "detail": "no avatar element in the header"
+    },
+    {
+      "name": "no-gunnar-text",
+      "ok": true,
+      "detail": "bare \"Gunnar\" text nodes: 0"
+    },
+    {
+      "name": "atlas-present",
+      "ok": true,
+      "detail": "exists=true visible=true disabled=false"
+    },
+    {
+      "name": "atlas-label",
+      "ok": true,
+      "detail": "button text: \"Atlas\""
+    },
+    {
+      "name": "atlas-is-last",
+      "ok": true,
+      "detail": "right cluster children=4, atlas is last=true"
+    },
+    {
+      "name": "no-empty-slot",
+      "ok": true,
+      "detail": "right inset 24px vs header padding-right 24px"
+    },
+    {
+      "name": "no-overflow-1440",
+      "ok": true,
+      "detail": "viewport=1440 overflow=false"
+    },
+    {
+      "name": "brand-mark-intact",
+      "ok": true,
+      "detail": "{\"alt\":\"Gunnars Notebook — ATLAS AI\",\"visible\":true}"
+    },
+    {
+      "name": "no-overflow-1024",
+      "ok": true,
+      "detail": "viewport=1024 overflow=false"
+    },
+    {
+      "name": "no-empty-slot-1024",
+      "ok": true,
+      "detail": "right inset 24px"
+    },
+    {
+      "name": "atlas-visible-1024",
+      "ok": true,
+      "detail": "exists=true visible=true"
+    },
+    {
+      "name": "avatar-removed-1024",
+      "ok": true,
+      "detail": "avatar=false gunnarText=0"
+    },
+    {
+      "name": "atlas-opens-panel",
+      "ok": true,
+      "detail": "{\"expanded\":\"true\",\"left\":624,\"onScreen\":true,\"panelFound\":true}"
+    },
+    {
+      "name": "atlas-closes-panel",
+      "ok": true,
+      "detail": "{\"expanded\":\"false\",\"offScreen\":true}"
+    },
+    {
+      "name": "dark-no-avatar",
+      "ok": true,
+      "detail": "avatar=false"
+    },
+    {
+      "name": "dark-atlas-visible",
+      "ok": true,
+      "detail": "visible=true"
+    }
+  ],
+  "assertionCount": 17,
+  "failures": [],
+  "verdict": "PASS"
+}

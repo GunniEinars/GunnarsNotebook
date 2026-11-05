@@ -17,6 +17,13 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > primary closeout is builder-accepted on a changed-source unbundled build; this closeout built
 > and installed no installer.
 >
+> **Development source: `3.79.39-rc.1` (P1-04, 2026-11-05) — not installed and not packaged.**
+> All five version owners moved together under one guard, and an unbundled build records its
+> source snapshot and artifact hash. No NSIS installer exists for this source; the installer
+> upgrade path remains unverified. Contract:
+> [`docs/RELEASE_PROVENANCE_CONTRACT.md`](docs/RELEASE_PROVENANCE_CONTRACT.md). Evidence:
+> [`docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`](docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md).
+>
 > **Previous installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
 > (2026-10-23) — FIRST LAUNCH PASS.** Superseded by v3.79.38-rc.1 (2026-11-02). ONE fail-closed
 > automatic-execution gate, bound one-shot Playbook approvals with verified continuation,
@@ -158,8 +165,9 @@ npm run build:tauri
 
 Atlas is the assistant. The installed release is **v3.79.38-rc.1** (2026-11-02, schema 44) — the
 **Phase C M0 Playbook safety hotfix** line over the v3.79.35 structured-output correction and the
-v3.79.34 supervised multi-worker execution plane. The current source is **14 commits past the
-installed baseline** and has no installer; its readiness assessment is
+v3.79.34 supervised multi-worker execution plane. The development source declares
+**v3.79.39-rc.1** (P1-04; installed baseline is still rc.1), has no installer, and is explicitly
+**not release-ready**; its readiness assessment and P1-04 addendum are
 [`docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md`](docs/ATLAS_WINDOWS_RELEASE_READINESS_2026-11-04.md).
 Read in this order:
 

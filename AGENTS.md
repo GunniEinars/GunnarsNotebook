@@ -6945,3 +6945,28 @@ U+000C historical doc plus one load-sensitive assertion that passes 8/8 alone). 
 writes still rely on the renderer gate (unchanged architecture). This is a second-context builder
 review, not independent certification. Full record:
 `docs/acceptance-evidence/2026-11-05-n01-lifecycle-write-authority/REPORT.md` §14.
+---
+
+## P1-04 -- release provenance and version identity (2026-11-05, committed locally)
+
+**Status: builder-verified. Not installed, not packaged, not pushed. Installed production
+remains v3.79.38-rc.1; no NSIS installer exists for the new source.**
+
+- **One version identity, five owners.** `package.json`, `src-tauri/Cargo.toml` and
+  `src-tauri/tauri.conf.json` are declared; `package-lock.json` (root and `packages[""]`) and
+  `src-tauri/Cargo.lock` are derived. Development is **`3.79.39-rc.1`**.
+  `scripts/version-consistency.cjs` refuses a mismatch and runs from `npm run version:check`,
+  `build.ps1` before compilation, and `versionConsistency.test.ts`.
+- **Source-to-artifact contract.** `scripts/release-provenance.mjs record|verify` records
+  branch/HEAD/tree, `worktreeClean` and `buildInputsClean` separately, dirty paths, toolchain,
+  target, build command, artifact bytes/SHA-256, embedded FileVersion/ProductVersion, icon pixel
+  match, schema version and acceptance evidence. Never present a dirty build input as a clean
+  commit-derived artifact; no byte-for-byte reproducibility is claimed.
+- **Unbundled baseline** from committed HEAD `1851469` / tree `e448244`: 28,498,954 bytes,
+  SHA-256 `BA2A33675CF8475FF49DF8D94B568007DBD31232422B09046166292A542C1213`,
+  FileVersion/ProductVersion `3.79.39-rc.1`, schema 44, icon matches the approved `icon.ico`.
+- **Historical provenance is not retroactively proven.** The installed rc.1's best-supported
+  source is `6bc537d` / tree `5d5c57b`; the archive's `98c9958` / `ba155c6` declares `3.79.37`
+  and cannot be its source.
+- Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
+  `docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`.

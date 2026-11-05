@@ -44,6 +44,7 @@ const BUILD_INPUTS = [
   'vite.config.ts',
   'vite.config.js',
   'index.html',
+  'public',
   'tsconfig.json',
   'tsconfig.node.json',
 ];

@@ -3554,3 +3554,33 @@ architecture, and the reason this defect was an app-door bypass rather than a na
 Gates: Rust 754/0/11 ignored; native N-01 33/33, lifecycle UI all pass, P1-03 83/83; full renderer
 9,193 passed / 2 failed / 25 skipped (the known U+000C doc plus one load-sensitive assertion).
 Second-context builder review, not independent certification.
+---
+
+## P1-04 - release provenance, version integrity and baseline readiness (2026-11-05, committed locally)
+
+**Status: builder-verified. Not installed, not packaged, not pushed. Production
+remains v3.79.38-rc.1.**
+
+- **One version identity, five owners.** `package.json`, `src-tauri/Cargo.toml`
+  and `src-tauri/tauri.conf.json` are declared; `package-lock.json` (root and
+  `packages[""]`) and `src-tauri/Cargo.lock` are derived. The development
+  version is **3.79.39-rc.1**. `scripts/version-consistency.cjs` refuses a
+  mismatch and runs from `npm run version:check`, `build.ps1` before
+  compilation, and `versionConsistency.test.ts`.
+- **Source-to-artifact contract.** `scripts/release-provenance.mjs record|verify`
+  records branch/HEAD/tree, `worktreeClean` and `buildInputsClean` separately,
+  dirty paths, toolchain, target, build command, artifact bytes/SHA-256,
+  embedded FileVersion/ProductVersion, an icon pixel check, schema version and
+  acceptance evidence. No byte-for-byte reproducibility is claimed, and a dirty
+  build input is never presented as a clean commit-derived artifact.
+- **Unbundled baseline** from committed HEAD `1851469` / tree `e448244`:
+  28,498,954 bytes, SHA-256
+  `BA2A33675CF8475FF49DF8D94B568007DBD31232422B09046166292A542C1213`,
+  FileVersion/ProductVersion `3.79.39-rc.1`, schema 44, icon matched. No NSIS
+  installer exists.
+- **Historical provenance is not retroactively proven.** The installed rc.1's
+  best-supported source is `6bc537d` / tree `5d5c57b`; the archive's `98c9958` /
+  `ba155c6` declares `3.79.37` and cannot be the source of the installed
+  binary.
+- Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
+  `docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/`.

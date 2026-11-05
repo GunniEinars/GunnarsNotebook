@@ -10,10 +10,9 @@
  *      right-hand action cluster (no empty avatar slot, no trailing gap).
  *   3. The right inset equals the header's own padding — no blank placeholder.
  *   4. Clicking Atlas still slides the assistant panel on and off screen.
- *      (The header's `aria-controls="ai-assistant-panel"` points at an id the
- *      panel does not carry — a PRE-EXISTING mismatch, unchanged here and
- *      recorded as a limitation; the assertion uses the real
- *      `role="complementary"` sidebar.)
+ *      (P1-04 gave the real `role="complementary"` sidebar the stable id
+ *      `ai-assistant-panel`, which is the target the header's `aria-controls`
+ *      already named; the assertion still drives the real sidebar.)
  *   5. The approved ONE ATLAS header mark is untouched.
  *   6. No horizontal overflow at 1024 (supported minimum) or 1440 px.
  *   7. Screenshots of the header in light (1024 / 1440) and dark (1440).

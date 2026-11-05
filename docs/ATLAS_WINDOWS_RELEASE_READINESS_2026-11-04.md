@@ -581,4 +581,36 @@ interleave (see `docs/ATLAS_RUNTIME_CURRENT_STATE.md` N-01 §"Second-context rev
 one `BEGIN IMMEDIATE` transaction with a deterministic regression test. Native N-01 33/33, lifecycle
 UI all pass, P1-03 83/83, Rust 754/0. This is still not an independent certification, and it does not
 change the release baseline: production remains v3.79.38-rc.1 and no installer, installation, push or
-production-data write was performed.
+production-data write was performed.## P1-04 addendum - release provenance and version identity (2026-11-05)
+
+P1-04 is **CLOSED LOCALLY** for the provenance contract and version identity.
+This does not change the release verdict: the Windows release is still NOT
+release-ready. Production remains `v3.79.38-rc.1`; no installer, installation,
+push or production write was performed.
+
+- All five version owners now declare **`3.79.39-rc.1`**. Declared owners are
+  `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`; both
+  lockfiles are derived and checked.
+- `scripts/version-consistency.cjs` is the ONE guard, wired into
+  `npm run version:check`, `build.ps1` and `versionConsistency.test.ts`.
+- `scripts/release-provenance.mjs record|verify` records the source snapshot
+  (branch/HEAD/tree, `worktreeClean` and `buildInputsClean` separately), the
+  toolchain, the build command, artifact bytes/SHA-256, embedded
+  FileVersion/ProductVersion, icon pixel comparison, schema version and
+  acceptance evidence. A dirty build input is recorded as dirty.
+- Unbundled baseline from committed HEAD `1851469` / tree `e448244`:
+  28,498,954 bytes, SHA-256
+  `BA2A33675CF8475FF49DF8D94B568007DBD31232422B09046166292A542C1213`,
+  FileVersion/ProductVersion `3.79.39-rc.1`, schema 44, icon matches the
+  approved `icon.ico`. No NSIS installer exists.
+- The installed rc.1's origin remains **best-supported (`6bc537d` /
+  `5d5c57b`), not proven**; the historical archive was not rewritten.
+- Part B: the stale startup-smoke assertion now expects the approved
+  "Already saved" copy (native smoke PASS), and the Atlas sidebar owns
+  `id="ai-assistant-panel"` matching the header's `aria-controls`
+  (native header/sidebar 17/17 PASS).
+
+Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
+`docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`.
+The outstanding release gates in the main body are unchanged and still block
+the next NSIS build.
