@@ -1,0 +1,15 @@
+Gunnars Notebook 3.79.39-rc.1 — release archive
+Built: 2026-11-05
+Source branch: feat/atlas-b2-project-intelligence
+Source HEAD: bf167521662f4834126b54d4def0237858d00374
+Source tree: 173fb6f781f967b42665103c7c5bd56715a7cf4d
+Build inputs clean: true
+Toolchain: Windows GNU (x86_64-pc-windows-gnu), MSYS2 MingW64
+Build: build.ps1 -> npx tauri build --target x86_64-pc-windows-gnu (NSIS)
+Installer: Gunnars Notebook_3.79.39-rc.1_x64-setup.exe (9,899,042 bytes)
+Installer SHA-256: 5B5C3C18AB4548893721BB214F13D7940BDA95A138E3FC2D46A4D6C9B1DEAFD7
+Bundled payload SHA-256: 6960FE8BC60FC919B652DED95313A51F73A7F150D2CF8B09F804055DB0BD2DB2
+Installed exe SHA-256 (NSIS 3-byte marker): 9DA1D3F330EABD7CCE8D28617DF1AEA0CB7B6314D0955892D05DCC1988DF1814
+Installed from: 3.79.38-rc.1 (exe SHA-256 0AAD47137E8E3F36D28D200B92D7560EDB00E4DA8DB5615C05A399A4125D12D7)
+Schema: 44
+Signature: NotSigned

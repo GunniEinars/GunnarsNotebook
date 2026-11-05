@@ -6,18 +6,21 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > its owner and the existing Windows workstation. It is not a commercial product, not intended for
 > public distribution, and does not need to support arbitrary PCs, users or external customers.
 > Machine-specific paths and configuration are acceptable when verified and documented. The
-> installer-upgrade path is **UNVERIFIED** until explicitly authorised; the isolated installer test
-> is **BLOCKED** because no disposable Windows environment exists. Policy:
+> installer-upgrade path was exercised on the authorised machine on 2026-11-05 after a verified
+> full backup; an isolated second-profile install remains **BLOCKED** because no disposable
+> Windows environment exists. Policy:
 > [`docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md`](docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md).
 > Capability inventory and proposed order:
 > [`docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md`](docs/ATLAS_CAPABILITY_BASELINE_2026-10-25.md).
 >
-> **Current installed base: `3.79.38-rc.1` (SQLite schema 44), verified 2026-11-02.** The
-> v3.79.36 / v3.79.37 notes below are retained as history. The ONE ATLAS cloud-first DeepSeek
-> primary closeout is builder-accepted on a changed-source unbundled build; this closeout built
-> and installed no installer.
+> **Current installed base: `3.79.39-rc.1` (SQLite schema 44), upgraded 2026-11-05 from a verified
+> backup.** The v3.79.36 / v3.79.37 / v3.79.38 notes below are retained as history. The ONE ATLAS
+> cloud-first DeepSeek primary closeout is builder-accepted on a changed-source unbundled build.
 >
-> **Development source: `3.79.39-rc.1` (P1-04, 2026-11-05) — not installed and not packaged.**
+> **Development source: `3.79.39-rc.1` (P1-04, 2026-11-05) — installed and packaged.** The NSIS
+> installer, payload and rollback instructions are archived in `release-archive/v3.79.39-rc.1/`;
+> the upgrade evidence is in
+> [`docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`](docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/).
 > All five version owners moved together under one guard, and an unbundled build records its
 > source snapshot and artifact hash. No NSIS installer exists for this source; the installer
 > upgrade path remains unverified. Contract:

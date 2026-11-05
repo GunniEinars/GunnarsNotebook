@@ -638,3 +638,17 @@ in §6.2 are **not** cleared by it.
   `docs/acceptance-evidence/2026-11-05-document-deletion-lifecycle/`.
 - **Still not done:** installer build/install/upgrade/rollback, live-provider RAG quality, a
   restore drill at HEAD, and destructive reclamation of pre-fix orphaned assets.
+
+---
+
+## Post-upgrade result (2026-11-05)
+
+The owner authorised the local production upgrade. Installed **3.79.39-rc.1** (was 3.79.38-rc.1)
+from HEAD `bf16752` / tree `173fb6f` with clean build inputs. Installer
+`5B5C3C18…DEAFD7` (9,899,042 bytes, unsigned); payload `6960FE8B…D2DB2` (28,555,700 bytes);
+installed exe `9DA1D3F3…DF1814` (the documented 3-byte NSIS marker). SQLite schema 44,
+integrity ok, 0 FK violations, 81 tables, identical business counts; provider/settings preserved.
+Full evidence: `docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`.
+The earlier assessment in this file is preserved as the record of its date; no separate Windows
+profile exists in this environment, so installer placement was exercised on the authorised
+machine after a verified full backup.

@@ -7024,3 +7024,24 @@ plus whole-Notebook deletion through the real UI, a shared asset across two docu
 deletes returning `removed: 0`, and a legacy-style orphan asset that is not offered as a source).
 File cleanup is additionally proven in Rust with a real Windows junction (an out-of-root file is
 refused) and a deterministic unlink failure (reported, never claimed as cleanup).
+
+---
+
+## 2026-11-05 — production upgraded to 3.79.39-rc.1
+
+The owner authorised the local production upgrade after the document-deletion / RAG lifecycle
+increment was closed. The installed application is now **3.79.39-rc.1** (previous
+**3.79.38-rc.1**). The earlier "installed production remains 3.79.38-rc.1" statements in this file
+describe their own dates and are preserved as history.
+
+- Installer: `release-archive/v3.79.39-rc.1/Gunnars Notebook_3.79.39-rc.1_x64-setup.exe`
+  (9,899,042 bytes, SHA-256 `5B5C3C18…DEAFD7`, unsigned).
+- Payload: 28,555,700 bytes, SHA-256 `6960FE8B…D2DB2`; the installed exe differs by the
+  documented 3-byte NSIS `NSS` marker (`9DA1D3F3…DF1814`).
+- Source: HEAD `bf16752`, tree `173fb6f`, build inputs clean.
+- Data preserved: SQLite schema 44, integrity ok, 0 FK violations, 81 tables, identical business
+  row counts; provider/settings unchanged (`openrouter` / `deepseek` / `deepseek-flash`).
+- Full verified backup: `C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.39-rc.1-20261105-172824`.
+- Evidence: `docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`.
+  A separate Windows profile was not available, so installer file placement was exercised on the
+  authorised machine after the verified backup, not in a disposable profile.
