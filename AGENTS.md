@@ -1098,6 +1098,43 @@ settings**. The JSON drill also asserts the envelope header agrees with its own 
 written from a different variable than the data is how a backup reassures you while holding less
 than it says.
 
+### Recovery is a contract, and it is now guarded (2026-11-05)
+
+`docs/BACKUP_RESTORE_RECOVERY.md` is the ONE description of what a backup carries, what a restore
+guarantees, and what it deliberately excludes. The rules a change must not undo:
+
+- **Foreign keys are restored on EVERY exit path.** `restore_with_foreign_keys` sets the pragma
+  BEFORE `BEGIN` (it is a no-op inside a transaction), holds a Drop guard that ROLLBACKs first, and
+  reads the value back afterwards. The old caller-side order re-enabled it only after a successful
+  COMMIT, so a failed BEGIN or COMMIT left the app's SHARED connection enforcing nothing for the
+  rest of the session. Guard: `backup::tests` replays the failing BEGIN and the old sequence.
+- **`success` is not `complete`.** The command reports `partial`, rejected rows, unknown tables,
+  ignored columns, schema mismatch, dangling references, file errors, manifest verification and
+  credentials needing re-entry. The UI shows the most severe outcome first; a rejected row is never
+  "already present": a record is inserted only after its primary key is proven absent, so a
+  NOT NULL / CHECK / UNIQUE violation is a reported failure.
+- **Completeness is checkable.** `export_files` writes `files-manifest.json` (relative path,
+  bytes, SHA-256, and whether the copy itself was complete) beside the managed directories;
+  `import_files` verifies it against the SOURCE before copying, so a corrupt companion cannot
+  overwrite a good live file. A missing or altered managed file is reported, never silently
+  accepted. An older backup without a manifest restores as "not verified", not as verified.
+- **A keyword fallback is never called semantic.** A backup excludes derived vectors, so
+  `SemanticSearchResult.matchType` and `knowledgebase_query.info` must describe what actually ran.
+- **The encryption salt is not portable.** Every provider key in `SECRET_COLUMNS` — DeepSeek
+  included — is named in `credentialsNeedReentry`; a missing entry is a silent lie.
+- **Restore is retention, not erasure.** An older backup may intentionally bring a deleted
+  document back; its derived vectors do not return with it.
+
+Drill (a COPY of the real database and a disposable root; never the live root):
+
+```bash
+GNN_RECOVERY_ROOT=<disposable> GNN_RECOVERY_SOURCE_DB=<consistent copy> \
+GNN_RECOVERY_SOURCE_DATA=<production data root, read-only> \
+  cargo test backup::tests::recovery_drill_from_env -- --ignored --nocapture --test-threads=1
+node .e2e-tauri/backup-restore-recovery.mjs
+node .e2e-tauri/restore-deletion-semantics.mjs
+```
+
 ### One assistant means one ROUTER too — except the Telegram chat turn (see the limitation)
 
 The tool bridge routed Telegram's **writes**; the endpoint still resolved its own model and

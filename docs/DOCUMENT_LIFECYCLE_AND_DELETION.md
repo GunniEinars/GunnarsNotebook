@@ -222,9 +222,23 @@ cannot resurrect a stale semantic index: the restored document starts with no ve
 back to keyword search until re-ingested. This is asserted by
 `a_restore_may_bring_the_source_back_but_never_its_stale_vector_index`.
 
+The fallback is now **named**: a restored document's hits carry `matchType: "keyword"` and
+`knowledgebase_query.info` says keyword search over indexed chunks (or legacy keyword search over
+document text). A keyword hit is never described as semantic search. There is no automatic vector
+rebuild; re-processing the document is the rebuild.
+
+The restore result reports `partial`, rejected rows, unknown tables, dangling foreign-key
+references, managed-file manifest verification and credentials needing re-entry, and foreign keys
+are restored on every exit path (see
+[`BACKUP_RESTORE_RECOVERY.md`](BACKUP_RESTORE_RECOVERY.md)). A backup made by this build carries
+`files-manifest.json`; a missing or altered managed file is reported rather than silently accepted.
+An older backup without a manifest restores as "not verified".
+
 A restore can intentionally bring back a deleted document from an older backup. That is
 expected restore semantics, not resurrection by a worker. Normal deletion does **not** erase
-existing backup copies and this document makes no such claim.
+existing backup copies and this document makes no such claim. Deleting it again removes the
+restored row, its derived records and its app-owned managed copy; the restored vectors were
+already absent.
 
 ---
 

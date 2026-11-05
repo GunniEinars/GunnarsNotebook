@@ -1,4 +1,4 @@
-# ATLAS RUNTIME — CURRENT STATE
+﻿# ATLAS RUNTIME — CURRENT STATE
 
 > **This is the practical "how does Atlas work right now?" document.**
 > It describes the **current** system — the installed base and the certified history behind
@@ -3650,3 +3650,158 @@ describe their own dates and are preserved as history.
 - Evidence: `docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`.
   A separate Windows profile was not available, so installer file placement was exercised on the
   authorised machine after the verified backup, not in a disposable profile.
+
+---
+
+## 2026-11-05 - backup/restore recovery drill and post-upgrade integrity audit (uncommitted)
+
+Builder verification, not independent certification. The installed application remains
+**3.79.39-rc.1**; no installer, installation, push or production data change was performed. The
+canonical contract is [`BACKUP_RESTORE_RECOVERY.md`](BACKUP_RESTORE_RECOVERY.md); evidence is under
+`docs/acceptance-evidence/2026-11-05-backup-restore-recovery/`.
+
+### Baseline (verified, not assumed)
+
+- Branch `feat/atlas-b2-project-intelligence`, HEAD
+  `546af2120273ce7c85c187d94cffbbe7407fad2f`; declared and installed version `3.79.39-rc.1`.
+- Installed exe `9DA1D3F3...DF1814` (documented 3-byte NSIS marker), schema 44.
+- Production database 57,737,216 bytes, SHA-256
+  `6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA` at the audit.
+- Production data root: 1,815 files / 966,283,307 bytes, byte-identical before and after every
+  native run.
+- The pre-upgrade backup `C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.39-rc.1-20261105-172824`
+  was read only and never overwritten (its DB copy remains `BE432DF4...A05F`).
+- Release manifest: all six version owners agree on 3.79.39-rc.1 and BUILD_METADATA's installed-exe
+  hash matches the installed file. `release-archive/v3.79.39-rc.1/PROVENANCE.json` contradicts
+  itself - `build.bundle: "none"`, `packaged: false` and "NSIS installer not built by this record",
+  alongside an `installer` block for the 9,899,042-byte NSIS - and has an empty
+  `acceptanceEvidence` list. Recorded, not edited; the archive is evidence.
+
+### Read-only integrity
+
+Consistent snapshot through the SQLite backup API (not a raw copy): `integrity_check = ok`,
+`quick_check = ok`, 0 foreign-key violations, `journal_mode = wal`, schema 44.
+
+**Table inventory reconciliation (81 vs 82).** No table was added, removed or lost. The database
+contains **81 user tables** plus **`sqlite_sequence`**, SQLite's internal AUTOINCREMENT bookkeeping
+table. The current snapshot and the pre-upgrade backup have exactly the same table list; the
+"82" figure counted `sqlite_sequence`. Of the 81, **76 are dumped** and **5 are excluded**:
+`document_embeddings`, `chunk_embeddings`, `question_embeddings` (derived vectors),
+`model_health_cache`, `available_models` (transient caches). The backup header records
+`tableCount: 76`, `rowCount: 8467`, schema 44.
+
+**`ai_model_performance` +1.** Verified as health-check telemetry, not a user action and not a
+cloud request: the row at 2026-11-05 17:44:04 is `qwen3.5:4b` on `llamacpp`, request type `chat`,
+6,892 ms, success, 0 tokens - the header's LOCAL model health probe after llama-server started.
+The upgrade report's wording described it as a cloud health check; that is corrected here. No
+cloud row exists for that launch. Comparing the pre-upgrade backup copy (`BE432DF4...A05F`) with
+the live snapshot (`6633671A...2848CA`) shows this is the ONLY table-count difference in the whole
+database (4,331 -> 4,332); every business register is count-identical, `settings` has no changed
+value, both are schema 44, and the table inventories match exactly.
+
+Business counts at the audit: 2 projects, 6 notebooks, 124 documents, 110 assets, 100 tasks,
+36 RFIs, 12 change orders, 15 risks, 4 transmittals, 137 communications, 8 meeting minutes,
+5 entity links, 7 open loops, 4,332 performance rows.
+
+### Isolated restore drill (production functions)
+
+- Current data: `collect()` -> `write_backup_file()` -> read back -> `restore_with_foreign_keys()`
+  -> `import_files()` into a fresh migrated database under a disposable root.
+  8,467 rows inserted, 0 rejected, 0 dangling, FK on, integrity ok; 378 managed files /
+  164,397,114 bytes restored and **manifest-verified**; every carried table's restored count equals
+  the file's own header; all three embedding tables 0.
+- Historical app backup `gunnars-auto-20261102-092348`: 8,464 rows, same counts, 0 rejected,
+  FK on, integrity ok; the backup predates the manifest, so completeness is reported **not
+  verified** (legacy), never as verified.
+- The restore never targets the production root; the drill refuses it by string match and the
+  native launcher refuses it independently.
+
+### Native restored-data acceptance
+
+`.e2e-tauri/backup-restore-recovery.mjs` on the changed-source unbundled build (28,604,643 bytes,
+SHA-256 `D15A35D4D6F00D1F3EDD19F30ADD25B08D2A619DC2754155C27C0E094E49380E`), isolated root and
+localhost provider: **48/48**. Startup on the restored root, schema 44, integrity, 0 FK violations,
+2 projects, 6 notebooks, 124 documents, all register counts, a restored document readable and
+rendered in the Sources panel, retrieval returning retained evidence with an honest keyword label,
+Atlas executing `search_knowledge_base` against the restored data, consent denial sending nothing,
+explicit Local sending no cloud request, restart preserving the restored state and inheriting no
+consent, no duplicate documents, and the production DB/root byte-identical.
+
+`.e2e-tauri/restore-deletion-semantics.mjs` on a copy of a restored root: **29/29**. Deletion
+through the real Sources panel removed the document, asset, chunks, asset text, ingest jobs,
+renderer index, ref tree and every orphan chunk embedding; a sibling document in the same notebook
+and a document in the other project remained searchable; the deletion survived a restart; a
+fresh restore of the backup afterwards **intentionally** brought the document back with **0
+vectors** (`document_embeddings` and `chunk_embeddings` 0).
+
+### Corrections made in this increment
+
+1. **A restore failure could leave the shared connection with `foreign_keys = OFF`.** The command
+   set the pragma, then began a transaction inline and re-enabled it only after a successful
+   COMMIT; a failed BEGIN or COMMIT returned early with enforcement off for the rest of the
+   session. Now `backup::restore_with_foreign_keys` owns the order (OFF -> BEGIN -> restore ->
+   COMMIT/ROLLBACK -> ON), holds a Drop guard that ROLLBACKs first (the pragma is a no-op inside a
+   transaction), reads the value back and fails loudly if it cannot be restored. Reproduced with a
+   second writer holding the lock; the regression test fails against the old sequence, which is
+   also asserted as the defect.
+2. **`deepseek_api_key` was missing from `SECRET_COLUMNS`**, so a restored install whose DeepSeek
+   key no longer decrypts reported nothing to re-enter for the provider this installation uses.
+3. **A keyword fallback was described as semantic search.** `SemanticSearchResult` now carries
+   `matchType`; `knowledgebase_query` derives `usedSemanticSearch`, the per-hit `source` and the
+   info line from the actual hits. A restored backup excludes vectors, so this is the normal
+   post-recovery state.
+4. **A companion folder missing a managed file restored as a clean success.** `export_files` now
+   writes `files-manifest.json` (relative path, bytes, SHA-256, complete flag) and `import_files`
+   verifies it against the SOURCE before copying; missing, altered or path-escaping entries are
+   reported, the copy is skipped and `partial` is set. A corrupt companion cannot overwrite a good
+   live file. Older backups without a manifest restore as "not verified".
+5. **`INSERT OR IGNORE` could not distinguish a constraint rejection from an existing row.** SQLite's
+   IGNORE conflict resolution swallows NOT NULL / CHECK / UNIQUE violations and reports zero
+   changes. Records are now inserted only after their primary key is proven absent; a constraint
+   violation is a reported failure. A row without a primary key and a malformed table/row shape are
+   also reported.
+6. **Ignored columns, unknown shapes and schema mismatches were not surfaced.** The result now
+   carries `ignoredColumns`, `backupSchemaVersion`, `currentSchemaVersion` and `schemaMismatch`;
+   the durable Settings panel shows them and only claims a clean restore when every outcome is
+   clean.
+7. **Scheduled backup ignored managed-file copy errors and pruned anyway.** It now uses the ONE
+   writer, records the error, returns a failure and skips pruning; the manifest records the
+   incompleteness too.
+8. **`ragService` still labelled keyword hits `backend-semantic`** in the `[Source: ...]` line given
+   to the model. `mapBackendSemanticResult` uses `match_type`; guard `ragRetrievalHonesty.test.ts`.
+9. **The harnesses could reach real services.** The restored copies are neutralised before boot
+   (provider keys emptied, Telegram credentials removed, autonomy off, backup off), the in-memory
+   provider override is active, and both harnesses assert the production DB and BOTH production
+   roots are unchanged plus that only local/fixture providers recorded requests.
+10. The restore result now reports `partial`, `foreignKeyViolations`, `fileManifestVerified`,
+    `fileManifestEntries`, `fileManifestFailures`, `ignoredColumns` and the schema versions; the
+    Settings UI shows dangling references, credentials, ignored columns, schema mismatch and an
+    unverified (legacy) file manifest as their own outcomes.
+
+### Gates for this audit
+
+Full Rust **781 passed / 0 failed / 12 ignored** (66 `export_bindings` filtered); full renderer
+**9,225 passed / 1 failed / 25 skipped** (the tracked historical U+000C Markdown fixture); focused
+18-file recovery batch **228/228**; `tsc` 0; changed-file ESLint 0 errors; `version:check` OK;
+`lint:ps1` 19 clean; native launch guard 16/16; native recovery 48/48; native deletion 29/29;
+installed-binary restored-data smoke 11/11.
+
+
+### Findings and limitations recorded, not changed
+
+- External original files are not in the backup; the machine-bound encryption salt is not
+  portable; there is no automatic vector rebuild or reindex entry point.
+- `search_knowledge_base` is not in `EVIDENCE_READS`, so a search turn returns the tool's evidence
+  block instead of a synthesised prose answer. It is honest and grounded, but not a synthesis;
+  adding it is a one-line product change for a later increment.
+- 8 of 47 image assets have no `source_assets` managed copy (legacy external-path rows); on this
+  machine they still resolve through the stored path, on another machine they would be unavailable
+  rather than invented.
+- A read-only destination file can make a managed-file overwrite fail; the failure is reported and
+  the database is intact (observed while re-running the drill into a reused directory and avoided
+  by starting from a clean disposable root).
+
+### Installed status
+
+Production is **3.79.39-rc.1**. The source corrections above are **uncommitted, unbundled and not
+installed**; no installer was built and no deployment occurred.

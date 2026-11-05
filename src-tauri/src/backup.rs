@@ -24,6 +24,7 @@
 
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value};
 
 /// Format version of the backup envelope. v1.1 was the old hand-listed shape;
@@ -43,15 +44,15 @@ pub const EXCLUDED_TABLES: &[(&str, &str)] = &[
     ),
     (
         "document_embeddings",
-        "derived vectors — rebuilt by re-indexing the documents in this backup",
+        "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
     ),
     (
         "chunk_embeddings",
-        "derived vectors — rebuilt by re-indexing the documents in this backup",
+        "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
     ),
     (
         "question_embeddings",
-        "derived vectors — rebuilt by re-indexing the documents in this backup",
+        "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
     ),
     (
         "model_health_cache",
@@ -211,42 +212,74 @@ fn dump_table(conn: &Connection, table: &str) -> Result<Vec<Value>, String> {
 }
 
 /// Build the complete backup envelope.
+///
+/// The table dumps run inside ONE read transaction, so every table is read at
+/// the same WAL snapshot. The application's single write connection is already
+/// serialised by the database mutex; the transaction closes the remaining hole
+/// (a second writer, or future code that reads through another connection) and
+/// makes "the database was consistent when it was dumped" a property of this
+/// function rather than a caller obligation.
 pub fn collect(conn: &Connection) -> Result<Value, String> {
-    let schema_version: i64 = conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap_or(0);
-
-    let mut tables = Map::new();
-    let mut counts = Map::new();
-    let mut total_rows: u64 = 0;
-
-    for t in backed_up_table_names(conn)? {
-        let rows = dump_table(conn, &t)?;
-        total_rows += rows.len() as u64;
-        counts.insert(t.clone(), Value::from(rows.len()));
-        tables.insert(t, Value::Array(rows));
+    let own_transaction = conn.is_autocommit();
+    if own_transaction {
+        conn.execute_batch("BEGIN DEFERRED;")
+            .map_err(|e| format!("Could not start the backup snapshot: {}", e))?;
     }
 
-    // What was left out, and why — stated in the file so a restore can never be
-    // quietly lossy in a way the reader cannot see.
-    let mut excluded = Map::new();
-    for (t, why) in EXCLUDED_TABLES {
-        excluded.insert((*t).to_string(), Value::from(*why));
+    let result = (|| -> Result<Value, String> {
+        let schema_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+
+        let mut tables = Map::new();
+        let mut counts = Map::new();
+        let mut total_rows: u64 = 0;
+
+        for t in backed_up_table_names(conn)? {
+            let rows = dump_table(conn, &t)?;
+            total_rows += rows.len() as u64;
+            counts.insert(t.clone(), Value::from(rows.len()));
+            tables.insert(t, Value::Array(rows));
+        }
+
+        // What was left out, and why — stated in the file so a restore can never
+        // be quietly lossy in a way the reader cannot see.
+        let mut excluded = Map::new();
+        for (t, why) in EXCLUDED_TABLES {
+            excluded.insert((*t).to_string(), Value::from(*why));
+        }
+
+        Ok(serde_json::json!({
+            "format": BACKUP_FORMAT,
+            "app": "gunnars-notebook",
+            "exportedAt": chrono::Utc::now().to_rfc3339(),
+            "schemaVersion": schema_version,
+            "tableCount": tables.len(),
+            "rowCount": total_rows,
+            "rowCounts": counts,
+            "excluded": excluded,
+            "note": "Managed files live on disk under photos/, library/, source_assets/ \
+                     and task_attachments/ and are carried in the sibling <name>-files/ \
+                     folder, not inside this file.",
+            "tables": Value::Object(tables),
+        }))
+    })();
+
+    if own_transaction {
+        match &result {
+            Ok(_) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(format!("Could not finish the backup snapshot: {}", e));
+                }
+            }
+            Err(_) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
+        }
     }
 
-    Ok(serde_json::json!({
-        "format": BACKUP_FORMAT,
-        "app": "gunnars-notebook",
-        "exportedAt": chrono::Utc::now().to_rfc3339(),
-        "schemaVersion": schema_version,
-        "tableCount": tables.len(),
-        "rowCount": total_rows,
-        "rowCounts": counts,
-        "excluded": excluded,
-        "note": "Attachments and generated documents live on disk under the app \
-                 data library/ folder and are not inside this file.",
-        "tables": Value::Object(tables),
-    }))
+    result
 }
 
 // ── Files on disk ────────────────────────────────────────────────────────────
@@ -292,6 +325,229 @@ pub struct FileCopySummary {
     pub files: u64,
     pub bytes: u64,
     pub errors: Vec<String>,
+    /// A completeness manifest was present and every entry matched.
+    pub manifest_verified: bool,
+    /// Entries the manifest listed (0 when the backup predates the manifest).
+    pub manifest_entries: usize,
+    /// `path: reason` for each missing or changed managed file.
+    pub manifest_failures: Vec<String>,
+}
+
+/// Name of the completeness manifest inside a backup's companion folder.
+///
+/// Without it a restore copies whatever files happen to be present and reports
+/// success — a companion folder missing one document is indistinguishable from a
+/// complete one. The manifest is written by `export_files` and checked by
+/// `import_files`, so a missing or altered managed file is REPORTED instead of
+/// silently producing a project that points at bytes which are not there.
+pub const FILES_MANIFEST: &str = "files-manifest.json";
+
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect())
+}
+
+/// Walk `dir` and collect every regular file's path relative to `base`.
+fn collect_manifest_entries(
+    dir: &std::path::Path,
+    base: &std::path::Path,
+    out: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+    for entry in entries.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        // A symlink in the SOURCE data directory is not user content this app
+        // owns; copy_tree skips it and the manifest must agree.
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_manifest_entries(&path, base, out)?;
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(base)
+            .map_err(|e| format!("{}: {}", path.display(), e))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let sha256 = sha256_file(&path).unwrap_or_default();
+        out.push(serde_json::json!({ "path": rel, "bytes": bytes, "sha256": sha256 }));
+    }
+    Ok(())
+}
+
+/// Write (or rewrite) the completeness manifest for a companion folder.
+///
+/// `copy_errors` is recorded IN the manifest: a backup whose managed-file copy
+/// failed is marked incomplete, so a later restore reports it instead of
+/// treating "the files that made it" as the whole set.
+pub fn write_file_manifest(
+    root: &std::path::Path,
+    copy_errors: &[String],
+) -> Result<usize, String> {
+    std::fs::create_dir_all(root).map_err(|e| format!("{}: {}", root.display(), e))?;
+    let mut files = Vec::new();
+    for dir in BACKUP_FILE_DIRS {
+        let from = root.join(dir);
+        if from.exists() {
+            collect_manifest_entries(&from, root, &mut files)?;
+        }
+    }
+    let n = files.len();
+    let manifest = serde_json::json!({
+        "format": 1,
+        "createdAt": chrono::Utc::now().to_rfc3339(),
+        "complete": copy_errors.is_empty(),
+        "copyErrors": copy_errors,
+        "files": files,
+    });
+    let path = root.join(FILES_MANIFEST);
+    let tmp = root.join(format!("{}.part", FILES_MANIFEST));
+    let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// Verify restored managed files against the manifest carried by the backup.
+///
+/// A manifest path is untrusted input: an absolute path or a `..` component is
+/// refused (it would make the app read or hash a file outside the app data
+/// root), and the resolved path must stay inside `app_data`.
+fn verify_manifest(
+    source_root: &std::path::Path,
+    verify_root: &std::path::Path,
+    sum: &mut FileCopySummary,
+) {
+    let path = source_root.join(FILES_MANIFEST);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(e) => {
+            // The manifest exists but cannot be read: that is a reason to
+            // DISTRUST the companion, not to copy it unverified.
+            sum.manifest_failures.push(format!(
+                "the file manifest could not be read ({}); managed-file completeness was NOT verified",
+                e
+            ));
+            return;
+        }
+    };
+    let manifest: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            sum.manifest_failures.push(format!(
+                "the file manifest is unreadable ({}); managed-file completeness was NOT verified",
+                e
+            ));
+            return;
+        }
+    };
+    let entries = match manifest.get("files").and_then(|v| v.as_array()) {
+        Some(e) => e,
+        None => {
+            sum.manifest_failures.push(
+                "the file manifest has no 'files' list; managed-file completeness was NOT verified"
+                    .to_string(),
+            );
+            return;
+        }
+    };
+    sum.manifest_entries = entries.len();
+    // A backup that already recorded a managed-file copy failure is NOT a
+    // complete companion, even if every file it did copy matches its hash. This
+    // is REPORTED but does not by itself refuse the copy: the present, verified
+    // files are still better than none. Per-entry failures below do refuse.
+    let mut declared_incomplete = false;
+    if manifest.get("complete").and_then(|v| v.as_bool()) == Some(false) {
+        let recorded = manifest
+            .get("copyErrors")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        declared_incomplete = true;
+        sum.errors.push(format!(
+            "the backup itself recorded {} managed-file copy problem(s); only the files that were present can be restored",
+            recorded
+        ));
+    }
+    let root = match verify_root.canonicalize() {
+        Ok(r) => r,
+        Err(e) => {
+            sum.manifest_failures
+                .push(format!("the backup root could not be resolved: {}", e));
+            return;
+        }
+    };
+    for entry in entries {
+        let rel = match entry.get("path").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => p,
+            _ => continue,
+        };
+        if std::path::Path::new(rel).is_absolute()
+            || rel.split(['/', '\\']).any(|c| c == "..")
+        {
+            sum.manifest_failures
+                .push(format!("{}: refused (not a path inside the backup)", rel));
+            continue;
+        }
+        let target = verify_root.join(rel);
+        let canonical = match target.canonicalize() {
+            Ok(c) => c,
+            Err(_) => {
+                sum.manifest_failures.push(format!("{}: missing", rel));
+                continue;
+            }
+        };
+        if !canonical.starts_with(&root) {
+            sum.manifest_failures
+                .push(format!("{}: refused (outside the backup root)", rel));
+            continue;
+        }
+        let expected_bytes = entry.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+        let expected_sha = entry.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
+        let actual_bytes = std::fs::metadata(&canonical).map(|m| m.len()).unwrap_or(0);
+        if actual_bytes != expected_bytes {
+            sum.manifest_failures
+                .push(format!("{}: size {} != {}", rel, actual_bytes, expected_bytes));
+            continue;
+        }
+        if !expected_sha.is_empty() && sha256_file(&canonical).unwrap_or_default() != expected_sha {
+            sum.manifest_failures.push(format!("{}: content changed", rel));
+        }
+    }
+    sum.manifest_verified = sum.manifest_failures.is_empty() && !declared_incomplete;
+    if !sum.manifest_failures.is_empty() {
+        let shown = sum.manifest_failures.iter().take(3).cloned().collect::<Vec<_>>().join("; ");
+        sum.errors.push(format!(
+            "{} managed file(s) in this backup are missing or changed ({} checked); first: {}",
+            sum.manifest_failures.len(),
+            sum.manifest_entries,
+            shown
+        ));
+    }
 }
 
 /// Recursively copy `from` into `to`, counting what lands.
@@ -385,6 +641,17 @@ pub fn write_backup_file(path: &str, data: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Read and parse a backup envelope from disk.
+///
+/// Extracted from `import_backup` so the failure STAGE is testable: a missing
+/// file, a truncated write and a malformed document are three different causes
+/// and the user must be told which one happened.
+pub fn read_backup_file(path: &str) -> Result<Value, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read backup file: {}", e))?;
+    serde_json::from_str(&raw).map_err(|e| format!("Failed to parse backup JSON: {}", e))
+}
+
 /// Copy `photos/` and `library/` out of the app data dir, next to the backup.
 pub fn export_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySummary {
     let dest_root = companion_dir(backup_path);
@@ -392,12 +659,27 @@ pub fn export_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySu
     for dir in BACKUP_FILE_DIRS {
         copy_tree(&app_data.join(dir), &dest_root.join(dir), &mut sum);
     }
+    // Completeness manifest: the ONE thing that lets a later restore tell a
+    // complete companion folder from one missing a document.
+    match write_file_manifest(&dest_root, &sum.errors.clone()) {
+        Ok(n) => {
+            sum.manifest_entries = n;
+            sum.manifest_verified = sum.errors.is_empty();
+        }
+        Err(e) => sum
+            .errors
+            .push(format!("the file manifest could not be written: {}", e)),
+    }
     sum
 }
 
 /// Copy them back in. Existing files are overwritten by the backup's copy —
 /// unlike table rows, a file of the same name at the same path IS the same
 /// artefact, and half-restoring a document is worse than replacing it.
+///
+/// When the backup carries a manifest it is verified against the SOURCE before
+/// anything is copied. A companion whose bytes are missing or altered must not
+/// overwrite a good live file on its way to being reported.
 pub fn import_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySummary {
     let src_root = companion_dir(backup_path);
     let mut sum = FileCopySummary::default();
@@ -407,6 +689,16 @@ pub fn import_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySu
             src_root.display()
         ));
         return sum;
+    }
+    // A backup made by this build carries a manifest; an older one does not.
+    // Absence is not a failure (back-compat), but it is NOT "verified" either.
+    if src_root.join(FILES_MANIFEST).exists() {
+        verify_manifest(&src_root, &src_root, &mut sum);
+        if !sum.manifest_failures.is_empty() {
+            // Fail closed: keep the existing managed files rather than mixing a
+            // verified old copy with an unverified new one.
+            return sum;
+        }
     }
     for dir in BACKUP_FILE_DIRS {
         copy_tree(&src_root.join(dir), &app_data.join(dir), &mut sum);
@@ -449,11 +741,14 @@ pub struct RestoreSummary {
     pub credentials_need_reentry: Vec<String>,
 }
 
-/// Insert every row in the envelope, skipping rows whose id already exists.
+/// Insert every row in the envelope, skipping rows whose primary key already
+/// exists.
 ///
-/// `INSERT OR IGNORE` makes a restore additive and repeatable: running it twice
-/// changes nothing the second time, and restoring into a populated database
-/// preserves what is already there rather than overwriting a live project.
+/// Additivity is an explicit existence check on the schema's primary key, then a
+/// PLAIN insert: running it twice changes nothing the second time, restoring into
+/// a populated database preserves what is already there, and a row the schema
+/// REFUSES (NOT NULL / CHECK / UNIQUE) is a reported failure instead of a
+/// silently swallowed "already present".
 ///
 /// Foreign keys are suspended for the duration because a generic dump has no
 /// dependency order — a task would otherwise be rejected for arriving before its
@@ -471,13 +766,24 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     let mut deferred: Vec<(String, &Map<String, Value>)> = Vec::new();
 
     // The schema's own column list per table, read once. This is the whitelist
-    // the restore file is measured against — see `insert_row`.
+    // the restore file is measured against — see `insert_row`. The primary key
+    // is cached beside it so the per-row existence check does not re-read
+    // `PRAGMA table_info` thousands of times.
     let mut columns_of: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut pk_of: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
 
     for (table, rows) in tables {
         let rows = match rows.as_array() {
             Some(r) => r,
-            None => continue,
+            None => {
+                // A malformed envelope is not an empty table. Folding it into
+                // "nothing to do" is how a corrupt backup restores as success.
+                sum.failed += 1;
+                sum.failures
+                    .push(format!("{}: value is not a list of rows", table));
+                sum.tables.push((table.clone(), 0, 0, 1));
+                continue;
+            }
         };
         if !existing.iter().any(|t| t == table) {
             // A backup from a newer schema than this build knows about.
@@ -492,26 +798,44 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
                 c
             }
         };
+        let pk = match pk_of.get(table) {
+            Some(p) => p.clone(),
+            None => {
+                let p = primary_key_columns(conn, table)?;
+                pk_of.insert(table.clone(), p.clone());
+                p
+            }
+        };
 
         let mut ins = 0u64;
         let mut skp = 0u64;
+        let mut malformed = 0u64;
         for row in rows {
             let obj = match row.as_object() {
                 Some(o) => o,
-                None => continue,
+                None => {
+                    malformed += 1;
+                    sum.failures
+                        .push(format!("{}: a row is not an object", table));
+                    continue;
+                }
             };
             if obj.is_empty() {
+                malformed += 1;
+                sum.failures
+                    .push(format!("{}: an empty row object", table));
                 continue;
             }
-            match insert_row(conn, table, &columns, obj, &mut sum.ignored_columns) {
+            match insert_row(conn, table, &columns, &pk, obj, &mut sum.ignored_columns) {
                 Ok(true) => ins += 1,
                 Ok(false) => skp += 1,
                 Err(_) => deferred.push((table.clone(), obj)),
             }
         }
+        sum.failed += malformed;
         sum.inserted += ins;
         sum.skipped += skp;
-        sum.tables.push((table.clone(), ins, skp, 0));
+        sum.tables.push((table.clone(), ins, skp, malformed));
     }
 
     // ── Second pass ────────────────────────────────────────────────────────
@@ -544,7 +868,14 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
             let mut errors: Vec<(String, String)> = Vec::new();
             for (table, obj) in pending {
                 let columns = columns_of.get(&table).cloned().unwrap_or_default();
-                match insert_row(conn, &table, &columns, obj, &mut sum.ignored_columns) {
+                match insert_row(
+                    conn,
+                    &table,
+                    &columns,
+                    &pk_of.get(&table).cloned().unwrap_or_default(),
+                    obj,
+                    &mut sum.ignored_columns,
+                ) {
                     Ok(true) => {
                         sum.inserted += 1;
                         if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
@@ -603,11 +934,17 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     // settings table or didn't include it, since the row already present
     // was created on this machine.
     if existing.iter().any(|t| t == "settings") {
+        // Every machine-bound provider credential the settings row can hold. A
+        // missing entry is a silent lie: `deepseek` is a first-class provider
+        // (schema v37) and was omitted here, so on a restored install whose
+        // keys no longer decrypt the app would report nothing to re-enter for
+        // the one provider this installation actually uses.
         const SECRET_COLUMNS: &[(&str, &str)] = &[
             ("gemini_api_key", "geminiApiKey"),
             ("open_router_api_key", "openRouterApiKey"),
             ("anthropic_api_key", "anthropicApiKey"),
             ("openai_api_key", "openaiApiKey"),
+            ("deepseek_api_key", "deepseekApiKey"),
         ];
         for (column, label) in SECRET_COLUMNS {
             let value: Option<String> = conn
@@ -623,6 +960,131 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     }
 
     Ok(sum)
+}
+
+/// Outcome of a restore that ran to completion.
+#[derive(Debug)]
+pub struct RestoreRun {
+    pub summary: RestoreSummary,
+    /// `PRAGMA foreign_key_check` rows left by the backup itself.
+    pub dangling_references: usize,
+}
+
+/// Restores `PRAGMA foreign_keys = ON` when dropped — including on an unwind.
+///
+/// The pragma is CONNECTION-scoped, so leaving it off does not affect one
+/// statement: it disables foreign-key enforcement for every write the app makes
+/// on that shared connection for the rest of the session.
+///
+/// `armed` is set only after the function has actually turned enforcement off,
+/// so a panic before that point cannot roll back a caller's transaction. The
+/// rollback ends THIS function's transaction, because the pragma is ignored
+/// while one is open.
+struct ForeignKeysOff<'a> {
+    conn: &'a Connection,
+    armed: bool,
+}
+
+impl Drop for ForeignKeysOff<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        // PRAGMA foreign_keys is a NO-OP inside a transaction, so an unwind in
+        // the middle of the restore must end the transaction FIRST or the
+        // re-enable below would be silently ignored. On the normal path the
+        // transaction has already committed or rolled back and this is a no-op.
+        let _ = self.conn.execute_batch("ROLLBACK;");
+        let _ = self.conn.execute_batch("PRAGMA foreign_keys = ON;");
+    }
+}
+
+/// Restore a v2 envelope as ONE transaction, with foreign keys suspended only
+/// for its duration and RESTORED on every exit path.
+///
+/// `PRAGMA foreign_keys` is a NO-OP inside a transaction, so the order is
+/// load-bearing: OFF → BEGIN → restore → COMMIT/ROLLBACK → ON. The caller used
+/// to do this inline and re-enable the pragma only after a successful COMMIT,
+/// which meant a failed `BEGIN` (another writer holding the lock) or a failed
+/// `COMMIT` returned early — with the app's shared connection enforcing
+/// **nothing** until the next process restart. A guard restores it even on an
+/// unwind, and the value is read back so a failure to restore is reported
+/// instead of silently leaving an unprotected database.
+/// Requires an idle connection: `BEGIN IMMEDIATE` on a caller-owned transaction
+/// fails, and the pragma cannot be suspended inside one.
+pub fn restore_with_foreign_keys(conn: &Connection, data: &Value) -> Result<RestoreRun, String> {
+    if !conn.is_autocommit() {
+        return Err(
+            "The restore needs an idle database connection; a transaction was already open."
+                .to_string(),
+        );
+    }
+
+    let mut guard = ForeignKeysOff {
+        conn,
+        armed: false,
+    };
+    guard.armed = conn.execute_batch("PRAGMA foreign_keys = OFF;").is_ok();
+
+    let restored: Result<RestoreSummary, String> = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| format!("Could not start the restore transaction: {}", e))?;
+        match restore(conn, data) {
+            Ok(summary) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(format!("Could not commit the restore: {}", e));
+                }
+                Ok(summary)
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    })();
+
+    // Explicit rather than relying on scope end: the pragma must be back on
+    // before anything below reads it.
+    drop(guard);
+
+    let foreign_keys_on: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap_or(0);
+    if foreign_keys_on != 1 {
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        let after: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap_or(0);
+        if after != 1 {
+            return Err("The restore finished but foreign-key enforcement could NOT be \
+                        restored on the database connection. Restart the application \
+                        before making further changes."
+                .to_string());
+        }
+    }
+
+    let summary = restored?;
+
+    // A backup can itself carry orphan rows (it is a user-supplied file). They
+    // land while enforcement is suspended, so report them rather than letting
+    // them surface later as an empty register on a project that does not exist.
+    let dangling_references = {
+        let mut stmt = conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+        let mut n = 0usize;
+        while rows.next().map_err(|e| e.to_string())?.is_some() {
+            n += 1;
+        }
+        n
+    };
+
+    Ok(RestoreRun {
+        summary,
+        dangling_references,
+    })
 }
 
 /// Quote a SQLite identifier: an embedded `"` becomes `""`.
@@ -656,21 +1118,48 @@ fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> 
     Ok(out)
 }
 
-/// Insert one row. `Ok(true)` wrote it, `Ok(false)` means the id was already
-/// present and this table is additive, `Err` is a real rejection.
+/// Primary-key columns in key order. Read from the schema, never the file.
+fn primary_key_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
+        .map_err(|e| format!("{}: {}", table, e))?;
+    let mut rows = stmt.query([]).map_err(|e| format!("{}: {}", table, e))?;
+    let mut pks: Vec<(i64, String)> = Vec::new();
+    while let Some(r) = rows.next().map_err(|e| format!("{}: {}", table, e))? {
+        let name: String = r.get(1).map_err(|e| format!("{}: {}", table, e))?;
+        let pk: i64 = r.get(5).map_err(|e| format!("{}: {}", table, e))?;
+        if pk > 0 {
+            pks.push((pk, name));
+        }
+    }
+    pks.sort_by_key(|(order, _)| *order);
+    Ok(pks.into_iter().map(|(_, name)| name).collect())
+}
+
+/// Insert one row. `Ok(true)` wrote it, `Ok(false)` means the SAME primary key
+/// was already present and this table is additive, `Err` is a real rejection.
+///
+/// `INSERT OR IGNORE` is NOT used for records: SQLite's IGNORE conflict
+/// resolution also swallows a NOT NULL, CHECK or UNIQUE violation and reports
+/// zero changes, so a rejected row was indistinguishable from one that was
+/// already present — the exact "a rejection is never already present" rule this
+/// module exists to honour. A record is now inserted only after proving its
+/// primary key is absent, and any constraint it then violates is a reported
+/// failure.
 ///
 /// Columns the target table does not have are SKIPPED and reported through
 /// `ignored` (as `table.column`) rather than executed — a backup written by a
 /// newer schema must still restore everything this build can hold, and must say
 /// what it could not.
 ///
-/// Config singletons (see `REPLACE_ON_RESTORE`) use `INSERT OR REPLACE`, because
-/// migrations seed a placeholder for them and `OR IGNORE` would silently discard
-/// the backup's real values.
+/// Config singletons (see `REPLACE_ON_RESTORE`) still use `INSERT OR REPLACE`,
+/// because migrations seed a placeholder for them and an existence check would
+/// silently discard the backup's real values.
 fn insert_row(
     conn: &Connection,
     table: &str,
     columns: &[String],
+    pk: &[String],
     obj: &Map<String, Value>,
     ignored: &mut Vec<String>,
 ) -> Result<bool, String> {
@@ -689,10 +1178,56 @@ fn insert_row(
         return Err(format!("{}: no column this build knows about", table));
     }
 
+    let replaces = replaces_on_restore(table);
+
+    if !replaces {
+        // Identity is the schema's primary key, not a row guess. A row lacking
+        // it cannot be restored additively without inventing an identity.
+        if pk.is_empty() {
+            return Err(format!(
+                "{}: no primary key — an additive restore cannot tell a repeat from a new row",
+                table
+            ));
+        }
+        let mut where_parts: Vec<String> = Vec::new();
+        let mut key_values: Vec<rusqlite::types::Value> = Vec::new();
+        for col in pk {
+            let value = obj.get(col).ok_or_else(|| {
+                format!("{}: row is missing its primary key '{}'", table, col)
+            })?;
+            if value.is_null() {
+                return Err(format!(
+                    "{}: row has a NULL primary key '{}'",
+                    table, col
+                ));
+            }
+            key_values.push(json_to_sql(value));
+            where_parts.push(format!("{} = ?{}", quote_ident(col), key_values.len()));
+        }
+        let params: Vec<&dyn rusqlite::ToSql> =
+            key_values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let exists = conn
+            .query_row(
+                &format!(
+                    "SELECT 1 FROM {} WHERE {} LIMIT 1",
+                    quote_ident(table),
+                    where_parts.join(" AND ")
+                ),
+                params.as_slice(),
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .is_some();
+        if exists {
+            return Ok(false);
+        }
+    }
+
     let placeholders: Vec<String> = (1..=cols.len()).map(|i| format!("?{}", i)).collect();
-    let verb = if replaces_on_restore(table) { "REPLACE" } else { "IGNORE" };
+    let verb = if replaces { " OR REPLACE" } else { "" };
     let sql = format!(
-        "INSERT OR {} INTO {} ({}) VALUES ({})",
+        "INSERT{} INTO {} ({}) VALUES ({})",
         verb,
         quote_ident(table),
         cols.iter()
@@ -710,8 +1245,13 @@ fn insert_row(
 }
 
 /// Is this envelope the generic v2 shape, or the legacy hand-listed one?
+///
+/// The format marker is enough: a v2 file whose `tables` is not an object is
+/// CORRUPT and must go to `restore` so it fails with a stage-named error, not to
+/// the legacy importer where "no collections found" reads as a clean success.
 pub fn is_v2(data: &Value) -> bool {
-    data.get("tables").and_then(|v| v.as_object()).is_some()
+    data.get("format").and_then(|v| v.as_str()) == Some(BACKUP_FORMAT)
+        || data.get("tables").and_then(|v| v.as_object()).is_some()
 }
 
 #[cfg(test)]
@@ -1452,6 +1992,150 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A companion folder missing a document must not restore as a clean
+    /// recovery. The manifest is what makes completeness checkable; an older
+    /// backup without one still restores, but is NOT claimed as verified.
+    #[test]
+    fn a_missing_or_changed_managed_file_is_reported() {
+        let root = std::env::temp_dir().join(format!("gn_manifest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app_data = root.join("appdata");
+        std::fs::create_dir_all(app_data.join("library/kb1")).unwrap();
+        std::fs::create_dir_all(app_data.join("source_assets/a1")).unwrap();
+        std::fs::write(app_data.join("library/kb1/report.pdf"), b"hello").unwrap();
+        std::fs::write(app_data.join("source_assets/a1/photo.png"), b"image-bytes").unwrap();
+
+        let backup = root.join("gunnars-backup-test.json");
+        let backup_str = backup.to_string_lossy().to_string();
+        let exported = export_files(&app_data, &backup_str);
+        assert!(exported.errors.is_empty(), "{:?}", exported.errors);
+        assert_eq!(exported.manifest_entries, 2, "the manifest must list both files");
+
+        let companion = companion_dir(&backup_str);
+        assert!(companion.join(FILES_MANIFEST).exists());
+
+        // 1. A missing managed file is detected at restore time.
+        std::fs::remove_file(companion.join("library/kb1/report.pdf")).unwrap();
+        let dest = root.join("restored-missing");
+        let restored = import_files(&dest, &backup_str);
+        assert!(!restored.manifest_verified);
+        assert!(
+            restored
+                .manifest_failures
+                .iter()
+                .any(|f| f.contains("library/kb1/report.pdf") && f.contains("missing")),
+            "{:?}",
+            restored.manifest_failures
+        );
+        assert!(
+            restored.errors.iter().any(|e| e.contains("missing or changed")),
+            "the gap must reach the restore result: {:?}",
+            restored.errors
+        );
+        // Fail closed BEFORE copying: a corrupt companion must not overwrite a
+        // good live file on its way to being reported.
+        assert!(
+            !dest.join("library/kb1/report.pdf").exists(),
+            "an unverified companion must not be copied over the destination"
+        );
+
+        // 2. Changed content of the SAME size is detected.
+        std::fs::write(companion.join("library/kb1/report.pdf"), b"HELLO").unwrap();
+        let dest2 = root.join("restored-changed");
+        let changed = import_files(&dest2, &backup_str);
+        assert!(!changed.manifest_verified);
+        assert!(
+            changed
+                .manifest_failures
+                .iter()
+                .any(|f| f.contains("library/kb1/report.pdf")),
+            "{:?}",
+            changed.manifest_failures
+        );
+
+        // 3. A legacy backup (no manifest) still restores, and is not claimed
+        //    as verified — absence is reported by the caller, not hidden.
+        std::fs::remove_file(companion.join(FILES_MANIFEST)).unwrap();
+        let dest3 = root.join("restored-legacy");
+        let legacy = import_files(&dest3, &backup_str);
+        assert!(legacy.errors.is_empty(), "{:?}", legacy.errors);
+        assert!(legacy.manifest_failures.is_empty());
+        assert!(!legacy.manifest_verified);
+        assert_eq!(legacy.manifest_entries, 0);
+        assert!(dest3.join("source_assets/a1/photo.png").exists());
+
+        // 4. A manifest path escaping the data root is refused, not followed.
+        std::fs::write(
+            companion.join(FILES_MANIFEST),
+            serde_json::json!({
+                "format": 1,
+                "files": [{ "path": "../../outside.txt", "bytes": 0, "sha256": "" }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let dest4 = root.join("restored-escape");
+        let escaped = import_files(&dest4, &backup_str);
+        assert!(!escaped.manifest_verified);
+        assert!(
+            escaped
+                .manifest_failures
+                .iter()
+                .any(|f| f.contains("refused")),
+            "{:?}",
+            escaped.manifest_failures
+        );
+
+        // 5. A manifest that says the BACKUP was already incomplete is not a
+        //    clean companion, even when every listed hash matches.
+        std::fs::write(
+            companion.join(FILES_MANIFEST),
+            serde_json::json!({
+                "format": 1,
+                "complete": false,
+                "copyErrors": ["task_attachments/meeting_1/minutes.pdf: Access denied"],
+                "files": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let dest5 = root.join("restored-incomplete");
+        let incomplete = import_files(&dest5, &backup_str);
+        assert!(!incomplete.manifest_verified);
+        assert!(
+            incomplete
+                .errors
+                .iter()
+                .any(|e| e.contains("copy problem")),
+            "an incomplete backup must be reported: {:?}",
+            incomplete.errors
+        );
+        // The files that WERE present still restore; a recorded copy failure is
+        // not a reason to refuse every verified file.
+        assert!(dest5.join("source_assets/a1/photo.png").exists());
+
+        // 6. A manifest that exists but cannot be parsed is DISTRUSTED, and the
+        //    unverified companion is not copied.
+        std::fs::write(companion.join(FILES_MANIFEST), b"not json").unwrap();
+        let dest6 = root.join("restored-unreadable-manifest");
+        let unreadable = import_files(&dest6, &backup_str);
+        assert!(!unreadable.manifest_verified);
+        assert!(
+            unreadable
+                .manifest_failures
+                .iter()
+                .any(|f| f.contains("unreadable")),
+            "{:?}",
+            unreadable.manifest_failures
+        );
+        assert!(
+            !dest6.join("source_assets/a1/photo.png").exists(),
+            "an unreadable manifest must not be copied unverified"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Requirement 4 — a crafted symlink in the companion folder must never be
     /// followed, so a restore cannot read an arbitrary file off the machine.
     /// Skipped (not failed) where the OS refuses to create a symlink, which is
@@ -1550,6 +2234,12 @@ mod tests {
             "UPDATE settings SET gemini_api_key = ?1 WHERE id = 1",
             [encrypt_field("sk-real-gemini-secret")],
         ).unwrap();
+        // DeepSeek is a first-class provider and this installation's configured
+        // one; it must be reported like every other machine-bound key.
+        src.execute(
+            "UPDATE settings SET deepseek_api_key = ?1 WHERE id = 1",
+            [encrypt_field("sk-real-deepseek-secret")],
+        ).unwrap();
         let envelope = collect(&src).unwrap();
 
         // Cross-context restore: the target has never seen this context.
@@ -1558,8 +2248,9 @@ mod tests {
         let summary = restore(&dst, &envelope).unwrap();
         assert_eq!(
             summary.credentials_need_reentry,
-            vec!["geminiApiKey".to_string()],
-            "the credential landed but cannot decrypt under this context — must be reported"
+            vec!["geminiApiKey".to_string(), "deepseekApiKey".to_string()],
+            "every credential that landed but cannot decrypt must be reported — \
+             omitting deepseek reports nothing for the provider this install uses"
         );
 
         // Same-context restore: nothing needs re-entry.
@@ -1570,6 +2261,540 @@ mod tests {
             summary2.credentials_need_reentry.is_empty(),
             "same context must decrypt cleanly: {:?}",
             summary2.credentials_need_reentry
+        );
+    }
+
+    fn foreign_keys_enabled(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    /// A restore that cannot even BEGIN must leave the connection enforcing
+    /// foreign keys. This is the audit finding: the old caller-side sequence
+    /// (`PRAGMA foreign_keys = OFF` → `BEGIN IMMEDIATE` → `?`) returned on the
+    /// failed BEGIN with the app's SHARED connection still enforcing nothing
+    /// for the rest of the session.
+    #[test]
+    fn a_restore_that_cannot_begin_still_restores_foreign_keys() {
+        let dir = std::env::temp_dir().join(format!("gn_fk_begin_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("restore.db");
+
+        let target = Connection::open(&path).unwrap();
+        crate::database::run_migrations(&target).unwrap();
+        target.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        // Fail fast rather than waiting the production 5 s busy timeout.
+        target.execute_batch("PRAGMA busy_timeout = 1;").unwrap();
+
+        // A second writer holds the write lock, so BEGIN IMMEDIATE fails.
+        let competitor = Connection::open(&path).unwrap();
+        competitor.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let some_backup = serde_json::json!({ "tables": {} });
+        let err = restore_with_foreign_keys(&target, &some_backup)
+            .expect_err("BEGIN must fail while another writer holds the lock");
+        assert!(
+            err.contains("Could not start the restore transaction"),
+            "the failure must name its stage: {}",
+            err
+        );
+        assert_eq!(
+            foreign_keys_enabled(&target),
+            1,
+            "a failed BEGIN left the shared connection without foreign-key enforcement"
+        );
+
+        competitor.execute_batch("ROLLBACK;").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Proves the regression test above is not vacuous: the exact caller-side
+    /// ordering the wrapper replaced really does leave the pragma off.
+    #[test]
+    fn the_old_caller_side_sequence_leaves_foreign_keys_off() {
+        let dir = std::env::temp_dir().join(format!("gn_fk_old_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("restore.db");
+
+        let conn = Connection::open(&path).unwrap();
+        crate::database::run_migrations(&conn).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch("PRAGMA busy_timeout = 1;").unwrap();
+        let competitor = Connection::open(&path).unwrap();
+        competitor.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        // The pre-fix sequence, verbatim in shape.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").ok();
+        let begin = conn.execute_batch("BEGIN IMMEDIATE;");
+        assert!(begin.is_err(), "the premise requires a failing BEGIN");
+        // The old code returned HERE — before its `PRAGMA foreign_keys = ON`.
+        assert_eq!(
+            foreign_keys_enabled(&conn),
+            0,
+            "the old ordering must be the defect being guarded"
+        );
+
+        competitor.execute_batch("ROLLBACK;").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A successful restore puts the pragma back and leaves no dangling rows.
+    #[test]
+    fn a_successful_restore_leaves_foreign_keys_on() {
+        let src = migrated_db();
+        src.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Project','active',0,0)",
+            [],
+        )
+        .unwrap();
+        let envelope = collect(&src).unwrap();
+
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let run = restore_with_foreign_keys(&dst, &envelope).expect("restore");
+        assert_eq!(run.summary.failed, 0, "{:?}", run.summary.failures);
+        assert_eq!(foreign_keys_enabled(&dst), 1);
+        assert_eq!(run.dangling_references, 0);
+    }
+
+    /// A failed restore transaction rolls back, leaves the pragma on, and does
+    /// not leave an open transaction behind.
+    #[test]
+    fn a_restore_error_rolls_back_and_leaves_foreign_keys_on() {
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let not_a_backup = serde_json::json!({ "format": "2.0" });
+        assert!(restore_with_foreign_keys(&dst, &not_a_backup).is_err());
+        assert_eq!(foreign_keys_enabled(&dst), 1);
+        assert!(
+            dst.is_autocommit(),
+            "a failed restore must not leave a transaction open"
+        );
+    }
+
+    /// A missing file, a truncated write and a wrong-shaped document are three
+    /// different failures and must not be reported as one another.
+    #[test]
+    fn a_missing_or_truncated_backup_is_refused_with_its_stage() {
+        let dir = std::env::temp_dir().join(format!("gn_read_backup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let missing = dir.join("does-not-exist.json");
+        let err = read_backup_file(&missing.to_string_lossy()).unwrap_err();
+        assert!(err.contains("Failed to read backup file"), "{}", err);
+
+        // An interrupted write leaves a syntactically invalid file.
+        let truncated = dir.join("truncated.json");
+        std::fs::write(&truncated, "{\"tables\": { \"projects\": [").unwrap();
+        let err = read_backup_file(&truncated.to_string_lossy()).unwrap_err();
+        assert!(err.contains("Failed to parse backup JSON"), "{}", err);
+
+        // Valid JSON of the WRONG shape is not treated as an empty v2 backup —
+        // the command routes it to the legacy importer instead.
+        let wrong_shape = dir.join("wrong-shape.json");
+        std::fs::write(&wrong_shape, "{\"projects\": []}").unwrap();
+        let parsed = read_backup_file(&wrong_shape.to_string_lossy()).unwrap();
+        assert!(!is_v2(&parsed), "a v1.1 envelope must not look like v2");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The restore owns its transaction; it must not be called inside someone
+    /// else's and then roll it back.
+    #[test]
+    fn a_restore_inside_a_caller_transaction_is_refused() {
+        let conn = migrated_db();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let some_backup = serde_json::json!({ "tables": {} });
+        let err = restore_with_foreign_keys(&conn, &some_backup)
+            .expect_err("a caller-owned transaction must be refused");
+        assert!(err.contains("idle"), "{}", err);
+        assert!(
+            !conn.is_autocommit(),
+            "the caller's transaction must still be open"
+        );
+        assert_eq!(
+            foreign_keys_enabled(&conn),
+            1,
+            "the refusal must not touch enforcement"
+        );
+        conn.execute_batch("ROLLBACK;").unwrap();
+    }
+
+    /// A v2 FILE with a broken `tables` value is corrupt, not a legacy backup.
+    /// Routing it to the hand-listed importer made "no collections found" read
+    /// as a clean success.
+    #[test]
+    fn a_v2_marker_without_a_table_map_is_refused() {
+        let malformed = serde_json::json!({ "format": BACKUP_FORMAT, "tables": [] });
+        assert!(is_v2(&malformed), "the format marker must route to v2");
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let err = restore_with_foreign_keys(&dst, &malformed)
+            .expect_err("a v2 file without a table map must be refused");
+        assert!(err.contains("no 'tables' section"), "{}", err);
+        assert_eq!(foreign_keys_enabled(&dst), 1);
+        assert!(dst.is_autocommit());
+    }
+
+    /// A backup can itself contain an orphan row. Foreign keys are suspended
+    /// while it lands, so the row goes in and `restore` must REPORT it instead
+    /// of silently presenting a clean recovery.
+    #[test]
+    fn a_backup_with_an_orphan_row_restores_and_is_reported() {
+        let src = migrated_db();
+        // The fixture stands in for a HAND-EDITED backup, so enforcement is
+        // suspended only while seeding this source (never in the restore).
+        src.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        src.execute(
+            "INSERT INTO notes (id, project_id, title, content, plain_text, created_at, updated_at) \
+             VALUES ('n1','p-does-not-exist','t','c','c',1,1)",
+            [],
+        )
+        .unwrap();
+        let envelope = collect(&src).unwrap();
+
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let run = restore_with_foreign_keys(&dst, &envelope).expect("restore");
+        assert_eq!(run.summary.failed, 0);
+        assert!(
+            run.dangling_references >= 1,
+            "the orphan row must be counted, not hidden"
+        );
+        assert_eq!(foreign_keys_enabled(&dst), 1);
+    }
+
+    /// The `INSERT OR IGNORE` era could not tell a constraint rejection from a
+    /// row that was already present: SQLite's IGNORE resolution swallows NOT
+    /// NULL / CHECK / UNIQUE violations and reports zero changes. A backup row
+    /// that the schema refuses must be a REPORTED failure.
+    #[test]
+    fn a_constraint_rejected_row_is_reported_not_counted_as_already_present() {
+        let src = migrated_db();
+        let mut envelope = collect(&src).unwrap();
+        // `notes` requires title/content; an id-only row violates the schema.
+        envelope["tables"]["notes"] = serde_json::json!([{ "id": "bad-row" }]);
+        let mut data = envelope.clone();
+        data["rowCount"] = serde_json::json!(data["rowCount"].as_u64().unwrap_or(0) + 1);
+
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let run = restore_with_foreign_keys(&dst, &data).expect("restore runs");
+        assert_eq!(
+            run.summary.failed, 1,
+            "a rejected row must be failed, not skipped: {:?}",
+            run.summary.failures
+        );
+        assert!(
+            run.summary
+                .failures
+                .iter()
+                .any(|f| f.contains("notes")),
+            "{:?}",
+            run.summary.failures
+        );
+        let present: i64 = dst
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE id = 'bad-row'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(present, 0, "the row must not have landed");
+        assert_eq!(foreign_keys_enabled(&dst), 1);
+    }
+
+    /// A backup row that lacks its primary key cannot be restored additively
+    /// without inventing an identity; it is refused and reported.
+    #[test]
+    fn a_row_without_its_primary_key_is_refused() {
+        let src = migrated_db();
+        let mut data = collect(&src).unwrap();
+        data["tables"]["notes"] = serde_json::json!([{ "title": "no id" }]);
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let run = restore_with_foreign_keys(&dst, &data).expect("restore runs");
+        assert_eq!(run.summary.failed, 1, "{:?}", run.summary.failures);
+        assert!(
+            run.summary
+                .failures
+                .iter()
+                .any(|f| f.contains("primary key")),
+            "{:?}",
+            run.summary.failures
+        );
+    }
+
+    /// A malformed table/row shape is not an empty table.
+    #[test]
+    fn malformed_backup_shapes_are_reported_not_ignored() {
+        let src = migrated_db();
+        let mut data = collect(&src).unwrap();
+        data["tables"]["projects"] = serde_json::json!({ "not": "a list" });
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let run = restore_with_foreign_keys(&dst, &data).expect("restore runs");
+        assert_eq!(run.summary.failed, 1, "{:?}", run.summary.failures);
+        assert!(
+            run.summary
+                .failures
+                .iter()
+                .any(|f| f.contains("not a list")),
+            "{:?}",
+            run.summary.failures
+        );
+    }
+
+    /// End-to-end recovery drill for a real backup, through the PRODUCTION
+    /// functions: `collect` → `write_backup_file` (or an existing backup file) →
+    /// read back → `restore_with_foreign_keys` → `import_files`.
+    ///
+    /// Ignored by default (it copies real user data). Run with:
+    ///
+    /// ```text
+    /// GNN_RECOVERY_ROOT=<disposable root> \
+    /// GNN_RECOVERY_SOURCE_DB=<consistent copy of the production db> \
+    /// GNN_RECOVERY_SOURCE_DATA=<production data root, read-only> \
+    /// cargo test backup::tests::recovery_drill_from_env -- --ignored --nocapture --test-threads=1
+    /// ```
+    ///
+    /// Pass `GNN_RECOVERY_BACKUP=<existing backup .json>` to restore a historical
+    /// backup instead of exporting the current source.
+    #[test]
+    #[ignore]
+    fn recovery_drill_from_env() {
+        use rusqlite::OpenFlags;
+
+        let root = std::path::PathBuf::from(
+            std::env::var("GNN_RECOVERY_ROOT").expect("GNN_RECOVERY_ROOT"),
+        );
+
+        // Refuse any path that resolves into either production root. A raw
+        // substring test misses a forward-slash path, a `..` component, or a
+        // child directory; this compares NORMALISED path components, so the
+        // refusal cannot be spelled around.
+        fn normalised_components(p: &std::path::Path) -> Vec<String> {
+            let mut out: Vec<String> = Vec::new();
+            for c in p.components() {
+                match c {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        out.pop();
+                    }
+                    other => out.push(other.as_os_str().to_string_lossy().to_lowercase()),
+                }
+            }
+            out
+        }
+        let parts = normalised_components(&root);
+        let has_sequence = |seq: &[&str]| {
+            parts
+                .windows(seq.len())
+                .any(|w| w.iter().zip(seq.iter()).all(|(a, b)| a.as_str() == *b))
+        };
+        assert!(
+            !has_sequence(&["appdata", "roaming", "com.gunnar.notebook"])
+                && !has_sequence(&["appdata", "local", "com.gunnar.notebook"]),
+            "refusing to restore into (or under) a production data root: {}",
+            root.display()
+        );
+        std::fs::create_dir_all(root.join("database")).expect("create the disposable root");
+
+        let backup_path = match std::env::var("GNN_RECOVERY_BACKUP") {
+            Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+            _ => {
+                let source_db =
+                    std::env::var("GNN_RECOVERY_SOURCE_DB").expect("GNN_RECOVERY_SOURCE_DB");
+                let source_data =
+                    std::env::var("GNN_RECOVERY_SOURCE_DATA").expect("GNN_RECOVERY_SOURCE_DATA");
+                let src = Connection::open_with_flags(
+                    &source_db,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+                )
+                .expect("open the consistent source copy read-only");
+                let envelope = collect(&src).expect("collect from the source copy");
+                println!(
+                    "[recovery-drill] exported {} tables / {} rows from {}",
+                    envelope["tableCount"].as_u64().unwrap_or(0),
+                    envelope["rowCount"].as_u64().unwrap_or(0),
+                    source_db
+                );
+                let backup_path = root
+                    .parent()
+                    .unwrap_or(&root)
+                    .join("restore-input")
+                    .join("gunnars-backup-drill.json");
+                std::fs::create_dir_all(backup_path.parent().unwrap()).unwrap();
+                write_backup_file(&backup_path.to_string_lossy(), &envelope)
+                    .expect("write through the production writer");
+
+                // Managed bytes ride beside the JSON, exactly as export_backup does.
+                let companion = companion_dir(&backup_path.to_string_lossy());
+                let mut sum = FileCopySummary::default();
+                for dir in BACKUP_FILE_DIRS {
+                    copy_tree(
+                        &std::path::Path::new(&source_data).join(dir),
+                        &companion.join(dir),
+                        &mut sum,
+                    );
+                }
+                assert!(
+                    sum.errors.is_empty(),
+                    "managed-file copy failed: {:?}",
+                    sum.errors
+                );
+                let entries = write_file_manifest(&companion, &[])
+                    .expect("write the file manifest");
+                println!(
+                    "[recovery-drill] copied {} managed file(s), {} bytes; manifest lists {}",
+                    sum.files, sum.bytes, entries
+                );
+                backup_path
+            }
+        };
+
+        let backup_str = backup_path.to_string_lossy().to_string();
+        let raw = std::fs::read_to_string(&backup_path).expect("read the backup back");
+        let data: Value = serde_json::from_str(&raw).expect("parse the backup");
+        assert!(is_v2(&data), "not a v2 envelope");
+        println!(
+            "[recovery-drill] backup {} — schema {}, {} tables, {} rows",
+            backup_path.display(),
+            data["schemaVersion"],
+            data["tableCount"],
+            data["rowCount"]
+        );
+
+        // ── Restore into a FRESH migrated database through the production path ──
+        let db_path = root.join("database").join("gunnars.db");
+        let _ = std::fs::remove_file(&db_path);
+        let dst = Connection::open(&db_path).expect("open the destination");
+        crate::database::run_migrations(&dst).expect("migrate the destination");
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+
+        let run = restore_with_foreign_keys(&dst, &data).expect("restore");
+        assert_eq!(
+            run.summary.failed, 0,
+            "rows rejected: {:?}",
+            run.summary.failures
+        );
+        assert!(
+            run.summary.missing_tables.is_empty(),
+            "unknown tables: {:?}",
+            run.summary.missing_tables
+        );
+        assert_eq!(
+            foreign_keys_enabled(&dst),
+            1,
+            "foreign keys must be back on after a successful restore"
+        );
+        let integrity: String = dst
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let fk_rows: i64 = {
+            let mut stmt = dst.prepare("PRAGMA foreign_key_check").unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            let mut n = 0;
+            while rows.next().unwrap().is_some() {
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(fk_rows, run.dangling_references as i64);
+        assert_eq!(
+            run.dangling_references, 0,
+            "a real backup must restore with no dangling reference, not merely agree with its own check"
+        );
+        println!(
+            "[recovery-drill] restored {} rows ({} already present), dangling {}, FK on, integrity {}",
+            run.summary.inserted, run.summary.skipped, run.dangling_references, integrity
+        );
+
+        // ── Every carried table must match the backup's own header ─────────────
+        let carried = data["tables"].as_object().expect("tables");
+        let mut mismatches = Vec::new();
+        for (table, rows) in carried {
+            let expected = rows.as_array().map(|a| a.len()).unwrap_or(0) as i64;
+            let actual: i64 = dst
+                .query_row(&format!("SELECT COUNT(*) FROM \"{}\"", table), [], |r| r.get(0))
+                .unwrap_or(-1);
+            if actual != expected {
+                mismatches.push(format!("{}: {} → {}", table, expected, actual));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "restored row counts disagree with the file:\n  {}",
+            mismatches.join("\n  ")
+        );
+
+        // ── The derived indexes are EXCLUDED, and must stay absent/empty ───────
+        for derived in ["document_embeddings", "chunk_embeddings", "question_embeddings"] {
+            let n: i64 = dst
+                .query_row(&format!("SELECT COUNT(*) FROM {}", derived), [], |r| r.get(0))
+                .unwrap_or(0);
+            assert_eq!(n, 0, "{} must not be restored from a backup", derived);
+        }
+
+        // ── The managed bytes must come home through the production importer ───
+        let files = import_files(&root, &backup_str);
+        assert!(
+            files.errors.is_empty(),
+            "file restore problems: {:?}",
+            files.errors
+        );
+        assert!(
+            files.manifest_failures.is_empty(),
+            "the restored managed files do not match the backup's manifest: {:?}",
+            files.manifest_failures
+        );
+        println!(
+            "[recovery-drill] restored {} managed file(s), {} bytes (manifest verified: {}, {} entries)",
+            files.files, files.bytes, files.manifest_verified, files.manifest_entries
+        );
+
+        // ── Report the facts the acceptance needs (not an assertion-free claim) ─
+        let report = serde_json::json!({
+            "root": root.to_string_lossy(),
+            "database": db_path.to_string_lossy(),
+            "backup": backup_str,
+            "schemaVersion": dst.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(),
+            "inserted": run.summary.inserted,
+            "skipped": run.summary.skipped,
+            "failed": run.summary.failed,
+            "danglingReferences": run.dangling_references,
+            "integrity": integrity,
+            "files": { "count": files.files, "bytes": files.bytes, "manifestVerified": files.manifest_verified, "manifestEntries": files.manifest_entries, "manifestFailures": files.manifest_failures },
+            "counts": {
+                "projects": dst.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "knowledge_bases": dst.query_row("SELECT COUNT(*) FROM knowledge_bases", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "knowledge_base_documents": dst.query_row("SELECT COUNT(*) FROM knowledge_base_documents", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "assets": dst.query_row("SELECT COUNT(*) FROM assets", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "tasks": dst.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "rfis": dst.query_row("SELECT COUNT(*) FROM rfis", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "change_orders": dst.query_row("SELECT COUNT(*) FROM change_orders", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "risks": dst.query_row("SELECT COUNT(*) FROM project_risks", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "transmittals": dst.query_row("SELECT COUNT(*) FROM transmittals", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "communications": dst.query_row("SELECT COUNT(*) FROM communications", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "meeting_minutes": dst.query_row("SELECT COUNT(*) FROM meeting_minutes", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "entity_links": dst.query_row("SELECT COUNT(*) FROM entity_links", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "assistant_open_loops": dst.query_row("SELECT COUNT(*) FROM assistant_open_loops", [], |r| r.get::<_, i64>(0)).unwrap(),
+            },
+            "excludedDerivedRows": {
+                "document_embeddings": dst.query_row("SELECT COUNT(*) FROM document_embeddings", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "chunk_embeddings": dst.query_row("SELECT COUNT(*) FROM chunk_embeddings", [], |r| r.get::<_, i64>(0)).unwrap(),
+                "question_embeddings": dst.query_row("SELECT COUNT(*) FROM question_embeddings", [], |r| r.get::<_, i64>(0)).unwrap(),
+            },
+        });
+        println!(
+            "RECOVERY_DRILL_REPORT {}",
+            serde_json::to_string_pretty(&report).unwrap()
         );
     }
 

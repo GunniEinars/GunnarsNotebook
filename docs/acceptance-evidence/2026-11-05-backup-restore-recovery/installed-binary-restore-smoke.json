@@ -1,0 +1,67 @@
+{
+  "kind": "installed-binary-restore-smoke",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "appExeSha256": "9DA1D3F330EABD7CCE8D28617DF1AEA0CB7B6314D0955892D05DCC1988DF1814",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-after-delete",
+  "checks": [
+    {
+      "name": "restored-schema-44",
+      "ok": true,
+      "detail": "user_version=44"
+    },
+    {
+      "name": "restored-integrity",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "restored-fk-clean",
+      "ok": true,
+      "detail": "0 violation(s)"
+    },
+    {
+      "name": "restored-counts",
+      "ok": true,
+      "detail": "{\"projects\":2,\"docs\":124,\"tasks\":100,\"schema\":44,\"integrity\":\"ok\",\"fk\":0}"
+    },
+    {
+      "name": "installed-root-is-disposable",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\kilo\\\\atlas-recovery-drill\\\\restore-after-delete\"}"
+    },
+    {
+      "name": "installed-projects",
+      "ok": true,
+      "detail": "2"
+    },
+    {
+      "name": "installed-project-record",
+      "ok": true,
+      "detail": "G9 - Ölgerðin"
+    },
+    {
+      "name": "installed-document-readable",
+      "ok": true,
+      "detail": "04_Verkefnastyring_og_Atlas_verkferli.docx: 32685 char(s)"
+    },
+    {
+      "name": "installed-retrieval-returns-restored-document",
+      "ok": true,
+      "detail": "6 result(s) for \"verkferli\""
+    },
+    {
+      "name": "installed-smoke-production-db-untouched",
+      "ok": true,
+      "detail": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA -> 6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA"
+    },
+    {
+      "name": "installed-smoke-production-roots-untouched",
+      "ok": true,
+      "detail": "data 14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0 local c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+    }
+  ],
+  "assertionCount": 11,
+  "failures": [],
+  "verdict": "INSTALLED BINARY BOOTS RESTORED DATA",
+  "note": "Supplementary to the changed-source 48/48 acceptance. The installed binary predates the uncommitted corrections and is only proved to boot/read a restored database."
+}

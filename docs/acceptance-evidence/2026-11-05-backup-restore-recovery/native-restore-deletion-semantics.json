@@ -1,0 +1,243 @@
+{
+  "kind": "one-atlas-restore-deletion-semantics",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-deletion",
+  "checks": [
+    {
+      "name": "deletion-target-selected",
+      "ok": true,
+      "detail": "G9 Current floor plan - phase 1 and 2 floor Niðurrif.png (image)"
+    },
+    {
+      "name": "deletion-token",
+      "ok": true,
+      "detail": "technical"
+    },
+    {
+      "name": "sibling-token",
+      "ok": true,
+      "detail": "construction"
+    },
+    {
+      "name": "other-project-token",
+      "ok": true,
+      "detail": "burðarvirkjavið"
+    },
+    {
+      "name": "before-delete-deleted-token-retrievable",
+      "ok": true,
+      "detail": "2 result(s)"
+    },
+    {
+      "name": "before-delete-target-is-in-results",
+      "ok": true,
+      "detail": "the retrieval must actually include the source this test deletes"
+    },
+    {
+      "name": "before-delete-sibling-retrievable",
+      "ok": true,
+      "detail": "5 result(s)"
+    },
+    {
+      "name": "before-delete-other-project-retrievable",
+      "ok": true,
+      "detail": "2 result(s)"
+    },
+    {
+      "name": "deleted-document-row-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "deleted-asset-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "deleted-chunks-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "deleted-asset-text-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "deleted-ingest-jobs-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "deleted-chunk-embeddings-gone",
+      "ok": true,
+      "detail": "1 chunk id(s) captured before the delete"
+    },
+    {
+      "name": "deleted-document-embedding-gone",
+      "ok": true,
+      "detail": "the derived table is empty after a restore by design; this proves no row was recreated for the source"
+    },
+    {
+      "name": "deleted-ref-tree-gone",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "sibling-document-retained",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "other-project-document-retained",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "managed-copy-removed",
+      "ok": true,
+      "detail": "managed copy was present before the delete"
+    },
+    {
+      "name": "deleted-source-not-served-as-evidence",
+      "ok": true,
+      "detail": "1 result(s); none may be the deleted document or its asset"
+    },
+    {
+      "name": "retrieval-still-honest-keyword",
+      "ok": true,
+      "detail": "Matches found using keyword search over indexed document chunks. The semantic index is not available for these sources (re-process the documents to rebuild it)."
+    },
+    {
+      "name": "sibling-still-retrievable",
+      "ok": true,
+      "detail": "4 result(s)"
+    },
+    {
+      "name": "restart-integrity",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "deleted-document-stays-gone-after-restart",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "document-count-stable-across-restart",
+      "ok": true,
+      "detail": "123 -> 123"
+    },
+    {
+      "name": "deleted-source-still-not-served-after-restart",
+      "ok": true,
+      "detail": "1 result(s); none may be the deleted document or its asset"
+    },
+    {
+      "name": "production-db-untouched",
+      "ok": true,
+      "detail": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA -> 6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA"
+    },
+    {
+      "name": "production-roots-untouched",
+      "ok": true,
+      "detail": "data 14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0 local c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+    },
+    {
+      "name": "no-external-provider-request",
+      "ok": true,
+      "detail": "[{\"provider\":\"llamacpp\",\"n\":6}]"
+    }
+  ],
+  "target": {
+    "doc": {
+      "id": "bd62e61f-2d48-4291-abb1-8d39e03d7c74",
+      "kb": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+      "name": "G9 Current floor plan - phase 1 and 2 floor Niðurrif.png",
+      "assetId": "2564b61a-1742-40f5-8dc1-6a48916a247b",
+      "type": "image",
+      "token": "technical"
+    },
+    "kbName": "Ölgerðin - Vettvangsmyndir",
+    "sibling": {
+      "id": "d629b574-55d3-45d2-a8f0-bea404ed2af2",
+      "token": "construction"
+    },
+    "other": {
+      "id": "cad64bf5-34ed-401a-95ef-f1a4bf8ed225",
+      "token": "burðarvirkjavið"
+    }
+  },
+  "deletedChunkCount": 1,
+  "managedCopyExisted": true,
+  "afterDelete": {
+    "document": 0,
+    "asset": 0,
+    "chunks": 0,
+    "assetText": 0,
+    "ingestJobs": 0,
+    "chunkEmbeddings": 0,
+    "documentEmbeddings": 0,
+    "refTrees": 0,
+    "sibling": 1,
+    "otherProject": 1
+  },
+  "beforeRestart": {
+    "documents": 123,
+    "integrity": "ok"
+  },
+  "afterRestart": {
+    "documents": 123,
+    "target": 0,
+    "integrity": "ok"
+  },
+  "providerRowsDuringRun": [
+    {
+      "provider": "llamacpp",
+      "n": 6
+    }
+  ],
+  "production": {
+    "dbHashBefore": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA",
+    "dbHashAfter": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA",
+    "snapshotBefore": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966283307,
+        "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+      },
+      "local": {
+        "exists": true,
+        "files": 5634,
+        "bytes": 277825722,
+        "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+      }
+    },
+    "snapshotAfter": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966283307,
+        "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+      },
+      "local": {
+        "exists": true,
+        "files": 5634,
+        "bytes": 277825722,
+        "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+      }
+    }
+  },
+  "finishedAt": "2026-11-05T20:30:00.438Z",
+  "assertionCount": 29,
+  "failures": [],
+  "verdict": "RESTORE DELETION SEMANTICS PASSED"
+}

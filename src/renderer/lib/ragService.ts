@@ -39,9 +39,45 @@ import {
  * document's own `metadata.assetId`; the knowledge base id scopes the lookup.
  * The in-memory vector-store shape has neither, so its provenance fails closed.
  */
-interface BackendSearchResult extends SearchResult {
+export interface BackendSearchResult extends SearchResult {
   assetId?: string;
   knowledgeBaseId?: string;
+}
+
+/**
+ * Map one Rust semantic-search row to a search result.
+ *
+ * The Rust command falls back to keyword scoring when the derived embeddings
+ * are absent — which is the normal state after restoring a backup, because a
+ * backup deliberately excludes them. Labelling every row `backend-semantic` put
+ * "[Source: backend-semantic]" into the model's context for a hit that compared
+ * no vectors at all. `match_type` is the backend's own account of what ran.
+ */
+export function mapBackendSemanticResult(
+  r: {
+    chunk_id?: string;
+    asset_id?: string;
+    score?: number;
+    text?: string;
+    page_number?: number;
+    match_type?: string;
+  },
+  kbId: string
+): BackendSearchResult {
+  return {
+    id: r.chunk_id || '',
+    score: typeof r.score === 'number' ? r.score : 0,
+    metadata: {
+      chunkIndex: 0,
+      contentPreview: (r.text as string)?.substring(0, 800) || '',
+      page: r.page_number ?? undefined,
+      source: r.match_type === 'semantic' ? 'backend-semantic' : 'backend-keyword',
+    },
+    // Trusted identity for CLASSIFY-BEFORE-RENDER: the chunk's owning asset
+    // and its knowledge base. Both come from the backend result.
+    assetId: typeof r.asset_id === 'string' ? r.asset_id : undefined,
+    knowledgeBaseId: kbId,
+  };
 }
 
 export interface RAGConfig {
@@ -360,6 +396,7 @@ export class RAGService {
         text?: string;
         page_number?: number;
         section_title?: string;
+        match_type?: string;
       }> =
         (await tauriAdapter.invoke('knowledgebase:semanticSearch', {
           kbId,
@@ -367,20 +404,7 @@ export class RAGService {
           limit: limit * 2,
         })) || [];
 
-      return semanticResults.map((r): BackendSearchResult => ({
-        id: r.chunk_id || '',
-        score: typeof r.score === 'number' ? r.score : 0,
-        metadata: {
-          chunkIndex: 0,
-          contentPreview: (r.text as string)?.substring(0, 800) || '',
-          page: r.page_number ?? undefined,
-          source: 'backend-semantic',
-        },
-        // Trusted identity for CLASSIFY-BEFORE-RENDER: the chunk's owning asset
-        // and its knowledge base. Both come from the backend result.
-        assetId: typeof r.asset_id === 'string' ? r.asset_id : undefined,
-        knowledgeBaseId: kbId,
-      }));
+      return semanticResults.map((r) => mapBackendSemanticResult(r, kbId));
     } catch (error) {
       console.error(`[RAGService] Backend semantic search failed for kbId ${kbId}:`, error);
       throw error;

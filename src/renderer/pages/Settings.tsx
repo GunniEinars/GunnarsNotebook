@@ -974,6 +974,15 @@ export function Settings() {
     lastRestore?: {
       at: number; path: string; imported: number; skipped: number; failed: number;
       failures: string[]; fileCount: number; fileErrors: string[]; unknownTables: string[];
+      partial?: boolean;
+      foreignKeyViolations?: number;
+      ignoredColumns?: string[];
+      fileManifestVerified?: boolean;
+      fileManifestFailures?: string[];
+      backupSchemaVersion?: number | null;
+      currentSchemaVersion?: number | null;
+      schemaMismatch?: number | null;
+      credentialsNeedReentry?: string[];
     } | null;
   }>({});
   const [runningBackup, setRunningBackup] = useState(false);
@@ -1075,6 +1084,9 @@ export function Settings() {
         const rejected = Number(result.failed ?? 0);
         const rejectedExamples: string[] = result.failures ?? [];
         const needReentry: string[] = result.credentialsNeedReentry ?? [];
+        const dangling = Number(result.foreignKeyViolations ?? 0);
+        const ignoredColumns: string[] = result.ignoredColumns ?? [];
+        const partial = result.partial === true;
         if (unknown.length > 0) {
           // A backup from a newer build. Say so rather than reporting success
           // on a restore that quietly dropped tables this version cannot hold.
@@ -1094,12 +1106,36 @@ export function Settings() {
               first: rejectedExamples[0] ?? t('settings:backupFileNotReadableDetail'),
             })
           );
+        } else if (dangling > 0) {
+          // A backup can carry orphan rows. They restore (foreign keys are
+          // suspended) but point at a parent that does not exist; saying so is
+          // the difference between "recovered" and "recovered with a gap".
+          toast.error(
+            t('settings:restoredWithDanglingRefsTitle', { n: formatNumber(dangling) }),
+            t('settings:restoredWithDanglingRefsDetail', { n: formatNumber(dangling) })
+          );
         } else if ((result.fileErrors ?? []).length > 0) {
           // A missing companion folder means the documents and site photos did
           // not come back. The database restoring cleanly must not disguise that.
           toast.error(
             t('settings:dbRestoredFilesNotTitle'),
             t('settings:summaryFileErrorDetail', { summary, error: result.fileErrors[0] })
+          );
+        } else if (ignoredColumns.length > 0) {
+          toast.error(
+            t('settings:restoredButNotCompleteTitle'),
+            t('settings:ignoredColumnsText', {
+              n: formatNumber(ignoredColumns.length),
+              columns: ignoredColumns.join(', '),
+            })
+          );
+        } else if (result.schemaMismatch != null) {
+          toast.error(
+            t('settings:restoredButNotCompleteTitle'),
+            t('settings:schemaMismatchText', {
+              backup: formatNumber(result.schemaMismatch),
+              current: formatNumber(result.currentSchemaVersion ?? 0),
+            })
           );
         } else if (needReentry.length > 0) {
           // Encrypted secrets are machine-bound: the records came back, the
@@ -1108,6 +1144,14 @@ export function Settings() {
           toast.error(
             t('settings:restoredCredentialsTitle'),
             t('settings:restoredCredentialsDetail', { n: needReentry.length, keys: needReentry.join(', ') })
+          );
+        } else if (partial) {
+          // `partial` is the Rust side's own verdict that something did not
+          // land. Never fall through to the success toast on it, even when no
+          // specific category above matched.
+          toast.error(
+            t('settings:restoredButNotCompleteTitle'),
+            t('settings:restorePartialDetail')
           );
         } else {
           const files = Number(result.fileCount ?? 0);
@@ -2740,9 +2784,52 @@ export function Settings() {
                     {backupStatus.lastRestore.fileErrors[0]}
                   </p>
                 )}
-                {backupStatus.lastRestore.failed === 0 &&
-                  !backupStatus.lastRestore.unknownTables?.length &&
+                {(backupStatus.lastRestore.foreignKeyViolations ?? 0) > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {t('settings:restoredWithDanglingRefsDetail', {
+                      n: formatNumber(backupStatus.lastRestore.foreignKeyViolations ?? 0),
+                    })}
+                  </p>
+                )}
+                {(backupStatus.lastRestore.credentialsNeedReentry?.length ?? 0) > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {t('settings:restoredCredentialsDetail', {
+                      n: formatNumber(backupStatus.lastRestore.credentialsNeedReentry?.length ?? 0),
+                      keys: (backupStatus.lastRestore.credentialsNeedReentry ?? []).join(', '),
+                    })}
+                  </p>
+                )}
+                {(backupStatus.lastRestore.ignoredColumns?.length ?? 0) > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {t('settings:ignoredColumnsText', {
+                      n: formatNumber(backupStatus.lastRestore.ignoredColumns?.length ?? 0),
+                      columns: (backupStatus.lastRestore.ignoredColumns ?? []).join(', '),
+                    })}
+                  </p>
+                )}
+                {backupStatus.lastRestore.schemaMismatch != null && (
+                  <p className="text-xs text-destructive mt-1">
+                    {t('settings:schemaMismatchText', {
+                      backup: formatNumber(backupStatus.lastRestore.schemaMismatch),
+                      current: formatNumber(backupStatus.lastRestore.currentSchemaVersion ?? 0),
+                    })}
+                  </p>
+                )}
+                {backupStatus.lastRestore.fileManifestVerified === false &&
                   !backupStatus.lastRestore.fileErrors?.length && (
+                    <p className="text-xs text-amber-600 dark:text-amber-500 mt-1">
+                      {t('settings:restoreFilesUnverifiedText')}
+                    </p>
+                  )}
+                {backupStatus.lastRestore.partial !== true &&
+                  backupStatus.lastRestore.failed === 0 &&
+                  !backupStatus.lastRestore.unknownTables?.length &&
+                  !backupStatus.lastRestore.fileErrors?.length &&
+                  !(backupStatus.lastRestore.foreignKeyViolations ?? 0) &&
+                  !backupStatus.lastRestore.credentialsNeedReentry?.length &&
+                  !backupStatus.lastRestore.ignoredColumns?.length &&
+                  backupStatus.lastRestore.schemaMismatch == null &&
+                  backupStatus.lastRestore.fileManifestVerified !== false && (
                     <p className="text-xs text-green-600 dark:text-green-500 mt-1">
                       {t('settings:restoreCompleteCleanText')}
                     </p>

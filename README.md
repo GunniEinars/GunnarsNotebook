@@ -404,3 +404,10 @@ surviving document, an invalid delete returns `removed: 0`, and a legacy-style o
 offered as a source. Canonical contract: [`docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`](docs/DOCUMENT_LIFECYCLE_AND_DELETION.md).
 Deletion is not full erasure: conversation history and pre-existing backups are retained, and a
 restore may intentionally bring a source back (vectors are excluded from the backup).
+
+Recovery is now proved in isolation, not inferred: a consistent-snapshot drill restores 8,467 rows
+and 378 managed files with FK enforcement on, and the native restored-data suite is 48/48. A restore
+can no longer leave the database connection without foreign-key enforcement, a managed-file
+manifest makes companion completeness checkable, and a keyword fallback after restore is labelled
+keyword rather than semantic. Canonical contract:
+[`docs/BACKUP_RESTORE_RECOVERY.md`](docs/BACKUP_RESTORE_RECOVERY.md).

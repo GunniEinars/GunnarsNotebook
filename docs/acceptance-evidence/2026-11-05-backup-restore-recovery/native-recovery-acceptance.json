@@ -1,0 +1,484 @@
+{
+  "kind": "one-atlas-backup-restore-recovery-native",
+  "startedAt": "2026-11-05T20:28:44.908Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-current",
+  "database": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-current\\database\\gunnars.db",
+  "provider": {
+    "cloud": "http://127.0.0.1:18141/v1",
+    "model": "fixture-cloud-model",
+    "note": "Deterministic localhost fixture. No real provider received restored content."
+  },
+  "checks": [
+    {
+      "name": "outbound-neutralised",
+      "ok": true,
+      "detail": "4 Telegram key(s) removed from the copy"
+    },
+    {
+      "name": "restored-projects",
+      "ok": true,
+      "detail": "[\"G9 - Ölgerðin\",\"Menningarhús í Skagafirði\"]"
+    },
+    {
+      "name": "restored-notebooks",
+      "ok": true,
+      "detail": "kbs=6 docs=124"
+    },
+    {
+      "name": "restored-registers",
+      "ok": true,
+      "detail": "{\"tasks\":100,\"rfis\":36,\"changeOrders\":12,\"risks\":15,\"transmittals\":4}"
+    },
+    {
+      "name": "excluded-vectors-are-absent",
+      "ok": true,
+      "detail": "{\"document_embeddings\":0,\"chunk_embeddings\":0,\"question_embeddings\":0}"
+    },
+    {
+      "name": "proactive-monitoring-off-after-neutralisation",
+      "ok": true,
+      "detail": "{\"aiTrustLevel\":\"supervised\",\"autonomousAgentEnabled\":false,\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":60,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"autonomousActionsPerHour\":2,\"autonomousActionsPerDay\":50,\"autonomousAutoResumeMinutes\":2,\"autonomousAgentEngine\":\"local\",\"autonomousCloudUrgencyThreshold\":10}"
+    },
+    {
+      "name": "open-loops-resolve",
+      "ok": true,
+      "detail": "0 unresolved source reference(s)"
+    },
+    {
+      "name": "library-files-restored",
+      "ok": true,
+      "detail": "2/2 recorded library file(s) present"
+    },
+    {
+      "name": "managed-source-assets-restored",
+      "ok": true,
+      "detail": "45/45 managed asset director(ies) hold bytes"
+    },
+    {
+      "name": "native-root-is-restored-root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\kilo\\\\atlas-recovery-drill\\\\restore-current\"}"
+    },
+    {
+      "name": "native-schema-44",
+      "ok": true,
+      "detail": "user_version=44"
+    },
+    {
+      "name": "native-integrity",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "native-foreign-keys",
+      "ok": true,
+      "detail": "0 violation(s)"
+    },
+    {
+      "name": "native-project-list",
+      "ok": true,
+      "detail": "2 project(s)"
+    },
+    {
+      "name": "native-project-record",
+      "ok": true,
+      "detail": "G9 - Ölgerðin"
+    },
+    {
+      "name": "native-document-readable",
+      "ok": true,
+      "detail": "G9 - Hönnunarfundur - nr 004 - 20261013 (ID 545895).docx: 144182 char(s)"
+    },
+    {
+      "name": "native-sources-panel-renders-restored-document",
+      "ok": true,
+      "detail": "G9 - Hönnunarfundur - nr 004 - 20261013 (ID 545895).docx (filtered by \"G9 - Hönnunarf\")"
+    },
+    {
+      "name": "retrieval-token-selected",
+      "ok": true,
+      "detail": "heitiskjals"
+    },
+    {
+      "name": "retrieval-returns-retained-document",
+      "ok": true,
+      "detail": "2 result(s) for \"heitiskjals\""
+    },
+    {
+      "name": "retrieval-never-labelled-semantic",
+      "ok": true,
+      "detail": "Matches found using legacy keyword search. Process documents for better results."
+    },
+    {
+      "name": "retrieval-result-links-to-restored-source",
+      "ok": true,
+      "detail": "[{\"id\":\"6fe4b1cd-6011-4ba5-aef4-49acf0c1e61b\"},{\"id\":\"7f0c8959-9323-4e19-87d5-04710ed96a5c\"}]"
+    },
+    {
+      "name": "cloud-fixture-selected",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"url\":\"http://127.0.0.1:18141/v1\"}"
+    },
+    {
+      "name": "atlas-consent-raised",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "atlas-consent-destination",
+      "ok": true,
+      "detail": "{\"id\":\"cloud-consent-1-5nxb84\",\"trigger\":\"cloud_route\",\"provider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"endpoint\":\"http://127.0.0.1:18141/v1\",\"fallbacks\":\"\",\"project\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"scope\":\"project\",\"project-name\":\"G9 - Ölgerðin\",\"scope-hint\":null,\"text\":\"Use the cloud model for this request?\\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18141/v1 · Project: G9 - Ölgerðin\\nKeep local\\nAllow for this conversation (30 min)\\nUse cloud for this request\",\"buttonIds\":[\"cloud-consent-keep-local\",\"cloud-consent-allow-conversation\",\"cloud-consent-allow-request\"],\"decision\":\"request\",\"preApprovalDispatchCount\":0,\"answeredAt\":\"2026-11-05T20:29:10.355Z\"}"
+    },
+    {
+      "name": "atlas-consent-before-dispatch",
+      "ok": true,
+      "detail": "preApprovalDispatchCount=0"
+    },
+    {
+      "name": "atlas-tool-executed",
+      "ok": true,
+      "detail": "1 cloud request(s); answer starts \"Found 5 matching document(s) across 5 notebook(s) using keyword search:\n\n**G9 - \""
+    },
+    {
+      "name": "atlas-grounded-on-restored-evidence",
+      "ok": true,
+      "detail": "Found 5 matching document(s) across 5 notebook(s) using keyword search:\n\n**G9 - Hönnunarfundur - nr 004 - 20261013 (ID 545895).docx** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n<w:tblPr><"
+    },
+    {
+      "name": "atlas-answer-rendered",
+      "ok": true,
+      "detail": "Found 5 matching document(s) across 5 notebook(s) using keyword search:"
+    },
+    {
+      "name": "deny-raises-consent",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "deny-dispatches-nothing",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "deny-no-provider-content",
+      "ok": true,
+      "detail": "0 request(s) captured while denying"
+    },
+    {
+      "name": "local-mode-selected",
+      "ok": true,
+      "detail": "ollama"
+    },
+    {
+      "name": "local-no-consent-prompt",
+      "ok": true,
+      "detail": "0 prompt(s)"
+    },
+    {
+      "name": "local-no-cloud-dispatch",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "conversation-persisted",
+      "ok": true,
+      "detail": "6 message(s)"
+    },
+    {
+      "name": "restart-integrity",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "restart-restored-records-unchanged",
+      "ok": true,
+      "detail": "{\"projects\":2,\"docs\":124,\"tasks\":100}"
+    },
+    {
+      "name": "restart-conversation-durable",
+      "ok": true,
+      "detail": "6 message(s)"
+    },
+    {
+      "name": "restart-cloud-fixture",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"url\":\"http://127.0.0.1:18141/v1\"}"
+    },
+    {
+      "name": "restart-no-inherited-consent",
+      "ok": true,
+      "detail": "1 prompt(s)"
+    },
+    {
+      "name": "restart-no-dispatch-on-denial",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "post-integrity",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "post-foreign-keys",
+      "ok": true,
+      "detail": "0 violation(s)"
+    },
+    {
+      "name": "post-no-duplicate-documents",
+      "ok": true,
+      "detail": "0 duplicate id(s)"
+    },
+    {
+      "name": "post-restored-counts-held",
+      "ok": true,
+      "detail": "{\"projects\":2,\"documents\":124,\"assets\":110,\"tasks\":100}"
+    },
+    {
+      "name": "production-db-untouched",
+      "ok": true,
+      "detail": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA -> 6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA"
+    },
+    {
+      "name": "production-roots-untouched",
+      "ok": true,
+      "detail": "data 14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0 local c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+    },
+    {
+      "name": "no-external-provider-request",
+      "ok": true,
+      "detail": "[{\"provider\":\"llamacpp\",\"n\":13},{\"provider\":\"openai-compatible\",\"n\":3}]"
+    }
+  ],
+  "limitations": [],
+  "verdict": "BACKUP/RESTORE RECOVERY ACCEPTED",
+  "production": {
+    "dbHashBefore": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA",
+    "snapshotBefore": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966283307,
+        "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+      },
+      "local": {
+        "exists": true,
+        "files": 5634,
+        "bytes": 277825722,
+        "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+      }
+    },
+    "after": {
+      "dbHash": "6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA",
+      "snapshot": {
+        "roots": {
+          "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+          "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+        },
+        "data": {
+          "exists": true,
+          "files": 1815,
+          "bytes": 966283307,
+          "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+        },
+        "local": {
+          "exists": true,
+          "files": 5634,
+          "bytes": 277825722,
+          "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+        }
+      },
+      "diff": {
+        "dataChanged": false,
+        "localChanged": false,
+        "before": {
+          "roots": {
+            "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+            "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+          },
+          "data": {
+            "exists": true,
+            "files": 1815,
+            "bytes": 966283307,
+            "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+          },
+          "local": {
+            "exists": true,
+            "files": 5634,
+            "bytes": 277825722,
+            "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+          }
+        },
+        "after": {
+          "roots": {
+            "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+            "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+          },
+          "data": {
+            "exists": true,
+            "files": 1815,
+            "bytes": 966283307,
+            "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+          },
+          "local": {
+            "exists": true,
+            "files": 5634,
+            "bytes": 277825722,
+            "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+          }
+        }
+      }
+    }
+  },
+  "restoredBefore": {
+    "counts": {
+      "projects": 2,
+      "knowledge_bases": 6,
+      "knowledge_base_documents": 124,
+      "assets": 110,
+      "tasks": 100,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "transmittals": 4,
+      "notes": 39,
+      "communications": 137,
+      "meeting_minutes": 8,
+      "entity_links": 5,
+      "assistant_open_loops": 7,
+      "document_embeddings": 0,
+      "chunk_embeddings": 0,
+      "question_embeddings": 0
+    },
+    "projects": [
+      {
+        "id": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "name": "G9 - Ölgerðin"
+      },
+      {
+        "id": "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+        "name": "Menningarhús í Skagafirði"
+      }
+    ],
+    "permissions": {
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    },
+    "kbLinks": 7
+  },
+  "libraryFiles": [
+    {
+      "id": "37e59cfa-976c-4f3f-9e2e-3c767eec8788",
+      "exists": true,
+      "candidate": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-current\\library\\138abf93-e17b-4b70-b093-538453c191df\\Analysis-name-M-hús-HÖF-Teymi-34pdf-M-hús-HÖF-Teymi-36pdf-M-hús-HÖF-Teymi-37pdf.pdf"
+    },
+    {
+      "id": "31621c24-e789-4409-b04e-b8f8afeb09f8",
+      "exists": true,
+      "candidate": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-current\\library\\540b26ab-c950-46fb-a697-dec61b73b04f\\Checklisti-fyrir-skil-útboðsgagna.xlsx"
+    }
+  ],
+  "managedAssets": {
+    "dirs": 45,
+    "withContent": 45
+  },
+  "rootStatus": {
+    "isolated": true,
+    "label": "ISOLATED — GUNNARS_DATA_DIR",
+    "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\atlas-recovery-drill\\restore-current"
+  },
+  "schema": 44,
+  "integrity": "ok",
+  "foreignKeyViolations": 0,
+  "retrieval": {
+    "kbId": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+    "docId": "6fe4b1cd-6011-4ba5-aef4-49acf0c1e61b",
+    "token": "heitiskjals",
+    "results": 2,
+    "usedSemanticSearch": false,
+    "info": "Matches found using legacy keyword search. Process documents for better results."
+  },
+  "atlasTurn": {
+    "text": "Search the notebook for heitiskjals and summarize what the document says.",
+    "consents": [
+      {
+        "id": "cloud-consent-1-5nxb84",
+        "trigger": "cloud_route",
+        "provider": "openai-compatible",
+        "model": "fixture-cloud-model",
+        "endpoint": "http://127.0.0.1:18141/v1",
+        "fallbacks": "",
+        "project": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "scope": "project",
+        "project-name": "G9 - Ölgerðin",
+        "scope-hint": null,
+        "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18141/v1 · Project: G9 - Ölgerðin\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+        "buttonIds": [
+          "cloud-consent-keep-local",
+          "cloud-consent-allow-conversation",
+          "cloud-consent-allow-request"
+        ],
+        "decision": "request",
+        "preApprovalDispatchCount": 0,
+        "answeredAt": "2026-11-05T20:29:10.355Z"
+      }
+    ],
+    "dispatchDelta": 1,
+    "answer": "Found 5 matching document(s) across 5 notebook(s) using keyword search:\n\n**G9 - Hönnunarfundur - nr 004 - 20261013 (ID 545895).docx** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n<w:tblPr><w:tblW w:w=\"4979\" w:type=\"pct\"/><w:tblLook w:val=\"0000\" w:firstRow=\"0\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"0\"/></w:tblPr><"
+  },
+  "localTurn": {
+    "provider": "ollama",
+    "consents": 0,
+    "dispatchDelta": 0
+  },
+  "durableBeforeRestart": {
+    "messages": 6,
+    "latest": "LOCAL-FIXTURE-ANSWER"
+  },
+  "durableAfterRestart": {
+    "messages": 8
+  },
+  "postRun": {
+    "counts": {
+      "projects": 2,
+      "knowledge_bases": 6,
+      "knowledge_base_documents": 124,
+      "assets": 110,
+      "tasks": 100,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "transmittals": 4,
+      "notes": 39,
+      "communications": 137,
+      "meeting_minutes": 8,
+      "entity_links": 5,
+      "assistant_open_loops": 7,
+      "document_embeddings": 0,
+      "chunk_embeddings": 0,
+      "question_embeddings": 0
+    },
+    "integrity": "ok",
+    "foreignKeyViolations": 0,
+    "duplicateDocuments": 0
+  },
+  "providerRowsDuringRun": [
+    {
+      "provider": "llamacpp",
+      "n": 13
+    },
+    {
+      "provider": "openai-compatible",
+      "n": 3
+    }
+  ],
+  "finishedAt": "2026-11-05T20:29:28.853Z",
+  "assertionCount": 48,
+  "failures": []
+}

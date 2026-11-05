@@ -8390,6 +8390,7 @@ export class ToolExecutor {
               if (r.pageNumber !== undefined && r.pageNumber !== null)
                 metadata.push(`page ${r.pageNumber}`);
               if (r.source === 'semantic_chunk') metadata.push('semantic search');
+              if (r.source === 'keyword_chunk') metadata.push('keyword search');
               if (r.source === 'legacy_document') metadata.push('keyword search');
 
               const metaLine = metadata.length > 0 ? ` (${metadata.join(', ')})` : '';

@@ -786,6 +786,7 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
                     "rowCount": row_count,
                     "fileCount": files.files,
                     "fileBytes": files.bytes,
+                    "fileManifestEntries": files.manifest_entries,
                     "fileErrors": files.errors,
                 }),
             );
@@ -797,6 +798,7 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
                 "rowCount": row_count,
                 "fileCount": files.files,
                 "fileBytes": files.bytes,
+                "fileManifestEntries": files.manifest_entries,
                 "fileErrors": files.errors,
                 "filesPath": crate::backup::companion_dir(&path_str).to_string_lossy(),
                 "rowCounts": backup_data.get("rowCounts").cloned().unwrap_or(serde_json::json!({})),
@@ -831,57 +833,40 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         None => return Ok(serde_json::json!({ "success": false, "reason": "cancelled" })),
     };
 
-    let raw = std::fs::read_to_string(&path_str)
-        .map_err(|e| format!("Failed to read backup file: {}", e))?;
-    let data: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Failed to parse backup JSON: {}", e))?;
+    let data: serde_json::Value = crate::backup::read_backup_file(&path_str)?;
 
     if !crate::backup::is_v2(&data) {
         println!("[Backup] Legacy v1.1 envelope — using the pre-2.0 importer");
         return import_backup_legacy(&path_str, &data);
     }
 
-    let summary = {
+    let backup_schema_version = data.get("schemaVersion").and_then(|v| v.as_i64());
+
+    let (summary, dangling_references, current_schema_version) = {
         let guard = database::get_connection();
         let conn = guard.as_ref().ok_or("Database not initialized")?;
 
-        // A generic dump carries no dependency order — a task would be rejected
-        // for arriving before its project — so foreign keys are suspended for
-        // the restore and the result checked afterwards. PRAGMA foreign_keys is
-        // a no-op inside a transaction, hence setting it outside the BEGIN.
-        conn.execute_batch("PRAGMA foreign_keys = OFF;").ok();
-        conn.execute_batch("BEGIN IMMEDIATE;")
-            .map_err(|e| format!("Could not start the restore transaction: {}", e))?;
-
-        let result = crate::backup::restore(conn, &data);
-
-        match &result {
-            Ok(_) => {
-                conn.execute_batch("COMMIT;")
-                    .map_err(|e| format!("Could not commit the restore: {}", e))?;
-            }
-            Err(_) => {
-                let _ = conn.execute_batch("ROLLBACK;");
-            }
-        }
-        conn.execute_batch("PRAGMA foreign_keys = ON;").ok();
-
-        let summary = result?;
-
-        // Report dangling references rather than letting them surface later as
-        // an empty register on a project that no longer exists.
-        let dangling = conn
-            .prepare("PRAGMA foreign_key_check")
-            .and_then(|mut st| st.query_map([], |_| Ok(1u8)).map(|r| r.count()))
-            .unwrap_or(0);
-        if dangling > 0 {
+        // The ONE restore transaction: foreign keys are suspended for the
+        // duration and restored on EVERY exit path (success, failure, unwind).
+        // Doing this inline let a failed BEGIN/COMMIT return early with the
+        // shared connection still enforcing nothing.
+        let run = crate::backup::restore_with_foreign_keys(conn, &data)?;
+        if run.dangling_references > 0 {
             eprintln!(
                 "[Backup] {} restored row(s) reference a missing parent",
-                dangling
+                run.dangling_references
             );
         }
-        summary
+        let schema: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        (run.summary, run.dangling_references, schema)
     };
+
+    // A different schema is not fatal (unknown tables/columns are reported and
+    // older backups fill defaults) but it must not be presented as a clean
+    // restore of the same version.
+    let schema_mismatch = backup_schema_version.filter(|v| *v != current_schema_version);
 
     let per_table: serde_json::Map<String, serde_json::Value> = summary
         .tables
@@ -916,6 +901,18 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         eprintln!("[Backup] file restore problem — {}", e);
     }
 
+    // `success` means the restore transaction COMPLETED. Anything the restore
+    // could not land is reported as `partial`, never folded into a clean
+    // success — the same rule that keeps a rejected row from reading as
+    // "already present".
+    let partial = summary.failed > 0
+        || !summary.missing_tables.is_empty()
+        || !summary.ignored_columns.is_empty()
+        || dangling_references > 0
+        || !files.errors.is_empty()
+        || !summary.credentials_need_reentry.is_empty()
+        || schema_mismatch.is_some();
+
     println!(
         "[Backup] Import complete from: {} | {} imported, {} already present, {} REJECTED, {} file(s) restored",
         path_str, summary.inserted, summary.skipped, summary.failed, files.files
@@ -932,24 +929,42 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
             "skipped": summary.skipped,
             "failed": summary.failed,
             "failures": summary.failures,
+            "partial": partial,
+            "foreignKeyViolations": dangling_references,
             "fileCount": files.files,
             "fileErrors": files.errors,
+            "fileManifestVerified": files.manifest_verified,
+            "fileManifestEntries": files.manifest_entries,
+            "fileManifestFailures": files.manifest_failures,
             "unknownTables": summary.missing_tables,
+            "ignoredColumns": summary.ignored_columns,
+            "backupSchemaVersion": backup_schema_version,
+            "currentSchemaVersion": current_schema_version,
+            "schemaMismatch": schema_mismatch,
             "credentialsNeedReentry": summary.credentials_need_reentry,
         }),
     );
 
     Ok(serde_json::json!({
         "success": true,
+        "partial": partial,
         "format": "2.0",
         "imported": summary.inserted,
         "skipped": summary.skipped,
         "failed": summary.failed,
         "failures": summary.failures,
+        "foreignKeyViolations": dangling_references,
         "fileCount": files.files,
         "fileErrors": files.errors,
+        "fileManifestVerified": files.manifest_verified,
+        "fileManifestEntries": files.manifest_entries,
+        "fileManifestFailures": files.manifest_failures,
         "tables": per_table,
         "unknownTables": summary.missing_tables,
+        "ignoredColumns": summary.ignored_columns,
+        "backupSchemaVersion": backup_schema_version,
+        "currentSchemaVersion": current_schema_version,
+        "schemaMismatch": schema_mismatch,
         // Stage 2E (F6) — restoring the rest of the backup is never blocked
         // by this; a truthful "portable data is fine, these N credentials
         // need re-entry on this device" instead of an unqualified success.

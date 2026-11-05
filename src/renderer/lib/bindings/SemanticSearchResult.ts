@@ -3,4 +3,12 @@
 /**
  * Semantic search result from chunks
  */
-export type SemanticSearchResult = { chunk_id: string, asset_id: string, text: string, score: number, page_number: number | null, section_title: string | null, token_estimate: number, };
+export type SemanticSearchResult = { chunk_id: string, asset_id: string, text: string, score: number, page_number: number | null, section_title: string | null, token_estimate: number,
+/**
+ * How this hit was actually found: `"semantic"` (cosine over stored
+ * embeddings) or `"keyword"` (the TF fallback used when the embeddings are
+ * absent). A caller must not label a keyword hit as semantic — a restored
+ * backup deliberately excludes the derived vectors, so this is the normal
+ * state after a recovery.
+ */
+match_type: string, };

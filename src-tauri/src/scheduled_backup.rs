@@ -147,25 +147,32 @@ pub fn run_now(app_data: &Path, configured_dir: Option<&str>) -> Result<String, 
     let path = dir.join(&name);
     let path_str = path.to_string_lossy().to_string();
 
-    let json = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
-
-    // Same .part-then-rename as the manual export: an interrupted write must not
-    // leave a truncated file where the newest backup should be.
-    let tmp = format!("{}.part", path_str);
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write failed: {}", e))?;
-    std::fs::rename(&tmp, &path_str).map_err(|e| format!("rename failed: {}", e))?;
+    // The ONE production writer: `.part` -> flush -> rename. Two writers with
+    // different durability is how a schedule silently produces a file the
+    // manual path would never accept.
+    crate::backup::write_backup_file(&path_str, &envelope)?;
 
     // Photos and documents ride alongside, exactly as they do for a manual one.
     let files = crate::backup::export_files(app_data, &path_str);
-    for e in &files.errors {
-        eprintln!("[AutoBackup] file copy problem — {}", e);
+    let now = chrono::Utc::now().timestamp_millis();
+    state_set(KEY_LAST_RUN, &now.to_string());
+    state_set(KEY_LAST_PATH, &path_str);
+
+    if !files.errors.is_empty() {
+        // The database dump landed but managed files did not. Record it, do NOT
+        // prune (an incomplete backup must never displace a complete older one),
+        // and report failure rather than a clean success.
+        let detail = files.errors.join("; ");
+        let message = format!(
+            "The database backup was written to {}, but managed files were incomplete: {}",
+            path_str, detail
+        );
+        state_set(KEY_LAST_ERROR, &message);
+        return Err(message);
     }
 
     prune(&dir);
 
-    let now = chrono::Utc::now().timestamp_millis();
-    state_set(KEY_LAST_RUN, &now.to_string());
-    state_set(KEY_LAST_PATH, &path_str);
     state_set(KEY_LAST_ERROR, "");
 
     println!(

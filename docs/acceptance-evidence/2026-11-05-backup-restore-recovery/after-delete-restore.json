@@ -1,0 +1,20 @@
+{
+  "deletedDocumentId": "bd62e61f-2d48-4291-abb1-8d39e03d7c74",
+  "deletedAssetId": "2564b61a-1742-40f5-8dc1-6a48916a247b",
+  "restoredAfterDelete": {
+    "documentRows": 1,
+    "assetRows": 1,
+    "chunkRows": 1,
+    "documentEmbeddings": 0,
+    "chunkEmbeddings": 0,
+    "questionEmbeddings": 0,
+    "managedCopyPresent": true,
+    "totalDocuments": 124
+  },
+  "deletionCopyStillDeleted": {
+    "documentRows": 0,
+    "assetRows": 0,
+    "totalDocuments": 123
+  },
+  "meaning": "Restoring an older backup intentionally restores a document that was deleted after the backup was made. Derived vectors do not come back, so retrieval over it is keyword-only until it is re-processed. This is restore retention, not permanent erasure and not a worker resurrecting data."
+}

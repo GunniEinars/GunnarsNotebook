@@ -1745,18 +1745,47 @@ pub fn knowledgebase_delete_document(
     })
 }
 
+/// The user-facing description of HOW a result set was found.
+///
+/// Extracted so the one rule that matters is testable without a live Ollama: a
+/// keyword fallback is NEVER announced as semantic search. A restored backup
+/// deliberately excludes the derived vectors, so this is the normal state after
+/// a recovery and the claim must match what actually ran.
+fn retrieval_info(used_semantic: bool, used_chunk_keyword: bool, empty: bool) -> &'static str {
+    if used_semantic {
+        "Matches found using semantic chunk search (asset pipeline)"
+    } else if empty {
+        "No matches found."
+    } else if used_chunk_keyword {
+        "Matches found using keyword search over indexed document chunks. The semantic index is not available for these sources (re-process the documents to rebuild it)."
+    } else {
+        "Matches found using legacy keyword search. Process documents for better results."
+    }
+}
+
 #[command]
 pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json::Value, String> {
     println!("[KnowledgeBase] Query KB {} with: {}", id, query);
 
     let mut results = vec![];
     let mut used_semantic_search = false;
+    let mut used_chunk_keyword = false;
 
     // First, try semantic search on chunks (new asset pipeline)
     match knowledgebase_semantic_search(id.clone(), query.clone(), Some(20)).await {
         Ok(semantic_results) if !semantic_results.is_empty() => {
-            used_semantic_search = true;
+            // The chunk search falls back to keyword TF scoring when the
+            // embeddings are absent (which is the normal state after restoring
+            // a backup, because derived vectors are deliberately excluded).
+            // Only a real cosine hit may be announced as semantic search.
+            used_semantic_search = semantic_results.iter().any(|r| r.match_type == "semantic");
+            used_chunk_keyword = semantic_results.iter().any(|r| r.match_type == "keyword");
             for result in semantic_results {
+                let source = if result.match_type == "semantic" {
+                    "semantic_chunk"
+                } else {
+                    "keyword_chunk"
+                };
                 results.push(serde_json::json!({
                     "id": result.chunk_id,
                     "assetId": result.asset_id,
@@ -1773,7 +1802,8 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                     "preview": crate::text::truncate_ellipsis(&result.text, 300),
                     "pageNumber": result.page_number,
                     "tokenEstimate": result.token_estimate,
-                    "source": "semantic_chunk"
+                    "matchType": result.match_type,
+                    "source": source
                 }));
             }
         }
@@ -1829,6 +1859,9 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                     "name": doc.name,
                     "score": score,
                     "preview": crate::text::truncate_ellipsis(&doc.content, 200),
+                    // Every hit says how it was found — including the legacy
+                    // document branch, so no caller has to infer it.
+                    "matchType": "keyword",
                     "source": "legacy_document"
                 }));
             }
@@ -1852,13 +1885,7 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
         bs.partial_cmp(&as_).unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    let info = if used_semantic_search {
-        "Matches found using semantic chunk search (asset pipeline)"
-    } else if results.is_empty() {
-        "No matches found."
-    } else {
-        "Matches found using legacy keyword search. Process documents for better results."
-    };
+    let info = retrieval_info(used_semantic_search, used_chunk_keyword, results.is_empty());
 
     Ok(serde_json::json!({
         "results": results,
@@ -3324,6 +3351,12 @@ pub struct SemanticSearchResult {
     pub page_number: Option<i32>,
     pub section_title: Option<String>,
     pub token_estimate: i32,
+    /// How this hit was actually found: `"semantic"` (cosine over stored
+    /// embeddings) or `"keyword"` (the TF fallback used when the embeddings are
+    /// absent). A caller must not label a keyword hit as semantic — a restored
+    /// backup deliberately excludes the derived vectors, so this is the normal
+    /// state after a recovery.
+    pub match_type: String,
 }
 
 /// Compute cosine similarity between two equal-length f32 vectors.
@@ -3513,6 +3546,7 @@ pub async fn knowledgebase_semantic_search(
                             page_number: chunk.page_number,
                             section_title: chunk.section_title.clone(),
                             token_estimate: chunk.token_estimate,
+                            match_type: "semantic".to_string(),
                         })
                     })
                     .collect();
@@ -3570,6 +3604,7 @@ pub async fn knowledgebase_semantic_search(
                 page_number: chunk.page_number,
                 section_title: chunk.section_title.clone(),
                 token_estimate: chunk.token_estimate,
+                match_type: "keyword".to_string(),
             });
         }
     }
@@ -3592,6 +3627,29 @@ pub async fn knowledgebase_semantic_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restored backup carries the document text and chunks but NOT the
+    /// derived embeddings, so retrieval falls back to keyword matching. The
+    /// description the model is shown must say so — never "semantic search"
+    /// when no vector was compared.
+    #[test]
+    fn a_keyword_fallback_is_never_announced_as_semantic_search() {
+        let keyword = retrieval_info(false, true, false);
+        assert!(
+            keyword.contains("keyword search over indexed document chunks"),
+            "{}",
+            keyword
+        );
+        assert!(
+            !keyword.contains("semantic chunk search"),
+            "a keyword hit must not be described as semantic: {}",
+            keyword
+        );
+
+        assert!(retrieval_info(true, false, false).contains("semantic chunk search"));
+        assert_eq!(retrieval_info(false, false, true), "No matches found.");
+        assert!(retrieval_info(false, false, false).contains("legacy keyword"));
+    }
 
     /// Fourth-gate M2 — a durable execution attestation is looked up by its
     /// own id. Reading only the newest N rows would report an older, valid
@@ -7309,6 +7367,7 @@ mod document_purge_tests {
                 page_number: None,
                 section_title: None,
                 token_estimate: 2,
+                match_type: "semantic".to_string(),
             };
             assert_eq!(retain_live_source_results("kb1", vec![result.clone()]).unwrap().len(), 1);
 

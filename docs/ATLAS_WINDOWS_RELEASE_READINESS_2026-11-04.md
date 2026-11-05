@@ -1,4 +1,4 @@
-# ONE ATLAS — Windows release readiness assessment
+﻿# ONE ATLAS — Windows release readiness assessment
 
 **Date:** 2026-11-04
 **Status:** assessment only. **No installer, tag, deployment or production mutation was performed.**
@@ -652,3 +652,33 @@ Full evidence: `docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-produ
 The earlier assessment in this file is preserved as the record of its date; no separate Windows
 profile exists in this environment, so installer placement was exercised on the authorised
 machine after a verified full backup.
+
+### Backup/restore recovery audit (2026-11-05)
+
+The "restore drill at HEAD" gap above is now closed in isolation. Contract:
+[`BACKUP_RESTORE_RECOVERY.md`](BACKUP_RESTORE_RECOVERY.md); evidence:
+`docs/acceptance-evidence/2026-11-05-backup-restore-recovery/`.
+
+- Baseline verified: HEAD `546af2120273ce7c85c187d94cffbbe7407fad2f`, installed and declared
+  `3.79.39-rc.1`, schema 44. Production DB 57,737,216 bytes / SHA-256
+  `6633671A...2848CA`; production root 1,815 files / 966,283,307 bytes, byte-identical after every
+  native run.
+- 81 vs 82 tables reconciled: 81 user tables + `sqlite_sequence`; identical inventory to the
+  pre-upgrade backup; 76 dumped, 5 derived/transient excluded. The pre-upgrade backup copy
+  (`BE432DF4...A05F`) and the live snapshot differ in exactly ONE table count:
+  `ai_model_performance` 4,331 -> 4,332 (the local llama.cpp health probe); every business count
+  and the settings row are identical.
+- Consistent-snapshot drill: 8,467 rows, 0 rejected, 0 dangling, FK on, integrity ok; 378 managed
+  files (164,397,114 bytes) restored and manifest-verified. Historical 2026-11-02 backup restores
+  too (8,464 rows), reported as an unverified legacy companion rather than a failure.
+- Native: 48/48 restored-data acceptance; 29/29 deletion-on-restored-data, and a fresh restore
+  afterwards intentionally returns the deleted document with **0 vectors**.
+- Corrections: restore now restores `foreign_keys` on every exit path (the audit's failure mode);
+  DeepSeek is reported in `credentialsNeedReentry`; retrieval labels a keyword fallback as keyword,
+  never semantic; a managed-file manifest makes completeness checkable.
+- **Still not done:** installer build/install/upgrade/rollback of these source corrections (they are
+  uncommitted and unbundled), live-provider RAG quality, and a rebuild of derived vectors (no
+  reindex entry point exists). Production remains **3.79.39-rc.1**.
+
+Verdict for this increment: `BACKUP/RESTORE RECOVERY ACCEPTED` in isolation, with the limitations
+above. It is builder verification, not independent certification and not a new release.
