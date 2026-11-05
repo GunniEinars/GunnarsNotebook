@@ -2,7 +2,8 @@
 
 **Status: PASSED — 77/77 native checks on the changed-source, UNBUNDLED Windows binary.
 Not installed, not pushed, not tagged. Installed production v3.79.38-rc.1 was not launched or
-modified.**
+modified.** Committed locally as `a6f582310746b2156a6a6584f1ab755d1c8c0443` (tree
+`422078483ca9107c986cd0d331c0122a1f6354a4`).
 
 This is a builder acceptance against an isolated synthetic database. It proves the application's
 behaviour around the shared commitment-state projection; it is **not** a model-quality benchmark and
@@ -55,7 +56,8 @@ The harness refuses to run without the guard's disposable root, refuses an alrea
 One active synthetic project (`P1-03 Commitment Truthfulness`), RFI-901 (`under_review`), three
 open tasks (`P103-T1`, `P103-T2`, `P103-T3`), one Mission, three event Watches (`task.completed`,
 `action: notify`), two time reminders, and a second project created with an unrecognised lifecycle
-value (`froze`) plus a seeded Mission. Deleted with the process-scoped temp root.
+value (`froze`) plus a seeded Mission. The isolated root is left under `%TEMP%` as evidence; the
+production database and WebView2 profile were never opened.
 
 ## 4. Results by phase
 

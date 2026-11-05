@@ -1,6 +1,7 @@
 # P1-03 — Mission and Watch commitment truthfulness
 
-**Status: NATIVE-ACCEPTED on the changed-source Windows build and committed locally.
+**Status: NATIVE-ACCEPTED on the changed-source Windows build and committed locally as
+`a6f582310746b2156a6a6584f1ab755d1c8c0443` (tree `422078483ca9107c986cd0d331c0122a1f6354a4`).
 NOT installed, NOT pushed, NOT tagged. Installed production remains v3.79.38-rc.1.**
 Native WebView2 acceptance ran on an isolated, guarded data root and a deterministic localhost
 provider: **77/77 checks passed** on binary SHA-256
