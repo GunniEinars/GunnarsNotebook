@@ -137,3 +137,16 @@ untouched. No new runtime dependency, icon service or framework was added.
 
 `src/renderer/assets/verkis-logo.png` is the Verkís company mark used inside documents; it is a
 separate, deliberate brand and was not replaced.
+
+## Legacy header avatar removed (2026-11-05)
+
+The old blue circular `GUNNAR` control at the trailing edge of the header was a decorative
+`<div role="img">` with no menu or account action. It has been removed completely — there is no
+placeholder and no replacement avatar. The ONE ATLAS emblem at the leading edge is the only product
+mark in the header, and the Atlas button remains the last right-hand action.
+
+Do not reintroduce a text avatar or substitute another account glyph in the header. Identity is the
+emblem; a future account surface, if ever needed, must be a deliberate, labelled control with its
+own acceptance — not a decorative circle.
+
+Evidence: `docs/acceptance-evidence/2026-11-05-header-avatar-removal/REPORT.md`.
