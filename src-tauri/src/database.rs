@@ -3471,7 +3471,14 @@ pub fn execute(sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<usize, Stri
 
 /// Execute a closure inside a SQLite transaction.
 /// If the closure returns Ok, the transaction is committed.
-/// If it returns Err or panics, the transaction is rolled back.
+/// If it returns Err, the transaction is rolled back.
+///
+/// A PANIC is not caught here: it unwinds out of this function and leaves the
+/// `BEGIN IMMEDIATE` open on the shared connection (the mutex is poisoned on
+/// the way out). Callers must not panic inside the closure; a process crash is
+/// still safe because uncommitted work is rolled back by SQLite. If COMMIT
+/// itself fails, a ROLLBACK is attempted so the connection is not left in a
+/// transaction.
 pub fn with_transaction<T, F>(callback: F) -> std::result::Result<T, String>
 where
     F: FnOnce(&Connection) -> std::result::Result<T, String>,
@@ -3481,11 +3488,13 @@ where
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| format!("Failed to begin transaction: {}", e))?;
     match callback(conn) {
-        Ok(result) => {
-            conn.execute_batch("COMMIT")
-                .map_err(|e| format!("Failed to commit transaction: {}", e))?;
-            Ok(result)
-        }
+        Ok(result) => match conn.execute_batch("COMMIT") {
+            Ok(()) => Ok(result),
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(format!("Failed to commit transaction: {}", e))
+            }
+        },
         Err(e) => {
             let _ = conn.execute_batch("ROLLBACK");
             Err(e)

@@ -63,6 +63,10 @@ import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { AlertCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { ragService } from '../lib/ragService';
+import {
+  deleteKnowledgeBase,
+  deleteKnowledgeBaseDocument,
+} from '../lib/documentDeletion';
 import { appWarn } from '../store/useLogStore';
 import {
   Select,
@@ -528,12 +532,27 @@ export function Notebook() {
       t('notebook:nbDeleteKbDescription'),
       async () => {
         try {
-          await tauriAdapter.invoke('knowledgebase:delete', kbId);
+          // Source deletion, not an unlink: the Rust purge removes every
+          // document's durable derived records and this clears the live index.
+          const report = await deleteKnowledgeBase(kbId);
+          if (!report.removed) {
+            toast.error(t('notebook:nbKbDeleteFailed'));
+            return;
+          }
           if (selectedKb?.id === kbId) {
             setSelectedKb(null);
           }
           await loadKnowledgeBases();
-          toast.success(t('notebook:nbKbDeleted'));
+          if (report.fileCleanupErrors.length > 0) {
+            appWarn('[Notebook]', 'Notebook deleted, but stored files could not be removed', {
+              knowledgeBaseId: kbId,
+              errors: report.fileCleanupErrors,
+            });
+            toast.error(t('notebook:nbDeleteCleanupWarning'));
+          } else {
+            toast.success(t('notebook:nbKbDeleted'));
+          }
+          emitDataChanged({ type: 'knowledgebase', action: 'delete', id: kbId });
         } catch (error) {
           console.error('Failed to delete knowledge base:', error);
           toast.error(t('notebook:nbKbDeleteFailed'));
@@ -547,11 +566,25 @@ export function Notebook() {
 
     showConfirm(t('notebook:nbDeleteDocTitle'), t('notebook:nbDeleteDocDescription'), async () => {
       try {
-        const removed = await tauriAdapter.invoke<number>('knowledgebase:deleteDocument', docId);
+        // Removes the document AND its derived index/source records, and clears
+        // the live vector index so the deleted source cannot answer this session.
+        const report = await deleteKnowledgeBaseDocument(docId);
         await loadKbDocuments(selectedKb.id);
         // Rows affected: a document already gone must not read as deleted.
-        if (!removed) toast.error(t('notebook:nbDocDeleteFailed'));
-        else toast.success(t('notebook:nbDocDeleted'));
+        if (!report.removed) {
+          toast.error(t('notebook:nbDocDeleteFailed'));
+          return;
+        }
+        emitDataChanged({ type: 'knowledgebase', action: 'delete', id: docId });
+        if (report.fileCleanupErrors.length > 0) {
+          appWarn('[Notebook]', 'Document deleted, but stored files could not be removed', {
+            documentId: docId,
+            errors: report.fileCleanupErrors,
+          });
+          toast.error(t('notebook:nbDeleteCleanupWarning'));
+        } else {
+          toast.success(t('notebook:nbDocDeleted'));
+        }
       } catch (error) {
         console.error('Failed to delete document:', error);
         toast.error(t('notebook:nbDocDeleteFailed'));
@@ -1372,6 +1405,8 @@ export function Notebook() {
                     variant="ghost"
                     size="sm"
                     className="h-6 px-1.5 text-[10px] text-muted-foreground hover:text-destructive gap-1"
+                    data-testid="notebook-delete-kb"
+                    data-knowledge-base-id={selectedKb.id}
                     onClick={(e) => handleDeleteKb(selectedKb.id, e as any)}
                   >
                     <X className="h-3 w-3" />

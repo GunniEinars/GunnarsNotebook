@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { digestService } from '../../lib/digestService';
 import { ConfirmDialog } from '../ui/confirm-dialog';
-import { tauriAdapter } from '../../lib/tauriAdapter';
+import { deleteKnowledgeBaseDocument } from '../../lib/documentDeletion';
+import { appWarn } from '../../store/useLogStore';
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import { formatDate } from '../../lib/dateFormat';
 import { documentSizeLabel } from '../../lib/documentSize';
@@ -73,9 +74,11 @@ export function DigestModal({
   const [generatedDoc, setGeneratedDoc] = useState<KnowledgeBaseDocument | null>(null);
   const [originalsChoice, setOriginalsChoice] = useState<'keep' | 'archive' | 'delete'>('keep');
   const [archiving, setArchiving] = useState(false);
+  const [deleteFailures, setDeleteFailures] = useState<string[]>([]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [viewingDigest, setViewingDigest] = useState(false);
+  const originalDeletionFailed = deleteFailures.length > 0;
 
   const abortRef = useRef<AbortController | null>(null);
   const streamRef = useRef<HTMLPreElement>(null);
@@ -183,12 +186,30 @@ export function DigestModal({
   const handleDeleteConfirm = async () => {
     const selectedDocs = candidateDocs.filter((d) => selectedIds.has(d.id));
     setArchiving(true);
+    const failures: string[] = [];
     try {
       for (const doc of selectedDocs) {
-        await tauriAdapter.invoke<any>('knowledgebase:deleteDocument', doc.id);
+        try {
+          // Full source deletion: durable derived records + the live index.
+          const report = await deleteKnowledgeBaseDocument(doc.id);
+          if (!report.removed) {
+            failures.push(`${doc.name}: already deleted`);
+          } else if (report.fileCleanupErrors.length > 0) {
+            failures.push(`${doc.name}: ${report.fileCleanupErrors.join('; ')}`);
+          }
+        } catch (error) {
+          failures.push(`${doc.name}: ${String(error)}`);
+        }
       }
     } finally {
       setArchiving(false);
+    }
+    if (failures.length > 0) {
+      // Never present a partial cleanup as a completed removal.
+      setDeleteFailures(failures);
+      appWarn('[Digest]', 'Some original documents were not fully removed', { failures });
+    } else {
+      setDeleteFailures([]);
     }
     setShowDeleteConfirm(false);
     setStep('done');
@@ -524,8 +545,18 @@ export function DigestModal({
                   )}
                   {originalsChoice !== 'keep' && (
                     <Badge variant="secondary" className="text-xs mt-1">
-                      {originalsChoice === 'archive' ? 'Originals archived' : 'Originals deleted'}
+                      {originalDeletionFailed
+                        ? 'Original cleanup incomplete'
+                        : originalsChoice === 'archive'
+                          ? 'Originals archived'
+                          : 'Originals deleted'}
                     </Badge>
+                  )}
+                  {originalDeletionFailed && (
+                    <p className="text-[11px] text-destructive max-w-xs pt-2">
+                      Some originals are no longer searchable but were not fully removed. See the
+                      app log for the specific files.
+                    </p>
                   )}
                 </div>
               </div>

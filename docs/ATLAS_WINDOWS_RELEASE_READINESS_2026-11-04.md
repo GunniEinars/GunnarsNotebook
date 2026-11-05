@@ -216,7 +216,7 @@ source tree provably identical for that subsystem.
 | 8 | Cloud-first agent / routing | `one-atlas-cloud-fixture-acceptance.mjs`, `one-atlas-cloud-agent-acceptance.mjs` | 34/34 fixture; live OpenRouter 1017 49/49 (closeout) | 2026-11-02 build (`6bc537d`–`1094a82`) | **No** | Not re-run at HEAD; fixed-host consent path cannot use the fixture |
 | 9 | Atlas tools / mutation authority | unit (`chatGrantExecutor`, `taskChatAuthority`, `missionStatusAuthority`, `eventWatchAuthority`, `registerTargeting`) + native authority harnesses | Unit suites pass at HEAD; native 2026-11-02/03 on older builds | mixed | **Partial** | Re-run native authority harnesses at HEAD |
 | 10 | SQLite migrations / data integrity | Rust migration tests, `backup::*`, restore drill | Code-proven; installed acceptance migrated 42→44 on a disposable copy | 2026-11-02 | **Migration code unchanged** | Restore drill not run in this assessment (F-DATA-01) |
-| 11 | RAG / ingestion / retrieval | `ragService`, knowledge Rust tests, xlsx drill, native search contracts | Unit pass; native search contracts PASS on installed rc.1 | 2026-11-02 | **Partial** | No end-to-end RAG → answer → provenance → restart at HEAD; `GNN_XLSX_DIR` drill not run |
+| 11 | RAG / ingestion / retrieval | `ragService`, knowledge Rust tests, xlsx drill, native search contracts | Unit pass; native search contracts PASS on installed rc.1; **document-deletion lifecycle 79/79 on a changed-source binary (2026-11-05)** | 2026-11-02; 2026-11-05 | **Partial** | No end-to-end RAG → answer → provenance → restart at HEAD for every format; `GNN_XLSX_DIR` drill not run; deletion native test uses a fixture model |
 | 12 | Memory / conversation persistence | conversation-history, durable-retention, full-answer, state-grounding harnesses + unit | 21/21, 13/13, 20/20 (installed rc.1); **51/51** grounded state at `69bbdca` | 2026-11-02/03 | **Partial** | No multi-session memory/context E2E on the current build |
 | 13 | Missions and Event Watch | `mission-chat-authority`, `mission-status-authority`, `event-watch-authority` | Native mission suites; **38/38** event watch | 2026-11-02/03 builds | **No** | Re-run at HEAD |
 | 14 | JARVIS workers / approvals | `atlas-jarvis-phase-b`, `jarvis-workday-acceptance`, live DeepSeek runs | Phase B native all A–N; workday **76/76** at `ff92d61`; live Direct acceptance 2026-10-23 | older builds | **No** | Re-run at HEAD; live provider quality remains environment-dependent |
@@ -614,3 +614,27 @@ Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
 `docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`.
 The outstanding release gates in the main body are unchanged and still block
 the next NSIS build.
+
+---
+
+## Post-assessment correction — P2-19 document deletion (2026-11-05, uncommitted)
+
+The **P2-19 / A2-F7** retention finding in the full-system audit is corrected in the
+development tree; this readiness assessment's RAG row is updated above, and the release gates
+in §6.2 are **not** cleared by it.
+
+- One transactional purge removes the document, its `document_embeddings` and `ref_trees`, and
+  (when not shared) the asset and its FK cascade; app-owned files are removed after commit,
+  never external originals or `artifact_publications` files.
+- Retrieval revalidates the owning document at the end; the image inventory and re-analysis
+  fail closed on an asset with no document; the renderer's live index is cleared by the same
+  UI path, `delete_notebook` and `undo_last`.
+- Native: `.e2e-tauri/document-deletion-lifecycle.mjs` **79/79** on an unbundled changed-source
+  binary (28,555,700 bytes; SHA-256
+  `C895C60CC842CCD00860F5BF1244ED24CAFFA9FCF17612885F1BC66E28D45AB9`) against an isolated
+  data root; `lifecycle-ui.mjs` still passes. The full renderer suite is 9,219 passed / 1
+  failed (the tracked historical U+000C markdown fixture); Rust 766 passed / 0 failed.
+- Contract: `docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`; evidence:
+  `docs/acceptance-evidence/2026-11-05-document-deletion-lifecycle/`.
+- **Still not done:** installer build/install/upgrade/rollback, live-provider RAG quality, a
+  restore drill at HEAD, and destructive reclamation of pre-fix orphaned assets.

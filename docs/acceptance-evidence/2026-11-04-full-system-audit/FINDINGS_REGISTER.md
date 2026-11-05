@@ -176,7 +176,7 @@ this audit. The P1 items below must be closed before a candidate is built.
 | P2-16 | A2-F3 | RAG restore | Embeddings are excluded from backup with no Rust re-embed job; after restore semantic search is silently empty. | VERIFIED (source) |
 | P2-17 | A2-F4 | RAG | A partially embedded document is marked `searchable`; failures are skipped. | VERIFIED (source) |
 | P2-18 | A2-F6 | Provenance | A failed extraction still stamps `modality=native_text`, which reads as `observed`. | VERIFIED (source) |
-| P2-19 | A2-F7 | Retention | Deleting a document leaves chunks/embeddings/asset/vision text/source bytes. | VERIFIED (source) |
+| P2-19 | A2-F7 | Retention | Deleting a document leaves chunks/embeddings/asset/vision text/source bytes. **CORRECTED 2026-11-05** — see the status update below. | VERIFIED (source) |
 | P2-20 | A2-F8 | Visibility | A failed ingest is invisible; the document was already stamped `completed`. | VERIFIED (source) |
 | P2-21 | A2-F9 | Grounding | Document citations are prompt-only; no app verification that a passage supports the answer. | VERIFIED (source) |
 | P2-22 | A3-F1 | Context | Portfolio turns silently lose the canonical snapshot and situation block (`missing_project_id`). | VERIFIED (static) |
@@ -269,6 +269,30 @@ guard), A9-F11 (acceptance gate transient failure), A9-F12 (broad CSP/fs caps
 - `npm run lint`: **1 error**, `prefer-const` at
   `meetingExtractionRealModel.benchmark.test.ts:147`; 5,150 warnings. The
   Definition of Done requires 0 errors, so this gate is not met.
+
+---
+
+## Status update — P2-19 / A2-F7 (2026-11-05)
+
+The finding above is preserved as found. It was reproduced and corrected in the development
+tree (uncommitted; installed production remains `3.79.38-rc.1`).
+
+- `knowledgebase_delete_document` and `knowledgebase_delete` now run the ONE purge
+  (`commands/knowledge.rs::purge_one_document_in`): document row + `document_embeddings` +
+  `ref_trees` + (when the asset is not shared) the `assets` row and every FK cascade; then
+  app-owned files only. External originals and `artifact_publications`-referenced library files
+  are retained.
+- Retrieval revalidates the owning document at the end; the image inventory/re-analysis fail
+  closed on an asset with no document; the renderer's live `vectorStore` index is cleared by
+  the same UI path, by `delete_notebook` and by `undo_last`.
+- **Pre-fix orphans are NOT destroyed by a migration** — they are unreachable but retained, and
+  a future preview/confirmation cleanup is the right place to reclaim them.
+- Native acceptance: `.e2e-tauri/document-deletion-lifecycle.mjs` **79/79** on an unbundled
+  changed-source binary against an isolated data root (including whole-Notebook deletion through
+  the real UI, a shared asset, invalid deletes and a legacy-style orphan); `lifecycle-ui.mjs`
+  still passes.
+- Contract: `docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`. Evidence:
+  `docs/acceptance-evidence/2026-11-05-document-deletion-lifecycle/`.
 
 ---
 

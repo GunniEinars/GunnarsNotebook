@@ -93,6 +93,13 @@ export class VectorStore {
   private loadPromise: Promise<void> | null = null;
   private saveQueue: VectorEntry[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Sources deleted in THIS session. `deleteBySource` tombstones FIRST, and
+   * `flushSaveQueue` filters against it before AND after the durable write:
+   * a debounced save that was already queued (or an upsert already in flight)
+   * must never put a deleted document's embeddings back.
+   */
+  private tombstonedSources: Set<string> = new Set();
   private isTauri = false;
 
   constructor(config?: Partial<VectorStoreConfig>) {
@@ -177,10 +184,16 @@ export class VectorStore {
   }
 
   private async flushSaveQueue(): Promise<void> {
+    this.saveTimer = null;
     if (this.saveQueue.length === 0) return;
 
-    const batch = [...this.saveQueue];
+    // Drop anything deleted before this flush. The queue is a pending write to
+    // a durable index, not a cache: a tombstoned source is never written.
+    const batch = this.saveQueue.filter(
+      (entry) => !this.tombstonedSources.has(entry.metadata.source)
+    );
     this.saveQueue = [];
+    if (batch.length === 0) return;
 
     try {
       if (this.isTauri) {
@@ -197,6 +210,24 @@ export class VectorStore {
         }));
 
         await tauriAdapter.invoke('embedding_upsert_batch', { entries: ipcEntries });
+
+        // A delete may have landed while this upsert was in flight. Its own
+        // `embedding_delete_by_source` ran BEFORE this write committed, so the
+        // rows are back — remove them again. (The Rust writer also refuses a
+        // deleted source, so a killed process cannot leave them behind either.)
+        const deletedDuringFlush = new Set(
+          batch
+            .map((entry) => entry.metadata.source)
+            .filter((source) => this.tombstonedSources.has(source))
+        );
+        for (const source of deletedDuringFlush) {
+          try {
+            await tauriAdapter.invoke('embedding_delete_by_source', { source });
+          } catch (error) {
+            console.warn(`[VectorStore] Post-write delete failed for ${source}:`, error);
+          }
+        }
+
         console.log(`[VectorStore] Saved ${batch.length} entries to SQLite`);
       } else {
         // Fallback: localStorage
@@ -217,6 +248,9 @@ export class VectorStore {
 
   async add(entry: Omit<VectorEntry, 'timestamp'>): Promise<string> {
     await this.ensureLoaded();
+    if (this.tombstonedSources.has(entry.metadata.source)) {
+      throw new Error(`Source ${entry.metadata.source} was deleted; refusing to index it.`);
+    }
     const id = entry.id || this.generateId();
 
     const fullEntry: VectorEntry = {
@@ -240,6 +274,8 @@ export class VectorStore {
     const ids: string[] = [];
 
     for (const entry of entries) {
+      // A deleted source is never re-indexed, even by a stale batch.
+      if (this.tombstonedSources.has(entry.metadata.source)) continue;
       const fullEntry: VectorEntry = {
         ...entry,
         id: this.generateId(),
@@ -265,6 +301,8 @@ export class VectorStore {
 
     const entry = this.entries.get(id)!;
     this.entries.delete(id);
+    // Never let a queued save re-create the row we are removing.
+    this.saveQueue = this.saveQueue.filter((queued) => queued.id !== id);
     this.buildIndex();
 
     if (this.isTauri) {
@@ -287,6 +325,11 @@ export class VectorStore {
   }
 
   async deleteBySource(source: string): Promise<number> {
+    // Tombstone FIRST. A debounced save that is already queued, or an upsert
+    // already in flight, must not write this source back after the delete.
+    this.tombstonedSources.add(source);
+    this.saveQueue = this.saveQueue.filter((entry) => entry.metadata.source !== source);
+
     await this.ensureLoaded();
     const toDelete: string[] = [];
 
@@ -318,6 +361,12 @@ export class VectorStore {
   async clear(): Promise<void> {
     this.entries.clear();
     this.index.clear();
+    // A pending save must not repopulate the index after it was cleared.
+    this.saveQueue = [];
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
 
     if (this.isTauri) {
       try {

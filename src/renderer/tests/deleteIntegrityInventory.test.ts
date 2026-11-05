@@ -73,8 +73,6 @@ const CANONICAL: Record<string, string> = {
   deliverable_delete: 'chat + Deliverables UI',
   cost_estimate_delete: 'chat + CostEstimate panel',
   time_entry_delete: 'chat + time tracking UI',
-  knowledgebase_delete: 'chat + Notebook UI',
-  knowledgebase_delete_document: 'Notebook + DigestModal',
   artifact_delete: 'artifact workspace',
   scheduled_intent_delete: 'Commitments UI',
   entity_link_delete: 'API surface (link_entities)',
@@ -82,6 +80,25 @@ const CANONICAL: Record<string, string> = {
   discipline_delete: 'FinanceTracker UI',
   discipline_monthly_actuals_delete: 'FinanceTracker UI',
 };
+
+/**
+ * A document/Notebook delete is still `rows affected !== success`, but it also
+ * has to report DERIVED cleanup (index rows, files). It therefore returns a
+ * report whose `removed` count is the same contract, plus a non-empty
+ * `file_cleanup_errors` list when an app-owned file could not be unlinked. The
+ * report is the STRONGER shape: it cannot claim a success that a zero row count
+ * would contradict, and it cannot hide a partial file cleanup.
+ */
+const CANONICAL_REPORT: Record<string, string> = {
+  knowledgebase_delete: 'Notebook UI (deleteKnowledgeBase helper)',
+  knowledgebase_delete_document: 'Notebook + DigestModal (deleteKnowledgeBaseDocument helper)',
+};
+
+const REPORT_CONTRACTS: Record<string, string> = {
+  knowledgebase_delete: 'KnowledgeBasePurgeReport',
+  knowledgebase_delete_document: 'DocumentPurgeReport',
+};
+
 
 /**
  * Deliberately weaker contracts, with the reason they are safe. These are NOT
@@ -108,7 +125,11 @@ function signatureOf(fns: Map<string, string>, name: string): string | undefined
 describe('E2 — every delete command is classified', () => {
   it('no Rust `*delete*` command is unclassified', () => {
     const fns = rustDeleteFns();
-    const known = new Set([...Object.keys(CANONICAL), ...Object.keys(WEAKER_CONTRACT)]);
+    const known = new Set([
+      ...Object.keys(CANONICAL),
+      ...Object.keys(CANONICAL_REPORT),
+      ...Object.keys(WEAKER_CONTRACT),
+    ]);
     const missing = [...fns.keys()].filter((n) => !known.has(n));
     expect(missing, `unclassified delete commands: ${missing.join(', ')}`).toEqual([]);
   });
@@ -124,6 +145,26 @@ describe('E2 — every delete command is classified', () => {
       }
     }
     expect(offenders, `canonical deletes missing a rows-affected contract:\n${offenders.join('\n')}`).toEqual([]);
+  });
+
+  it('document/Notebook deletes carry the STRONGER purge-report contract', () => {
+    const rust = readFileSync(join(RUST_DIR, 'commands', 'knowledge.rs'), 'utf8');
+    const fns = rustDeleteFns();
+    const offenders: string[] = [];
+    for (const [name, report] of Object.entries(REPORT_CONTRACTS)) {
+      const sig = signatureOf(fns, name);
+      if (!sig) { offenders.push(`${name}: NOT FOUND`); continue; }
+      if (!new RegExp(`->\\s*Result<\\s*${report}\\s*,\\s*String\\s*>`).test(sig)) {
+        offenders.push(`${name}: ${sig} (expected ${report})`);
+      }
+      const structAt = rust.indexOf(`pub struct ${report}`);
+      if (structAt === -1) { offenders.push(`${report}: struct missing`); continue; }
+      const structBody = rust.slice(structAt, structAt + 900);
+      for (const field of ['removed', 'embeddings_removed', 'file_cleanup_errors']) {
+        if (!structBody.includes(field)) offenders.push(`${report}: missing ${field}`);
+      }
+    }
+    expect(offenders, `purge reports are not the rows-affected + cleanup contract:\n${offenders.join('\n')}`).toEqual([]);
   });
 });
 
@@ -142,7 +183,8 @@ describe('E2 — the UI-only delete paths read the count', () => {
       ['components/meetings/MeetingMinutesDialog.tsx', ['const removed = await ipc.meetingMinutes.delete(editingNoteId)']],
       ['pages/Playbooks.tsx', ['const removed = await ipc.rule.delete(id)']],
       ['components/project/FinanceTracker.tsx', ["tauriAdapter.invoke<number>('discipline:delete'"]],
-      ['pages/Notebook.tsx', ["tauriAdapter.invoke<number>('knowledgebase:deleteDocument'"]],
+      ['pages/Notebook.tsx', ['deleteKnowledgeBaseDocument(docId)', 'deleteKnowledgeBase(kbId)', 'report.removed']],
+      ['components/notebook/DigestModal.tsx', ['deleteKnowledgeBaseDocument(doc.id)', 'report.removed']],
       // The work-product workspace: the command existed since 3.69.0 with no UI
       // caller at all, so the library could only grow. The surface must offer
       // the control AND read the rows affected before it toasts a removal.

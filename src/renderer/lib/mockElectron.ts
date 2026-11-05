@@ -385,11 +385,26 @@ const handlers: Record<string, (input: any) => any> = {
     persistMockData();
     return kb;
   },
-  'knowledgebase:delete': (id: string) => {
+  'knowledgebase:delete': (input: string | { id?: string }) => {
+    // Mirrors `knowledgebase_delete` exactly: the command takes `{ id }` and
+    // returns a purge report, never a bare boolean.
+    const id = typeof input === 'string' ? input : String(input?.id ?? '');
+    const existed = storage.knowledgeBases.some((kb: KnowledgeBase) => kb.id === id);
+    const documentsRemoved = storage.knowledgeBaseDocuments.filter(
+      (doc: any) => doc.knowledgeBaseId === id
+    ).length;
     storage.knowledgeBases = storage.knowledgeBases.filter((kb: KnowledgeBase) => kb.id !== id);
     storage.knowledgeBaseDocuments = storage.knowledgeBaseDocuments.filter((doc: any) => doc.knowledgeBaseId !== id);
     persistMockData();
-    return true;
+    return {
+      removed: existed ? 1 : 0,
+      documentsRemoved,
+      assetsRemoved: 0,
+      embeddingsRemoved: 0,
+      cachedTreesRemoved: 0,
+      filesRemoved: 0,
+      fileCleanupErrors: [],
+    };
   },
   'knowledgebase:listDocuments': (kbId: string) => {
     return storage.knowledgeBaseDocuments.filter((doc: any) => doc.knowledgeBaseId === kbId);
@@ -416,8 +431,12 @@ const handlers: Record<string, (input: any) => any> = {
     persistMockData();
     return newDoc;
   },
-  'knowledgebase:deleteDocument': (id: string) => {
+  'knowledgebase:deleteDocument': (input: string | { id?: string }) => {
+    // Mirrors `knowledgebase_delete_document` exactly: a purge REPORT whose
+    // `removed` is the rows-affected count (never a bare number).
+    const id = typeof input === 'string' ? input : String(input?.id ?? '');
     const docIndex = storage.knowledgeBaseDocuments.findIndex((doc: any) => doc.id === id);
+    let removed = 0;
     if (docIndex !== -1) {
       const kbId = storage.knowledgeBaseDocuments[docIndex].knowledgeBaseId;
       storage.knowledgeBaseDocuments.splice(docIndex, 1);
@@ -430,10 +449,16 @@ const handlers: Record<string, (input: any) => any> = {
       }
 
       persistMockData();
-      // Mirrors `knowledgebase_delete_document` exactly: rows affected.
-      return 1;
+      removed = 1;
     }
-    return 0;
+    return {
+      removed,
+      assetsRemoved: 0,
+      embeddingsRemoved: 0,
+      cachedTreesRemoved: 0,
+      filesRemoved: 0,
+      fileCleanupErrors: [],
+    };
   },
   'knowledgebase:get': (id: string) => {
     console.log('[Mock IPC] knowledgebase:get', id);

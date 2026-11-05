@@ -3584,3 +3584,48 @@ remains v3.79.38-rc.1.**
   binary.
 - Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
   `docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/`.
+
+---
+
+## 48. Document deletion & RAG lifecycle integrity (2026-11-05, uncommitted, native-accepted)
+
+Confirmed the full-system audit's **P2-19 / A2-F7** in source and in the built app, and closed
+it. A Notebook document owns an `assets` row (PDF/image) with `asset_text`, `asset_vision`,
+`chunks`, `chunk_embeddings`, `chunk_questions`, `question_embeddings`, `ingest_jobs` and
+`doc_notes`; it also owns `document_embeddings` keyed by the **document** id, `ref_trees`, an
+app-owned image copy and a generated library file. `knowledgebase_delete_document` deleted only
+the `knowledge_base_documents` row, and `knowledgebase_delete` relied on the document cascade;
+the renderer kept the document in its live `vectorStore` / `indexed_documents`, and the image
+inventory still listed the orphaned asset.
+
+**Correction.** `commands/knowledge.rs::purge_one_document_in` is the ONE purge: one
+`with_transaction` removes the document, its own `document_embeddings` and `ref_trees`, and —
+only when no other document references the asset — the `assets` row and its FK cascade. Files
+are removed after commit and only when app-owned (`source_assets/<assetId>/`, an unreferenced
+`library/<kbId>/` file); an external original and an `artifact_publications`-referenced file are
+never touched. A shared asset survives. Both retrieval result paths revalidate the owning
+document at the end. `vision_reanalysis_candidates`/`vision_reanalyze` fail closed on an asset
+with no document. `lib/documentDeletion.ts` is the one UI path and also clears the live
+`vectorStore`; `delete_notebook` and `undo_last` do the same. A zero-row delete is not success,
+and `fileCleanupErrors` is surfaced.
+
+**Native evidence (79/79, unbundled changed-source binary 28,555,700 bytes, SHA-256
+`C895C60C…D45AB9`):** PDF/DOCX/XLSX/MD/PNG + Project B uploads; real Sources-panel deletion of
+PDF/DOCX/XLSX/PNG; 0 document/asset/chunk/embedding/job/index/ref-tree rows; managed PNG copy
+removed, external original and uploaded original retained; retained MD and Project B still
+answer; no retrieval or citation after deletion; no resurrection after a process restart; no
+cloud generation during deletion; proactive monitoring off; production root byte-identical.
+Whole-Notebook deletion through the real UI, a shared asset across two documents, invalid
+deletes returning `removed: 0`, and a legacy-style orphan asset refused as a source are also
+native. `lifecycle-ui.mjs` still passes on the same binary.
+
+**Retained deliberately:** external originals, `artifact_publications`, conversation history,
+approved tasks/RFIs/decisions, confirmed project memory, generated digests (which become
+`superseded`), and backups taken before the deletion. A restore may intentionally bring a source
+back; the vector tables are excluded from the backup, so no stale semantic index is restored.
+Pre-fix orphans are unreachable but not destroyed by a migration (a blanket sweep cannot tell
+them from an intentionally retained asset). No per-project document delete exists; ownership is
+the Notebook, and project unlink is link-only.
+
+Canonical contract: `docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`. Evidence:
+`docs/acceptance-evidence/2026-11-05-document-deletion-lifecycle/`.

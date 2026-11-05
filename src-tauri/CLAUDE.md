@@ -214,3 +214,32 @@ Both are dumped and restored like every other table (backup coverage is derived 
 `sqlite_master`), and `migration_drill_real_database` (ignored by default) migrates a COPY of a
 real database and asserts the counts are unchanged and the write path works. **Never point it at
 the original file.**
+
+---
+
+## Document purge — one transaction, then files (2026-11-05)
+
+Deleting a Notebook document owns more than `knowledge_base_documents`. The purge is
+`commands/knowledge.rs::purge_one_document_in`, used by BOTH `knowledgebase_delete_document` and
+`knowledgebase_delete`:
+
+1. ONE `database::with_transaction` (BEGIN IMMEDIATE, global mutex held) deletes the document,
+   its `document_embeddings` (`source = doc id`) and `ref_trees` (`doc_id`), then — only when no
+   OTHER document references `metadata.assetId` — the `assets` row, whose FK cascade removes
+   `asset_text`, `asset_vision`, `asset_vision_revisions`, `chunks`, `chunk_embeddings`,
+   `chunk_questions`, `question_embeddings`, `ingest_jobs` and `doc_notes`.
+2. After commit, `apply_pending_files` unlinks app-owned files only: a path directly inside
+   `source_assets/<assetId>/` (or a managed copy found by stored hash) and a generated
+   `library/<sanitized kb id>/` file that no `artifact_publications` row references. An external
+   original is never deleted; a shared asset is never deleted; an empty asset directory is
+   pruned. Failures are returned in `fileCleanupErrors`.
+3. `PRAGMA foreign_keys = ON` is what makes a running ingest job harmless: its chunk/asset_text
+   inserts fail and its job row is already cascaded away. A queued job cannot be picked up.
+4. `knowledgebase_semantic_search` / the legacy keyword branch revalidate the owning document at
+   the END, so a delete that commits mid-retrieval is not served.
+
+Do not add a second deletion path, a broad `remove_dir_all` over the app-data root, or a
+"best effort" insert that bypasses the FK. Pre-fix orphans are deliberately NOT destroyed by a
+migration; a blanket sweep cannot distinguish them from an intentionally retained asset.
+Canonical contract: `docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`; tests:
+`commands::knowledge::document_purge_tests` (real on-disk SQLite).

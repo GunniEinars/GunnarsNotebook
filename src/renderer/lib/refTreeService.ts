@@ -28,6 +28,12 @@ export class RefTreeService {
   /** Track in-flight parses to avoid duplicate work. */
   private inflight = new Map<string, Promise<RefTree>>();
 
+  /**
+   * Documents deleted in THIS session. A parse that was already running must not
+   * repopulate the cache or re-save the tree after the SQLite row was purged.
+   */
+  private evicted = new Set<string>();
+
   // ── Public API ─────────────────────────────────────────────────────────────
 
   /**
@@ -37,6 +43,9 @@ export class RefTreeService {
    *  - SQLite entry is stale (different content hash)
    */
   async getOrParse(docId: string, content: string, title: string): Promise<RefTree> {
+    if (this.evicted.has(docId)) {
+      throw new Error(`Document ${docId} was deleted; its structure cache is not available.`);
+    }
     // 1. Memory cache hit
     const cached = this.cache.get(docId);
     if (cached && this.isFresh(cached, content)) {
@@ -63,9 +72,10 @@ export class RefTreeService {
 
   /** Pre-load a tree from SQLite into memory cache (called on document list load). */
   async preload(docId: string): Promise<void> {
+    if (this.evicted.has(docId)) return;
     if (this.cache.has(docId)) return;
     const stored = await this._loadFromDb(docId);
-    if (stored) this.cache.set(docId, stored);
+    if (stored && !this.evicted.has(docId)) this.cache.set(docId, stored);
   }
 
   /**
@@ -201,7 +211,9 @@ export class RefTreeService {
 
   /** Remove a document tree from cache and optionally from SQLite. */
   async evict(docId: string, fromDb = false): Promise<void> {
+    this.evicted.add(docId);
     this.cache.delete(docId);
+    this.inflight.delete(docId);
     if (fromDb) await this._deleteFromDb(docId);
   }
 
@@ -216,6 +228,10 @@ export class RefTreeService {
     // 1. Try loading from SQLite first
     const stored = await this._loadFromDb(docId);
     if (stored && this.isFresh(stored, content)) {
+      if (this.evicted.has(docId)) {
+        await this._deleteFromDb(docId);
+        throw new Error(`Document ${docId} was deleted; its structure cache is not available.`);
+      }
       this.cache.set(docId, stored);
       console.log(`[RefTreeService] Loaded from DB: ${docId} (${stored.sectionCount} sections)`);
       return stored;
@@ -226,6 +242,12 @@ export class RefTreeService {
     const t0 = Date.now();
     const tree = parseDocument(docId, title, content);
     console.log(`[RefTreeService] Parsed ${tree.sectionCount} sections in ${Date.now() - t0}ms`);
+
+    // The delete may have landed while this parse was running.
+    if (this.evicted.has(docId)) {
+      await this._deleteFromDb(docId);
+      throw new Error(`Document ${docId} was deleted while parsing; its tree was not stored.`);
+    }
 
     // 3. Cache in memory
     this.cache.set(docId, tree);
@@ -239,6 +261,10 @@ export class RefTreeService {
   }
 
   private async _saveToDb(tree: RefTree): Promise<void> {
+    if (this.evicted.has(tree.docId)) {
+      await this._deleteFromDb(tree.docId);
+      return;
+    }
     try {
       // Tauri #[command] macro applies rename_all="camelCase" to incoming args
       await tauriAdapter.invoke('ref_tree_save', {
@@ -247,6 +273,11 @@ export class RefTreeService {
         treeJson: JSON.stringify(tree),
         contentHash: tree.contentHash,
       });
+      // A delete that landed during the save wins: remove the row it created.
+      if (this.evicted.has(tree.docId)) {
+        this.cache.delete(tree.docId);
+        await this._deleteFromDb(tree.docId);
+      }
     } catch {
       // Non-fatal: tree is still in memory cache
     }

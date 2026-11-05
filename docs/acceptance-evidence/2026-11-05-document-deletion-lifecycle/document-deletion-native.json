@@ -1,0 +1,598 @@
+{
+  "kind": "document-deletion-lifecycle-native",
+  "startedAt": "2026-11-05T17:25:31.459Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459",
+  "provider": "deterministic localhost fixture (no external request)",
+  "unique": "GN-DEL-29916-1793899531459",
+  "phrases": {
+    "pdf": "PDF-UNIQUE-GN-DEL-29916-1793899531459",
+    "docx": "DOCX-UNIQUE-GN-DEL-29916-1793899531459",
+    "xlsx": "XLSX-UNIQUE-GN-DEL-29916-1793899531459",
+    "md": "MD-UNIQUE-GN-DEL-29916-1793899531459",
+    "keep": "RETAINED-MD-GN-DEL-29916-1793899531459",
+    "projectB": "PROJECT-B-UNIQUE-GN-DEL-29916-1793899531459"
+  },
+  "ids": {
+    "alpha": "cc789291-d298-4da2-94be-3287519bf816",
+    "bravo": "f2d0524b-454d-4643-8da2-56c6d7d9d272",
+    "kbA": "27197abb-cf1c-4e0f-a5b0-6b21fe658d3d",
+    "kbB": "95b35ed4-a43e-4f94-b354-3c217557b377",
+    "taskB": "47b31771-814f-4db6-912c-11ea7073030e",
+    "documents": {
+      "pdf": "67d84f4d-90aa-49d9-a381-556814bffce1",
+      "docx": "dca9c0bd-aa1b-4d5d-a8ff-17f73691035f",
+      "xlsx": "aa1ca73e-d69e-4a9c-af6e-e4ef499b60fd",
+      "md": "06ca9979-6062-4cf8-92c2-1cf662feb21d",
+      "keep": "7c02e05a-d539-4021-bc29-3f0ab5040ed4",
+      "png": "6d798cc5-0ac5-4abb-a244-1876e34be2e2",
+      "projectB": "8741aa47-ce0c-4672-ad49-a596013eabd0"
+    },
+    "pngAsset": "cee1c075-9232-45a0-9155-935785dddae5",
+    "pngManagedPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\source_assets\\cee1c075-9232-45a0-9155-935785dddae5\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png",
+    "pdfAsset": "2cab9485-12ed-442a-815f-8c12bee32b39"
+  },
+  "checks": [
+    {
+      "name": "seed-projects",
+      "ok": true,
+      "detail": "alpha=cc789291-d298-4da2-94be-3287519bf816 bravo=f2d0524b-454d-4643-8da2-56c6d7d9d272"
+    },
+    {
+      "name": "seed-task-B",
+      "ok": true,
+      "detail": "KEEP-B-TASK-GN-DEL-29916-1793899531459"
+    },
+    {
+      "name": "upload-all",
+      "ok": true,
+      "detail": "7 documents"
+    },
+    {
+      "name": "extract-pdf",
+      "ok": true,
+      "detail": "49 chars"
+    },
+    {
+      "name": "extract-docx",
+      "ok": true,
+      "detail": "38 chars"
+    },
+    {
+      "name": "extract-xlsx",
+      "ok": true,
+      "detail": "75 chars"
+    },
+    {
+      "name": "extract-md",
+      "ok": true,
+      "detail": "47 chars"
+    },
+    {
+      "name": "asset-pipeline-pdf-image",
+      "ok": true,
+      "detail": "2 asset(s)"
+    },
+    {
+      "name": "png-managed-copy-inside-app-root",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\source_assets\\cee1c075-9232-45a0-9155-935785dddae5\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+    },
+    {
+      "name": "seeded-renderer-index",
+      "ok": true,
+      "detail": "4 source(s)"
+    },
+    {
+      "name": "retrieval-before-pdf",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "retrieval-before-docx",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "retrieval-before-xlsx",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "retrieval-before-md",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "retrieval-before-keep",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "retrieval-before-projectB",
+      "ok": true,
+      "detail": "1 result(s)"
+    },
+    {
+      "name": "atlas-tool-found-before",
+      "ok": true,
+      "detail": "\"Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\nAction: search_knowledge_base\n· 1 row\n17:25\nAtlas\""
+    },
+    {
+      "name": "atlas-source-content-before",
+      "ok": true,
+      "detail": "the pre-deletion retrieval result carries the unique statement"
+    },
+    {
+      "name": "ui-delete-pdf",
+      "ok": true,
+      "detail": "67d84f4d-90aa-49d9-a381-556814bffce1"
+    },
+    {
+      "name": "ui-delete-docx",
+      "ok": true,
+      "detail": "dca9c0bd-aa1b-4d5d-a8ff-17f73691035f"
+    },
+    {
+      "name": "ui-delete-xlsx",
+      "ok": true,
+      "detail": "aa1ca73e-d69e-4a9c-af6e-e4ef499b60fd"
+    },
+    {
+      "name": "ui-delete-png",
+      "ok": true,
+      "detail": "6d798cc5-0ac5-4abb-a244-1876e34be2e2"
+    },
+    {
+      "name": "delete-no-model-call",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "delete-no-cloud-dispatch",
+      "ok": true,
+      "detail": "no accidental AI execution"
+    },
+    {
+      "name": "delete-documents",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-assets",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-chunksForAssets",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-ingestJobs",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-assetText",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-assetVision",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-assetVisionRevisions",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-chunkQuestions",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-questionEmbeddings",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-docNotes",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-documentEmbeddings",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-retainedEmbeddings",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "delete-refTrees",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "delete-retainedDocuments",
+      "ok": true,
+      "detail": "2 (MD keep + MD source)"
+    },
+    {
+      "name": "delete-projectBDocuments",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "delete-taskB",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "delete-projectBLink",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "delete-managed-png-copy",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\source_assets\\cee1c075-9232-45a0-9155-935785dddae5\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+    },
+    {
+      "name": "delete-keeps-external-original",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\originals\\source.pdf"
+    },
+    {
+      "name": "delete-keeps-upload-original",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\originals\\source.png"
+    },
+    {
+      "name": "retrieval-after-pdf",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "retrieval-after-docx",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "retrieval-after-xlsx",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "retrieval-after-png",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "retrieval-after-retained",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "retrieval-after-md",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "retrieval-after-projectB",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "atlas-retrieval-after-deletion",
+      "ok": true,
+      "detail": "1 provider request(s)"
+    },
+    {
+      "name": "atlas-no-citation-after",
+      "ok": true,
+      "detail": "\"I couldn't find any documents matching \"PDF-UNIQUE-GN-DEL-29916-1793899531459\" in the selected notebooks. Suggestions:\n\n- Try different keywords or synonyms\n- E\""
+    },
+    {
+      "name": "idle-no-background-ai",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "proactive-off",
+      "ok": true,
+      "detail": "{\"calendar\":false,\"enabled\":false,\"inbox\":false}"
+    },
+    {
+      "name": "restart-no-resurrection",
+      "ok": true,
+      "detail": "{\"docs\":3,\"assets\":0,\"jobs\":0,\"embeddings\":1,\"trees\":1}"
+    },
+    {
+      "name": "restart-query-pdf",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "restart-query-docx",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "restart-query-xlsx",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "restart-retained-query",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "read-only-project",
+      "ok": true,
+      "detail": "Deletion Fixture Bravo"
+    },
+    {
+      "name": "read-only-kbB",
+      "ok": true,
+      "detail": "1 doc(s)"
+    },
+    {
+      "name": "invalid-document-delete-removed-zero",
+      "ok": true,
+      "detail": "{\"assetsRemoved\":0,\"cachedTreesRemoved\":0,\"embeddingsRemoved\":0,\"fileCleanupErrors\":[],\"filesRemoved\":0,\"removed\":0}"
+    },
+    {
+      "name": "invalid-notebook-delete-removed-zero",
+      "ok": true,
+      "detail": "{\"assetsRemoved\":0,\"cachedTreesRemoved\":0,\"documentsRemoved\":0,\"embeddingsRemoved\":0,\"fileCleanupErrors\":[],\"filesRemoved\":0,\"removed\":0}"
+    },
+    {
+      "name": "shared-asset-survives-first-delete",
+      "ok": true,
+      "detail": "asset c63e3826-caac-436a-a465-bfb67caf6126"
+    },
+    {
+      "name": "shared-asset-removed-with-last-document",
+      "ok": true,
+      "detail": "removed=1"
+    },
+    {
+      "name": "whole-notebook-seeded",
+      "ok": true,
+      "detail": "kb=2158c1b4-9517-48ed-92f7-cb32afc73615"
+    },
+    {
+      "name": "unlink-project-keeps-shared-notebook",
+      "ok": true,
+      "detail": "one link left, all documents kept"
+    },
+    {
+      "name": "whole-kb-row-removed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-documents-removed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-asset-removed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-index-removed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-links-removed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-keeps-other-notebooks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "whole-kb-no-resurrection",
+      "ok": true,
+      "detail": "listDocuments is empty"
+    },
+    {
+      "name": "orphan-not-in-image-inventory",
+      "ok": true,
+      "detail": "0 candidate(s)"
+    },
+    {
+      "name": "orphan-cannot-be-reanalysed",
+      "ok": true,
+      "detail": "The image asset 92d02a8e-3435-4b8d-b93e-e58a88be6275 is not a document source in any Notebook (its document was deleted "
+    },
+    {
+      "name": "orphan-not-retrievable",
+      "ok": true,
+      "detail": "0 result(s)"
+    },
+    {
+      "name": "production-untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false}"
+    }
+  ],
+  "deletion": {
+    "documents": 0,
+    "assets": 0,
+    "chunksForAssets": 0,
+    "ingestJobs": 0,
+    "assetText": 0,
+    "assetVision": 0,
+    "assetVisionRevisions": 0,
+    "chunkQuestions": 0,
+    "questionEmbeddings": 0,
+    "docNotes": 0,
+    "documentEmbeddings": 0,
+    "retainedEmbeddings": 1,
+    "refTrees": 0,
+    "retainedDocuments": 2,
+    "projectBDocuments": 1,
+    "taskB": 1,
+    "projectBLink": 1
+  },
+  "restart": {
+    "before": {
+      "docs": 3,
+      "assets": 0,
+      "jobs": 0,
+      "embeddings": 1,
+      "trees": 1
+    },
+    "after": {
+      "docs": 3,
+      "assets": 0,
+      "jobs": 0,
+      "embeddings": 1,
+      "trees": 1
+    }
+  },
+  "files": {
+    "externalOriginalBefore": true,
+    "managedSourceCopyRemoved": true,
+    "externalOriginalAfter": true,
+    "pngOriginalAfter": true
+  },
+  "verdict": "DOCUMENT DELETION NATIVE ACCEPTANCE PASSED",
+  "extraction": [
+    {
+      "name": "source.pdf",
+      "contentLength": 49
+    },
+    {
+      "name": "source.docx",
+      "contentLength": 38
+    },
+    {
+      "name": "source.xlsx",
+      "contentLength": 75
+    },
+    {
+      "name": "source.md",
+      "contentLength": 47
+    },
+    {
+      "name": "retained.md",
+      "contentLength": 51
+    },
+    {
+      "name": "source.png",
+      "contentLength": 178
+    }
+  ],
+  "assets": [
+    {
+      "id": "2cab9485-12ed-442a-815f-8c12bee32b39",
+      "type": "pdf",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\originals\\source.pdf"
+    },
+    {
+      "id": "cee1c075-9232-45a0-9155-935785dddae5",
+      "type": "image",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_29916_1793899531459\\source_assets\\cee1c075-9232-45a0-9155-935785dddae5\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+    }
+  ],
+  "ingest": {
+    "jobs": 2,
+    "chunks": 1,
+    "chunkEmbeddings": 1
+  },
+  "production": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966281117,
+        "digest": "83c8cfaaad775ca27d2f3230fd7db7ec9e00ee997843c1773ca51701e0846d8b"
+      },
+      "local": {
+        "exists": true,
+        "files": 5613,
+        "bytes": 276479300,
+        "digest": "9d37477c228e9be35fb124651f57d76c4c20f61539c6df51cce381eb476138a7"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1815,
+        "bytes": 966281117,
+        "digest": "83c8cfaaad775ca27d2f3230fd7db7ec9e00ee997843c1773ca51701e0846d8b"
+      },
+      "local": {
+        "exists": true,
+        "files": 5613,
+        "bytes": 276479300,
+        "digest": "9d37477c228e9be35fb124651f57d76c4c20f61539c6df51cce381eb476138a7"
+      }
+    },
+    "verdict": {
+      "dataChanged": false,
+      "localChanged": false,
+      "before": {
+        "roots": {
+          "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+          "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+        },
+        "data": {
+          "exists": true,
+          "files": 1815,
+          "bytes": 966281117,
+          "digest": "83c8cfaaad775ca27d2f3230fd7db7ec9e00ee997843c1773ca51701e0846d8b"
+        },
+        "local": {
+          "exists": true,
+          "files": 5613,
+          "bytes": 276479300,
+          "digest": "9d37477c228e9be35fb124651f57d76c4c20f61539c6df51cce381eb476138a7"
+        }
+      },
+      "after": {
+        "roots": {
+          "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+          "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+        },
+        "data": {
+          "exists": true,
+          "files": 1815,
+          "bytes": 966281117,
+          "digest": "83c8cfaaad775ca27d2f3230fd7db7ec9e00ee997843c1773ca51701e0846d8b"
+        },
+        "local": {
+          "exists": true,
+          "files": 5613,
+          "bytes": 276479300,
+          "digest": "9d37477c228e9be35fb124651f57d76c4c20f61539c6df51cce381eb476138a7"
+        }
+      }
+    }
+  },
+  "finishedAt": "2026-11-05T17:26:27.294Z",
+  "assertions": 79,
+  "failures": []
+}

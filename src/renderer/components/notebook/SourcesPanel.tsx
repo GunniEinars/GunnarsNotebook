@@ -385,6 +385,8 @@ export function SourcesPanel({
                         size="icon"
                         className="h-5 w-5 opacity-40 hover:opacity-100 transition-opacity text-destructive"
                         title={t('notebook:sourcesDeleteDocument')}
+                        data-testid="notebook-delete-document"
+                        data-document-id={doc.id}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteDocument(doc.id);

@@ -374,3 +374,30 @@ Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WR
 Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
 Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
 live-provider acceptance **NOT RUN**.
+
+---
+
+## Document deletion integrity (2026-11-05, uncommitted)
+
+Deleting a Notebook document used to remove only its `knowledge_base_documents` row. The asset,
+extracted text, vision, chunks, chunk/question embeddings, ingest jobs, doc-notes, app-owned
+source copy, `document_embeddings` (keyed by document id), ref-tree cache and the renderer's
+live vector index survived. That is the full-system audit's **P2-19 / A2-F7**.
+
+`knowledgebase_delete_document` and `knowledgebase_delete` now run ONE transactional purge and
+then remove app-owned files only (never an external original, never a library file referenced by
+`artifact_publications`). A shared asset survives while another document references it. Both
+retrieval result paths revalidate the owning document at the end, and the image
+inventory/re-analysis fail closed on an asset with no document. The renderer cleanup is the same
+path for the Notebook UI, `delete_notebook` and `undo_last`. No schema migration, no new executor
+or deletion tool.
+
+Native: `.e2e-tauri/document-deletion-lifecycle.mjs` **79/79** on an unbundled changed-source
+binary against an isolated data root; deleted sources return no results and no citation before or
+after a restart, retained and other-project sources still answer, managed bytes are removed while
+external originals and approved records survive, and the production root is byte-identical.
+Whole-Notebook deletion is driven through the real UI, a shared asset is preserved for the
+surviving document, an invalid delete returns `removed: 0`, and a legacy-style orphan asset is not
+offered as a source. Canonical contract: [`docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`](docs/DOCUMENT_LIFECYCLE_AND_DELETION.md).
+Deletion is not full erasure: conversation history and pre-existing backups are retained, and a
+restore may intentionally bring a source back (vectors are excluded from the backup).

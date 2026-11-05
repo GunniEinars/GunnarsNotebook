@@ -3,6 +3,7 @@ import { ToolCall, Task, Project, CalendarEvent, Note, DELIVERABLE_STATUSES } fr
 import { toast } from '../components/ui/toast';
 import { ollamaService } from './ollamaService';
 import { ragService } from './ragService';
+import { deleteKnowledgeBase } from './documentDeletion';
 import { refTreeService } from './refTreeService';
 import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
@@ -1851,6 +1852,13 @@ interface RegisterDeleteSpec {
    */
   beforeDelete?: (id: string, row: any) => Promise<ToolResult | null>;
   /**
+   * Runs only after the row was positively deleted. Used by `delete_notebook`
+   * to invalidate the renderer's LIVE vector index (the Rust purge removes the
+   * durable rows; the in-memory index would otherwise keep answering this
+   * session). A failure is logged and reported, never converted to a success.
+   */
+  afterDelete?: (id: string, row: any) => Promise<void>;
+  /**
    * When true, a list-based resolution that cannot run (e.g. `finance_row_list`
    * requires a project) may fall back to an explicit canonical UUID `args.id`.
    * The delete's own rows-affected count still refuses a non-existent id, so a
@@ -2000,7 +2008,13 @@ export function buildDeleteSpec(
         fallbackToExplicitId: true,
       };
 
-    case 'delete_notebook':
+    case 'delete_notebook': {
+      // The Rust purge removes the durable source records. Capture the document
+      // ids before the delete so the SAME session's vector index can be cleared
+      // afterwards — `document_embeddings` rows are gone, but the in-memory
+      // cache is client state the backend cannot reach.
+      let documentIds: string[] = [];
+      let listError = '';
       return {
         channel: 'knowledgebase:list',
         deleteChannel: 'knowledgebase:delete',
@@ -2009,7 +2023,40 @@ export function buildDeleteSpec(
         labelOf: (kb) => (typeof kb.name === 'string' && kb.name.trim() ? kb.name : (kb.id ?? 'notebook')),
         dataType: 'all',
         fallbackToExplicitId: true,
+        beforeDelete: async (id) => {
+          try {
+            const rows = await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', id);
+            documentIds = (Array.isArray(rows) ? rows : [])
+              .map((row) => String(row?.id ?? ''))
+              .filter(Boolean);
+          } catch (error) {
+            listError = String(error);
+            appWarn('[ToolExecutor]', 'Could not list the Notebook documents before deletion', {
+              knowledgeBaseId: id,
+              error: listError,
+            });
+          }
+          return null;
+        },
+        afterDelete: async () => {
+          const errors: string[] = [];
+          if (listError) {
+            errors.push(`could not list the Notebook documents: ${listError}`);
+          }
+          for (const documentId of documentIds) {
+            try {
+              await ragService.removeDocument(documentId);
+              await refTreeService.evict(documentId);
+            } catch (error) {
+              errors.push(`${documentId}: ${String(error)}`);
+            }
+          }
+          // Throwing turns this into `cleanupErrors` on the tool result, so the
+          // chat cannot report a clean deletion when the live index survived.
+          if (errors.length > 0) throw new Error(errors.join('; '));
+        },
       };
+    }
 
     case 'delete_rfi':
       return {
@@ -2195,12 +2242,24 @@ async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResul
   const previousState = previousStateOf ? await previousStateOf(id, row) : undefined;
 
   let rowsAffected: number | null = null;
+  let cleanupErrors: string[] = [];
   try {
     const raw = await tauriAdapter.invoke<any>(
       deleteChannel,
       deletePayload ? deletePayload(id) : id
     );
-    rowsAffected = typeof raw === 'number' ? raw : null;
+    // A canonical delete returns a row count; a source purge returns a report
+    // whose `removed` IS that count plus the derived-cleanup outcome. Reading
+    // only `number` here would treat a zero-row purge report as success.
+    rowsAffected =
+      typeof raw === 'number'
+        ? raw
+        : raw && typeof raw === 'object' && typeof raw.removed === 'number'
+          ? raw.removed
+          : null;
+    if (raw && typeof raw === 'object' && Array.isArray(raw.fileCleanupErrors)) {
+      cleanupErrors = raw.fileCleanupErrors.filter((e: unknown) => typeof e === 'string');
+    }
   } catch (e) {
     return {
       content: `Could not delete ${entityLabel} "${label}": ${
@@ -2227,13 +2286,26 @@ async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResul
     }
   }
 
+  if (spec.afterDelete) {
+    try {
+      await spec.afterDelete(id, row);
+    } catch (e) {
+      cleanupErrors.push(String(e));
+    }
+  }
+
   emitDataChanged({ type: dataType, action: 'delete', id, projectId });
   return {
-    content: `Deleted ${entityLabel} "${label}"${projectId ? ` from project ${projectId}` : ''} (ID: ${id}).`,
+    content: `Deleted ${entityLabel} "${label}"${projectId ? ` from project ${projectId}` : ''} (ID: ${id}).${
+      cleanupErrors.length > 0
+        ? ` It is no longer retrievable, but a stored file or the live search index could not be cleaned up: ${cleanupErrors.join('; ')}`
+        : ''
+    }`,
     ...(previousState ? { previousState } : {}),
     metadata: {
       deleted: true,
       ...(projectId ? { projectId } : {}),
+      ...(cleanupErrors.length > 0 ? { cleanupErrors } : {}),
       ...targetResolutionMeta(resolution),
     },
   };
@@ -14775,7 +14847,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
           const cmd = commandMap[undoData.entityType];
           if (cmd) {
-            await tauriAdapter.invoke(cmd, entityId);
+            // A Notebook is a SOURCE, not just a row: use the purge helper so
+            // its derived records and the live index are invalidated too.
+            if (cmd === 'knowledgebase:delete') {
+              await deleteKnowledgeBase(String(entityId));
+            } else {
+              await tauriAdapter.invoke(cmd, entityId);
+            }
             const mark = await markUndone();
             emitDataChanged({
               type: (undoData.entityType as any) || 'all',
@@ -14871,7 +14949,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         };
         const cmd = commandMap[entityType];
         if (cmd) {
-          await tauriAdapter.invoke(cmd, entityId);
+          // A Notebook is a SOURCE, not just a row: use the purge helper so its
+          // derived records and the live index are invalidated too.
+          if (cmd === 'knowledgebase:delete') {
+            await deleteKnowledgeBase(String(entityId));
+          } else {
+            await tauriAdapter.invoke(cmd, entityId);
+          }
           const mark = await markUndone();
           emitDataChanged({ type: (entityType as any) || 'all', action: 'delete', id: entityId });
           return {

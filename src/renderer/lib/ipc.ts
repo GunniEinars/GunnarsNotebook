@@ -201,7 +201,12 @@ export const ipc = {
     create: (data: Partial<KnowledgeBase>) => create<KnowledgeBase>('knowledgebase:create', data as Dict),
     update: (id: string, data: Partial<KnowledgeBase>) =>
       update<KnowledgeBase>('knowledgebase:update', id, data as Dict),
-    delete: (id: string) => remove('knowledgebase:delete', id),
+    // A Notebook is a SOURCE: the command returns a purge report, not a bare
+    // row count. Read `removed` (see documentDeletion.ts for the full contract).
+    delete: (id: string) =>
+      tauriAdapter.invoke<{ removed: number; fileCleanupErrors: string[] }>('knowledgebase:delete', {
+        id,
+      }),
 
     /**
      * Write a generated document into the notebook's managed library folder.

@@ -52,6 +52,14 @@ export class DocumentIndexer {
   private config: IndexingConfig;
   private progressCallbacks: Map<string, (progress: IndexingProgress) => void> = new Map();
   private indexedDocuments: Map<string, IndexedDocument> = new Map();
+  /**
+   * Documents deleted in THIS session. An upload's indexing is fire-and-forget;
+   * a delete that lands after the renderer index was cleared but before a late
+   * `indexDocument` finishes would otherwise re-insert `document_embeddings`
+   * and survive restart. The tombstone is checked before AND after the batch
+   * write; a revoked index is deleted again and the call rejects.
+   */
+  private deletedSources: Set<string> = new Set();
 
   constructor(config?: Partial<IndexingConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -89,6 +97,11 @@ export class DocumentIndexer {
     metadata: { title?: string; fileType?: string; fileSize?: number } = {}
   ): Promise<IndexedDocument> {
     const sourceId = source;
+
+    // A deleted source must not be re-indexed by a late upload turn.
+    if (this.deletedSources.has(sourceId)) {
+      throw new Error(`Document ${sourceId} was deleted; refusing to re-index it.`);
+    }
 
     // Delete existing index for this source
     await vectorStore.deleteBySource(sourceId);
@@ -143,7 +156,16 @@ export class DocumentIndexer {
     }
 
     // Batch add to vector store
+    if (this.deletedSources.has(sourceId)) {
+      throw new Error(`Document ${sourceId} was deleted; refusing to write its index.`);
+    }
     await vectorStore.addBatch(entries);
+
+    // The delete may have landed while the batch was being persisted. Revoke it.
+    if (this.deletedSources.has(sourceId)) {
+      await vectorStore.deleteBySource(sourceId);
+      throw new Error(`Document ${sourceId} was deleted while indexing; the index was removed.`);
+    }
 
     // Update progress to complete
     this.updateProgress(sourceId, {
@@ -422,6 +444,9 @@ export class DocumentIndexer {
    * Remove document from index
    */
   async removeDocument(source: string): Promise<boolean> {
+    // Tombstone FIRST: an in-flight indexDocument checks this before/after its
+    // batch write, so a delete is never undone by a late indexing turn.
+    this.deletedSources.add(source);
     const existed = this.indexedDocuments.has(source);
     await vectorStore.deleteBySource(source);
     this.indexedDocuments.delete(source);

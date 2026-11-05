@@ -224,7 +224,11 @@ pub fn knowledgebase_list_documents(id: String) -> Result<Vec<KnowledgeBaseDocum
                 name: row.get(2)?,
                 content: row.get(3)?,
                 doc_type: row.get(4)?,
-                metadata: serde_json::from_str(&row.get::<_, String>(5)?).ok(),
+                metadata: row
+                    .get::<_, Option<String>>(5)
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str(&raw).ok()),
                 created_at: row.get(6)?,
                 updated_at: row.get(7)?,
             })
@@ -279,6 +283,15 @@ pub fn knowledgebase_add_document(
     Ok(doc)
 }
 
+/// The DOCUMENT → SOURCE link and the generated-file link.
+///
+/// `knowledgebase_update_document` replaces `metadata` wholesale (the Stage-5
+/// writer exists because of it). If a caller omits these keys, the only
+/// provenance a later delete has is severed and the asset/chunks/bytes become
+/// unreachable orphans. Preserve exactly these two when the incoming blob does
+/// not set them; every other key keeps its existing update semantics.
+const PRESERVED_DOCUMENT_PROVENANCE_KEYS: [&str; 2] = ["assetId", "libraryPath"];
+
 #[command]
 pub fn knowledgebase_update_document(id: String, data: serde_json::Value) -> Result<bool, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -287,10 +300,38 @@ pub fn knowledgebase_update_document(id: String, data: serde_json::Value) -> Res
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let metadata_str = data
-        .get("metadata")
-        .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
-        .unwrap_or_else(|| "{}".to_string());
+
+    let mut merged = match data.get("metadata") {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        Some(serde_json::Value::Null) | None => serde_json::Map::new(),
+        Some(_) => return Err("metadata must be a JSON object".to_string()),
+    };
+    let existing: Option<String> = database::query(
+        "SELECT metadata FROM knowledge_base_documents WHERE id = ?1",
+        &[&id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .next()
+    .flatten();
+    if let Some(existing) = existing {
+        if let Ok(serde_json::Value::Object(existing_map)) =
+            serde_json::from_str::<serde_json::Value>(&existing)
+        {
+            for key in PRESERVED_DOCUMENT_PROVENANCE_KEYS {
+                if !merged.contains_key(key) {
+                    if let Some(value) = existing_map.get(key) {
+                        if !value.is_null() {
+                            merged.insert(key.to_string(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let metadata_str =
+        serde_json::to_string(&serde_json::Value::Object(merged)).unwrap_or_else(|_| "{}".to_string());
     let name_opt = data
         .get("name")
         .and_then(|v| v.as_str())
@@ -1214,11 +1255,430 @@ pub async fn knowledgebase_upload_file(
     Ok(doc)
 }
 
+// ── Source-document purge (deletion integrity) ─────────────────────────────
+//
+// A Notebook document owns more than its `knowledge_base_documents` row. The
+// upload pipeline also creates an `assets` row (pdf/image) whose children are
+// the extracted text, vision analysis, chunks, chunk + question embeddings,
+// synthetic questions, ingest jobs and doc-notes; the renderer index keeps
+// embeddings in `document_embeddings` keyed by the DOCUMENT id; the ref-tree
+// cache is keyed by the document id; and generated documents have a library
+// file. Deleting only the document row left all of that behind: unreachable
+// from the KB-scoped retrieval routes (they enumerate documents) but still on
+// disk, still listable by the image inventory, and still regenerable by a job
+// that was queued before the delete.
+//
+// This is the ONE purge. It runs in one transaction (so a crash cannot leave
+// half the derived rows), then removes app-owned files — never an external
+// original the user still owns. `assets` is only removed when no OTHER
+// document references it, which is the shared-source rule.
+
+/// What a single-document purge actually removed. `removed == 0` means the
+/// document was already gone and must never be reported as a deletion.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentPurgeReport {
+    pub removed: usize,
+    pub assets_removed: usize,
+    pub embeddings_removed: usize,
+    pub cached_trees_removed: usize,
+    pub files_removed: usize,
+    /// Safe, relative labels + OS error. A non-empty list means the source is
+    /// no longer retrievable but an app-owned file could not be unlinked.
+    pub file_cleanup_errors: Vec<String>,
+}
+
+/// What a whole-Notebook purge removed. `removed` counts the Notebook rows.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeBasePurgeReport {
+    pub removed: usize,
+    pub documents_removed: usize,
+    pub assets_removed: usize,
+    pub embeddings_removed: usize,
+    pub cached_trees_removed: usize,
+    pub files_removed: usize,
+    pub file_cleanup_errors: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct PurgeTotals {
+    documents: usize,
+    assets: usize,
+    embeddings: usize,
+    trees: usize,
+}
+
+impl PurgeTotals {
+    fn absorb(&mut self, other: PurgeTotals) {
+        self.documents += other.documents;
+        self.assets += other.assets;
+        self.embeddings += other.embeddings;
+        self.trees += other.trees;
+    }
+}
+
+#[derive(Debug)]
+struct PendingFile {
+    path: std::path::PathBuf,
+    label: String,
+    /// The app-owned root this file was proven to live under. Re-checked
+    /// immediately before the unlink, so a directory swapped for a junction
+    /// between staging and cleanup cannot redirect the removal.
+    root: std::path::PathBuf,
+    /// The managed `source_assets/<assetId>/` folder, removed only if empty.
+    prune_dir: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Default)]
+struct PurgePlan {
+    totals: PurgeTotals,
+    files: Vec<PendingFile>,
+    /// Non-file cleanup that could not be evaluated or completed. Never silent.
+    cleanup_errors: Vec<String>,
+}
+
+/// Canonical containment: the file must really live under the app-owned root.
+///
+/// A lexical `parent() == dir` check is not enough on Windows: a directory
+/// junction or symlink planted at `source_assets/<assetId>/` or
+/// `library/<kbId>/` would make `remove_file` target a file outside our storage.
+/// `canonicalize` resolves the link, and the canonical path must still start
+/// with the canonical root. A missing path is not ours to delete.
+fn file_is_inside_root(file: &std::path::Path, root: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(file), std::fs::canonicalize(root)) {
+        (Ok(canonical_file), Ok(canonical_root)) => canonical_file.starts_with(&canonical_root),
+        _ => false,
+    }
+}
+
+/// The app-owned managed copy of a source, if one exists.
+///
+/// External originals (a PDF the user keeps elsewhere) are NEVER returned: the
+/// recorded path must sit directly inside `source_assets/<assetId>/`, or a
+/// managed copy must be found by its stored hash. A path outside that root is
+/// not ours to delete.
+fn managed_source_file_to_remove(
+    app_data: &std::path::Path,
+    asset_id: &str,
+    recorded_path: &str,
+    stored_sha: &str,
+) -> Option<std::path::PathBuf> {
+    let root = source_assets_root(app_data);
+    let dir = managed_asset_dir(&root, asset_id).ok()?;
+    let recorded = std::path::PathBuf::from(recorded_path);
+    if recorded.parent() == Some(dir.as_path())
+        && recorded.is_file()
+        && file_is_inside_root(&recorded, &root)
+    {
+        return Some(recorded);
+    }
+    // A legacy external path that a previous resolution migrated, or a stale
+    // absolute path after a restore onto another machine. The hash is the
+    // identity, never the filename.
+    find_managed_copy(&root, asset_id, stored_sha)
+        .filter(|candidate| file_is_inside_root(candidate, &root))
+}
+
+/// A generated document's library file, but only when this Notebook/lib path
+/// proves it is ours and no formal publication or other document still owns it.
+///
+/// `artifact_publications.library_path` records a document that is kept as an
+/// independently owned publication; deleting the Notebook source must not
+/// destroy it. A recorded path that does not match the current app-data root
+/// (for example after a restore elsewhere) is retained rather than guessed at.
+/// A failed ownership read is a REFUSAL, never "not shared".
+fn library_file_to_remove(
+    conn: &rusqlite::Connection,
+    app_data: &std::path::Path,
+    knowledge_base_id: &str,
+    recorded_path: &str,
+    doc_id: &str,
+) -> Result<Option<(std::path::PathBuf, std::path::PathBuf)>, String> {
+    let library_root = crate::paths::resolve_data_dir(app_data).join("library");
+    let dir = library_root.join(sanitize_library_file_name(knowledge_base_id));
+    let path = std::path::PathBuf::from(recorded_path);
+    if path.parent() != Some(dir.as_path()) || path.file_name().is_none() || !path.is_file() {
+        return Ok(None);
+    }
+    if !file_is_inside_root(&path, &library_root) {
+        return Ok(None);
+    }
+    let published: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM artifact_publications WHERE library_path = ?1",
+            rusqlite::params![recorded_path],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to check the published-file reference: {}", e))?;
+    if published > 0 {
+        return Ok(None);
+    }
+    // A generated file is also shared when another document row records the
+    // same path (two documents with one title overwrite the same file). The
+    // surviving document keeps it; the last one to be deleted removes it.
+    let shared: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM knowledge_base_documents \
+             WHERE id <> ?1 AND json_extract(metadata, '$.libraryPath') = ?2",
+            rusqlite::params![doc_id, recorded_path],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to check the shared-file reference: {}", e))?;
+    if shared > 0 {
+        return Ok(None);
+    }
+    Ok(Some((path, library_root)))
+}
+
+fn purge_one_document_in(
+    conn: &rusqlite::Connection,
+    app_data: &std::path::Path,
+    doc_id: &str,
+) -> Result<PurgePlan, String> {
+    use rusqlite::OptionalExtension;
+
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT knowledge_base_id, metadata FROM knowledge_base_documents WHERE id = ?1",
+            rusqlite::params![doc_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read the document before deleting it: {}", e))?;
+    let Some((knowledge_base_id, metadata_json)) = row else {
+        return Ok(PurgePlan::default());
+    };
+
+    let mut plan = PurgePlan::default();
+
+    // A NULL metadata column is a document with no source links, not an error.
+    // Unparseable metadata is different: the document still goes, but its asset
+    // and generated file cannot be identified, and that must be reported rather
+    // than silently leaving them behind.
+    let metadata: serde_json::Value = match metadata_json {
+        None => serde_json::Value::Null,
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(e) => {
+                plan.cleanup_errors.push(format!(
+                    "document {} metadata could not be parsed, so its source asset and \
+                     generated file could not be identified: {}",
+                    doc_id, e
+                ));
+                serde_json::Value::Null
+            }
+        },
+    };
+    let asset_id = metadata
+        .get("assetId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let library_path = metadata
+        .get("libraryPath")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+
+    // The renderer's document index is keyed by the DOCUMENT id, not the asset.
+    plan.totals.embeddings += conn
+        .execute(
+            "DELETE FROM document_embeddings WHERE source = ?1",
+            rusqlite::params![doc_id],
+        )
+        .map_err(|e| format!("Failed to delete the document index: {}", e))?;
+
+    // Derived structure cache, keyed by document id and NOT covered by a FK.
+    plan.totals.trees += conn
+        .execute(
+            "DELETE FROM ref_trees WHERE doc_id = ?1",
+            rusqlite::params![doc_id],
+        )
+        .map_err(|e| format!("Failed to delete the document structure cache: {}", e))?;
+
+    if let Some(asset_id) = asset_id {
+        // A shared asset (two documents pointing at one source) must survive:
+        // only the document that is being deleted loses its derived index.
+        let shared: i64 = match conn.query_row(
+            "SELECT COUNT(*) FROM knowledge_base_documents \
+             WHERE id <> ?1 AND json_extract(metadata, '$.assetId') = ?2",
+            rusqlite::params![doc_id, &asset_id],
+            |r| r.get(0),
+        ) {
+            Ok(n) => n,
+            Err(e) => {
+                // A shared-source read that cannot be evaluated is NOT "not
+                // shared": keep the asset (and its bytes) and report it. The
+                // document row still goes, so the source is not retrievable.
+                plan.cleanup_errors.push(format!(
+                    "shared-source check failed for asset {}: {}",
+                    asset_id, e
+                ));
+                -1
+            }
+        };
+
+        if shared == 0 {
+            let asset: Option<(String, String)> = conn
+                .query_row(
+                    "SELECT path, sha256 FROM assets WHERE id = ?1",
+                    rusqlite::params![&asset_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read the source asset: {}", e))?;
+            if let Some((path, sha256)) = asset {
+                if let Some(file) = managed_source_file_to_remove(app_data, &asset_id, &path, &sha256)
+                {
+                    let prune_dir = file.parent().map(|p| p.to_path_buf());
+                    plan.files.push(PendingFile {
+                        label: format!("stored source {}", asset_id),
+                        path: file,
+                        root: source_assets_root(app_data),
+                        prune_dir,
+                    });
+                }
+            }
+            // Cascades: asset_text, asset_vision, asset_vision_revisions,
+            // chunks → chunk_embeddings / chunk_questions → question_embeddings,
+            // ingest_jobs, doc_notes.
+            plan.totals.assets += conn
+                .execute("DELETE FROM assets WHERE id = ?1", rusqlite::params![&asset_id])
+                .map_err(|e| format!("Failed to delete the source asset: {}", e))?;
+        }
+    }
+
+    if let Some(library_path) = library_path {
+        match library_file_to_remove(conn, app_data, &knowledge_base_id, &library_path, doc_id) {
+            Ok(Some((file, root))) => plan.files.push(PendingFile {
+                label: format!("generated document {}", doc_id),
+                path: file,
+                root,
+                prune_dir: None,
+            }),
+            Ok(None) => {}
+            Err(e) => {
+                // Keep a possibly shared/published file rather than guess.
+                plan.cleanup_errors.push(format!(
+                    "library-file check failed for document {}: {}",
+                    doc_id, e
+                ));
+            }
+        }
+    }
+
+    plan.totals.documents += conn
+        .execute(
+            "DELETE FROM knowledge_base_documents WHERE id = ?1",
+            rusqlite::params![doc_id],
+        )
+        .map_err(|e| format!("Failed to delete the document: {}", e))?;
+
+    Ok(plan)
+}
+
+/// Remove staged files AFTER the database commit. The database is authoritative:
+/// a file that cannot be unlinked is reported, but it can never make the
+/// document retrievable again because every derived index row is already gone.
+fn apply_pending_files(files: Vec<PendingFile>) -> (usize, Vec<String>) {
+    let mut removed = 0usize;
+    let mut errors = Vec::new();
+    for file in files {
+        // Already gone is the desired state, not a failure.
+        if !file.path.exists() {
+            continue;
+        }
+        // Re-prove containment IMMEDIATELY before the unlink. The check at
+        // staging time and this call are two instants; a directory replaced by
+        // a junction in between must not redirect the removal outside the
+        // app-owned root. A miss is a REFUSAL (the file is kept and reported).
+        if !file_is_inside_root(&file.path, &file.root) {
+            errors.push(format!(
+                "{}: refused, the file no longer resolves inside the app-owned root",
+                file.label
+            ));
+            continue;
+        }
+        match std::fs::remove_file(&file.path) {
+            Ok(()) => {
+                removed += 1;
+                if let Some(dir) = file.prune_dir {
+                    // Only removes an EMPTY directory; a shared/extra file keeps it.
+                    if file_is_inside_root(&dir, &file.root) {
+                        let _ = std::fs::remove_dir(&dir);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Already gone — the desired state, not a failure.
+            }
+            Err(e) => errors.push(format!("{}: {}", file.label, e)),
+        }
+    }
+    (removed, errors)
+}
+
+/// The reusable body of a whole-Notebook purge. Kept outside the command so the
+/// test calls the SAME loop the app calls, not a re-implementation.
+fn purge_knowledge_base_in(
+    conn: &rusqlite::Connection,
+    app_data: &std::path::Path,
+    knowledge_base_id: &str,
+) -> Result<(PurgePlan, usize), String> {
+    let doc_ids = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM knowledge_base_documents WHERE knowledge_base_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![knowledge_base_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut plan = PurgePlan::default();
+    for doc_id in doc_ids {
+        let child = purge_one_document_in(conn, app_data, &doc_id)?;
+        plan.totals.absorb(child.totals);
+        plan.files.extend(child.files);
+        plan.cleanup_errors.extend(child.cleanup_errors);
+    }
+
+    let removed = conn
+        .execute(
+            "DELETE FROM knowledge_bases WHERE id = ?1",
+            rusqlite::params![knowledge_base_id],
+        )
+        .map_err(|e| format!("Failed to delete the Notebook: {}", e))?;
+    Ok((plan, removed))
+}
+
 #[command]
-pub fn knowledgebase_delete(id: String) -> Result<usize, String> {
-    // Rows affected — 0 rows affected != success.
-    database::execute("DELETE FROM knowledge_bases WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())
+pub fn knowledgebase_delete(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<KnowledgeBasePurgeReport, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
+
+    let (plan, removed) =
+        database::with_transaction(|conn| purge_knowledge_base_in(conn, &app_data, &id))?;
+
+    let (files_removed, mut file_cleanup_errors) = apply_pending_files(plan.files);
+    file_cleanup_errors.extend(plan.cleanup_errors);
+
+    Ok(KnowledgeBasePurgeReport {
+        removed,
+        documents_removed: plan.totals.documents,
+        assets_removed: plan.totals.assets,
+        embeddings_removed: plan.totals.embeddings,
+        cached_trees_removed: plan.totals.trees,
+        files_removed,
+        file_cleanup_errors,
+    })
 }
 
 #[command]
@@ -1257,11 +1717,32 @@ pub fn knowledgebase_update(id: String, data: serde_json::Value) -> Result<bool,
 }
 
 #[command]
-pub fn knowledgebase_delete_document(id: String) -> Result<usize, String> {
-    // Rows affected: removing a document that is already gone must not read as
-    // success. The Notebook UI reads this and reports honestly.
-    database::execute("DELETE FROM knowledge_base_documents WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())
+pub fn knowledgebase_delete_document(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<DocumentPurgeReport, String> {
+    // The document row is only ONE of the source's owned records. See the
+    // "Source-document purge" block above: this removes the asset and every
+    // cascading derived row in ONE transaction, then the app-owned files. A
+    // zero `removed` means the document was already gone and is not a success.
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
+
+    let plan = database::with_transaction(|conn| purge_one_document_in(conn, &app_data, &id))?;
+    let (files_removed, mut file_cleanup_errors) = apply_pending_files(plan.files);
+    file_cleanup_errors.extend(plan.cleanup_errors);
+
+    Ok(DocumentPurgeReport {
+        removed: plan.totals.documents,
+        assets_removed: plan.totals.assets,
+        embeddings_removed: plan.totals.embeddings,
+        cached_trees_removed: plan.totals.trees,
+        files_removed,
+        file_cleanup_errors,
+    })
 }
 
 #[command]
@@ -1329,6 +1810,20 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
             }
 
             if score > 0 {
+                // A delete may have committed after this list was read. Re-read
+                // the row's existence before returning its text as evidence.
+                let still_live: i64 = database::query(
+                    "SELECT COUNT(*) FROM knowledge_base_documents WHERE id = ?1 AND knowledge_base_id = ?2",
+                    &[&doc.id, &id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+                .unwrap_or(0);
+                if still_live == 0 {
+                    continue;
+                }
                 results.push(serde_json::json!({
                     "id": doc.id,
                     "name": doc.name,
@@ -1559,12 +2054,23 @@ pub async fn generate_embeddings(
 // DOCUMENT EMBEDDING COMMANDS (RAG Persistence)
 // ============================================================================
 
-/// Upsert a batch of embeddings into SQLite
+/// Upsert a batch of embeddings into SQLite.
+///
+/// A source is a DOCUMENT id, and this is the durable writer behind the
+/// renderer's debounced vector index. A delete removes the document row and its
+/// `document_embeddings` in one transaction, but a save batch that was already
+/// queued (or a flush already in flight) can arrive afterwards. Writing it back
+/// would resurrect a deleted source's index across a restart. So every entry is
+/// revalidated against a live document HERE, at the persistence boundary: an
+/// entry whose document no longer exists is skipped, never re-created.
 #[command]
 pub fn embedding_upsert_batch(entries: Vec<serde_json::Value>) -> Result<usize, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     let now = chrono::Utc::now().timestamp_millis();
+    // One read per distinct source, not per chunk.
+    let mut live_sources: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
 
     let mut count = 0usize;
     for entry in &entries {
@@ -1576,6 +2082,27 @@ pub fn embedding_upsert_batch(entries: Vec<serde_json::Value>) -> Result<usize, 
             .get("source")
             .and_then(|v| v.as_str())
             .ok_or("Missing source")?;
+
+        // Fail CLOSED on an unreadable check: never write an unverified source.
+        let live = match live_sources.get(source) {
+            Some(value) => *value,
+            None => {
+                let exists: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM knowledge_base_documents WHERE id = ?1",
+                        rusqlite::params![source],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| format!("Failed to revalidate the index source: {}", e))?;
+                let value = exists > 0;
+                live_sources.insert(source.to_string(), value);
+                value
+            }
+        };
+        if !live {
+            continue;
+        }
+
         let title = entry.get("title").and_then(|v| v.as_str()).unwrap_or("");
         let chunk_index = entry
             .get("chunkIndex")
@@ -2215,6 +2742,16 @@ pub fn vision_reanalysis_candidates(
            LEFT JOIN asset_vision v ON v.asset_id = a.id
            WHERE a.type = 'image'
              AND (?1 IS NULL OR a.project_id = ?1)
+             -- Deletion integrity: this tool promises "images held in the
+             -- Notebook". An asset whose document is gone is not a source any
+             -- more; listing it would keep a deleted document (and its pixels)
+             -- in Atlas's working set, including rows orphaned by deletions
+             -- that predate the purge fix.
+             AND EXISTS (
+                   SELECT 1 FROM knowledge_base_documents d
+                   WHERE json_valid(d.metadata)
+                     AND json_extract(d.metadata, '$.assetId') = a.id
+             )
            ORDER BY a.updated_at DESC
            LIMIT ?2"#,
         &[&project_id, &limit.unwrap_or(200)],
@@ -2280,23 +2817,45 @@ pub fn vision_reanalyze(
 
     // Read + verify under one short-lived guard (the global connection is
     // non-reentrant — never call database::execute while holding it).
-    let (asset_project, asset_type, name, path) = {
+    let (asset_project, asset_type, name, path, linked_documents) = {
         let guard = database::get_connection();
         let conn = guard.as_ref().ok_or("Database not initialized")?;
-        conn.query_row(
-            "SELECT project_id, type, name, path FROM assets WHERE id = ?1",
-            rusqlite::params![asset_id],
-            |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            },
-        )
-        .map_err(|e| format!("Image asset not found ({}): {}", asset_id, e))?
+        let asset = conn
+            .query_row(
+                "SELECT project_id, type, name, path FROM assets WHERE id = ?1",
+                rusqlite::params![asset_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .map_err(|e| format!("Image asset not found ({}): {}", asset_id, e))?;
+        let linked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_base_documents \
+                 WHERE json_extract(metadata, '$.assetId') = ?1",
+                rusqlite::params![&asset_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        (asset.0, asset.1, asset.2, asset.3, linked)
     };
+
+    // A deleted document's asset is not a source. Re-analysing it would rebuild
+    // vision evidence for a document the user removed (and would resurrect it
+    // in the image inventory), so the request fails closed.
+    if linked_documents == 0 {
+        return Err(format!(
+            "The image asset {} is not a document source in any Notebook \
+             (its document was deleted or it was never filed), so it cannot be \
+             re-analysed. Nothing was changed.",
+            asset_id
+        ));
+    }
 
     if asset_type != "image" {
         return Err(format!(
@@ -2498,6 +3057,21 @@ mod vision_reanalysis_tests {
     }
 
     fn seed_asset(id: &str, project: Option<&str>, kind: &str, path: &str, status: &str) {
+        // An asset is a SOURCE only while a Notebook document references it.
+        // The inventory (and re-analysis) now fail closed on an orphaned asset,
+        // so a realistic fixture must carry the document the upload creates.
+        database::execute(
+            "INSERT OR IGNORE INTO knowledge_bases (id, name, description, created_at, updated_at) \
+             VALUES ('kb-vision', 'Vision', '', 1, 1)",
+            &[],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT OR IGNORE INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, 'kb-vision', 'img.png', '', 'image', ?2, 1, 1)",
+            &[&format!("doc-{}", id), &serde_json::json!({ "assetId": id }).to_string()],
+        )
+        .unwrap();
         database::execute(
             "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
              VALUES (?1, ?2, ?3, 'img', ?4, 'image/png', 'ab', 1, 'upload', ?5, 1, 1)",
@@ -2773,6 +3347,38 @@ fn blob_to_embedding(blob: Vec<u8>) -> Vec<f32> {
         .collect()
 }
 
+/// The set of source assets that still have a document in this Notebook.
+///
+/// Used as the FINAL gate of a retrieval that was already running when a source
+/// was deleted. The enumeration at the start of a search and the results at the
+/// end are two different instants; a delete that commits between them must not
+/// still be returned as evidence. This is a re-read, not a cache.
+fn live_source_assets_in(kb_id: &str) -> Result<std::collections::HashSet<String>, String> {
+    let rows = database::query(
+        "SELECT DISTINCT json_extract(metadata, '$.assetId') \
+         FROM knowledge_base_documents \
+         WHERE knowledge_base_id = ?1 \
+           AND json_valid(metadata) \
+           AND json_extract(metadata, '$.assetId') IS NOT NULL",
+        &[&kb_id],
+        |r| r.get::<_, String>(0),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Drop any result whose asset no longer belongs to a document in this Notebook.
+fn retain_live_source_results(
+    kb_id: &str,
+    results: Vec<SemanticSearchResult>,
+) -> Result<Vec<SemanticSearchResult>, String> {
+    let live = live_source_assets_in(kb_id)?;
+    Ok(results
+        .into_iter()
+        .filter(|r| live.contains(&r.asset_id))
+        .collect())
+}
+
 /// Semantic search across chunks in a knowledge base.
 /// Generates a query embedding via nomic-embed-text and ranks chunks by cosine similarity.
 /// Falls back to keyword TF scoring if Ollama is unavailable or no embeddings are stored.
@@ -2785,7 +3391,7 @@ pub async fn knowledgebase_semantic_search(
     let limit = limit.unwrap_or(10);
 
     // Get all documents in the KB that have assets
-    let docs = knowledgebase_list_documents(kb_id)?;
+    let docs = knowledgebase_list_documents(kb_id.clone())?;
     if docs.is_empty() {
         return Ok(vec![]);
     }
@@ -2916,6 +3522,7 @@ pub async fn knowledgebase_semantic_search(
                         .partial_cmp(&a.score)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
+                let results = retain_live_source_results(&kb_id, results)?;
                 return Ok(results.into_iter().take(limit as usize).collect());
             }
         }
@@ -2973,6 +3580,7 @@ pub async fn knowledgebase_semantic_search(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    let all_results = retain_live_source_results(&kb_id, all_results)?;
     Ok(all_results.into_iter().take(limit as usize).collect())
 }
 
@@ -6304,3 +6912,849 @@ mod visual_source_tests {
     }
 }
 
+// ── Source-document purge tests ──────────────────────────────────────────────
+//
+// Real on-disk SQLite through `database::init_database`, the same gate as the
+// rest of this file (`cargo test -- --test-threads=1`). These seed the exact
+// records the upload + ingest pipeline creates and prove what deleting ONE
+// document removes — and, just as important, what it must NOT remove.
+#[cfg(test)]
+mod document_purge_tests {
+    use super::*;
+
+    fn with_env<T>(name: &str, f: impl FnOnce(&std::path::Path, &std::path::Path) -> T) -> T {
+        let db_path =
+            std::env::temp_dir().join(format!("gn_purge_{}_{}.db", name, std::process::id()));
+        let app_data =
+            std::env::temp_dir().join(format!("gn_purge_app_{}_{}", name, std::process::id()));
+        let external =
+            std::env::temp_dir().join(format!("gn_purge_ext_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        let _ = std::fs::remove_dir_all(&external);
+        crate::database::init_database(db_path.to_str().unwrap()).expect("init");
+        std::fs::create_dir_all(&app_data).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        let result = f(&app_data, &external);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        let _ = std::fs::remove_dir_all(&external);
+        result
+    }
+
+    fn seed_project(id: &str) {
+        database::execute(
+            "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at, project_nr) \
+             VALUES (?1, ?1, '', 'construction', 'active', '#000', 1, 1, ?1)",
+            &[&id],
+        )
+        .unwrap();
+    }
+
+    fn seed_kb(id: &str, project: &str) {
+        database::execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES (?1, ?1, '', 1, 1)",
+            &[&id],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at) VALUES (?1, ?2, ?3, 1)",
+            &[&format!("link-{}-{}", id, project), &project, &id],
+        )
+        .unwrap();
+    }
+
+    fn seed_text_doc(doc: &str, kb: &str, name: &str, content: &str, metadata: &str) {
+        database::execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, 'markdown', ?5, 1, 1)",
+            &[&doc, &kb, &name, &content, &metadata],
+        )
+        .unwrap();
+    }
+
+    fn seed_asset(asset: &str, kind: &str, path: &str, sha: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, ?2, 'source', ?3, 'application/octet-stream', ?4, 8, 'upload', 'searchable', 1, 1)",
+            &[&asset, &kind, &path, &sha],
+        )
+        .unwrap();
+    }
+
+    fn seed_derived(asset: &str) {
+        database::execute(
+            "INSERT INTO asset_text (asset_id, extracted_text, extraction_quality, word_count, created_at, updated_at) \
+             VALUES (?1, 'unique source text', 'native', 3, 1, 1)",
+            &[&asset],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at) \
+             VALUES (?1, 'caption', '[]', '[]', '', '[]', 0.5, '{}', 'qwen3-vl:4b-instruct', 1, 1)",
+            &[&asset],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO asset_vision_revisions (id, asset_id, revision_seq, caption, created_at) \
+             VALUES (?1, ?2, 1, 'caption', 1)",
+            &[&format!("rev-{}", asset), &asset],
+        )
+        .unwrap();
+        for idx in 0..2 {
+            let chunk_id = format!("{}_{}", asset, idx);
+            database::execute(
+                "INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at) \
+                 VALUES (?1, ?2, ?3, 'chunk text', 4, 10, 1)",
+                &[&chunk_id, &asset, &idx],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO chunk_embeddings (chunk_id, embedding, created_at) VALUES (?1, ?2, 1)",
+                &[&chunk_id, &vec![0u8; 8]],
+            )
+            .unwrap();
+            let qid = format!("q-{}", chunk_id);
+            database::execute(
+                "INSERT INTO chunk_questions (id, chunk_id, question, question_index, created_at) VALUES (?1, ?2, 'what?', 0, 1)",
+                &[&qid, &chunk_id],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO question_embeddings (question_id, embedding, created_at) VALUES (?1, ?2, 1)",
+                &[&qid, &vec![0u8; 8]],
+            )
+            .unwrap();
+        }
+        database::execute(
+            "INSERT INTO ingest_jobs (id, asset_id, job_type, status, progress, retry_count, created_at, updated_at) \
+             VALUES (?1, ?2, 'PDF_PREPROCESS', 'queued', 0, 0, 1, 1)",
+            &[&format!("job-{}", asset), &asset],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO doc_notes (id, asset_id, conversation_id, notes_markdown, notes_version_hash, created_at, updated_at) \
+             VALUES (?1, ?2, NULL, 'summary', 'h', 1, 1)",
+            &[&format!("note-{}", asset), &asset],
+        )
+        .unwrap();
+    }
+
+    fn seed_document_index(doc: &str) {
+        database::execute(
+            "INSERT INTO document_embeddings (id, source, title, chunk_index, content_preview, embedding, created_at) \
+             VALUES (?1, ?2, 't', 0, 'unique source text', ?3, 1)",
+            &[&format!("emb-{}", doc), &doc, &vec![0u8; 8]],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO ref_trees (doc_id, title, tree_json, content_hash, parsed_at) VALUES (?1, 't', '{}', 'h', 1)",
+            &[&doc],
+        )
+        .unwrap();
+    }
+
+    fn count(sql: &str, args: &[&dyn rusqlite::ToSql]) -> i64 {
+        database::query(sql, args, |r| r.get(0)).unwrap().into_iter().next().unwrap_or(0)
+    }
+
+    fn purge(doc: &str, app_data: &std::path::Path) -> (DocumentPurgeReport, Vec<String>) {
+        let plan = database::with_transaction(|conn| purge_one_document_in(conn, app_data, doc))
+            .expect("purge transaction");
+        let (files_removed, mut file_cleanup_errors) = apply_pending_files(plan.files);
+        file_cleanup_errors.extend(plan.cleanup_errors);
+        (
+            DocumentPurgeReport {
+                removed: plan.totals.documents,
+                assets_removed: plan.totals.assets,
+                embeddings_removed: plan.totals.embeddings,
+                cached_trees_removed: plan.totals.trees,
+                files_removed,
+                file_cleanup_errors: file_cleanup_errors.clone(),
+            },
+            file_cleanup_errors,
+        )
+    }
+
+    #[test]
+    fn deleting_a_source_purges_every_derived_record_and_only_managed_bytes() {
+        with_env("full", |app_data, external| {
+            seed_project("p1");
+            seed_project("p2");
+            seed_kb("kb1", "p1");
+            seed_kb("kb2", "p2");
+
+            // Project A: an image source with canonical managed bytes.
+            let png = b"\x89PNG\r\n\x1a\npayload";
+            let sha = sha256_hex(png);
+            let managed = write_managed_source_copy(&source_assets_root(app_data), "a1", &sha, "png", png)
+                .unwrap();
+            seed_asset("a1", "image", managed.to_str().unwrap(), &sha);
+            seed_derived("a1");
+            let report_path = app_data.join("library").join("kb1").join("report.md");
+            std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
+            std::fs::write(&report_path, b"report").unwrap();
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.png",
+                "unique source text",
+                &serde_json::json!({
+                    "assetId": "a1",
+                    "libraryPath": report_path.to_string_lossy(),
+                })
+                .to_string(),
+            );
+            seed_document_index("d1");
+
+            // Project B: an independently owned document with its own index.
+            seed_text_doc("d2", "kb2", "b.md", "PROJECT-B-UNIQUE", "{}");
+            seed_document_index("d2");
+
+            // An external original the app does not own.
+            let external_file = external.join("original.pdf");
+            std::fs::write(&external_file, b"%PDF-1.7 external").unwrap();
+
+            // A published library file is independently owned and must survive.
+            let published_path = app_data.join("library").join("kb1").join("formal.docx");
+            std::fs::write(&published_path, b"published").unwrap();
+            database::execute(
+                "INSERT INTO artifacts (id, project_id, title, created_at, updated_at) VALUES ('art1', 'p1', 'A', 1, 1)",
+                &[],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO artifact_publications (id, artifact_id, revision_id, revision_number, document_revision, document_id, knowledge_base_id, format, file_name, library_path, created_at) \
+                 VALUES ('pub1', 'art1', 'rev1', 1, '01', 'd3', 'kb1', 'docx', 'formal.docx', ?1, 1)",
+                &[&published_path.to_string_lossy().to_string()],
+            )
+            .unwrap();
+            seed_text_doc(
+                "d3",
+                "kb1",
+                "formal.docx",
+                "published text",
+                &serde_json::json!({ "libraryPath": published_path.to_string_lossy() }).to_string(),
+            );
+
+            let (report, errors) = purge("d1", app_data);
+            assert!(errors.is_empty(), "unexpected cleanup errors: {:?}", errors);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.assets_removed, 1);
+            assert_eq!(report.embeddings_removed, 1);
+            assert_eq!(report.cached_trees_removed, 1);
+            assert!(report.files_removed >= 2, "managed source + unreferenced library file");
+
+            // Every source-owned row is gone.
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM asset_text WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM asset_vision WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM asset_vision_revisions WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM chunk_embeddings", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM chunk_questions", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM question_embeddings", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM ingest_jobs WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM doc_notes WHERE asset_id = 'a1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM ref_trees WHERE doc_id = 'd1'", &[]), 0);
+
+            // The managed copy is gone; the external original is untouched.
+            assert!(!managed.exists());
+            assert!(external_file.exists(), "an external original is never ours to delete");
+
+            // Unreferenced generated file removed; a published one retained.
+            assert!(!report_path.exists());
+            assert!(published_path.exists(), "a formal publication is independently owned");
+
+            // Another project's document and index are untouched.
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd2'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd2'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM ref_trees WHERE doc_id = 'd2'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM project_knowledge_bases WHERE knowledge_base_id = 'kb2'", &[]), 1);
+
+            // Idempotent: the second call reports nothing removed.
+            let (again, errors_again) = purge("d1", app_data);
+            assert_eq!(again.removed, 0);
+            assert!(errors_again.is_empty());
+
+            // FK integrity: a delayed worker can no longer recreate the index.
+            let resurrection = database::execute(
+                "INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at) \
+                 VALUES ('late', 'a1', 0, 'late', 1, 4, 1)",
+                &[],
+            );
+            assert!(resurrection.is_err(), "a deleted asset must not accept new chunks");
+            let job = crate::ingest_worker::create_job("a1", crate::ingest_worker::JobType::PdfPreprocess);
+            assert!(job.is_err(), "a deleted asset must not accept a new ingest job");
+
+            // A deleted source's asset is not offered by the image inventory.
+            let candidates = vision_reanalysis_candidates(None, None).unwrap();
+            assert!(!candidates.iter().any(|c| c.asset_id == "a1"));
+            let refused = vision_reanalyze("a1".to_string(), None);
+            assert!(refused.is_err(), "a deleted source image must not be re-analysed");
+
+            // The canonical visual resolver can no longer serve the source.
+            let visual = resolve_visual_source_in(app_data, "d1", "p1", true).unwrap();
+            assert_ne!(visual["status"], "ok", "deleted source must not resolve: {}", visual);
+        });
+    }
+
+    #[test]
+    fn a_shared_asset_survives_while_the_removed_document_loses_its_own_index() {
+        with_env("shared", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let shared_file = app_data.join("external-shared.pdf");
+            std::fs::write(&shared_file, b"%PDF-1.7 shared").unwrap();
+            seed_asset("a-shared", "pdf", shared_file.to_str().unwrap(), "sha-shared");
+            let shared_library = app_data.join("library").join("kb1").join("shared.md");
+            std::fs::create_dir_all(shared_library.parent().unwrap()).unwrap();
+            std::fs::write(&shared_library, b"shared").unwrap();
+            seed_text_doc(
+                "d-a",
+                "kb1",
+                "shared.pdf",
+                "shared text",
+                &serde_json::json!({
+                    "assetId": "a-shared",
+                    "libraryPath": shared_library.to_string_lossy(),
+                })
+                .to_string(),
+            );
+            seed_text_doc(
+                "d-b",
+                "kb1",
+                "shared-copy.pdf",
+                "shared text",
+                &serde_json::json!({
+                    "assetId": "a-shared",
+                    "libraryPath": shared_library.to_string_lossy(),
+                })
+                .to_string(),
+            );
+            seed_document_index("d-a");
+            seed_document_index("d-b");
+
+            let (report, errors) = purge("d-a", app_data);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.assets_removed, 0, "a shared asset is still referenced");
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a-shared'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd-b'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd-a'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd-b'", &[]), 1);
+            assert!(shared_file.exists(), "an external original is never deleted");
+            assert!(shared_library.exists(), "a library file another document records is retained");
+
+            // The last document referencing them removes the shared library file.
+            let (second, errors) = purge("d-b", app_data);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(second.removed, 1);
+            assert!(!shared_library.exists());
+        });
+    }
+
+    #[test]
+    fn deleting_a_notebook_purges_its_documents_and_leaves_another_notebook_alone() {
+        with_env("kb", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            seed_kb("kb2", "p1");
+            seed_text_doc("d1", "kb1", "a.md", "A", "{}");
+            seed_text_doc("d2", "kb1", "b.md", "B", "{}");
+            seed_text_doc("d3", "kb2", "c.md", "C", "{}");
+            seed_document_index("d1");
+            seed_document_index("d2");
+            seed_document_index("d3");
+
+            let (plan, removed) =
+                database::with_transaction(|conn| purge_knowledge_base_in(conn, app_data, "kb1"))
+                    .unwrap();
+            let _ = apply_pending_files(plan.files);
+
+            assert_eq!(removed, 1);
+            assert_eq!(plan.totals.documents, 2);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_bases WHERE id = 'kb1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE knowledge_base_id = 'kb1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM project_knowledge_bases WHERE knowledge_base_id = 'kb1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source IN ('d1','d2')", &[]), 0);
+
+            // The other Notebook is completely untouched.
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_bases WHERE id = 'kb2'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd3'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd3'", &[]), 1);
+        });
+    }
+
+    #[test]
+    fn a_pending_search_result_is_dropped_when_its_source_is_deleted_before_return() {
+        with_env("pending", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.md",
+                "unique",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+
+            let result = SemanticSearchResult {
+                chunk_id: "a1_0".to_string(),
+                asset_id: "a1".to_string(),
+                text: "unique".to_string(),
+                score: 0.9,
+                page_number: None,
+                section_title: None,
+                token_estimate: 2,
+            };
+            assert_eq!(retain_live_source_results("kb1", vec![result.clone()]).unwrap().len(), 1);
+
+            // A delete that commits while a search is in flight: the result was
+            // already read, but its source no longer exists. It must be dropped
+            // by the FINAL gate, not returned as evidence.
+            let _ = purge("d1", app_data);
+            assert!(retain_live_source_results("kb1", vec![result]).unwrap().is_empty());
+        });
+    }
+
+    /// A restore is an EXPLICIT act and may bring a document back from the
+    /// backup — that is intended. What it must never do is bring back the
+    /// DERIVED vector index: embeddings are excluded from the backup, so a
+    /// restored document starts with no stale semantic rows and falls back to
+    /// keyword search until it is re-ingested.
+    #[test]
+    fn a_restore_may_bring_the_source_back_but_never_its_stale_vector_index() {
+        with_env("restore", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.md",
+                "restore me",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+            seed_document_index("d1");
+            database::execute(
+                "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+                 VALUES ('a1', NULL, 'pdf', 'x.pdf', 'C:/external/x.pdf', 'application/pdf', 'sha', 1, 'upload', 'searchable', 1, 1)",
+                &[],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at) \
+                 VALUES ('a1_0', 'a1', 0, 'restore me', 2, 10, 1)",
+                &[],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO chunk_embeddings (chunk_id, embedding, created_at) VALUES ('a1_0', ?1, 1)",
+                &[&vec![0u8; 8]],
+            )
+            .unwrap();
+
+            let backup = {
+                let guard = database::get_connection();
+                crate::backup::collect(guard.as_ref().unwrap()).expect("collect backup")
+            };
+
+            let _ = purge("d1", app_data);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd1'", &[]), 0);
+
+            {
+                let guard = database::get_connection();
+                crate::backup::restore(guard.as_ref().unwrap(), &backup).expect("restore backup");
+            }
+
+            // The source row is back, because a restore is an explicit user act.
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd1'", &[]), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 1);
+            // Its derived vector index is NOT: embeddings are excluded, so the
+            // restored document cannot answer from stale vectors.
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM chunk_embeddings", &[]), 0);
+        });
+    }
+
+    #[test]
+    fn a_metadata_update_cannot_sever_the_source_link_a_later_delete_needs() {
+        with_env("provenance", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let external = app_data.join("external.pdf");
+            std::fs::write(&external, b"%PDF-1.7").unwrap();
+            seed_asset("a1", "pdf", external.to_str().unwrap(), "sha");
+            let library_path = app_data.join("library").join("kb1").join("generated.md");
+            std::fs::create_dir_all(library_path.parent().unwrap()).unwrap();
+            std::fs::write(&library_path, b"generated").unwrap();
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.pdf",
+                "old",
+                &serde_json::json!({
+                    "assetId": "a1",
+                    "libraryPath": library_path.to_string_lossy(),
+                    "isArchived": false,
+                    "custom": "drop-me",
+                })
+                .to_string(),
+            );
+
+            // A wholesale metadata update that omits the provenance keys.
+            knowledgebase_update_document(
+                "d1".to_string(),
+                serde_json::json!({ "content": "new", "metadata": { "isArchived": true } }),
+            )
+            .unwrap();
+
+            let metadata: String = database::query(
+                "SELECT metadata FROM knowledge_base_documents WHERE id = 'd1'",
+                &[],
+                |r| r.get(0),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+            let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+            assert_eq!(metadata["assetId"], "a1");
+            assert_eq!(
+                metadata["libraryPath"],
+                serde_json::Value::String(library_path.to_string_lossy().to_string())
+            );
+            assert_eq!(metadata["isArchived"], true, "ordinary update semantics remain");
+            assert!(metadata.get("custom").is_none(), "unrelated keys are still replaced");
+
+            // The delete can still find the source and the generated file.
+            let (report, errors) = purge("d1", app_data);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(report.assets_removed, 1);
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a1'", &[]), 0);
+            assert!(!library_path.exists());
+            assert!(external.exists(), "the external original is never deleted");
+        });
+    }
+
+    #[test]
+    fn an_unevaluable_shared_source_check_keeps_the_asset_and_reports_it() {
+        with_env("failclosed", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let external = app_data.join("external.pdf");
+            std::fs::write(&external, b"%PDF-1.7").unwrap();
+            seed_asset("a1", "pdf", external.to_str().unwrap(), "sha");
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.pdf",
+                "text",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+            // A malformed metadata value makes the shared-reference query fail.
+            database::execute(
+                "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+                 VALUES ('d2', 'kb1', 'broken', '', 'markdown', 'not-json', 1, 1)",
+                &[],
+            )
+            .unwrap();
+
+            let (report, errors) = purge("d1", app_data);
+            assert_eq!(report.removed, 1, "the document row still goes");
+            assert_eq!(report.assets_removed, 0, "an unverifiable shared check keeps the asset");
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a1'", &[]), 1);
+            assert!(
+                errors.iter().any(|e| e.contains("shared-source check failed")),
+                "cleanup failure must be reported: {:?}",
+                errors
+            );
+            assert!(external.exists(), "an external original is never deleted");
+        });
+    }
+
+    /// A formal publication is independently owned. The check must be exercised
+    /// on the document that RECORDS the published path — not on an unrelated
+    /// document, which would pass even if the rule did not exist.
+    #[test]
+    fn a_purge_never_removes_a_library_file_a_publication_owns() {
+        with_env("published", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let published_path = app_data.join("library").join("kb1").join("formal.docx");
+            std::fs::create_dir_all(published_path.parent().unwrap()).unwrap();
+            std::fs::write(&published_path, b"published").unwrap();
+            database::execute(
+                "INSERT INTO artifacts (id, project_id, title, created_at, updated_at) VALUES ('art1', 'p1', 'A', 1, 1)",
+                &[],
+            )
+            .unwrap();
+            database::execute(
+                "INSERT INTO artifact_publications (id, artifact_id, revision_id, revision_number, document_revision, document_id, knowledge_base_id, format, file_name, library_path, created_at) \
+                 VALUES ('pub1', 'art1', 'rev1', 1, '01', 'd1', 'kb1', 'docx', 'formal.docx', ?1, 1)",
+                &[&published_path.to_string_lossy().to_string()],
+            )
+            .unwrap();
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "formal.docx",
+                "published text",
+                &serde_json::json!({ "libraryPath": published_path.to_string_lossy() }).to_string(),
+            );
+
+            let (report, errors) = purge("d1", app_data);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.files_removed, 0, "the publication owns the file");
+            assert!(
+                published_path.exists(),
+                "a formal published document is never destroyed by deleting its source entry"
+            );
+        });
+    }
+
+    /// A file that cannot be unlinked must be REPORTED, and the document must
+    /// still be gone. The caller must never be told the bytes were removed.
+    #[cfg(windows)]
+    #[test]
+    fn an_unlink_failure_is_reported_and_never_claimed_as_cleanup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        with_env("locked", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let png = b"\x89PNG\r\n\x1a\nlocked";
+            let sha = sha256_hex(png);
+            let managed = write_managed_source_copy(&source_assets_root(app_data), "a1", &sha, "png", png)
+                .unwrap();
+            // A handle that grants READ but not DELETE makes DeleteFileW fail with
+            // a sharing violation, while the read/canonicalize checks still work.
+            // That is a deterministic unlink failure, not a permissions guess.
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0x0000_0001) // FILE_SHARE_READ, deliberately no DELETE
+                .open(&managed)
+                .unwrap();
+            seed_asset("a1", "image", managed.to_str().unwrap(), &sha);
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.png",
+                "text",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+
+            let (report, errors) = purge("d1", app_data);
+            assert_eq!(report.removed, 1, "the source is no longer retrievable");
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a1'", &[]), 0);
+            assert_eq!(report.files_removed, 0);
+            assert!(
+                errors.iter().any(|e| e.contains("stored source a1")),
+                "a failed unlink must be reported: {:?}",
+                errors
+            );
+            assert!(managed.exists(), "the bytes are still there and are reported as such");
+
+            drop(held);
+        });
+    }
+
+    /// A junction planted inside the app-owned root must not let the purge
+    /// remove a file outside it. Windows junctions need no elevation, which is
+    /// exactly why the lexical parent check was not enough.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_inside_the_asset_directory_cannot_redirect_the_unlink() {
+        with_env("junction", |app_data, external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let png = b"\x89PNG\r\n\x1a\noutside";
+            let sha = sha256_hex(png);
+            let outside_dir = external.join("outside");
+            std::fs::create_dir_all(&outside_dir).unwrap();
+            let outside_file = outside_dir.join(format!("{}.png", sha));
+            std::fs::write(&outside_file, png).unwrap();
+
+            let root = source_assets_root(app_data);
+            std::fs::create_dir_all(&root).unwrap();
+            let link = root.join("a1");
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    link.to_str().unwrap(),
+                    outside_dir.to_str().unwrap(),
+                ])
+                .status()
+                .expect("run mklink");
+            assert!(status.success(), "could not create the test junction");
+
+            // The recorded path is LEXICALLY inside source_assets/a1, but really
+            // lives outside the app-owned root.
+            let recorded = link.join(format!("{}.png", sha));
+            assert!(recorded.is_file());
+            seed_asset("a1", "image", recorded.to_str().unwrap(), &sha);
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.png",
+                "text",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+
+            let (report, errors) = purge("d1", app_data);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.files_removed, 0, "a junction target is not ours to delete");
+            assert!(errors.is_empty(), "containment refusal is not a failed unlink: {:?}", errors);
+            assert!(
+                outside_file.exists(),
+                "a file outside the app-owned root must never be removed"
+            );
+
+            // Cleanup: remove the junction (this removes the link, not its target).
+            let _ = std::fs::remove_dir(&link);
+        });
+    }
+
+    /// A document whose metadata cannot be parsed cannot be linked to an asset.
+    /// The row still goes (it is not retrievable), but leaving the asset behind
+    /// silently would be the exact class this purge exists to end.
+    #[test]
+    fn unparseable_document_metadata_is_reported_not_silently_orphaned() {
+        with_env("badmeta", |app_data, external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let external_file = external.join("x.pdf");
+            std::fs::write(&external_file, b"%PDF-1.7").unwrap();
+            seed_asset("a1", "pdf", external_file.to_str().unwrap(), "sha");
+            database::execute(
+                "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+                 VALUES ('d1', 'kb1', 'broken', 'text', 'markdown', 'not-json', 1, 1)",
+                &[],
+            )
+            .unwrap();
+
+            let (report, errors) = purge("d1", app_data);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.assets_removed, 0, "the asset could not be identified");
+            assert_eq!(count("SELECT COUNT(*) FROM assets WHERE id = 'a1'", &[]), 1);
+            assert!(
+                errors.iter().any(|e| e.contains("metadata could not be parsed")),
+                "the unidentifiable source must be reported: {:?}",
+                errors
+            );
+        });
+    }
+
+    /// A running or queued ingest job is removed with its asset, and the worker
+    /// that already read the file can no longer write any derived row.
+    #[test]
+    fn a_running_or_queued_ingest_job_is_removed_and_cannot_recreate_rows() {
+        with_env("jobs", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            let external_file = app_data.join("x.pdf");
+            std::fs::write(&external_file, b"%PDF-1.7").unwrap();
+            seed_asset("a1", "pdf", external_file.to_str().unwrap(), "sha");
+            for (job_id, status) in [("job-running", "running"), ("job-queued", "queued")] {
+                database::execute(
+                    "INSERT INTO ingest_jobs (id, asset_id, job_type, status, progress, retry_count, created_at, updated_at) \
+                     VALUES (?1, 'a1', 'PDF_PREPROCESS', ?2, 0, 0, 1, 1)",
+                    &[&job_id, &status],
+                )
+                .unwrap();
+            }
+            seed_text_doc(
+                "d1",
+                "kb1",
+                "source.pdf",
+                "text",
+                &serde_json::json!({ "assetId": "a1" }).to_string(),
+            );
+
+            let (report, errors) = purge("d1", app_data);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(report.removed, 1);
+            assert_eq!(report.assets_removed, 1);
+            assert_eq!(count("SELECT COUNT(*) FROM ingest_jobs WHERE asset_id = 'a1'", &[]), 0);
+
+            // The worker that already read the file cannot rebuild anything: the
+            // asset is gone and PRAGMA foreign_keys is ON.
+            for sql in [
+                "INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at) VALUES ('late', 'a1', 0, 'late', 1, 4, 1)",
+                "INSERT INTO asset_text (asset_id, extracted_text, extraction_quality, word_count, created_at, updated_at) VALUES ('a1', 'late', 'native', 1, 1, 1)",
+                "INSERT INTO ingest_jobs (id, asset_id, job_type, status, progress, retry_count, created_at, updated_at) VALUES ('late-job', 'a1', 'PDF_PREPROCESS', 'queued', 0, 0, 1, 1)",
+            ] {
+                assert!(database::execute(sql, &[]).is_err(), "late write must fail: {}", sql);
+            }
+        });
+    }
+
+    /// A NULL metadata column is a document with no source links, not an error.
+    #[test]
+    fn a_null_metadata_document_still_deletes_cleanly() {
+        with_env("nullmeta", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            database::execute(
+                "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+                 VALUES ('d1', 'kb1', 'plain', 'text', 'markdown', NULL, 1, 1)",
+                &[],
+            )
+            .unwrap();
+            seed_document_index("d1");
+
+            let (report, errors) = purge("d1", app_data);
+            assert_eq!(report.removed, 1);
+            assert!(errors.is_empty(), "{:?}", errors);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE id = 'd1'", &[]), 0);
+            assert_eq!(count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd1'", &[]), 0);
+        });
+    }
+
+    /// The renderer's vector index is debounced: a save batch can arrive AFTER
+    /// the document was purged. The durable writer must not resurrect it.
+    #[test]
+    fn a_late_embedding_batch_cannot_recreate_a_deleted_sources_index() {
+        use base64::Engine;
+        with_env("lateindex", |app_data, _external| {
+            seed_project("p1");
+            seed_kb("kb1", "p1");
+            seed_text_doc("d1", "kb1", "a.md", "A", "{}");
+            seed_text_doc("d2", "kb1", "b.md", "B", "{}");
+            let emb = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 8]);
+            let entry = |id: &str, source: &str| {
+                serde_json::json!({
+                    "id": id,
+                    "source": source,
+                    "title": "t",
+                    "chunkIndex": 0,
+                    "contentPreview": "p",
+                    "embedding": emb,
+                })
+            };
+            assert_eq!(
+                embedding_upsert_batch(vec![entry("e1", "d1")]).unwrap(),
+                1
+            );
+            let _ = purge("d1", app_data);
+
+            // A stale batch arrives: the deleted source is skipped, the live one
+            // in the same batch is still written.
+            let wrote = embedding_upsert_batch(vec![entry("e2", "d1"), entry("e3", "d2")]).unwrap();
+            assert_eq!(wrote, 1);
+            assert_eq!(
+                count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd1'", &[]),
+                0,
+                "a deleted source must not regain an index"
+            );
+            assert_eq!(
+                count("SELECT COUNT(*) FROM document_embeddings WHERE source = 'd2'", &[]),
+                1
+            );
+        });
+    }
+}

@@ -6970,3 +6970,57 @@ remains v3.79.38-rc.1; no NSIS installer exists for the new source.**
   and cannot be its source.
 - Contract: `docs/RELEASE_PROVENANCE_CONTRACT.md`. Evidence:
   `docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`.
+
+---
+
+## Document deletion & RAG lifecycle integrity (2026-11-05, uncommitted)
+
+Deleting a Notebook document used to be a single row delete: the `assets` row, extracted text,
+vision, chunks, chunk/question embeddings, ingest jobs, doc-notes, the app-owned source copy,
+`document_embeddings` keyed by the DOCUMENT id, the ref-tree cache and the renderer's live
+`vectorStore` all survived. That is the audit's **P2-19 / A2-F7**. Canonical contract:
+[`docs/DOCUMENT_LIFECYCLE_AND_DELETION.md`](docs/DOCUMENT_LIFECYCLE_AND_DELETION.md).
+
+- **One purge, one transaction.** `commands/knowledge.rs::purge_one_document_in` deletes the
+  document, its own `document_embeddings` and `ref_trees`, and (only when no other document
+  references the asset) the `assets` row and every FK cascade. `knowledgebase_delete_document`
+  and `knowledgebase_delete` both use it. Files are removed AFTER commit and only when
+  app-owned:   `source_assets/<assetId>/` (never an external original) and an unreferenced
+  `library/<kbId>/` file (never one referenced by `artifact_publications` or recorded by
+  another document). Failures return `fileCleanupErrors`; they are not silent.
+- **Shared sources survive.** A second document pointing at the same asset keeps it; the deleted
+  document still loses its own index and tree.
+- **Deletion is ownership-based, not link-based.** Deleting a document removes it for every
+  project linked to that Notebook (the confirmation says so). Unlinking a project removes only
+  `project_knowledge_bases`; deleting a project never deletes a Notebook.
+- **A pending retrieval is revalidated.** `retain_live_source_results` filters semantic results,
+  and the keyword branch re-reads the row, so a delete committing mid-search cannot be served.
+- **Deletion is a tombstone, not a one-time clear.** `DocumentIndexer` and `RefTreeService` record
+  the deleted id; an in-flight index batch or tree parse that finishes afterwards is deleted again
+  and rejected. `vectorStore` also tombstones the source, drops its debounced save queue and
+  revokes a flush that landed after the delete. `embedding_upsert_batch` is the durable backstop:
+  it refuses a source whose `knowledge_base_documents` row is gone. This closes the
+  fire-and-forget upload-indexing race, including a killed process.
+- **A failed shared/publication read is not "not shared".** The purge keeps the asset or file and
+  reports `fileCleanupErrors`; it never guesses. `metadata.assetId` / `libraryPath` are also
+  preserved across a metadata update that omits them, so a later delete can still find the source.
+- **A running ingest cannot resurrect the source.** FK enforcement plus the asset→`ingest_jobs`
+  cascade means the late write fails and the job row is gone. Do not disable FKs or add a
+  "best effort" insert.
+- **The renderer index is part of the source.** `lib/documentDeletion.ts` calls the Rust purge
+  and `ragService.removeDocument` for the deleted document; the chat `delete_notebook` path and
+  `undo_last` do the same. A `removed === 0` is never a success.
+- **No new deletion tool, no new authority.** Document deletion stays a user action in the
+  Notebook; Atlas has no document/Notebook delete tool. Conversation history, approved records,
+  artifacts/publications and backups are retained deliberately — deletion is not a claim of full
+  erasure, and a restore may intentionally bring a document back (vectors are excluded from the
+  backup).
+
+Native evidence: `.e2e-tauri/document-deletion-lifecycle.mjs` **79/79** (real uploads, Sources
+panel delete, 0 rows for document/asset/chunks/embeddings/jobs/index/ref-tree, managed copy
+removed, external originals retained, Project B intact, no retrieval/citation after deletion, no
+resurrection across a restart, no cloud generation during deletion, production root byte-identical;
+plus whole-Notebook deletion through the real UI, a shared asset across two documents, invalid
+deletes returning `removed: 0`, and a legacy-style orphan asset that is not offered as a source).
+File cleanup is additionally proven in Rust with a real Windows junction (an out-of-root file is
+refused) and a deterministic unlink failure (reported, never claimed as cleanup).
