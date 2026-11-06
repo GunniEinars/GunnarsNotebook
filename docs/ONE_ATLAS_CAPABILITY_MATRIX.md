@@ -214,7 +214,10 @@ from chat) / NATIVE-TESTED WITH FIXTURE / LIVE-MODEL TESTED / PARTIAL / UNSUPPOR
 | Cross-project isolation | **LIVE-MODEL TESTED** |
 | Supported decision record | **CONNECTED** — recorded as a project note; model instructed not to claim formal approval |
 | Decision retrieval | **CONNECTED** — `list_notes`/`search_notes` return a project-scoped content excerpt |
-| Durable decision evidence in a fresh briefing/report | **CONNECTED — native 39/39 (deterministic, development tree)** — `note` evidence source + `RECORDED DECISIONS — PROJECT NOTES`; ordinary notes are not promoted; a failed read is UNKNOWN; a recorded decision outranks a newer ordinary note (named ranking signal); survives restart and a cleared conversation |
+| Durable decision evidence in a fresh briefing/report | **CONNECTED — native briefing 39/39 + weekly 22/22 (deterministic, development tree)** — `note` evidence source + `RECORDED DECISIONS — PROJECT NOTES`; ordinary notes are not promoted; a failed read is UNKNOWN; a recorded decision outranks a newer ordinary note (named ranking signal); survives restart and a cleared conversation |
+| Recorded decisions in the existing weekly status report | **CONNECTED — native weekly 22/22** — `generateWeeklyStatus` reads the marked decision note through `ipc.note.list`; the app-owned Recorded Decisions section renders in the dialog, Copy and Print (not model prose); the model is told these are not formal approvals; no second report generator |
+| Weekly report Copy/Print fidelity and failed-read disclosure | **CLOSED (focused)** — Copy and Print come from `weeklyReportPresentation.ts` (displayed sections + live note read, never `rawMarkdown`); the Print paragraph-filter defect is fixed; a failed register read is a named `sourceReadFailures` entry disclosed in the prompt, screen, Copy and Print, never an empty register |
+| Durable weekly-report artifact citing a decision note | **CONNECTED — native weekly 22/22** — chat-created `weekly_report` revision exists, its source manifest cites the note id, its body carries the decision, and both survive a restart |
 | Open-issues grounding | **PASS in the final run** — the answer named the piling decision, both tender dates and the BREEAM gap; the empty-loop sentence is now scoped in the tool output |
 
 Part A (Icelandic task-plan routing, proposal-set continuity, multi-part project

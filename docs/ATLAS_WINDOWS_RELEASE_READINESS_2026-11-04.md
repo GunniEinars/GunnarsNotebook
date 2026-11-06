@@ -771,3 +771,21 @@ row. Pre-inference assistant state carries at most three recorded decision notes
 `read` / `failed` / `not_scoped` states. The release verdict is unchanged, no installer/installation/
 push/production write was made, and the source version remains `3.79.39-rc.1`. Evidence:
 `docs/acceptance-evidence/2026-11-06-durable-project-intelligence/REPORT.md`.
+
+## 2026-11-06 addendum - recorded decisions in weekly status and a durable report artifact
+
+The existing weekly status generator now reads the same marked decision note through the existing
+note command and the ONE classifier. Its prompt states that recorded decisions are already made,
+not formal approvals; the dialog renders an app-owned Recorded Decisions section from the report
+object in the screen, Copy and Print, so the model cannot add or replace one. A failed read is
+`failed`, never "no decisions". The artifact path was already connected by the durable-intelligence
+increment; a chat-created `weekly_report` revision now provably cites the decision note in its source
+manifest. Native `one-atlas-weekly-decision-report.mjs` **22/22** on the changed-source binary. No
+new report engine, table, schema, installer, installation, push or production write. The release
+verdict and source version (`3.79.39-rc.1`) are unchanged. Evidence:
+`docs/acceptance-evidence/2026-11-06-unified-project-reporting/REPORT.md`.
+
+Closeout correction: Copy and Print now use `weeklyReportPresentation.ts` (the displayed sections
+plus the live note read, never the model's raw markdown), the Print paragraph-filter defect is
+fixed, and a failed register read is a named `sourceReadFailures` entry disclosed in the prompt and
+the report. Guards: `weeklyReportPresentation.test.ts`, `weeklyStatusDialog.test.tsx`.

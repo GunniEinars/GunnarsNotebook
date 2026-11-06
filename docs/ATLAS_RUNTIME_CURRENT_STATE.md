@@ -4132,3 +4132,27 @@ in the 2026-11-04 audit evidence file, not touched) / 25 skipped; `tsc` 0; chang
 errors; Rust focused **1/1**; native `one-atlas-briefing-acceptance.mjs` **39/39** on binary
 `DFD7CC93…54C2` (two projects, decision note + ordinary note + decoy, EN/IS, zero provider requests,
 zero writes, restart, cleared fresh conversation).
+
+### Part B — weekly status and the durable report artifact (2026-11-06, uncommitted)
+
+`weeklyStatusService.generateWeeklyStatus` now reads the project's notes through the EXISTING
+`ipc.note.list` and the ONE classifier (`projectNotes.isDecisionNote`), adds `recordedDecisions` to
+the existing `WeeklyStatusReport`, and tells the model these are decisions already made, not formal
+approvals. `WeeklyStatusDialog` renders them from the report object (screen, Copy, Print) so the
+model cannot add or replace one. A failed read is `decisionsState:'failed'` — never "no decisions";
+an empty read says the record is empty; ordinary, proposal-shaped and other-project notes are
+excluded. The artifact path needed no change: Part A's `note` evidence source already reaches the
+`weekly_report` profile, and the native run proved the revision manifest cites the decision note id.
+
+**Closeout correction:** Copy used to emit `rawMarkdown` (the model's whole reply) and Print's
+paragraph filter dropped every paragraph. Copy and Print now come from `weeklyReportPresentation.ts`
+(displayed sections + live note read only), and a failed register read is a named
+`sourceReadFailures` entry disclosed in the prompt, the screen, Copy and Print — never an empty
+register.
+
+Native `.e2e-tauri/one-atlas-weekly-decision-report.mjs` **22/22** on binary `DFD7CC93…54C2`
+(fresh briefing, the REAL Status Update dialog, restart, a deterministic-cloud `weekly_report`
+artifact with the real consent prompt answered before dispatch, manifest + body carrying the
+decision, restart re-open, production byte-identical). Evidence:
+`docs/acceptance-evidence/2026-11-06-unified-project-reporting/`. Fixture evidence, not live-model
+quality.

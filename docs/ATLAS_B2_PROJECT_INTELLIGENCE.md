@@ -559,13 +559,43 @@ section. This increment connects the EXISTING note record to both.
   (pre-inference truth, failed read, portfolio), plus the Part A authority tests.
 - **Not built, deliberately:** a decision register/approval workflow (ADR-01), a new memory system,
   background autonomous reasoning, a new report engine. A note is not a formal approval.
-- **Limits:** classification is title-based and conservative. Weekly status (the model-prompt
-  service) was not given a new prompt section; the artifact `weekly_report` profile and the
-  deterministic briefing now carry the note evidence. The model can still make a quality mistake;
-  the application's claim verifier corrects a false absence claim.
+- **Limits:** classification is title-based and conservative. The artifact `weekly_report` profile,
+  the deterministic briefing and (Part B, below) the weekly status report carry the note evidence.
+  The model can still make a quality mistake; the application's claim verifier corrects a false
+  absence claim.
 - **Verification (development tree):** `tsc` 0; full renderer **9,378 passed / 1 pre-existing
   `markdownIntegrity` failure** (U+000C in the 2026-11-04 audit evidence file, not touched) / 25
   skipped; Rust focused **1/1**; native `one-atlas-briefing-acceptance.mjs` **39/39** on binary
   `DFD7CC93…54C2` — two projects with a decision note, an ordinary note and a decoy; EN/IS briefing;
   project isolation; zero provider requests; zero note/register writes; a process restart and a
   cleared fresh conversation. No live model run for this increment (the path makes no model call).
+
+### Part B — the weekly status report and the durable report artifact (2026-11-06, uncommitted)
+
+The inventory row above ("Weekly status — no recorded-decision input") was the confirmed gap. Part B
+is a `CONNECT` inside the existing generator, not a second one:
+
+- `weeklyStatusService.generateWeeklyStatus` reads the project's notes through `ipc.note.list` and
+  applies `projectNotes.isDecisionNote`, then adds `recordedDecisions` to the existing
+  `WeeklyStatusReport`. It does not classify, re-parse or store anything new.
+- Only a marked decision note is included. Ordinary notes, a proposal-shaped note and another
+  project's note are excluded. A failed read is `decisionsState:'failed'` and the prompt forbids an
+  absence claim; an empty read says the record is empty.
+- The prompt says recorded decisions are already made, NOT formal approvals, and forbids inventing an
+  approver or a date. `WeeklyStatusDialog` renders an app-owned Recorded Decisions section from the
+  report object in the screen, Copy and Print — the model cannot add or replace one.
+- **Closeout correction:** Copy used to emit the model's raw markdown, and Print's paragraph filter
+  dropped every paragraph. Both now come from `weeklyReportPresentation.ts`, built from the displayed
+  sections plus the live note read. A failed register read is a named `sourceReadFailures` entry
+  disclosed in the prompt and the report, never presented as an empty register. Guards:
+  `weeklyReportPresentation.test.ts`, `weeklyStatusDialog.test.tsx`.
+- The artifact path needed no change: Part A's `note` evidence source already reaches the
+  `weekly_report` profile. The native run proved the revision manifest cites the decision note id.
+- Native: `.e2e-tauri/one-atlas-weekly-decision-report.mjs` **22/22** on binary `DFD7CC93…54C2`
+  (fresh briefing with zero provider requests; the REAL Status Update dialog; restart; a cloud-fixture
+  `weekly_report` artifact with a real consent prompt answered before dispatch; manifest + body carry
+  the decision; restart re-open; production byte-identical). Evidence:
+  `docs/acceptance-evidence/2026-11-06-unified-project-reporting/`.
+- Limits: fixture evidence, not live-model quality. The weekly status report is a rendered report
+  (Print/Copy); the durable file path is the work-product artifact. Classification remains
+  title-marker based.

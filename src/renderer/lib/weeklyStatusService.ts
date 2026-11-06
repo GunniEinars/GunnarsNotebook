@@ -25,8 +25,37 @@ import { formatDate, formatDateLong } from './dateFormat';
 import { isOpenTask } from './taskStatus';
 import { isCriticalOpenRisk } from './riskStatus';
 import { formatCurrency } from './currencyFormat';
+import { ipc } from './ipc';
+import { isDecisionNote, noteExcerpt, noteProjectId, noteTitle, noteUpdatedAt } from './projectNotes';
+import { type WeeklyReadSource, weeklySourceLabel } from './weeklyReportSources';
 
 export type StatusReportLanguage = 'en' | 'is';
+
+/**
+ * A project read that failed while the snapshot was being built. A failed read
+ * is its own state — it must never be rendered as an empty register.
+ */
+export interface WeeklyReadFailure {
+  source: WeeklyReadSource;
+  message: string;
+}
+
+
+/**
+ * A RECORDED project decision, carried deterministically from the live note
+ * table — never parsed out of model prose.
+ *
+ * A decision in this application is a saved project NOTE whose title carries
+ * the documented marker (see `projectNotes.ts`). It is not a formal approval,
+ * and this report never infers an approver or a date the note does not state.
+ * `id` is retained so a caller can trace the line back to the durable row.
+ */
+export interface WeeklyDecisionNote {
+  id: string;
+  title: string;
+  excerpt: string;
+  updatedAt: number | null;
+}
 
 export interface WeeklyStatusReport {
   language: StatusReportLanguage;
@@ -40,6 +69,19 @@ export interface WeeklyStatusReport {
     decisionsNeeded: string;
     comingNext: string;
   };
+  /**
+   * Recorded decisions read from the project's notes. Rendered by the app, not
+   * the model, so a model cannot promote an ordinary note or invent one.
+   */
+  recordedDecisions: WeeklyDecisionNote[];
+  /** A failed read is its own state — never rendered as "no decisions". */
+  decisionsState: 'read' | 'failed';
+  decisionsError?: string;
+  /**
+   * Project registers that could not be read while this snapshot was built.
+   * The report says so instead of presenting a failed read as an empty register.
+   */
+  sourceReadFailures: WeeklyReadFailure[];
   generatedAt: number;
   rawMarkdown: string;
 }
@@ -69,7 +111,8 @@ RULES:
 - Be specific (name tasks and RFIs by title)
 - If budget/cost impacts are present, mention them
 - No more than 5 bullets per section
-- Do NOT invent information not in the data`;
+- Do NOT invent information not in the data
+- Distinguish RECORDED DECISIONS (already made, from saved project notes) from DECISIONS NEEDED (still open). Do not present a recorded decision as a formal approval, and never invent an approver or a date`;
 
 const SYSTEM_IS = `${buildAtlasAgentPrompt('You are writing a weekly status report for the client. Keep it concise and professional.', { language: 'is' })}
 
@@ -95,26 +138,114 @@ REGLUR:
 - Faglegur tónn fyrir viðskiptavin — forðastu innri hugtök
 - Vertu nákvæmur (nefndu verkefni og RFI með titlum)
 - Að hámarki 5 stikur í hverjum hluta
-- Búðu EKKI til upplýsingar sem eru ekki í gögnunum`;
+- Búðu EKKI til upplýsingar sem eru ekki í gögnunum
+- Greindu SKRÁÐAR ÁKVARÐANIR (þegar teknar, úr vistuðum verkefnisnótum) frá ÁKVARÐANIR SEM ÞARF AÐ TAKA (enn opnar). Ekki kynna skráða ákvörðun sem formlega samþykkt og búðu aldrei til samþykkjanda eða dagsetningu`;
 
 // ── Data fetching ──────────────────────────────────────────────────────────────
+
+/** How many recorded decisions the report prompt and its app-owned section carry. */
+export const WEEKLY_DECISION_LIMIT = 8;
+
+/**
+ * Recorded decisions, read through the EXISTING note command.
+ *
+ * A decision is a saved project NOTE in this application; there is no decision
+ * register and this does not create one. The row-level project check is a second
+ * lock behind the command's own filter. A failed read is FAILED — never "no
+ * decision is recorded" — and ordinary notes are never promoted.
+ */
+async function readWeeklyDecisionNotes(projectId: string): Promise<{
+  rows: WeeklyDecisionNote[];
+  state: 'read' | 'failed';
+  error?: string;
+}> {
+  try {
+    const raw = await ipc.note.list<any>(projectId);
+    if (!Array.isArray(raw)) {
+      return { rows: [], state: 'failed', error: 'the command did not return a list' };
+    }
+    const rows = raw
+      .filter((note) => noteProjectId(note) === projectId && isDecisionNote(note))
+      .sort((a, b) => {
+        const byUpdated = (noteUpdatedAt(b) ?? 0) - (noteUpdatedAt(a) ?? 0);
+        return byUpdated !== 0 ? byUpdated : String(a?.id ?? '').localeCompare(String(b?.id ?? ''));
+      })
+      .slice(0, WEEKLY_DECISION_LIMIT)
+      .map((note) => ({
+        id: String(note?.id ?? '').trim(),
+        title: noteTitle(note) || '(untitled note)',
+        excerpt: noteExcerpt(note, 300),
+        updatedAt: noteUpdatedAt(note),
+      }))
+      .filter((note) => Boolean(note.id));
+    return { rows, state: 'read' };
+  } catch (error) {
+    return {
+      rows: [],
+      state: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/**
+ * Read one project register for the snapshot. A failed read returns an EMPTY
+ * list plus a named failure: the report then discloses that it could not read
+ * the register instead of saying the register is empty. §3.64.0's rule, applied
+ * to the one report that is sent to a client.
+ */
+async function readRows(
+  source: WeeklyReadSource,
+  command: string,
+  args: Record<string, unknown>
+): Promise<{ rows: any[]; failure: WeeklyReadFailure | null }> {
+  try {
+    const rows = await tauriAdapter.invoke<any[]>(command, args);
+    if (!Array.isArray(rows)) {
+      return { rows: [], failure: { source, message: 'the command did not return a list' } };
+    }
+    return { rows, failure: null };
+  } catch (error) {
+    return {
+      rows: [],
+      failure: { source, message: error instanceof Error ? error.message : String(error) },
+    };
+  }
+}
 
 async function fetchWeekSnapshot(projectId: string) {
   const now     = Date.now();
   const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-  const [tasks, rfis, cos, transmittals, risks, events] = await Promise.all([
-    tauriAdapter.invoke<any[]>('task:list',        { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('rfi:list',         { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('co:list',          { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('transmittal:list', { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('risk:list',        { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('event:list',       {
-      projectId,
-      startDate: now,
-      endDate: now + 14 * 24 * 60 * 60 * 1000,
-    }).catch(() => []),
-  ]);
+  const [tasksRead, rfisRead, cosRead, transmittalsRead, risksRead, eventsRead, decisions] =
+    await Promise.all([
+      readRows('tasks', 'task:list', { projectId }),
+      readRows('rfis', 'rfi:list', { projectId }),
+      readRows('changeOrders', 'co:list', { projectId }),
+      readRows('transmittals', 'transmittal:list', { projectId }),
+      readRows('risks', 'risk:list', { projectId }),
+      readRows('events', 'event:list', {
+        projectId,
+        startDate: now,
+        endDate: now + 14 * 24 * 60 * 60 * 1000,
+      }),
+      readWeeklyDecisionNotes(projectId),
+    ]);
+
+  const tasks        = tasksRead.rows;
+  const rfis         = rfisRead.rows;
+  const cos          = cosRead.rows;
+  const transmittals = transmittalsRead.rows;
+  const risks        = risksRead.rows;
+  const events       = eventsRead.rows;
+  const sourceReadFailures = [
+    tasksRead.failure,
+    rfisRead.failure,
+    cosRead.failure,
+    transmittalsRead.failure,
+    risksRead.failure,
+    eventsRead.failure,
+  ].filter((failure): failure is WeeklyReadFailure => Boolean(failure));
 
   // completedAt is the authoritative timestamp for when a task was marked done.
   // Fall back to updatedAt only when completedAt is absent (older tasks).
@@ -157,6 +288,10 @@ async function fetchWeekSnapshot(projectId: string) {
     sentTransmittals:  sentTransmittals.map((t: any) => t.title || t.refNo).slice(0, 3),
     criticalRisks:     criticalRisks.map((r: any) => r.title || r.description).slice(0, 2),
     upcomingEvents:    upcomingEvents.map((e: any) => ({ title: e.title, date: e.startDate ? formatDate(e.startDate) : '?' })),
+    recordedDecisions: decisions.rows,
+    decisionsState:    decisions.state,
+    decisionsError:    decisions.error ?? '',
+    sourceReadFailures,
   };
 }
 
@@ -171,6 +306,39 @@ function buildPrompt(projectName: string, snap: Awaited<ReturnType<typeof fetchW
     `Report period: ${fmt(weekAgo)} – ${fmt(now)}`,
     '',
   ];
+
+  // A failed register read is disclosed and must never be narrated as "empty".
+  if (snap.sourceReadFailures.length > 0) {
+    const sources = snap.sourceReadFailures
+      .map((failure) => weeklySourceLabel(failure.source, lang))
+      .join(', ');
+    lines.push(
+      `SOURCE READ FAILURES: ${sources} could not be read (${snap.sourceReadFailures
+        .map((failure) => failure.message)
+        .join('; ')}). Do NOT state or imply those registers are empty; say the report could not verify them.`
+    );
+    lines.push('');
+  }
+
+  // RECORDED DECISIONS are facts the project already holds, read from the live
+  // note table. A failed read says so and forbids an absence claim; an empty
+  // read says the record is empty rather than "nothing was decided".
+  if (snap.decisionsState === 'failed') {
+    lines.push(
+      `RECORDED DECISIONS: could not be read (${snap.decisionsError || 'unknown error'}). Do NOT state or imply that no decision exists.`
+    );
+  } else if (snap.recordedDecisions.length === 0) {
+    lines.push(
+      'RECORDED DECISIONS: no project note carries the decision marker. This is not proof that no decision was made.'
+    );
+  } else {
+    lines.push(
+      'RECORDED DECISIONS (saved project notes — decisions already recorded, NOT formal approvals; quote them accurately; do not invent an approver or a date):'
+    );
+    for (const decision of snap.recordedDecisions) {
+      lines.push(`- "${decision.title}"${decision.excerpt ? ` — ${decision.excerpt}` : ''}`);
+    }
+  }
 
   if (snap.completedThisWeek.length > 0) {
     lines.push(`COMPLETED THIS WEEK: ${snap.completedThisWeek.map(t => `"${t}"`).join(', ')}`);
@@ -294,6 +462,12 @@ export async function generateWeeklyStatus(
     periodStart:  weekAgo.toISOString().slice(0, 10),
     periodEnd:    now.toISOString().slice(0, 10),
     sections:     parseMarkdownSections(raw),
+    // Carried from the live read, NOT parsed out of the model's prose: the
+    // report names the decision it actually holds, with its durable row id.
+    recordedDecisions: snap.recordedDecisions,
+    decisionsState:    snap.decisionsState,
+    ...(snap.decisionsError ? { decisionsError: snap.decisionsError } : {}),
+    sourceReadFailures: snap.sourceReadFailures,
     generatedAt:  Date.now(),
     rawMarkdown:  raw,
   };

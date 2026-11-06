@@ -7285,3 +7285,36 @@ report engine was added.** (Development tree, uncommitted for architectural revi
   binary `DFD7CC93…54C2` (decision note, ordinary-note non-promotion, project isolation, zero
   writes, restart + cleared fresh conversation, zero provider requests). No live model run for this
   increment (the new path makes no model call).
+
+## 2026-11-06 — recorded decisions in the weekly status report and a durable report artifact
+
+Part A made a decision note reach the briefing and the artifact evidence bundle. Part B connects the
+same durable record to the EXISTING weekly status generator. **No second report generator.**
+
+- `weeklyStatusService.generateWeeklyStatus` now reads the project's notes through `ipc.note.list`
+  and the ONE classifier (`projectNotes.isDecisionNote`), then adds `recordedDecisions` to the
+  existing `WeeklyStatusReport`. Only a marked decision note is included; ordinary and
+  proposal-shaped notes are not; another project's note never enters the prompt; a failed read is
+  `decisionsState:'failed'` (never "no decisions"); an empty read says the record is empty.
+- The model prompt states that recorded decisions are already made, NOT formal approvals, and that an
+  approver/date must not be invented. `WeeklyStatusDialog` renders an app-owned Recorded Decisions
+  section from the report object (screen, Copy and Print), never parsed from model prose, so the
+  model cannot add or replace one.
+- The artifact path needed no change: the `weekly_report` profile already includes `note` after Part
+  A, and the native run proved the revision manifest cites the decision note id.
+- **Closeout correction:** Copy used to emit `report.rawMarkdown` (the model's whole reply), so a
+  forged `## Recorded Decisions` could reach the clipboard even though the screen never showed it;
+  Print's paragraph filter dropped EVERY paragraph (`<p style=…>` never satisfied `startsWith('<p>')`).
+  Copy and Print now come from `weeklyReportPresentation.ts` (displayed sections + live note read
+  only), and the screen/Copy/Print share one label map. A failed task/RFI/CO/transmittal/risk/calendar
+  read is a named `sourceReadFailures` entry disclosed in the prompt and the report — never an empty
+  register. Guards: `weeklyReportPresentation.test.ts`, `weeklyStatusDialog.test.tsx`,
+  `weeklyStatusDecisions.test.ts`.
+- Native: `.e2e-tauri/one-atlas-weekly-decision-report.mjs` **22/22** on binary `DFD7CC93…54C2`:
+  fresh briefing (zero provider requests), the REAL Status Update dialog (the local fixture is shown
+  the decision, the app section renders it, no writes), restart, a chat-created `weekly_report`
+  artifact on the deterministic cloud fixture (real consent prompt answered before dispatch, one
+  artifact, manifest cites the note, body carries the decision), restart and re-open, production
+  untouched. Evidence: `docs/acceptance-evidence/2026-11-06-unified-project-reporting/`.
+- Limit: fixture evidence, not live-model quality. The weekly status report is a rendered report
+  (Print/Copy); the durable file path is the work-product artifact proven above.
