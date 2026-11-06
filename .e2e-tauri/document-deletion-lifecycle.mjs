@@ -9,9 +9,12 @@
  *
  * IT PROVES
  *   1. real uploads through `dialog_parse_and_upload_file` (PDF / DOCX / XLSX /
- *      MD / PNG) into Project A's Notebook, and a separate source in Project B;
- *   2. the supported extraction/indexing per format (PDF native text; keyword
- *      for DOCX/XLSX/MD; PNG as a managed image asset);
+ *      MD / TXT / PNG) into Project A's Notebook, and a separate source in
+ *      Project B;
+ *   2. the supported extraction/indexing per format: PDF native text, and
+ *      DOCX/XLSX/MD/TXT into the SAME chunk/embedding pipeline as a PDF
+ *      (one chunk, one 768-d nomic-embed-text vector each when the local
+ *      embedding runtime is available); PNG as a managed image asset;
  *   3. `search_knowledge_base` / `knowledgebase_query` RETURNS the unique source
  *      statement before deletion — through a real Atlas turn and the IPC route;
  *   4. deletion through the REAL Sources panel control and its confirmation;
@@ -58,7 +61,7 @@ const ORIGINALS = join(RUN_ROOT, 'originals');
 const FAKE_PORT = 18131;
 const FAKE_BASE = `http://127.0.0.1:${FAKE_PORT}`;
 const CLOUD_MODEL = 'fixture-cloud-model';
-const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-05-document-deletion-lifecycle');
+const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-06-text-semantic-retrieval');
 const REPORT_PATH = join(EVIDENCE_DIR, 'document-deletion-native.json');
 
 const unique = `GN-DEL-${process.pid}-${Date.now()}`;
@@ -67,6 +70,7 @@ const PHRASES = {
   docx: `DOCX-UNIQUE-${unique}`,
   xlsx: `XLSX-UNIQUE-${unique}`,
   md: `MD-UNIQUE-${unique}`,
+  txt: `TXT-UNIQUE-${unique}`,
   keep: `RETAINED-MD-${unique}`,
   projectB: `PROJECT-B-UNIQUE-${unique}`,
 };
@@ -124,6 +128,27 @@ function dbQuery(sql, params = []) {
 }
 function dbCount(sql, params = []) {
   return Number(dbQuery(sql, params)[0]?.n ?? 0);
+}
+
+/** Wait until the real ingest worker has finished every queued/running job. */
+async function waitForIngestIdle(timeoutMs = 240000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      // Only the text/PDF index jobs matter here; the PNG vision job may
+      // legitimately take longer and does not affect text retrieval.
+      const active = dbCount(
+        `SELECT COUNT(*) AS n FROM ingest_jobs j
+           JOIN assets a ON a.id = j.asset_id
+          WHERE j.status IN ('queued','running') AND a.type IN ('pdf','document')`
+      );
+      if (active === 0) return true;
+    } catch {
+      // The app may briefly hold a write lock; try again.
+    }
+    await sleep(500);
+  }
+  return false;
 }
 
 async function invoke(driver, cmd, args = {}) {
@@ -186,6 +211,9 @@ async function fakeQueue(...responses) {
 async function fakeRequests() {
   const res = await fetch(`${FAKE_BASE}/__test__/requests`);
   return (await res.json()).requests;
+}
+function actionBlock(name, args) {
+  return '```action\n' + JSON.stringify({ name, args }) + '\n```';
 }
 /** Only the streaming chat calls made by a real Atlas turn (not status probes). */
 async function turnRequests() {
@@ -346,23 +374,51 @@ function makeFixtures() {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(12);
   pdf.text(PHRASES.pdf, 40, 60);
+  pdf.text('The quay edge shall resist a fifty-year return period wave.', 40, 84);
   writeFileSync(pdfPath, Buffer.from(pdf.output('arraybuffer')));
 
   const docxPath = join(ORIGINALS, 'source.docx');
   return Packer.toBuffer(
     new DocxDocument({
-      sections: [{ children: [new Paragraph({ children: [new TextRun(PHRASES.docx)] })] }],
+      sections: [
+        {
+          children: [
+            new Paragraph({ children: [new TextRun(PHRASES.docx)] }),
+            new Paragraph({ children: [new TextRun('Tender issue date: 2027-07-01.')] }),
+          ],
+        },
+      ],
     })
   ).then((buf) => {
     writeFileSync(docxPath, buf);
 
     const xlsxPath = join(ORIGINALS, 'source.xlsx');
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Statement'], [PHRASES.xlsx]]), 'Sheet1');
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['Statement', 'Value'],
+        [PHRASES.xlsx, 'quantity'],
+        ['Contingency', '8%'],
+        ['Quay wall concrete', '1250 m3'],
+      ]),
+      'Deilt á hús'
+    );
     XLSX.writeFile(wb, xlsxPath);
 
     const mdPath = join(ORIGINALS, 'source.md');
-    writeFileSync(mdPath, `# Source\n\n${PHRASES.md}\n`, 'utf8');
+    writeFileSync(
+      mdPath,
+      `# Source\n\n${PHRASES.md}\n\nTender issue date: 2027-06-15.\n\nBREEAM Excellent is required.\n`,
+      'utf8'
+    );
+
+    const txtPath = join(ORIGINALS, 'site-notes.txt');
+    writeFileSync(
+      txtPath,
+      `Site notes\n\n${PHRASES.txt}\n\nGroundwater was encountered at 2.4 m during the site visit.\n`,
+      'utf8'
+    );
 
     const keepPath = join(ORIGINALS, 'retained.md');
     writeFileSync(keepPath, `# Retained\n\n${PHRASES.keep}\n`, 'utf8');
@@ -381,7 +437,7 @@ function makeFixtures() {
       )
     );
 
-    return { pdfPath, docxPath, xlsxPath, mdPath, keepPath, projectBPath, pngPath };
+    return { pdfPath, docxPath, xlsxPath, mdPath, txtPath, keepPath, projectBPath, pngPath };
   });
 }
 
@@ -550,6 +606,7 @@ async function main() {
       docx: await upload(kbA.id, files.docxPath),
       xlsx: await upload(kbA.id, files.xlsxPath),
       md: await upload(kbA.id, files.mdPath),
+      txt: await upload(kbA.id, files.txtPath),
       keep: await upload(kbA.id, files.keepPath),
       png: await upload(kbA.id, files.pngPath),
       projectB: await upload(kbB.id, files.projectBPath),
@@ -557,14 +614,15 @@ async function main() {
     report.ids.documents = Object.fromEntries(Object.entries(docs).map(([k, d]) => [k, d.id]));
     check('upload-all', Object.values(docs).every((d) => d.id), `${Object.keys(docs).length} documents`);
 
-    // Extraction support, exactly as the code has it: PDF native text; no asset
-    // pipeline for docx/xlsx/md; image copied into app-owned storage.
+    // Extraction support: PDF native text; docx/xlsx/md/txt now enter the SAME
+    // asset chunk/embedding pipeline (v45 `document` assets); image copied into
+    // app-owned storage.
     const docRows = dbQuery(
       "SELECT id, name, length(content) AS len, metadata FROM knowledge_base_documents WHERE knowledge_base_id = ?",
       [kbA.id]
     );
     report.extraction = docRows.map((r) => ({ name: r.name, contentLength: Number(r.len) }));
-    for (const [kind, phrase] of [['pdf', PHRASES.pdf], ['docx', PHRASES.docx], ['xlsx', PHRASES.xlsx], ['md', PHRASES.md]]) {
+    for (const [kind, phrase] of [['pdf', PHRASES.pdf], ['docx', PHRASES.docx], ['xlsx', PHRASES.xlsx], ['md', PHRASES.md], ['txt', PHRASES.txt]]) {
       const row = docRows.find((r) => r.id === docs[kind].id);
       check(`extract-${kind}`, row && row.len > 0, `${row?.len ?? 0} chars`);
     }
@@ -577,17 +635,61 @@ async function main() {
     report.ids.pngAsset = pngAsset?.id ?? null;
     report.ids.pngManagedPath = pngAsset?.path ?? null;
     check('asset-pipeline-pdf-image', !!assetRows.find((a) => a.type === 'pdf') && !!pngAsset, `${assetRows.length} asset(s)`);
+    check(
+      'asset-pipeline-text-document',
+      assetRows.filter((a) => a.type === 'document').length >= 3,
+      `${assetRows.filter((a) => a.type === 'document').length} text asset(s)`
+    );
     check('png-managed-copy-inside-app-root', !!pngAsset?.path?.includes(join('source_assets', pngAsset.id)), pngAsset?.path ?? 'none');
 
-    // Wait briefly for the ingest worker: chunks/embeddings may or may not be
-    // present (no Ollama here), but the document row and content are immediate.
-    await sleep(2500);
+    // Wait for the REAL ingest worker. Text formats now use the same chunk +
+    // embedding pipeline as PDFs, so this is where Markdown and Office text
+    // become semantically searchable through local nomic-embed-text.
+    const ingestIdle = await waitForIngestIdle(240000);
+    check('ingest-worker-finished', ingestIdle, ingestIdle ? 'idle' : 'still running after 240s');
     report.ingest = {
       jobs: dbCount('SELECT COUNT(*) AS n FROM ingest_jobs'),
       chunks: dbCount('SELECT COUNT(*) AS n FROM chunks'),
       chunkEmbeddings: dbCount('SELECT COUNT(*) AS n FROM chunk_embeddings'),
     };
     report.ids.pdfAsset = assetRows.find((a) => a.type === 'pdf')?.id ?? null;
+
+    const indexRows = dbQuery(
+      `SELECT a.name, a.type,
+              COUNT(c.id) AS chunks,
+              COUNT(e.chunk_id) AS embeddings,
+              MAX(length(e.embedding)) AS bytes,
+              MAX(e.model) AS model
+         FROM assets a
+         LEFT JOIN chunks c ON c.asset_id = a.id
+         LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id
+        WHERE a.id IN (SELECT json_extract(metadata,'$.assetId') FROM knowledge_base_documents WHERE knowledge_base_id = ?)
+        GROUP BY a.id`,
+      [kbA.id]
+    );
+    report.indexing = indexRows.map((r) => ({
+      name: r.name,
+      type: r.type,
+      chunks: Number(r.chunks),
+      embeddings: Number(r.embeddings),
+      vectorBytes: r.bytes == null ? null : Number(r.bytes),
+      model: r.model ?? null,
+    }));
+    const bySuffix = (suffix) => indexRows.find((r) => String(r.name).toLowerCase().endsWith(suffix));
+    for (const [label, suffix] of [['pdf', '.pdf'], ['docx', '.docx'], ['xlsx', '.xlsx'], ['md', '.md'], ['txt', '.txt']]) {
+      const row = bySuffix(suffix);
+      check(`indexed-${label}-chunks`, Number(row?.chunks ?? 0) > 0, `${row?.chunks ?? 0} chunk(s)`);
+      check(`indexed-${label}-embeddings`, Number(row?.embeddings ?? 0) > 0, `${row?.embeddings ?? 0} vector(s)`);
+    }
+    const vectorRows = indexRows.filter((r) => Number(r.embeddings) > 0);
+    check(
+      'indexing-model-and-dimensions',
+      vectorRows.length >= 5 &&
+        vectorRows.every(
+          (r) => r.model === 'nomic-embed-text:latest' && Number(r.bytes) > 0 && Number(r.bytes) % 4 === 0
+        ),
+      vectorRows.map((r) => `${r.name}:${r.model}:${Number(r.bytes) / 4}d`).join(', ')
+    );
 
     // Seed the RENDERER-SIDE index rows that a real UI upload creates via
     // `ragService.indexDocument` (the harness uploads through IPC, which
@@ -634,6 +736,7 @@ async function main() {
       docx: PHRASES.docx,
       xlsx: PHRASES.xlsx,
       md: PHRASES.md,
+      txt: PHRASES.txt,
       keep: PHRASES.keep,
     })) {
       const res = await query(kbA.id, phrase);
@@ -643,6 +746,53 @@ async function main() {
     }
     const bRes = await query(kbB.id, PHRASES.projectB);
     check('retrieval-before-projectB', (bRes?.results ?? []).length > 0, `${(bRes?.results ?? []).length} result(s)`);
+
+    // ── Mixed retrieval: contradiction, spreadsheet number, paraphrase ──────
+    // One search must cross formats without losing either source or the
+    // contradiction they carry.
+    const contradiction = await query(kbA.id, 'tender issue date');
+    const contradictionText = JSON.stringify(contradiction);
+    check(
+      'mixed-contradiction-both-sources',
+      contradictionText.includes('2027-06-15') && contradictionText.includes('2027-07-01'),
+      `md=${contradictionText.includes('2027-06-15')} docx=${contradictionText.includes('2027-07-01')}`
+    );
+    const numeric = await query(kbA.id, 'contingency percentage');
+    check(
+      'spreadsheet-numeric-evidence',
+      JSON.stringify(numeric).includes('8%'),
+      `${(numeric?.results ?? []).length} result(s)`
+    );
+    const paraphrase = await query(kbA.id, 'coastal structure durability under extreme sea conditions');
+    const semanticHits = (paraphrase?.results ?? []).filter((r) => r.matchType === 'semantic');
+    check(
+      'semantic-paraphrase-hit',
+      semanticHits.length > 0,
+      semanticHits.map((r) => `${r.assetId}:${Number(r.score).toFixed(3)}`).join(', ') ||
+        `matches=${(paraphrase?.results ?? []).length} types=${(paraphrase?.results ?? []).map((r) => r.matchType).join(',')}`
+    );
+    const liveAssetIdsA = new Set(
+      dbQuery(
+        "SELECT json_extract(metadata,'$.assetId') AS id FROM knowledge_base_documents WHERE knowledge_base_id = ? AND json_extract(metadata,'$.assetId') IS NOT NULL",
+        [kbA.id]
+      ).map((r) => r.id)
+    );
+    const crossProjectLeak = await query(kbA.id, PHRASES.projectB);
+    const leakResults = crossProjectLeak?.results ?? [];
+    const foreign = leakResults.filter(
+      (r) => !liveAssetIdsA.has(r.assetId) || String(r.preview ?? '').includes(PHRASES.projectB)
+    );
+    check(
+      'cross-project-isolation',
+      foreign.length === 0,
+      `${leakResults.length} result(s), ${foreign.length} from another notebook`
+    );
+    const crossProjectB = await query(kbB.id, PHRASES.projectB);
+    check(
+      'cross-project-b-owns-its-source',
+      (crossProjectB?.results ?? []).length > 0,
+      `${(crossProjectB?.results ?? []).length} result(s)`
+    );
 
     // ── A REAL Atlas turn retrieves the unique statement ────────────────────
     await applyCloudFixture(driver);
@@ -674,13 +824,65 @@ async function main() {
       'the pre-deletion retrieval result carries the unique statement'
     );
 
+    // ── Evidence-grounded task plan from the documents, then one apply ──────
+    await fakeReset();
+    await fakeQueue(
+      'Preparing the task plan.\n' +
+        actionBlock('propose_canonical_records', {
+          register: 'task',
+          objective: 'Requirements task plan',
+          items: [
+            {
+              title: 'Verify quay wave load requirement',
+              dueDate: '2026-12-20',
+              priority: 'high',
+            },
+          ],
+        }),
+      'I prepared a task plan from the project documents. NOTHING has been created yet — say "create them" to apply it.'
+    );
+    const planTurn = await sendTurn(
+      driver,
+      'Review the project requirements and prepare a project task plan.'
+    );
+    const planAnswer = await lastAssistantMessage(driver);
+    const planTaskCount = dbCount('SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?', [alpha.id]);
+    check(
+      'evidence-plan-grounds-in-documents',
+      /Proposed 1 task/i.test(planAnswer) && /NOTHING was created yet/i.test(planAnswer),
+      `"${planAnswer.slice(0, 180)}"`
+    );
+    check('evidence-plan-writes-nothing', planTaskCount === 0, `${planTaskCount} task row(s)`);
+    await fakeReset();
+    const planApply = await sendTurn(driver, 'Create them.');
+    const appliedAnswer = await lastAssistantMessage(driver);
+    const appliedTaskCount = dbCount(
+      'SELECT COUNT(*) AS n FROM tasks WHERE project_id = ? AND title = ?',
+      [alpha.id, 'Verify quay wave load requirement']
+    );
+    check(
+      'evidence-plan-applied-exactly-once',
+      appliedTaskCount === 1 && /Created 1 task/i.test(appliedAnswer),
+      `${appliedTaskCount} row(s); "${appliedAnswer.slice(0, 160)}"`
+    );
+
     // ── Delete through the REAL UI ──────────────────────────────────────────
     const deleteIds = {
       pdf: docs.pdf.id,
       docx: docs.docx.id,
       xlsx: docs.xlsx.id,
+      md: docs.md.id,
       png: docs.png.id,
     };
+    const docAssetId = (docId) =>
+      dbQuery(
+        "SELECT json_extract(metadata,'$.assetId') AS id FROM knowledge_base_documents WHERE id = ?",
+        [docId]
+      )[0]?.id ?? null;
+    const deletedAssetIds = new Set(
+      Object.values(deleteIds).map(docAssetId).filter(Boolean)
+    );
+    report.ids.deletedAssets = [...deletedAssetIds];
     // Capture the managed PNG path before deletion; the external originals stay.
     const managedPngBefore = report.ids.pngManagedPath;
     report.files.externalOriginalBefore = existsSync(files.pdfPath);
@@ -702,8 +904,8 @@ async function main() {
     // ── Persisted state after deletion ──────────────────────────────────────
     report.deletion = {
       documents: dbCount(
-        `SELECT COUNT(*) AS n FROM knowledge_base_documents WHERE id IN (?, ?, ?, ?)`,
-        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.png]
+        `SELECT COUNT(*) AS n FROM knowledge_base_documents WHERE id IN (?, ?, ?, ?, ?)`,
+        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.md, deleteIds.png]
       ),
       assets: dbCount(`SELECT COUNT(*) AS n FROM assets WHERE id IN (?, ?)`, [
         report.ids.pdfAsset,
@@ -740,15 +942,15 @@ async function main() {
         report.ids.pngAsset,
       ]),
       documentEmbeddings: dbCount(
-        `SELECT COUNT(*) AS n FROM document_embeddings WHERE source IN (?, ?, ?, ?)`,
-        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.png]
+        `SELECT COUNT(*) AS n FROM document_embeddings WHERE source IN (?, ?, ?, ?, ?)`,
+        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.md, deleteIds.png]
       ),
       retainedEmbeddings: dbCount(`SELECT COUNT(*) AS n FROM document_embeddings WHERE source = ?`, [
         docs.keep.id,
       ]),
       refTrees: dbCount(
-        `SELECT COUNT(*) AS n FROM ref_trees WHERE doc_id IN (?, ?, ?, ?)`,
-        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.png]
+        `SELECT COUNT(*) AS n FROM ref_trees WHERE doc_id IN (?, ?, ?, ?, ?)`,
+        [deleteIds.pdf, deleteIds.docx, deleteIds.xlsx, deleteIds.md, deleteIds.png]
       ),
       retainedDocuments: dbCount(
         `SELECT COUNT(*) AS n FROM knowledge_base_documents WHERE knowledge_base_id = ?`,
@@ -761,8 +963,36 @@ async function main() {
       taskB: dbCount(`SELECT COUNT(*) AS n FROM tasks WHERE id = ?`, [taskB.id]),
       projectBLink: dbCount(`SELECT COUNT(*) AS n FROM project_knowledge_bases WHERE knowledge_base_id = ?`, [kbB.id]),
     };
+    // Every deleted source's OWN derived rows must be gone — including the
+    // text-format chunks and vectors this release introduced.
+    {
+      const deletedAssets = [...deletedAssetIds];
+      if (deletedAssets.length > 0) {
+        const ph = deletedAssets.map(() => '?').join(',');
+        report.deletion.chunksForDeleted = dbCount(
+          `SELECT COUNT(*) AS n FROM chunks WHERE asset_id IN (${ph})`,
+          deletedAssets
+        );
+        report.deletion.embeddingsForDeleted = dbCount(
+          `SELECT COUNT(*) AS n FROM chunk_embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE asset_id IN (${ph}))`,
+          deletedAssets
+        );
+        report.deletion.assetsForDeleted = dbCount(
+          `SELECT COUNT(*) AS n FROM assets WHERE id IN (${ph})`,
+          deletedAssets
+        );
+        report.deletion.assetTextForDeleted = dbCount(
+          `SELECT COUNT(*) AS n FROM asset_text WHERE asset_id IN (${ph})`,
+          deletedAssets
+        );
+        report.deletion.ingestJobsForDeleted = dbCount(
+          `SELECT COUNT(*) AS n FROM ingest_jobs WHERE asset_id IN (${ph})`,
+          deletedAssets
+        );
+      }
+    }
     for (const [key, value] of Object.entries(report.deletion)) {
-      if (key === 'retainedDocuments') check(`delete-${key}`, value === 2, `${value} (MD keep + MD source)`);
+      if (key === 'retainedDocuments') check(`delete-${key}`, value === 2, `${value} (retained MD + TXT)`);
       else if (key === 'retainedEmbeddings') check(`delete-${key}`, value === 1, String(value));
       else if (key === 'projectBDocuments') check(`delete-${key}`, value === 1, String(value));
       else if (key === 'taskB') check(`delete-${key}`, value === 1, String(value));
@@ -782,17 +1012,32 @@ async function main() {
       pdf: PHRASES.pdf,
       docx: PHRASES.docx,
       xlsx: PHRASES.xlsx,
+      md: PHRASES.md,
       png: PHRASES.pdf, // same KB, must not resurface anything
     })) {
       const res = await query(kbA.id, phrase);
-      after[kind] = (res?.results ?? []).length;
-      check(`retrieval-after-${kind}`, after[kind] === 0, String(after[kind]));
+      const results = res?.results ?? [];
+      after[kind] = results.length;
+      // A semantic query for a nonsense token can legitimately match OTHER
+      // retained chunks. The contract is that the DELETED source is never
+      // evidence: no deleted asset id and none of its text may appear.
+      const leaked = results.filter(
+        (r) =>
+          deletedAssetIds.has(r.assetId) ||
+          String(r.preview ?? '').includes(phrase) ||
+          String(r.name ?? '').includes(phrase)
+      );
+      check(
+        `retrieval-after-${kind}`,
+        leaked.length === 0,
+        `${results.length} result(s), ${leaked.length} leaked from the deleted source`
+      );
     }
     const keepRes = await query(kbA.id, PHRASES.keep);
-    const mdRes = await query(kbA.id, PHRASES.md); // the MD document itself was retained
+    const txtRes = await query(kbA.id, PHRASES.txt);
     const bAfter = await query(kbB.id, PHRASES.projectB);
     check('retrieval-after-retained', (keepRes?.results ?? []).length > 0, `${(keepRes?.results ?? []).length}`);
-    check('retrieval-after-md', (mdRes?.results ?? []).length > 0, `${(mdRes?.results ?? []).length}`);
+    check('retrieval-after-txt', (txtRes?.results ?? []).length > 0, `${(txtRes?.results ?? []).length}`);
     check('retrieval-after-projectB', (bAfter?.results ?? []).length > 0, `${(bAfter?.results ?? []).length}`);
 
     // ── A FRESH Atlas turn cannot retrieve or cite the deleted source ───────
@@ -821,10 +1066,12 @@ async function main() {
       `${toolResultBodies.length} provider request(s)`
     );
     const answer2 = await lastAssistantMessage(driver);
+    // The search may honestly return OTHER retained documents; the contract is
+    // that the deleted source and its unique statement are never cited.
     check(
       'atlas-no-citation-after',
-      !answer2.includes('source.pdf') && /couldn't find|no documents|engar|ekki/i.test(answer2),
-      `"${answer2.slice(0, 160)}"`
+      !answer2.includes('source.pdf') && !answer2.includes(PHRASES.pdf),
+      `"${answer2.slice(0, 200)}"`
     );
 
     // ── No background AI execution while idle ──────────────────────────────
@@ -868,12 +1115,25 @@ async function main() {
     };
     report.restart = { before: beforeRestart, after: afterRestart };
     check('restart-no-resurrection', JSON.stringify(beforeRestart) === JSON.stringify(afterRestart), JSON.stringify(afterRestart));
-    for (const [kind, phrase] of Object.entries({ pdf: PHRASES.pdf, docx: PHRASES.docx, xlsx: PHRASES.xlsx })) {
+    for (const [kind, phrase] of Object.entries({ pdf: PHRASES.pdf, docx: PHRASES.docx, xlsx: PHRASES.xlsx, md: PHRASES.md })) {
       const res = await invoke(driver, 'knowledgebase_query', { id: kbA.id, query: phrase });
-      check(`restart-query-${kind}`, (res?.results ?? []).length === 0, `${(res?.results ?? []).length}`);
+      const results = res?.results ?? [];
+      const leaked = results.filter(
+        (r) =>
+          deletedAssetIds.has(r.assetId) ||
+          String(r.preview ?? '').includes(phrase) ||
+          String(r.name ?? '').includes(phrase)
+      );
+      check(
+        `restart-query-${kind}`,
+        leaked.length === 0,
+        `${results.length} result(s), ${leaked.length} leaked after restart`
+      );
     }
     const keepAfterRestart = await invoke(driver, 'knowledgebase_query', { id: kbA.id, query: PHRASES.keep });
+    const txtAfterRestart = await invoke(driver, 'knowledgebase_query', { id: kbA.id, query: PHRASES.txt });
     check('restart-retained-query', (keepAfterRestart?.results ?? []).length > 0, `${(keepAfterRestart?.results ?? []).length}`);
+    check('restart-retained-txt-query', (txtAfterRestart?.results ?? []).length > 0, `${(txtAfterRestart?.results ?? []).length}`);
 
     // ── Read-only access still works ───────────────────────────────────────
     const projectRead = await invoke(driver, 'project_get', { id: bravo.id });
@@ -1068,10 +1328,16 @@ async function main() {
       id: kbA.id,
       query: `ORPHAN-${unique}`,
     });
+    const orphanResults = orphanQuery?.results ?? [];
+    const orphanLeaks = orphanResults.filter(
+      (r) =>
+        r.assetId === orphan.id ||
+        String(r.preview ?? '').includes(`ORPHAN-${unique}`)
+    );
     check(
       'orphan-not-retrievable',
-      (orphanQuery?.results ?? []).length === 0,
-      `${(orphanQuery?.results ?? []).length} result(s)`
+      orphanLeaks.length === 0,
+      `${orphanResults.length} result(s), ${orphanLeaks.length} from the orphan asset`
     );
 
 

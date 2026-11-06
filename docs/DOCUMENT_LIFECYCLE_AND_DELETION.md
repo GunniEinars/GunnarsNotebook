@@ -18,14 +18,14 @@ pipelines exist depending on the format.
 
 | Data class | Actual storage | Owner / parent | Created by | Read by | Removed by |
 |---|---|---|---|---|---|
-| File bytes (external) | The path the user chose (`assets.path`) | The user | Upload (PDF only keeps the original path) | `knowledgebase_get_document_content` → `resolve_asset_content` (PDF text) | **Never** by document deletion |
+| File bytes (external) | The path the user chose (`assets.path`) | The user | Upload (text/PDF keep the original path) | `knowledgebase_get_document_content` → `resolve_asset_content` (PDF text) | **Never** by document deletion |
 | File bytes (app copy) | `{app_data}/source_assets/<assetId>/<sha256>.<ext>` | The app | `write_managed_source_copy` (images) | PDF/image resolvers | The document purge (only inside `source_assets/<assetId>/`) |
 | Notebook document row | `knowledge_base_documents` (`content`, `type`, `metadata`) | One Notebook | `knowledgebase_upload_file` / `knowledgebase_add_document` / `create_document` | Every KB-scoped retrieval route | The document purge |
 | Notebook association | `knowledge_bases.id` on the document row; `project_knowledge_bases` for project links | Notebook | `knowledgebase_create`, `project_link_knowledge_base` | Notebook list, project library | KB delete cascades; **project unlink removes only the link** |
-| Source asset row | `assets` (`type` pdf/image, `path`, `sha256`, `status`) | Document via `metadata.assetId` | `knowledgebase_upload_file` (PDF/image only) | `chunk_search`, vision paths, `resolve_asset_*` | The purge (when no other document references it) |
+| Source asset row | `assets` (`type` pdf/image/**document**, `path`, `sha256`, `status`) | Document via `metadata.assetId` | `knowledgebase_upload_file` (PDF/image, and indexable text) | `chunk_search`, vision paths, `resolve_asset_*` | The purge (when no other document references it) |
 | Extracted text | `asset_text` (`extracted_text`) | Asset | Ingest worker (`store_asset_text`) | `resolve_asset_content`, analysis | FK cascade on asset delete |
 | Vision analysis | `asset_vision`, `asset_vision_revisions` | Asset | Ingest worker / `vision_reanalyze` | Visual evidence resolver, image inventory | FK cascade on asset delete |
-| Chunks | `chunks` | Asset | Ingest worker (`store_chunks`) | `chunk_search` | FK cascade on asset delete |
+| Chunks | `chunks` | Asset | Ingest worker (`store_chunks` for PDF/image, `store_text_chunks` for text sources) | `chunk_search` | FK cascade on asset delete |
 | Chunk embeddings | `chunk_embeddings` | Chunk | Ingest worker | `knowledgebase_semantic_search` | FK cascade (chunk → asset) |
 | Synthetic questions | `chunk_questions` | Chunk | Ingest worker | Search expansion | FK cascade |
 | Question embeddings | `question_embeddings` | Question | Ingest worker | Search expansion | FK cascade |
@@ -50,13 +50,19 @@ register rows**; embeddings exist only for document chunks and for the renderer 
 |---|---|---|---|---|---|
 | PDF | Native text extracted at upload | Yes | Yes (`PDF_PREPROCESS`) | Yes (worker) | Keyword immediately; semantic when embeddings exist |
 | PNG/JPEG | Placeholder until vision | Yes (managed copy) | Yes (`IMAGE_VISION`) | Chunks from vision text | Vision/analysis; not a text document |
-| DOCX | Plain text extracted at upload | **No** | **No** | **No** | **Keyword only** |
-| XLSX | All sheets extracted to text (`extract_xlsx_text`) | **No** | **No** | **No** | **Keyword only** |
-| TXT / MD | Direct content | **No** | **No** | **No** | **Keyword only**, plus the renderer index when Notebook UI uploads it |
+| DOCX | Plain text extracted at upload | Yes (`document`) | Yes (`PDF_PREPROCESS` routed to the text processor) | Yes (worker) | Keyword immediately; semantic when embeddings exist |
+| XLSX | All sheets extracted to text (`extract_xlsx_text`, `## Sheet` headings) | Yes (`document`) | Yes (same job) | Yes (worker) | Keyword immediately; semantic when embeddings exist |
+| TXT / MD | Direct content | Yes (`document`) | Yes (same job) | Yes (worker) | Keyword immediately; semantic when embeddings exist |
+| CSV/JSON/XML/HTML/SVG/code/YAML/TOML | Direct content | Yes (`document`) | Yes (same job) | Yes (worker) | Keyword immediately; semantic when embeddings exist |
 
-Calling DOCX/XLSX/MD "semantically indexed" would be false. The renderer index can embed their
-`content` when the UI upload path runs `ragService.indexDocument`, but the Rust chunk pipeline
-does not touch them.
+Schema v45 adds `document` to the `assets` CHECK. Text formats use the SAME
+`chunks`/`chunk_embeddings`/`chunk_questions`/`question_embeddings` store as a PDF, and a deleted
+`document` asset cascades exactly like a PDF/image asset.
+
+A failed DOCX/XLSX extraction stores a bracketed placeholder and gets **no** asset, so it stays
+keyword-only; indexing a placeholder would put a fabricated sentence into the semantic index.
+Embeddings require the local `nomic-embed-text` runtime; without it, chunks remain
+keyword-searchable and the retrieval label says so.
 
 ---
 

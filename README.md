@@ -443,3 +443,17 @@ escapes LIKE metacharacters, must match the batch's titles and returns rows in t
 order. Native acceptance: **76/76** on an isolated data root with a deterministic fixture model (the
 real authority, transaction, IPC, SQLite and UI); Rust batch tests **12/12**. Evidence:
 [`docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`](docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md).
+
+### Unified text semantic retrieval (development tree, uncommitted)
+
+Every text-extractable Notebook source now enters the same RAG pipeline as a PDF. Schema v45 adds
+`document` assets; the ingest worker chunks the text already extracted at upload, embeds it with
+the local `nomic-embed-text`, and builds the same synthetic-question index. No second parser and no
+second vector store. A failed DOCX/XLSX extraction stays keyword-only. Deletion cascades text
+assets exactly like PDF/image assets, and a late write cannot resurrect a deleted source. Native
+acceptance: **111/111** on an isolated data root — PDF/MD/DOCX/TXT/XLSX each produced a 768-d
+vector, a cross-format contradiction returned both dates, a spreadsheet returned its numeric
+requirement, a paraphrase produced real semantic hits (0.417–0.586), cross-notebook evidence was
+excluded, deletion removed the text chunks/vectors/jobs, and a restart resurrected nothing; an evidence-grounded task plan proposed one task (wrote nothing) and applied exactly once. The
+historical 2026-11-05 deletion evidence is preserved; the new evidence is in
+[`docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`](docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/).

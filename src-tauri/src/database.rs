@@ -1117,7 +1117,7 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
         r#"CREATE TABLE IF NOT EXISTS assets (
             id TEXT PRIMARY KEY,
             project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
-            type TEXT NOT NULL CHECK(type IN ('pdf', 'image')),
+            type TEXT NOT NULL CHECK(type IN ('pdf', 'image', 'document')),
             name TEXT NOT NULL,
             path TEXT NOT NULL,
             mime TEXT NOT NULL,
@@ -3309,6 +3309,114 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         }
     }
 
+    // Schema v45 (2026-11-06): text sources enter the SAME asset/chunk/embedding
+    // pipeline as PDFs. The only schema obstacle was `assets.type`, whose CHECK
+    // (written when only PDFs/images had assets) admitted just 'pdf'/'image'.
+    // SQLite cannot relax a CHECK in place, so the table is rebuilt with
+    // `'document'` added. The rebuild preserves every row, every child FK
+    // (asset_text, asset_vision, asset_vision_revisions, chunks, ingest_jobs,
+    // doc_notes) and the three indexes; `PRAGMA foreign_keys` is disabled ONLY
+    // around the rebuild and restored on EVERY exit path.
+    //
+    // A fresh database is created with 'document' already in the CHECK, so the
+    // detection below skips the rebuild and only stamps the version.
+    if schema_version < 45 {
+        let assets_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        let needs_rebuild = !assets_sql.contains("'document'");
+
+        let result = if needs_rebuild {
+            let rebuild = r#"
+                BEGIN;
+                CREATE TABLE assets_v45 (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                    type TEXT NOT NULL CHECK(type IN ('pdf', 'image', 'document')),
+                    name TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    mime TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    source TEXT NOT NULL DEFAULT 'upload' CHECK(source IN ('upload', 'import', 'camera', 'telegram')),
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'processing', 'searchable', 'failed')),
+                    processing_error TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO assets_v45
+                    (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, processing_error, created_at, updated_at)
+                    SELECT id, project_id, type, name, path, mime, sha256, size_bytes, source, status, processing_error, created_at, updated_at
+                    FROM assets;
+                DROP TABLE assets;
+                ALTER TABLE assets_v45 RENAME TO assets;
+                CREATE INDEX IF NOT EXISTS idx_assets_project ON assets(project_id);
+                CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
+                CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type);
+            "#;
+
+            let r = (|| -> Result<(), String> {
+                conn.execute_batch("PRAGMA foreign_keys = OFF;")
+                    .map_err(|e| e.to_string())?;
+                conn.execute_batch(rebuild).map_err(|e| e.to_string())?;
+                let violations: i64 = conn
+                    .query_row(
+                        // Scope the check to the tables that reference `assets`.
+                        // A pre-existing dangling row elsewhere (restore reports
+                        // them rather than hiding them) is not something this
+                        // rebuild can introduce or fix; counting it here would
+                        // block the schema upgrade on every launch forever.
+                        "SELECT COUNT(*) FROM pragma_foreign_key_check WHERE \"table\" IN \
+                         ('asset_text', 'asset_vision', 'asset_vision_revisions', \
+                          'chunks', 'ingest_jobs', 'doc_notes')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if violations > 0 {
+                    return Err(format!(
+                        "assets rebuild left {} foreign-key violation(s)",
+                        violations
+                    ));
+                }
+                conn.execute_batch("COMMIT; PRAGMA foreign_keys = ON;")
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            })();
+            if r.is_err() {
+                let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+            }
+            r
+        } else {
+            Ok(())
+        };
+
+        match result {
+            Ok(()) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 45;");
+                println!(
+                    "[Database] Schema v45 migration complete (assets.type admits text documents)"
+                );
+            }
+            Err(e) => {
+                // A table REBUILD is transactional: any error rolled the whole
+                // change back, so v45 is NOT present. Unlike an additive
+                // migration, "already exists" is not success here; stamping the
+                // version would leave the old CHECK in place and every text
+                // upload would fail. Record the failure and retry next launch.
+                eprintln!(
+                    "[Database] Schema v45 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                    e
+                );
+                return Ok(());
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -3979,7 +4087,7 @@ mod events_occurrence_migration_tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 44);
+        assert_eq!(version, 45);
 
         let has_column: bool = conn
             .prepare("PRAGMA table_info(events)")
@@ -4024,7 +4132,7 @@ mod events_occurrence_migration_tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 44);
+        assert_eq!(version, 45);
         assert_eq!(
             occurrence_key(&conn, "unique-composite").as_deref(),
             Some("occ:v1:G:2000"),
@@ -4089,6 +4197,184 @@ mod events_occurrence_migration_tests {
         assert_eq!(keys, vec!["occ:v1:G:1", "occ:v1:G:1"]);
         // The statement list itself remains the production source of truth.
         assert!(EVENTS_OCCURRENCE_V44_MIGRATION[2].contains("idx_events_project_occurrence"));
+    }
+}
+
+#[cfg(test)]
+mod assets_document_type_migration_tests {
+    //! Schema v45 — text sources need an asset identity in the SAME chunk
+    //! pipeline. The old CHECK admitted only pdf/image, so this drives the real
+    //! rebuild against a real pre-v45 database and proves rows, children and FK
+    //! integrity survive.
+    use super::run_migrations;
+    use rusqlite::Connection;
+
+    const PRE_V45_ASSETS: &str = "CREATE TABLE assets (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        type TEXT NOT NULL CHECK(type IN ('pdf', 'image')),
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'upload' CHECK(source IN ('upload', 'import', 'camera', 'telegram')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'processing', 'searchable', 'failed')),
+        processing_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );";
+
+    const PRE_V45_CHUNKS: &str = "CREATE TABLE chunks (
+        id TEXT PRIMARY KEY,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        chunk_index INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        token_estimate INTEGER NOT NULL DEFAULT 0,
+        char_count INTEGER NOT NULL DEFAULT 0,
+        page_number INTEGER,
+        section_title TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE(asset_id, chunk_index)
+    );";
+
+    #[test]
+    fn v45_admits_document_assets_and_preserves_rows_and_children() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The pre-v45 assets table references projects; satisfy the FK target
+        // before the test inserts (run_migrations skips an existing table).
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY);")
+            .unwrap();
+        conn.execute_batch(PRE_V45_ASSETS).unwrap();
+        conn.execute_batch(PRE_V45_CHUNKS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+             VALUES ('a-image', NULL, 'image', 'photo.png', 'p', 'image/png', 's', 1, 'upload', 'searchable', 1, 1);
+             INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+             VALUES ('a-pdf', NULL, 'pdf', 'drawing.pdf', 'p', 'application/pdf', 's', 1, 'upload', 'searchable', 1, 1);
+             INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at)
+             VALUES ('c1', 'a-pdf', 0, 'body', 1, 4, 1);
+             PRAGMA user_version = 44;",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 45);
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("'document'"), "{}", sql);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM assets", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        conn.execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+             VALUES ('a-doc', NULL, 'document', 'requirements.md', 'p', 'text/markdown', 's', 1, 'upload', 'pending', 1, 1)",
+            [],
+        )
+        .expect("v45 must admit a document asset");
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(violations, 0, "the rebuild must preserve FK integrity");
+    }
+
+    #[test]
+    fn v45_is_not_blocked_by_a_preexisting_violation_outside_the_asset_graph() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY);")
+            .unwrap();
+        conn.execute_batch(PRE_V45_ASSETS).unwrap();
+        conn.execute_batch(PRE_V45_CHUNKS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+             VALUES ('a-pdf', NULL, 'pdf', 'drawing.pdf', 'p', 'application/pdf', 's', 1, 'upload', 'searchable', 1, 1);
+             CREATE TABLE unrelated_parent (id TEXT PRIMARY KEY);
+             CREATE TABLE unrelated_child (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES unrelated_parent(id));
+             PRAGMA foreign_keys = OFF;
+             INSERT INTO unrelated_child (id, parent_id) VALUES ('c1', 'missing-parent');
+             PRAGMA foreign_keys = ON;
+             PRAGMA user_version = 44;",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 45, "an unrelated dangling row must not block v45");
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("'document'"), "{}", sql);
+        // The migration neither hides nor "fixes" the pre-existing problem.
+        let still_present: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_check WHERE \"table\" = 'unrelated_child'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(still_present, 1);
+    }
+
+    #[test]
+    fn a_failed_rebuild_does_not_stamp_v45_or_lose_the_old_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY);")
+            .unwrap();
+        conn.execute_batch(PRE_V45_ASSETS).unwrap();
+        conn.execute_batch(PRE_V45_CHUNKS).unwrap();
+        // Inject a failure: the rebuild's CREATE TABLE assets_v45 collides with
+        // a pre-existing table, so the transactional rebuild rolls back.
+        conn.execute_batch(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+             VALUES ('a-pdf', NULL, 'pdf', 'drawing.pdf', 'p', 'application/pdf', 's', 1, 'upload', 'searchable', 1, 1);
+             CREATE TABLE assets_v45 (id TEXT);
+             PRAGMA user_version = 44;",
+        )
+        .unwrap();
+
+        run_migrations(&conn).expect("a failed migration reports via the version, not Err");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 44, "a rolled-back rebuild must not advance the version");
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assets'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!sql.contains("'document'"), "the old table must survive {}", sql);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM assets", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1,
+            "no asset row may be lost by a failed rebuild"
+        );
     }
 }
 
@@ -4566,7 +4852,7 @@ mod b3_v43_migration_tests {
                 .unwrap();
             // v43 is no longer the newest migration (v44 follows it), but a
             // complete run must still have applied v43 before advancing.
-            assert_eq!(version, 44, "the full migration run reaches the current version");
+            assert_eq!(version, 45, "the full migration run reaches the current version");
             b3_storage_readiness(&conn).expect("a complete v43 schema is ready");
 
             // Existing pre-v43 semantics survive: a row written with only the
@@ -4604,7 +4890,7 @@ mod b3_v43_migration_tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 44);
+        assert_eq!(version, 45);
         b3_storage_readiness(&conn).expect("still ready after a repeat run");
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM atlas_action_proposals", [], |r| r.get(0))
@@ -4655,7 +4941,7 @@ mod b3_v43_migration_tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 44, "a completed retry stamps through the current version");
+            assert_eq!(version, 45, "a completed retry stamps through the current version");
             b3_storage_readiness(&conn).expect("ready after the retry");
 
             let offset_default: String = conn
@@ -4698,7 +4984,7 @@ mod b3_v43_migration_tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 44);
+            assert_eq!(version, 45);
             b3_storage_readiness(&conn).expect("ready after the obstruction is cleared");
         }
     }

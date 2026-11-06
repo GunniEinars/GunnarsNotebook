@@ -381,6 +381,42 @@ fn create_ingest_job(asset_id: &str, asset_type: &str) -> Result<String, String>
     Ok(job_id)
 }
 
+/// Formats whose extracted text can be chunked by the EXISTING ingest
+/// pipeline (same `chunk_text`, `chunks`, `chunk_embeddings` and
+/// `chunk_questions` as PDF/image ingestion).
+///
+/// This is the one list. `knowledgebase_upload_file` uses it to decide whether a
+/// text source gets an asset row + ingest job, and `ingest_worker` uses the same
+/// predicate to route the job to the text processor instead of the PDF/OCR
+/// branch. Adding a format here is the only edit needed; it is deliberately not
+/// duplicated in a second catalogue.
+pub const TEXT_INDEXABLE_EXTENSIONS: &[&str] = &[
+    // Markdown / plain text
+    "md", "markdown", "txt", "text", "log",
+    // Office text formats with native extraction
+    "docx", "xlsx",
+    // Structured text the app already reads directly
+    "json", "csv", "xml", "html", "htm", "svg",
+    "css", "js", "ts", "jsx", "tsx", "py", "rs", "go", "java", "c", "cpp",
+    "h", "sql", "yaml", "yml", "toml",
+];
+
+pub fn is_text_indexable_extension(extension: &str) -> bool {
+    TEXT_INDEXABLE_EXTENSIONS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
+/// The `assets.type` used for text-indexed sources.
+///
+/// Schema v45 adds `document` to the assets CHECK. A text source is stored in
+/// the SAME asset pipeline as a PDF (one `chunks`/`chunk_embeddings`/
+/// `chunk_questions` store, cascade deletion, backup/restore), so it needs an
+/// asset identity; the asset carries the real file name/mime and the document
+/// row carries the real format. `ingest_worker` routes a `document` asset to
+/// the text processor, never to the PDF parser.
+pub const TEXT_ASSET_STORAGE_TYPE: &str = "document";
+
 /// Extract plain text from a DOCX file (Office Open XML = ZIP + XML).
 /// Module-level so ingest_worker can reuse it for DOCX ingestion.
 pub fn extract_docx_text(path: &std::path::Path) -> Result<String, String> {
@@ -1040,7 +1076,13 @@ pub async fn knowledgebase_upload_file(
         _ => ("binary", true, true),
     };
 
-    // Read file content — attempt real text extraction per format
+    // Read file content — attempt real text extraction per format.
+    //
+    // `text_extraction_ok` is deliberately narrow: it is true ONLY when a
+    // text-extractable format produced real content. A DOCX/XLSX failure stores
+    // a bracketed placeholder and must stay keyword-only; indexing a
+    // placeholder would put a fabricated sentence into the semantic index.
+    let mut text_extraction_ok = false;
     let content = if extension == "pdf" {
         // Use lopdf for PDF text extraction
         match extract_pdf_text(file_path) {
@@ -1061,7 +1103,10 @@ pub async fn knowledgebase_upload_file(
     } else if extension == "docx" || extension == "doc" {
         // Extract text from Word documents (Office Open XML)
         match extract_docx_text_local(file_path) {
-            Ok(text) => text,
+            Ok(text) => {
+                text_extraction_ok = true;
+                text
+            }
             Err(e) => {
                 println!("[KnowledgeBase] DOCX extraction failed: {}", e);
                 format!(
@@ -1074,7 +1119,10 @@ pub async fn knowledgebase_upload_file(
     } else if extension == "xlsx" || extension == "xls" {
         // Extract text strings from Excel spreadsheets
         match extract_xlsx_text(file_path) {
-            Ok(text) => text,
+            Ok(text) => {
+                text_extraction_ok = true;
+                text
+            }
             Err(e) => {
                 println!("[KnowledgeBase] XLSX extraction failed: {}", e);
                 format!(
@@ -1087,7 +1135,10 @@ pub async fn knowledgebase_upload_file(
     } else if !needs_ocr {
         // Plain text files — read directly
         match std::fs::read_to_string(file_path) {
-            Ok(text) => text,
+            Ok(text) => {
+                text_extraction_ok = true;
+                text
+            }
             Err(_) => {
                 let bytes =
                     std::fs::read(file_path).map_err(|e| format!("Failed to read file: {}", e))?;
@@ -1112,6 +1163,19 @@ pub async fn knowledgebase_upload_file(
         "pdf" => "pdf",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif" => "image",
         _ => "document",
+    };
+
+    // Text-extractable formats now enter the SAME asset/chunk/embedding
+    // pipeline as PDFs, from the text already extracted above. The guard is
+    // strict: a failed DOCX/XLSX extraction stored a placeholder and must stay
+    // keyword-only rather than index a fabricated sentence.
+    let text_indexable = text_extraction_ok
+        && is_text_indexable_extension(&extension)
+        && content.trim().len() >= 20;
+    let stored_asset_type = if text_indexable {
+        TEXT_ASSET_STORAGE_TYPE
+    } else {
+        asset_type
     };
 
     // Read the file ONCE: the SHA-256 below and — for images — the managed
@@ -1175,13 +1239,16 @@ pub async fn knowledgebase_upload_file(
             ));
         }
 
-        // Create asset record only for types the assets table supports (pdf + image).
-        // Other file types (xlsx, docx, txt, etc.) go straight to knowledge_base_documents.
-        if asset_type == "pdf" || asset_type == "image" {
+        // An asset row is the identity the chunk/embedding pipeline is keyed on.
+        // PDF/image keep their existing classes; an indexable text source is a
+        // `document` asset (schema v45) whose real format lives in the document
+        // row's type + metadata.extension. A text format we could not extract
+        // gets NO asset and stays keyword-only.
+        if asset_type == "pdf" || asset_type == "image" || text_indexable {
             conn.execute(
                 r#"INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
                    VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, 'upload', 'pending', ?8, ?8)"#,
-                rusqlite::params![&asset_id, &asset_type.to_string(), &file_name, &asset_path, &format!("application/{}", extension), &sha256, &(file_size as i64), now]
+                rusqlite::params![&asset_id, &stored_asset_type.to_string(), &file_name, &asset_path, &format!("application/{}", extension), &sha256, &(file_size as i64), now]
             ).map_err(|e| format!("Failed to create asset: {}", e))?;
         }
 
@@ -1229,13 +1296,17 @@ pub async fn knowledgebase_upload_file(
     })?;
 
     // Try to create ingest job AFTER transaction commits (to avoid deadlock).
-    // Only PDF and image types need background processing (OCR / vision analysis).
-    // Text-based types (xlsx, docx, txt, csv…) already have content extracted above.
-    if asset_type != "pdf" && asset_type != "image" {
-        println!("[KnowledgeBase] Skipping ingest job for text-based type: {}", asset_type);
+    // PDFs/images need OCR/vision; an indexable text source is already extracted
+    // but still needs the SAME background chunk + embedding pass, so it queues
+    // too. A text format that could not be extracted stays keyword-only.
+    if asset_type != "pdf" && asset_type != "image" && !text_indexable {
+        println!(
+            "[KnowledgeBase] No semantic index for '{}' ({}): extraction not available or not text-extractable; keyword search only",
+            file_name, extension
+        );
         return Ok(doc);
     }
-    match create_ingest_job(&asset_id, &asset_type) {
+    match create_ingest_job(&asset_id, stored_asset_type) {
         Ok(job_id) => {
             println!("[KnowledgeBase] Created ingest job: {}", job_id);
         }
@@ -2502,7 +2573,7 @@ pub fn conversation_delete(id: String) -> Result<bool, String> {
 pub struct Asset {
     pub id: String,
     pub project_id: Option<String>,
-    pub asset_type: String, // 'pdf' | 'image'
+    pub asset_type: String, // 'pdf' | 'image' | 'document' (schema v45)
     pub name: String,
     pub path: String,
     pub mime: String,

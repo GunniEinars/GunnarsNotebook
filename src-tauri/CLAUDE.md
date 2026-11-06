@@ -120,12 +120,20 @@ Rules:
 | 28 | `app_state` | key/value home for renderer records that had no table. `APP_STATE_V28_MIGRATION` |
 | 29 | `project_contacts.is_internal` | staff-vs-external flag for the Team page; also runs the contact-project-link backfill once. Plain `ALTER TABLE ADD COLUMN` + `extract_and_link_contacts_impl()` call, no new-table const |
 | 30 | `events.outlook_entry_id` | dedup key for the Outlook Calendar watcher (`calendarWatcher.ts`) — stops a still-open recurring meeting being re-created on every poll. Plain `ALTER TABLE ADD COLUMN` + partial index, no backfill |
+| 45 | `assets.type` admits `document` | text-extractable Notebook sources (MD/TXT/DOCX/XLSX/structured text) reuse the PDF chunk/embedding pipeline. SQLite cannot relax a CHECK, so the table is REBUILT with every row, six child FK references and three indexes preserved; `PRAGMA foreign_keys` is OFF only around the rebuild and restored on every exit path. Guard: `database::assets_document_type_migration_tests` |
 
 ### Detail worth knowing before editing these
 
 - **v20 `atlas_memory`** — columns are flattened (source / category / confidence / last_accessed /
   access_count / tags JSON); the command layer maps them back into a nested `metadata` object.
   Frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory` / `AtlasMemoryMeta`.
+- **v45 `assets.type`** — only a CHECK change, but SQLite has no `ALTER TABLE … DROP CONSTRAINT`.
+  The rebuild is the SQLite table-rebuild procedure (`CREATE assets_v45` → copy → `DROP assets` →
+  rename → recreate indexes) with foreign keys OFF for exactly that window; a failure rolls back
+  and does NOT stamp the version. The children (`asset_text`, `asset_vision`,
+  `asset_vision_revisions`, `chunks`, `ingest_jobs`, `doc_notes`) keep referencing `assets` by name
+  and survive because the rebuild runs in one transaction. A fresh database already contains
+  `document` in the base DDL, so the migration only stamps it.
 - **v21 `meeting_minutes`** — discriminator is `subtype`, **NOT** `type` (this cost a real bug). The
   full Verkís FS-013-05 `MeetingMinutesData` (nested `attendees[]` / `items[]`) is preserved verbatim
   in the `data` JSON column; scalars (meeting_title / meeting_no / meeting_date / language) are

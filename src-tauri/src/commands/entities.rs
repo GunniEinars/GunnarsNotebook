@@ -3449,7 +3449,7 @@ mod outlook_occurrence_tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 44);
+        assert_eq!(version, 45);
         let (unique, partial, columns) = index_shape(&conn).expect("occurrence index");
         assert!(unique, "the occurrence index must be UNIQUE");
         assert!(partial, "the occurrence index must be partial");

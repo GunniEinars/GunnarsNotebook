@@ -423,3 +423,21 @@ survive a restart once, and a replay creates nothing while recording its own tru
 Native **76/76** on unbundled `C4FC0635…478C6`; Rust batch tests **12/12** (including concurrency,
 project scope and LIKE escaping); focused renderer batch suites **48/48**.
 See `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.
+
+---
+
+## 2026-11-06 — unified text semantic retrieval (development tree, uncommitted)
+
+Markdown, TXT, DOCX, XLSX and the other already-supported text formats now enter the same RAG
+pipeline as a PDF. The upload extracts the text (unchanged); schema v45 adds a `document` asset
+type; the ingest worker reads the stored text, chunks it with the existing rules, embeds it with
+the existing local `nomic-embed-text`, and builds the same synthetic-question index. No second
+parser and no second vector store. A failed DOCX/XLSX extraction stays keyword-only because no
+placeholder is indexed. Deletion uses the same ownership/cascade/tombstone contract: the text
+chunk store re-checks a live document inside the purge's `BEGIN IMMEDIATE` transaction, and every
+vector write re-checks the source. Native acceptance on the unbundled build (SHA-256
+`FA26BA4B…CABB`) proved 5 formats each with a 768-d vector, a cross-format contradiction, a
+spreadsheet numeric answer, real paraphrase scores (0.417–0.586), cross-notebook isolation,
+deletion of chunks/vectors/jobs, an evidence-grounded task plan (one proposed task, written once on approval), and no restart resurrection: **111/111 assertions**. The historical
+2026-11-05 deletion evidence is preserved; the new evidence is in
+`docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`.

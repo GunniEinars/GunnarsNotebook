@@ -14,7 +14,7 @@ names the measured gap. `UNSUPPORTED` means no implementation exists.
 | How many executors? | One. `toolExecutor.execute()` dispatches every tool, including the Telegram / renderer bridge (`renderer_tool_bridge` ⇄ `rendererToolBridge.ts`). |
 | Tool catalogue | `toolSchemas.ts` advertises **128** tools. `LOCAL_TOOL_NAMES` has **105**; **23** are cloud-only. |
 | Native commands | ~**370** commands registered in `src-tauri/src/main.rs::generate_handler!`. |
-| Storage | SQLite schema **44**, WAL. Business rows persist. Conversation history is `ai_conversations`; durable operational state is `app_state`; the AI operation log is `ai_operations_log`. |
+| Storage | SQLite schema **45**, WAL. Business rows persist. Conversation history is `ai_conversations`; durable operational state is `app_state`; the AI operation log is `ai_operations_log`. |
 | Default cloud route | Fresh profile: `aiProvider='openrouter'`, `cloudProvider='openrouter'`, and an empty OpenRouter model resolves to the pinned `deepseek/deepseek-v4.1-flash-1017` (`lib/defaultCloudRoute.ts`). An explicit provider/model/endpoint always wins. |
 | Cloud consent | `lib/cloudConsent.ts`. Every chat/feature dispatch calls `authorizeCloudDispatch`. A provider selection is not consent. Request grants are content/payload/provider/model/endpoint/project/conversation-bound; the broad scope is the explicit 30-minute conversation grant. |
 | Mutation authority | `atlasRuntime/mutationAuthority.ts` + `chatAuthority.ts`. Separate from cloud consent. Chat grants come from the user's own words, are single-use, and are re-checked against the resolved target/project. |
@@ -44,9 +44,9 @@ only; **Gap** = measured limitation.
 | Notebook upload | Notebook Sources | `dialog_parse_and_upload_file` → asset/ingest | **no upload tool** | — | — | PASS-native (user action) | user action | `knowledge_base_documents`, assets, files | Atlas cannot upload a file |
 | Link an existing notebook to a project | Project/Notebook UI | `project_link_knowledge_base` | `link_notebook_to_project` **creates a new notebook** | yes | no | PARTIAL | user action / cloud tool | `project_knowledge_bases` | Atlas cannot attach an EXISTING notebook |
 | Document text extraction | Upload | Rust `extract_*`, PDF/OCR pipeline | — | — | — | PASS-native (Markdown + PDF content) | user action | `knowledge_base_documents.content` | — |
-| Document indexing | Upload/ingest | `ingest_worker` chunks assets; text docs stay whole | — | — | — | PARTIAL | — | `chunks`, embeddings for assets | text documents have no chunk/semantic index |
-| Keyword retrieval | Notebook / Atlas | `knowledgebase_query` legacy branch | `search_knowledge_base` | yes | yes | PASS-native (both tender dates) | read-only | match-centred excerpt (fixed this pass) | — |
-| Semantic retrieval | Notebook / Atlas | `knowledgebase_query` semantic branch | `search_knowledge_base` | yes | yes | PASS-native on the PDF asset | read-only | chunks + embeddings | mixed notebook used to hide text docs (fixed: text docs always searched) |
+| Document indexing | Upload/ingest | `ingest_worker` chunks every indexable source (PDF, MD, TXT, DOCX, XLSX, structured text) into the ONE asset pipeline | — | — | — | **PASS-native** (5 formats, 768-d vectors) | user action | `chunks`, `chunk_embeddings`, `chunk_questions`; schema v45 `document` assets | extraction failure stays keyword-only; embeddings need the local model |
+| Keyword retrieval | Notebook / Atlas | `knowledgebase_query` legacy branch + chunk TF fallback | `search_knowledge_base` | yes | yes | PASS-native (both tender dates) | read-only | match-centred excerpt | — |
+| Semantic retrieval | Notebook / Atlas | `knowledgebase_query` semantic branch (chunk + question vectors) | `search_knowledge_base` | yes | yes | **PASS-native across PDF/MD/DOCX/TXT/XLSX** (real `nomic-embed-text`, 768-d) | read-only | chunks + embeddings; live-source revalidation | relation is honest: a keyword hit is labelled keyword; no vectors means keyword fallback |
 | Report / document artefact | Notebook / chat | `create_document` → real bytes + `knowledgebase_add_document`; or `create_artifact` | `create_document`, `create_artifact` | yes | `create_document`/`create_artifact` not in local set | **PASS-native (real .md file + searchable source)** | artifact/document write grant | `knowledge_base_documents` + library file; read back | formal publication needs human approval |
 | Publish formal document | Results / Work Product | `publish_artifact` → Verkís DOCX + library | `publish_artifact` | yes | no | PASS-unit | **human approval (gated)** | `artifact_publications` + file | not exercised natively here |
 | Project status report from chat | Chat | `create_document` | `create_document` | yes | no | **PASS-native** | artifact/document grant (fixed) | file + source row | no auto-publish |
@@ -91,11 +91,11 @@ user message (surface-supplied, trusted)
    correct, but it reads as "Atlas did nothing" unless the refusal says why. The
    executor's refusal ends with `Nothing was changed.` and the claim checker
    corrects a false completion claim.
-2. **Text documents had no semantic index** and the legacy branch ran only when
-   semantic returned nothing, so one PDF hid every markdown source in a mixed
-   notebook. Fixed: text documents (no chunks for their asset) are always
-   keyword-searched, and both the Rust info line and the `search_knowledge_base`
-   result label say when both methods ran.
+2. **Text documents used to have no semantic index.** The previous pass made
+   them always keyword-searchable in a mixed notebook; this pass indexes their
+   extracted text through the SAME chunk/embedding pipeline as PDFs. An
+   extraction failure still stays keyword-only and says so; the Rust info line
+   and the `search_knowledge_base` label name the method that actually ran.
 3. **Long text documents returned their opening 200 characters** as the hit's
    evidence, not the passage that matched. Fixed: match-centred, character-safe
    excerpt (600 chars).
@@ -126,13 +126,15 @@ user message (surface-supplied, trusted)
 
 ## 6. Remaining gaps, prioritised by owner impact
 
-1. **Multi-task creation from one sentence.** Chat grants are single-use per
-   family; a plan of three tasks needs three turns (or an artifact/proposal flow).
-   This is an authority choice, not a bug. A bounded batch-create tool with one
-   explicit user confirmation would be the next product increment.
-2. **Text documents are not chunked/embedded.** Keyword retrieval works; semantic
-   retrieval does not see them. The ingest worker only processes assets. Fixing
-   this is the next retrieval increment.
+1. **Multi-task creation from one sentence — now implemented.** `create_tasks`
+   (one bounded batch grant, one atomic native transaction) and the reviewed
+   plan flow are closed in the batch-task increment. Remaining limit: one create
+   family per turn, and a stated count with no concrete items becomes a plan.
+2. **Text semantic retrieval — now implemented.** PDF/MD/TXT/DOCX/XLSX and
+   structured text share one chunk/embedding index. Remaining limits: embeddings
+   require the local `nomic-embed-text` runtime (otherwise honest keyword
+   fallback), and `assets.type='document'` is a storage class introduced by
+   schema v45 (the real format remains on the document row).
 3. **No first-class decision register.** Decisions are notes. A `decisions`
    register/tool would make the owner's "decisions" workflow explicit.
 4. **Atlas cannot attach an existing notebook to a project.** `link_notebook_to_project`

@@ -7198,3 +7198,51 @@ grant system. Two entry points, ONE validation/persistence path.
 - **Deliberate limits** — titles/owners/dates must be in the user's words (a paraphrase is
   refused); a stated count with no concrete items becomes a plan; local 4B batch quality is
   unmeasured; a changed field is a new batch (the unchanged sibling is skipped as an existing row).
+
+---
+
+## 2026-11-06 — unified text semantic retrieval (development tree, uncommitted)
+
+Every text-extractable Notebook source now enters the SAME RAG pipeline as a PDF: the upload
+extracts the text, a `document` asset is queued for `ingest_worker`, and the worker chunks the
+stored text into `chunks`, embeds each chunk with the existing local `nomic-embed-text`, and
+builds the same synthetic-question index. No second parser, no second vector store.
+
+- **Schema v45** adds `document` to `assets.type` (a table rebuild that preserves every row, child
+  FK and index, with `PRAGMA foreign_keys` off only around the rebuild). `process_pdf` routes a
+  `document` asset to `process_text_document`, which reads the text already extracted at upload
+  time — so the chunked text is exactly what the Notebook displayed.
+- **Formats:** Markdown, TXT, DOCX, XLSX, CSV/JSON/XML/HTML/SVG and common code/text files. A
+  DOCX/XLSX extraction failure stores a placeholder and gets NO asset, so it stays keyword-only
+  rather than indexing a fabricated sentence.
+- **Deletion is unchanged and mandatory.** The purge cascades `document` assets exactly like
+  PDF/image assets; `store_text_chunks` re-checks a live `knowledge_base_documents` row inside the
+  same `BEGIN IMMEDIATE` transaction as the purge, and the embedding loop re-checks before each
+  vector write. A delete during processing cannot be resurrected.
+- **Honest retrieval.** `knowledgebase_query` already merges semantic chunk hits with the legacy
+  keyword branch and labels each result (`semantic_chunk` / `keyword_chunk` / `legacy_document`).
+  If the embedding runtime is unavailable, chunks remain keyword-searchable and the label says so.
+  A low-relevance query can still return semantically near chunks (the existing 0.30 cosine
+  floor); the contract is that a DELETED or FOREIGN source is never returned, not that every query
+  returns nothing.
+- **Native proof** (`.e2e-tauri/document-deletion-lifecycle.mjs`, extended): a fresh project with
+  PDF, MD, DOCX, TXT and XLSX sources produced 1+ chunk and a 768-d `nomic-embed-text` vector for
+  every format; a contradiction query returned both the MD and DOCX dates; a spreadsheet query
+  returned the numeric requirement; a paraphrased query returned real semantic hits
+  (score 0.417–0.586); cross-project and deleted-source evidence were excluded; deletion removed
+  every deleted asset's chunks/vectors/jobs; a restart resurrected nothing; an evidence-grounded task plan proposed one task (wrote nothing) and applied exactly once. **111/111 assertions**
+  on the unbundled binary SHA-256 `FA26BA4B…CABB` (rebuilt after the review corrections below).
+- **Review correction — routing is by asset TYPE, never by file name.** `process_pdf` sends only a
+  `document` asset to `process_text_document`. A Telegram DOCX/TXT is stored as a `pdf` asset whose
+  document body is only a `[File: …]`/caption placeholder, so a name-based fallback would have
+  indexed that placeholder instead of the real Word text; it now stays on the real DOCX extractor.
+  Guard: `ingest_worker::text_index_tests::only_a_document_asset_uses_the_text_processor`.
+- **Review correction — v45 is not blocked by unrelated data.** The post-rebuild
+  `pragma_foreign_key_check` is scoped to the six tables that reference `assets`, so a pre-existing
+  dangling row elsewhere (which restore reports) cannot block the upgrade forever. A table REBUILD
+  is transactional, so an error never stamps v45; the version advances only on a committed rebuild.
+  Guards: `v45_is_not_blocked_by_a_preexisting_violation_outside_the_asset_graph` and
+  `a_failed_rebuild_does_not_stamp_v45_or_lose_the_old_table`.
+- **Residual:** embeddings require the local Ollama `nomic-embed-text` runtime; question
+  generation uses the local text model and is best-effort; schema v45 is the first schema change
+  since 44; no live cloud embedding is used or authorised.

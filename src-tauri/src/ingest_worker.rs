@@ -420,6 +420,14 @@ async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), Stri
     let asset = get_asset(&job.asset_id)?;
     let asset_path = &asset.path;
 
+    // A text-extractable source reuses this job type but NOT the PDF parser.
+    // Its text was already extracted at upload time and stored on the document;
+    // chunking it here puts it in the SAME chunk/embedding index as a PDF
+    // without a second parser or a second store.
+    if asset_uses_text_processor(&asset.asset_type) {
+        return process_text_document(app_handle, job, &asset).await;
+    }
+
     // Detect DOCX files before trying lopdf — they use the same PdfPreprocess job type
     let is_docx = asset_path.to_lowercase().ends_with(".docx") || asset_path.to_lowercase().ends_with(".doc");
 
@@ -547,6 +555,90 @@ async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), Stri
         word_count
     );
 
+    Ok(())
+}
+
+/// Index a text-extractable source (Markdown, TXT, DOCX, XLSX, structured
+/// text…) through the EXISTING chunk/embedding pipeline.
+///
+/// It does not re-parse the file: `knowledgebase_upload_file` already extracted
+/// the text and stored it on the document, so the chunked text is exactly what
+/// the Notebook displayed. Every persistence boundary re-checks that a live
+/// `knowledge_base_documents` row still references the asset — a delete that
+/// committed during processing must never be resurrected by a late write.
+async fn process_text_document(
+    app_handle: &AppHandle,
+    job: &IngestJob,
+    asset: &AssetInfo,
+) -> Result<(), String> {
+    update_job_step(app_handle, job, 20, "Reading extracted text")?;
+
+    if !asset_has_live_document(&job.asset_id)? {
+        return Err(
+            "the source document no longer exists; nothing was indexed".to_string(),
+        );
+    }
+
+    let content = load_document_content(&job.asset_id)?.ok_or_else(|| {
+        "the source document's text is unavailable; nothing was indexed".to_string()
+    })?;
+
+    if content.trim().is_empty() {
+        // Nothing to chunk. The document remains a valid, keyword-searchable
+        // source; it just has no semantic index.
+        mark_asset_searchable(&job.asset_id)?;
+        println!(
+            "[IngestWorker] Text document {} has no content; keyword-only",
+            asset.name
+        );
+        return Ok(());
+    }
+
+    let word_count = content.split_whitespace().count() as i32;
+    store_asset_text(&job.asset_id, &content, "native", word_count)?;
+
+    update_job_step(app_handle, job, 60, "Creating chunks")?;
+    let chunks = chunk_text(&content, 600); // same 600-token target as PDFs
+    store_text_chunks(&job.asset_id, &chunks)?;
+
+    update_job_step(app_handle, job, 78, "Generating embeddings")?;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        // Re-check at the persistence boundary: the embedding request is a
+        // network call and a delete can commit while it is in flight.
+        if !asset_has_live_document(&job.asset_id)? {
+            return Err(
+                "the source document was deleted while it was being indexed; no further vectors were stored"
+                    .to_string(),
+            );
+        }
+        match generate_embedding(chunk).await {
+            Ok(embedding) => {
+                if let Err(e) = store_embedding(&job.asset_id, idx as i32, &embedding) {
+                    eprintln!(
+                        "[IngestWorker] Failed to store embedding for text chunk {} (keyword fallback remains): {}",
+                        idx, e
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "[IngestWorker] Embedding failed for text chunk {} (keyword fallback remains): {}",
+                    idx, e
+                );
+            }
+        }
+    }
+
+    update_job_step(app_handle, job, 90, "Building retrieval index")?;
+    generate_and_store_questions(&job.asset_id, &chunks).await;
+
+    mark_asset_searchable(&job.asset_id)?;
+    println!(
+        "[IngestWorker] Text document indexed: {} ({} chunks, {} words; embeddings where the local model was available)",
+        asset.name,
+        chunks.len(),
+        word_count
+    );
     Ok(())
 }
 
@@ -2025,6 +2117,145 @@ fn store_vision_revision(
     Ok(revision_id)
 }
 
+/// True when at least one Notebook document still references this asset.
+///
+/// This is the authoritative source-existence check for the text indexing
+/// path. An asset can be shared by two documents: the asset (and its chunks)
+/// remains valid for the surviving document, which is exactly why the check is
+/// "a document references it", not "the document I started with exists".
+fn asset_has_live_document(asset_id: &str) -> Result<bool, String> {
+    let rows = database::query(
+        "SELECT COUNT(*) FROM knowledge_base_documents \
+         WHERE json_valid(metadata) AND json_extract(metadata, '$.assetId') = ?1",
+        &[&asset_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .map_err(|e| format!("Failed to verify the source document: {}", e))?;
+    Ok(rows.first().copied().unwrap_or(0) > 0)
+}
+
+/// Read the text already extracted at upload time for this asset.
+fn load_document_content(asset_id: &str) -> Result<Option<String>, String> {
+    let rows = database::query(
+        "SELECT content FROM knowledge_base_documents \
+         WHERE json_valid(metadata) AND json_extract(metadata, '$.assetId') = ?1 \
+         ORDER BY created_at DESC LIMIT 1",
+        &[&asset_id],
+        |r| r.get::<_, String>(0),
+    )
+    .map_err(|e| format!("Failed to read the source document: {}", e))?;
+    Ok(rows.into_iter().next())
+}
+
+fn mark_asset_searchable(asset_id: &str) -> Result<(), String> {
+    database::execute(
+        "UPDATE assets SET status = 'searchable', updated_at = ?2 WHERE id = ?1",
+        &[&asset_id, &chrono::Utc::now().timestamp_millis()],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Failed to update asset status: {}", e))
+}
+
+/// The first Markdown heading on a line, if any.
+///
+/// This is DELIBERATELY derived from the extracted text itself: the heading is
+/// present, so the chunk's `section_title` names real content. Nothing invents a
+/// page number or a spreadsheet address the extractor did not produce.
+fn markdown_heading(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = trimmed.get(hashes..)?.trim_start();
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest.to_string())
+    }
+}
+
+/// Carry the nearest heading across chunks so a chunk that begins mid-section
+/// still says which section it belongs to.
+fn section_title_for_chunk(chunk: &str, mut current: Option<String>) -> Option<String> {
+    for line in chunk.lines() {
+        if let Some(title) = markdown_heading(line) {
+            current = Some(title);
+        }
+    }
+    current
+}
+
+/// Store text-source chunks with their section context.
+///
+/// The source-existence check and the DELETE+INSERT share ONE write transaction
+/// (`BEGIN IMMEDIATE`) with the document purge, so a delete cannot interleave
+/// between "the document is live" and "the chunks are written".
+fn store_text_chunks(asset_id: &str, chunks: &[String]) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::with_transaction(|conn| -> Result<(), String> {
+        let live: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_base_documents \
+                 WHERE json_valid(metadata) AND json_extract(metadata, '$.assetId') = ?1",
+                rusqlite::params![asset_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed to verify the source document: {}", e))?;
+        if live == 0 {
+            return Err(
+                "the source document no longer exists; refusing to store its chunks".to_string(),
+            );
+        }
+
+        conn.execute(
+            "DELETE FROM chunks WHERE asset_id = ?1",
+            rusqlite::params![asset_id],
+        )
+        .map_err(|e| format!("Failed to delete old chunks: {}", e))?;
+
+        let mut section: Option<String> = None;
+        for (idx, text) in chunks.iter().enumerate() {
+            section = section_title_for_chunk(text, section);
+            let chunk_id = format!("{}_{}", asset_id, idx);
+            let token_estimate = (text.len() / 4) as i32;
+            let char_count = text.len() as i32;
+
+            conn.execute(
+                r#"INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, section_title, created_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+                rusqlite::params![
+                    &chunk_id,
+                    asset_id,
+                    idx as i32,
+                    text,
+                    token_estimate,
+                    char_count,
+                    section.as_deref(),
+                    now
+                ],
+            )
+            .map_err(|e| format!("Failed to store text chunk {}: {}", idx, e))?;
+        }
+
+        Ok(())
+    })
+}
+
+/// Whether this asset's text should be indexed from the document row rather
+/// than parsed from the file.
+///
+/// The asset TYPE is the decision, never the file name. A text source uploaded
+/// through the Notebook is stored as a `document` asset whose real text was
+/// already extracted and saved on the document row. But a Telegram DOCX is
+/// stored as a `pdf` asset whose document body is only a `[File: …]`
+/// placeholder — routing that by its `.docx` name would index the placeholder
+/// instead of the Word text, so it must stay on `process_pdf`'s DOCX extractor.
+fn asset_uses_text_processor(asset_type: &str) -> bool {
+    asset_type == crate::commands::TEXT_ASSET_STORAGE_TYPE
+}
+
 fn store_chunks(asset_id: &str, chunks: &[String]) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp_millis();
 
@@ -2973,5 +3204,183 @@ mod cloud_vision_selection_tests {
             model: None,
         };
         assert!(select_cloud_vision(&s, Some(&ds)).is_none());
+    }
+}
+
+// ============================================================================
+// UNIT TESTS — text-source indexing (same chunk/embedding pipeline as PDF)
+// ============================================================================
+
+#[cfg(test)]
+mod text_index_tests {
+    use super::*;
+
+    fn init(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "gn_text_index_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::database::init_database(path.to_str().unwrap()).expect("init db");
+        path
+    }
+
+    fn seed_kb(kb: &str) {
+        database::execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) \
+             VALUES (?1, 'KB', '', 1, 1)",
+            &[&kb],
+        )
+        .unwrap();
+    }
+
+    fn seed_asset(asset: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, 'pdf', 'requirements.md', 'C:/tmp/requirements.md', 'application/md', 'sha', 10, 'upload', 'pending', 1, 1)",
+            &[&asset],
+        )
+        .unwrap();
+    }
+
+    fn seed_doc(kb: &str, doc: &str, asset: &str, content: &str) {
+        let metadata = format!(r#"{{"assetId":"{}","extension":"md"}}"#, asset);
+        database::execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, ?2, 'requirements.md', ?3, 'markdown', ?4, 1, 1)",
+            &[&doc, &kb, &content, &metadata],
+        )
+        .unwrap();
+    }
+
+    fn count(sql: &str, params: &[&dyn rusqlite::ToSql]) -> i64 {
+        database::query(sql, params, |r| r.get::<_, i64>(0))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn text_extensions_are_a_single_shared_list() {
+        assert!(crate::commands::is_text_indexable_extension("md"));
+        assert!(crate::commands::is_text_indexable_extension("MD"));
+        assert!(crate::commands::is_text_indexable_extension("docx"));
+        assert!(crate::commands::is_text_indexable_extension("xlsx"));
+        assert!(crate::commands::is_text_indexable_extension("txt"));
+        assert!(!crate::commands::is_text_indexable_extension("pdf"));
+        assert!(!crate::commands::is_text_indexable_extension("png"));
+        assert!(!crate::commands::is_text_indexable_extension("zip"));
+    }
+
+    #[test]
+    fn only_a_document_asset_uses_the_text_processor() {
+        assert!(asset_uses_text_processor("document"));
+        // A Telegram DOCX/TXT is stored as a `pdf` asset with a placeholder
+        // document body. It must stay on process_pdf's real DOCX extractor,
+        // never be rerouted by its file name.
+        assert!(!asset_uses_text_processor("pdf"));
+        assert!(!asset_uses_text_processor("image"));
+
+        // Non-vacuity: the rule this replaced decided by FILE NAME, and really
+        // did match a Telegram DOCX — which is the regression being guarded.
+        fn old_name_rule(name: &str) -> bool {
+            std::path::Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(crate::commands::is_text_indexable_extension)
+                .unwrap_or(false)
+        }
+        assert!(old_name_rule("scope.docx"), "the old rule matched a Telegram DOCX");
+        assert!(old_name_rule("site-notes.txt"), "the old rule matched a Telegram TXT");
+        assert!(!asset_uses_text_processor("pdf"));
+    }
+
+    #[test]
+    fn section_titles_are_derived_only_from_text_that_is_really_there() {
+        assert_eq!(markdown_heading("# Alpha"), Some("Alpha".to_string()));
+        assert_eq!(markdown_heading("## Sheet: Deilt"), Some("Sheet: Deilt".to_string()));
+        assert_eq!(markdown_heading("####### too deep"), None);
+        assert_eq!(markdown_heading("#"), None);
+        assert_eq!(markdown_heading("ordinary prose"), None);
+
+        // A heading carries to the following chunk, and a later heading wins.
+        let first = section_title_for_chunk("# Alpha\n\ntext", None);
+        assert_eq!(first.as_deref(), Some("Alpha"));
+        let carried = section_title_for_chunk("more text", first);
+        assert_eq!(carried.as_deref(), Some("Alpha"));
+        let second = section_title_for_chunk("## Beta\n\ntext", carried);
+        assert_eq!(second.as_deref(), Some("Beta"));
+    }
+
+    #[test]
+    fn a_text_source_is_chunked_into_the_existing_tables_with_context() {
+        let path = init("chunks");
+        seed_kb("kb1");
+        seed_asset("a1");
+        seed_doc("kb1", "d1", "a1", "# Alpha\n\nAlpha body.\n\n## Beta\n\nBeta body.");
+
+        let chunks = vec![
+            "# Alpha\n\nAlpha body.".to_string(),
+            "More alpha body.".to_string(),
+            "## Beta\n\nBeta body.".to_string(),
+        ];
+        store_text_chunks("a1", &chunks).unwrap();
+
+        assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 3);
+        let sections = database::query(
+            "SELECT section_title FROM chunks WHERE asset_id = 'a1' ORDER BY chunk_index",
+            &[],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .unwrap();
+        assert_eq!(sections[0].as_deref(), Some("Alpha"));
+        assert_eq!(sections[1].as_deref(), Some("Alpha"));
+        assert_eq!(sections[2].as_deref(), Some("Beta"));
+
+        // The text is read back from the document, not re-parsed.
+        let loaded = load_document_content("a1").unwrap().unwrap();
+        assert!(loaded.contains("Alpha body"));
+
+        // A second indexing pass replaces, never duplicates.
+        store_text_chunks("a1", &chunks[..1]).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_deleted_source_cannot_be_given_new_chunks() {
+        let path = init("deleted");
+        seed_kb("kb1");
+        seed_asset("a1");
+        seed_doc("kb1", "d1", "a1", "# Alpha\n\nBody that must not be resurrected.");
+
+        store_text_chunks("a1", &["# Alpha\n\nBody".to_string()]).unwrap();
+        // Simulate the purge: the document and its derived rows go.
+        database::execute("DELETE FROM chunks WHERE asset_id = 'a1'", &[]).unwrap();
+        database::execute("DELETE FROM knowledge_base_documents WHERE id = 'd1'", &[]).unwrap();
+
+        let err = store_text_chunks("a1", &["# Alpha\n\nLate write".to_string()])
+            .expect_err("a late write must be refused");
+        assert!(err.contains("no longer exists"), "{err}");
+        assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 0);
+        assert!(!asset_has_live_document("a1").unwrap());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_shared_asset_keeps_its_chunks_for_the_surviving_document() {
+        let path = init("shared");
+        seed_kb("kb1");
+        seed_asset("a1");
+        seed_doc("kb1", "d1", "a1", "# Shared\n\nBody");
+        seed_doc("kb1", "d2", "a1", "# Shared\n\nBody");
+
+        database::execute("DELETE FROM knowledge_base_documents WHERE id = 'd1'", &[]).unwrap();
+        store_text_chunks("a1", &["# Shared\n\nBody".to_string()])
+            .expect("the surviving document keeps the source valid");
+        assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE asset_id = 'a1'", &[]), 1);
+        let _ = std::fs::remove_file(path);
     }
 }

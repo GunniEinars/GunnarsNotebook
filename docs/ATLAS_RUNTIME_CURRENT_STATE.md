@@ -3923,3 +3923,110 @@ one capped `create_tasks` call, or one reviewed task-plan set through `apply_wor
   `commands::entities::task_create_batch_tests` **12/12**; focused renderer batch suites **48/48**.
   Fake model only. Report:
   `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.
+
+---
+
+## 2026-11-06 — unified text semantic retrieval (Part B, development tree, uncommitted)
+
+The Notebook's RAG pipeline now indexes every text-extractable source, not only PDFs. The change
+is an EXTENSION of the existing pipeline: the upload already extracted the text, and the ingest
+worker now chunks that stored text into the SAME `chunks`, `chunk_embeddings`, `chunk_questions`
+and `question_embeddings` tables as a PDF. There is no second parser, no second vector store and no
+new embedding provider.
+
+### Actual per-format capability
+
+| Format | Extraction | Chunked | Embedded | Keyword | Semantic |
+|---|---|---|---|---|---|
+| PDF (native text) | `extract_pdf_text` at upload; worker re-extracts | yes | yes | yes | yes |
+| Markdown | `read_to_string` at upload | yes | yes | yes | yes |
+| TXT / text / log | `read_to_string` at upload | yes | yes | yes | yes |
+| DOCX | `extract_docx_text` at upload | yes | yes | yes | yes |
+| XLSX | `extract_xlsx_text` (per-sheet Markdown tables) | yes | yes | yes | yes |
+| CSV / JSON / XML / HTML / SVG / code / YAML / TOML | `read_to_string` at upload | yes | yes | yes | yes |
+| DOCX/XLSX with a FAILED extraction | placeholder content | **no** | **no** | yes | no — stays keyword-only, honestly reported |
+| Images | vision/OCR worker | chunks after OCR | yes | yes | yes |
+| Legacy `doc` (binary Word) | extraction fails | no | no | yes | no |
+
+### What changed
+
+- **Schema v45** adds `document` to `assets.type`. SQLite cannot relax a CHECK in place, so the
+  migration rebuilds `assets` with all rows, six child FKs and three indexes preserved;
+  `PRAGMA foreign_keys` is disabled only around the rebuild and restored on every exit path. A
+  fresh database is created with `document` already in the CHECK. Guard:
+  `database::assets_document_type_migration_tests`.
+- **Upload** creates a `document` asset and queues the SAME `PDF_PREPROCESS` job for an indexable
+  text format. `text_extraction_ok` is strict: a placeholder from a failed DOCX/XLSX extraction
+  gets NO asset and stays keyword-only.
+- **Worker** routes a `document` asset to `process_text_document`, which reads the text already
+  stored on the document (so the chunked text is exactly what the Notebook displayed), stores
+  `asset_text`, chunks with the existing `chunk_text`, embeds with the existing local
+  `nomic-embed-text`, and generates the same synthetic questions.
+- **Section context**: chunk `section_title` is derived from a Markdown heading actually present in
+  the text (including the `## Sheet` heading the XLSX extractor emits). No page number or cell
+  address is invented.
+- **Deletion**: `store_text_chunks` performs the live-document check and the DELETE+INSERT in ONE
+  `BEGIN IMMEDIATE` transaction (the purge uses the same), and the embedding loop re-checks the
+  source before every vector write. The existing purge cascades the `document` asset exactly like
+  a PDF/image asset. A delete during processing cannot be resurrected.
+- **Honest labels**: `knowledgebase_query` already labels `semantic_chunk`, `keyword_chunk` and
+  `legacy_document`; `retrieval_info` names the methods that actually ran. A missing embedding
+  runtime leaves chunks keyword-searchable and says so.
+
+### Native evidence
+
+`.e2e-tauri/document-deletion-lifecycle.mjs` (extended) on the unbundled binary SHA-256
+`FA26BA4B026D98199EAE1455352BE33D6D9ED550A998267ECDD9FEF05156CABB`:
+
+- five formats (PDF, MD, DOCX, TXT, XLSX) each produced at least one chunk and one 768-d
+  `nomic-embed-text` vector; a retained MD was also indexed;
+- `indexing-model-and-dimensions` recorded every vector as `nomic-embed-text:latest`, 768-d;
+- a contradiction query returned BOTH the MD date `2027-06-15` and the DOCX date `2027-07-01`;
+- a spreadsheet query returned the numeric `8%` contingency;
+- a paraphrase with no shared keywords returned real semantic hits (scores 0.417–0.586);
+- a cross-notebook query returned only the queried notebook's live assets;
+- deleting PDF, DOCX, XLSX, MD and PNG removed their documents, assets, chunks, vectors,
+  `asset_text`, jobs and renderer index rows; a restart resurrected nothing; a deleted source was
+  never cited; retained MD and TXT still answered;
+- an evidence-grounded task plan proposed one task (no task row was written), and "Create them."
+  created exactly one;
+- **111 assertions passed, 0 failed**. The historical 2026-11-05 deletion evidence is preserved;
+  this run's JSON/screenshot are in `docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`.
+
+Rust: full suite **801 passed / 0 failed / 12 ignored** (`--test-threads=1`); new text-index tests
+**6/6** and v45 migration **1/1**. Renderer: `tsc` 0, encoding/i18n 10/10, full suite **9,337
+passed / 1 failed / 25 skipped** (the pre-existing U+000C historical audit Markdown; deliberately
+not rewritten).
+
+### Review corrections (source-grounded)
+
+- **Routing is by asset TYPE, never by file name.** Only a `document` asset goes to
+  `process_text_document`. Telegram stores a DOCX/TXT as a `pdf` asset with a placeholder
+  document body, so a name-based fallback would have indexed `[File: …]` instead of the real Word
+  text; it now stays on `process_pdf`'s real DOCX extractor. Guard:
+  `ingest_worker::text_index_tests::only_a_document_asset_uses_the_text_processor` (asserts the
+  old name rule really matched a Telegram DOCX).
+- **v45 is not blocked by an unrelated pre-existing FK violation.** The post-rebuild
+  `pragma_foreign_key_check` is scoped to the six tables referencing `assets`; a restore-reported
+  dangling row elsewhere can no longer block the upgrade forever.
+- **A failed table rebuild never stamps v45.** The rebuild is transactional and the error arm
+  stops without advancing the version; guards cover both the blocked-v45 and rollback paths.
+  Re-verified on a copy of the production database: 110 assets and every child count unchanged,
+  schema 45, 0 FK violations, `document` insert + cascade works.
+
+### Limitations
+
+- Embeddings require the local Ollama `nomic-embed-text` runtime. When it is unavailable, chunks
+  are stored and keyword-searchable; no fake vector is written and no semantic claim is made.
+- No production path re-embeds a retained chunk-indexed document after the embedding runtime
+  returns; `documentIndexer.reindexAll` is renderer-legacy and has no caller. Re-upload is the
+  current path, and retrieval stays honestly keyword-only meanwhile.
+- Synthetic-question generation uses the local text model and is best-effort; its failure does not
+  fail the ingest or remove chunk-vector search.
+- A low-relevance query can return semantically near chunks (the existing 0.30 cosine floor). The
+  guarantee is source correctness (deleted/foreign evidence is never returned), not that an
+  irrelevant query returns nothing.
+- Embedding dimensions are guarded at query time (a length mismatch scores 0), but the stored
+  model id is not compared with the query model; a same-dimension model swap would score
+  meaninglessly rather than refuse.
+- No live cloud embedding is used or authorised; the embedding path is local-only.

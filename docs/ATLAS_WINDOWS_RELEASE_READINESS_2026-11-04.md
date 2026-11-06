@@ -714,3 +714,16 @@ native concurrent idempotency); Rust `task_create_batch_tests` **12/12**; focuse
 suites **48/48**; tsc 0; changed-file ESLint 0 errors. **No installer was built, nothing was
 installed, and no version was bumped.** Production remains 3.79.39-rc.1. Evidence:
 `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.
+
+## Addendum — 2026-11-06 text semantic retrieval (development tree, uncommitted)
+
+Schema **v45** adds `document` assets so Markdown, TXT, DOCX, XLSX and structured text enter the
+existing chunk/embedding pipeline. The migration rebuilds `assets` with rows, child FKs and indexes
+preserved. Native acceptance on the unbundled build (SHA-256 `FA26BA4B…CABB`) proved five formats
+each with a 768-d local `nomic-embed-text` vector, a cross-format contradiction, a spreadsheet
+numeric answer, real semantic paraphrase hits, cross-notebook isolation, full deletion of
+chunks/vectors/jobs, an evidence-grounded task plan (proposed without writes, applied once), and no restart resurrection: **111/111 assertions**. Rust **801 passed / 0
+failed / 12 ignored**; renderer **9,337 passed / 1 failed / 25 skipped** (the pre-existing U+000C
+historical audit Markdown); `tsc` 0; encoding/i18n 10/10. **No installer, install, version bump or
+push.** Production and its SQLite schema remain untouched. Evidence:
+`docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`.
