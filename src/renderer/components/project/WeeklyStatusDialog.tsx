@@ -9,13 +9,13 @@
  * - Refresh / re-generate
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription
 } from '../ui/dialog';
 import { Button } from '../ui/button';
-import { Globe, Loader2, Copy, Printer, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { Globe, Loader2, Copy, Printer, RefreshCw, CheckCircle2, Save } from 'lucide-react';
 import { generateWeeklyStatus, type WeeklyStatusReport, type StatusReportLanguage } from '../../lib/weeklyStatusService';
 import {
   WEEKLY_SECTION_LABELS,
@@ -24,6 +24,7 @@ import {
   weeklyReportPrintHtml,
 } from '../../lib/weeklyReportPresentation';
 import { printHtmlReport } from '../../lib/exportUtils';
+import { saveWeeklyReportArtifact } from '../../lib/weeklyReportArtifact';
 import { useToast } from '../ui/toast';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatDateLong } from '../../lib/dateFormat';
@@ -33,6 +34,12 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   projectId: string;
   projectName: string;
+  /**
+   * Open the project-owned Work Products surface. The dialog is mounted by the
+   * project page, so this is how a saved report becomes reachable without a
+   * Notebook (the artifact's project ownership is the authority).
+   */
+  onOpenWorkProducts?: () => void;
 }
 
 function Section({ title, content }: { title: string; content: string }) {
@@ -56,7 +63,13 @@ function Section({ title, content }: { title: string; content: string }) {
   );
 }
 
-export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName }: Props) {
+export function WeeklyStatusDialog({
+  open,
+  onOpenChange,
+  projectId,
+  projectName,
+  onOpenWorkProducts,
+}: Props) {
   const toast    = useToast();
   const { t }    = useTranslation(['project', 'common']);
   const appLang  = useSettingsStore((s) => s.language);
@@ -64,10 +77,20 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
   const [loading, setLoading]   = useState(false);
   const [report, setReport]     = useState<WeeklyStatusReport | null>(null);
   const [copied, setCopied]     = useState(false);
+  const [saving, setSaving]     = useState(false);
+  const [saved, setSaved]       = useState<{
+    artifactId: string;
+    revisionNumber: number;
+    status: 'created' | 'revision' | 'unchanged';
+  } | null>(null);
+  // `setSaving` is a render behind; two activations in one burst would both
+  // issue a write. The ref is set synchronously before the first await.
+  const saveInFlightRef = useRef(false);
 
   const generate = async (language: StatusReportLanguage = lang) => {
     setLoading(true);
     setReport(null);
+    setSaved(null);
     try {
       const r = await generateWeeklyStatus(projectId, projectName, language, {
         surface: 'interactive',
@@ -94,7 +117,10 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
    */
   const handleCopy = async () => {
     if (!report) return;
-    const text = weeklyReportCopyText(report, projectName);
+    // The report's OWN project name — the snapshot the user reviewed — not the
+    // page's current prop. Copy and the saved artifact must name the same
+    // snapshot even if the project is renamed while the dialog is open.
+    const text = weeklyReportCopyText(report, report.projectName);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -107,13 +133,57 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
 
   const handlePrint = () => {
     if (!report) return;
-    const ok = printHtmlReport(weeklyReportPrintHtml(report, projectName));
+    const ok = printHtmlReport(weeklyReportPrintHtml(report, report.projectName));
     if (ok) toast.success(t('project:reportSentToPrinter'));
     else toast.error(t('project:printDialogFailed'));
   };
 
+  /**
+   * Save the report the user is LOOKING AT as a draft work product. This is a
+   * connection to the existing artifact domain, not a new report (see
+   * `weeklyReportArtifact.ts`): no model call, no second generation, and it
+   * never publishes.
+   */
+  const handleSave = async () => {
+    if (!report || saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    setSaving(true);
+    try {
+      const outcome = await saveWeeklyReportArtifact({ projectId, report });
+      if (!outcome.ok) {
+        toast.error(t('project:weeklySaveFailed'), outcome.reason);
+        return;
+      }
+      setSaved({
+        artifactId: outcome.artifactId,
+        revisionNumber: outcome.revisionNumber,
+        status: outcome.status,
+      });
+      if (outcome.status === 'unchanged') {
+        toast.success(
+          t('project:weeklySaveUnchangedTitle'),
+          t('project:weeklySaveUnchangedDetail', {
+            title: outcome.title,
+            revision: outcome.revisionNumber,
+          })
+        );
+      } else {
+        toast.success(
+          t('project:weeklySavedTitle'),
+          t('project:weeklySavedDetail', {
+            title: outcome.title,
+            revision: outcome.revisionNumber,
+          })
+        );
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      setSaving(false);
+    }
+  };
 
   const lbl = WEEKLY_SECTION_LABELS[report?.language ?? lang];
+  const displayProjectName = report?.projectName ?? projectName;
   const incomplete = report ? weeklyReportIncompleteText(report, report.language) : '';
 
   return (
@@ -124,7 +194,7 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
             <div>
               <DialogTitle>{t('project:weeklyStatusReportTitle')}</DialogTitle>
               <DialogDescription className="text-xs mt-0.5">
-                {projectName} · {t('project:weeklyStatusReportSubtitle')}
+                {displayProjectName} · {t('project:weeklyStatusReportSubtitle')}
               </DialogDescription>
             </div>
             <Button
@@ -165,6 +235,24 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
               <div className="text-xs text-muted-foreground pb-1 border-b">
                 {lbl.period}: {formatDateLong(report.periodStart, report.language)} – {formatDateLong(report.periodEnd, report.language)}
               </div>
+              {saved && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-emerald-700" data-testid="weekly-report-saved">
+                    {t('project:weeklySavedHint', { revision: saved.revisionNumber })}
+                  </p>
+                  {onOpenWorkProducts && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      data-testid="weekly-report-open-work-products"
+                      onClick={onOpenWorkProducts}
+                    >
+                      {t('project:weeklyOpenWorkProducts')}
+                    </Button>
+                  )}
+                </div>
+              )}
               {incomplete && (
                 <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   {incomplete}
@@ -216,6 +304,15 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
                 </Button>
                 <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={handlePrint}>
                   <Printer className="h-3.5 w-3.5" />{t('common:print')}
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-8 text-xs gap-1.5"
+                  onClick={handleSave}
+                  disabled={saving}
+                >
+                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  {saving ? t('project:weeklySaving') : t('project:weeklySaveToWorkProducts')}
                 </Button>
               </>
             )}

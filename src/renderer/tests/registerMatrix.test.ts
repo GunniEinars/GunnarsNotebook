@@ -108,6 +108,9 @@ describe('every register reaches every surface it should', () => {
     const NOT_REGISTERS = new Set([
       'brief', 'costs', 'events', 'folder', 'gantt', 'handover',
       'knowledge', 'notes', 'tasks', 'time',
+      // Authored work products (artifacts) are documents, not a register row
+      // family; the tab lists the project's own artifacts without a Notebook.
+      'work-products',
     ]);
     const unlisted = tabs.filter((t) => !known.has(t) && !NOT_REGISTERS.has(t));
     expect(unlisted, 'new project tab: add it to REGISTERS or to NOT_REGISTERS').toEqual([]);

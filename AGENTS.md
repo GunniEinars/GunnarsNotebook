@@ -7318,3 +7318,35 @@ same durable record to the EXISTING weekly status generator. **No second report 
   untouched. Evidence: `docs/acceptance-evidence/2026-11-06-unified-project-reporting/`.
 - Limit: fixture evidence, not live-model quality. The weekly status report is a rendered report
   (Print/Copy); the durable file path is the work-product artifact proven above.
+
+### Durable weekly-report save — the reviewed preview, not a new generation (development tree)
+
+`WeeklyStatusDialog` now has **Save to Work Products**, which connects the REPORT THE USER IS
+LOOKING AT to the existing work-product (artifact) domain. `src/renderer/lib/weeklyReportArtifact.ts`
+builds artifact blocks from the reviewed `WeeklyStatusReport`, maps its captured `sources` to the
+existing revision `sourceManifest`, and calls the existing `artifactService.create` / `revise`. It is
+a CONNECT, not a second report engine: no model call, no new facts, no publication.
+
+- `WeeklyStatusReport` gained `projectId` and `sources` — the exact canonical rows the snapshot put
+  in front of the model, captured during the same read, never re-read at save time.
+- Series identity is the stored `templateKey` (`weekly_status_v1:<projectId>:<start>:<end>`). A first
+  save creates a draft; a later save for the same period appends a revision with `baseRevisionId`;
+  an identical retry is `unchanged`.
+- Saved revisions are immutable. A changed task or decision note does not move an existing revision;
+  the next explicit save appends N+1 with updated provenance. The old manifest still cites the rows
+  it was generated from.
+- A project mismatch, a frozen/closed/finished/unrecognised project, an archived series, an
+  ambiguous duplicate series and a failed read-back are refused with nothing written (or an explicit
+  unverified warning and no publication).
+- Save ≠ publish. The artifact is `draft`; `publish_artifact` is a separate, approval-gated action.
+- Found in the existing **Work Products** workspace — the owning project's own tab (no Notebook
+  required) or **Notebook → Work Products** — and reopened after a restart; the Sources drawer
+  shows the manifest.
+- Series identity is database-authoritative: `artifact_create` checks project + non-empty template
+  key inside one `BEGIN IMMEDIATE` transaction, so two processes cannot create the same
+  weekly-report series; the renderer re-reads and resolves as unchanged or exactly one revision.
+- Contract: `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`. Guards: `weeklyReportArtifact.test.ts`,
+  `weeklyStatusDialog.test.tsx`, `weeklyStatusConsent.test.ts`; native:
+  `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **27/27** on binary
+  `DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B`; evidence:
+  `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.

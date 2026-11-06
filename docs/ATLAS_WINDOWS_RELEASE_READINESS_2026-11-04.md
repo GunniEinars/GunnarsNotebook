@@ -789,3 +789,12 @@ Closeout correction: Copy and Print now use `weeklyReportPresentation.ts` (the d
 plus the live note read, never the model's raw markdown), the Print paragraph-filter defect is
 fixed, and a failed register read is a named `sourceReadFailures` entry disclosed in the prompt and
 the report. Guards: `weeklyReportPresentation.test.ts`, `weeklyStatusDialog.test.tsx`.
+
+Durable weekly-report save (development tree, uncommitted): the reviewed report can be saved from
+the existing Status Update dialog into the existing work-product domain through
+`weeklyReportArtifact.ts` → `artifactService.create/revise`. The saved draft carries the reviewed
+snapshot and a source manifest captured from the same read; a series is identified per project and
+reporting period and enforced by `artifact_create` inside one `BEGIN IMMEDIATE` transaction; later
+saves append immutable revisions; an identical retry is unchanged; save never publishes. The
+project's own **Work Products** tab lists and reopens the artifact without a linked Notebook. Contract: `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`. The release verdict and
+installed version are unchanged; this is a new development increment awaiting independent review.

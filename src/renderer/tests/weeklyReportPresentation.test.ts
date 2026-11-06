@@ -8,6 +8,7 @@
  * `## Recorded Decisions` block must not put words into the section the app owns.
  */
 import { describe, expect, it } from 'vitest';
+import { formatDateTime } from '../lib/dateFormat';
 import type { WeeklyStatusReport } from '../lib/weeklyStatusService';
 import {
   weeklyReportCopyText,
@@ -18,6 +19,7 @@ import {
 function report(overrides: Partial<WeeklyStatusReport> = {}): WeeklyStatusReport {
   return {
     language: 'en',
+    projectId: 'project-1',
     projectName: 'Synthetic Project',
     periodStart: '2026-10-30',
     periodEnd: '2026-11-06',
@@ -38,6 +40,7 @@ function report(overrides: Partial<WeeklyStatusReport> = {}): WeeklyStatusReport
     ],
     decisionsState: 'read',
     sourceReadFailures: [],
+    sources: [],
     generatedAt: 1,
     rawMarkdown: [
       '## Summary',
@@ -114,6 +117,15 @@ describe('weekly report Print', () => {
     expect(html).toContain('a &amp; b');
     expect(html).toContain('Project &lt;b&gt;');
     expect(html).not.toContain('<script>');
+  });
+
+  it('prints the report generation instant, not the moment Print was pressed', () => {
+    const generatedAt = Date.UTC(2026, 9, 30, 12, 34);
+    const html = weeklyReportPrintHtml(report({ generatedAt }), 'Synthetic Project');
+    // The printed document and the saved revision must name the SAME snapshot
+    // moment; a Print-time clock would silently disagree with the artifact.
+    expect(html).toContain(formatDateTime(generatedAt));
+    expect(html).not.toContain(formatDateTime(Date.now()));
   });
 
   it('prints the incomplete warning when a register read failed', () => {

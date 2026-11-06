@@ -4156,3 +4156,33 @@ artifact with the real consent prompt answered before dispatch, manifest + body 
 decision, restart re-open, production byte-identical). Evidence:
 `docs/acceptance-evidence/2026-11-06-unified-project-reporting/`. Fixture evidence, not live-model
 quality.
+
+### Part B2 — durable weekly-report save through the artifact domain (2026-11-06, uncommitted)
+
+The reviewed report can now be saved as a draft work product from the existing
+**Status Update** dialog. This is a CONNECT, not a second report system:
+`lib/weeklyReportArtifact.ts` maps the reviewed `WeeklyStatusReport` to the existing artifact blocks
+and revision `sourceManifest`, then calls the existing `artifactService.create` / `revise`. The
+report is not regenerated; the save path makes no model call and never publishes.
+
+- `WeeklyStatusReport` gained `projectId` and `sources` — the exact canonical rows the snapshot put
+  in front of the model, captured during the same read (never re-read at save time).
+- The report series is identified by the stored `templateKey`
+  `weekly_status_v1:<projectId>:<periodStart>:<periodEnd>`. A first save creates a draft; a later
+  save for the same period appends a revision with `baseRevisionId`; an identical retry is
+  `unchanged`.
+- Saved revisions are immutable history. A changed task or decision note does not move an existing
+  revision; the next explicit save appends N+1 with the updated provenance.
+- A project mismatch, a frozen/closed/finished/unrecognised project, an archived series, an
+  ambiguous duplicate series and a failed read-back are refused with nothing written (or an explicit
+  unverified warning and no publication).
+- The artifact is found in the existing **Work Products** workspace — the owning project's own
+  **Work Products** tab (no Notebook required) or **Notebook → Work Products** — and reopened after
+  a restart. The workspace's Sources drawer shows the manifest. `publish` remains a separate action.
+- Series identity is enforced by `artifact_create` inside one `BEGIN IMMEDIATE` transaction
+  (project + non-empty template key), so two app processes cannot create two artifacts for one
+  report period; the renderer re-reads the winner and resolves unchanged or one revision.
+- Contract and limits: `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`.
+- Evidence: `.e2e-tauri/one-atlas-durable-weekly-report.mjs` and
+  `docs/acceptance-evidence/2026-11-06-durable-weekly-report/` (see the report there for the exact
+  native result and binary hash).

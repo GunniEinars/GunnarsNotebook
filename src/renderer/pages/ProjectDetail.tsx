@@ -38,6 +38,7 @@ import { MeetingIntelligence } from '../components/project/MeetingIntelligence';
 import { HandoverView } from '../components/project/HandoverView';
 import { CostEstimatePanel } from '../components/cost-estimate/CostEstimatePanel';
 import { FolderBrowser } from '../components/project/FolderBrowser';
+import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { EmailRegister } from './EmailRegister';
 import { useToast } from '../components/ui/toast';
 import type { Project, Task, Note, CalendarEvent, KnowledgeBase } from '@/shared/types';
@@ -78,6 +79,7 @@ import {
   ToggleRight,
   Mail,
   FileCheck,
+  Layers,
   Gavel,
   GitMerge,
   Users,
@@ -684,6 +686,10 @@ export function ProjectDetail() {
             <CalendarDays className="h-4 w-4" />
             {t('project:pdTabEventsCount', { n: events.length })}
           </TabsTrigger>
+          <TabsTrigger value="work-products" className="gap-2">
+            <Layers className="h-4 w-4" />
+            {t('project:pdTabWorkProducts')}
+          </TabsTrigger>
           <TabsTrigger value="knowledge" className="gap-2">
             <BookOpen className="h-4 w-4" />
             {t('project:pdTabKnowledgeCount', { n: linkedKnowledgeBases.length })}
@@ -898,6 +904,15 @@ export function ProjectDetail() {
               ))}
             </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="work-products" className="space-y-4">
+          {/* Project-owned work products. A saved report is owned by its
+              PROJECT, not by a Notebook, so this is the surface that finds and
+              reopens it when no notebook is linked. */}
+          <div className="flex h-[70vh] min-h-[520px] flex-col overflow-hidden rounded-md border">
+            <ArtifactWorkspace projectId={project.id} />
+          </div>
         </TabsContent>
 
         <TabsContent value="events" className="space-y-4">
@@ -1152,6 +1167,10 @@ export function ProjectDetail() {
       <WeeklyStatusDialog
         open={statusReportOpen}
         onOpenChange={setStatusReportOpen}
+        onOpenWorkProducts={() => {
+          setStatusReportOpen(false);
+          setActiveTab('work-products');
+        }}
         projectId={id || ''}
         projectName={project.name}
       />

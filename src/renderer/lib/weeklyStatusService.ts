@@ -40,6 +40,24 @@ export interface WeeklyReadFailure {
   message: string;
 }
 
+/**
+ * A canonical row the snapshot actually put in front of the model. The artifact
+ * save turns this into the revision's source manifest — never a fresh read, so
+ * a saved report's provenance is the evidence the user reviewed.
+ */
+export interface WeeklyReportSource {
+  sourceType:
+    | 'project'
+    | 'task'
+    | 'rfi'
+    | 'risk'
+    | 'change_order'
+    | 'transmittal'
+    | 'event'
+    | 'note';
+  sourceId: string;
+  label: string;
+}
 
 /**
  * A RECORDED project decision, carried deterministically from the live note
@@ -59,6 +77,8 @@ export interface WeeklyDecisionNote {
 
 export interface WeeklyStatusReport {
   language: StatusReportLanguage;
+  /** The project this snapshot was generated for. The save path refuses a mismatch. */
+  projectId: string;
   projectName: string;
   periodStart: string;
   periodEnd: string;
@@ -82,6 +102,8 @@ export interface WeeklyStatusReport {
    * The report says so instead of presenting a failed read as an empty register.
    */
   sourceReadFailures: WeeklyReadFailure[];
+  /** Canonical rows this snapshot actually used, for the artifact source manifest. */
+  sources: WeeklyReportSource[];
   generatedAt: number;
   rawMarkdown: string;
 }
@@ -253,45 +275,76 @@ async function fetchWeekSnapshot(projectId: string) {
     if (isOpenTask(t)) return false;
     const doneTs = t.completedAt ?? t.updatedAt;
     return doneTs && doneTs >= weekAgo;
-  });
-  const inProgress = (tasks || []).filter((t: any) => t.status === 'in-progress' || t.status === 'review');
+  }).slice(0, 8);
+  const inProgress = (tasks || []).filter(
+    (t: any) => t.status === 'in-progress' || t.status === 'review'
+  ).slice(0, 6);
   const overdue    = (tasks || []).filter(
     (t: any) => isOpenTask(t) && t.dueDate && t.dueDate < now
-  );
+  ).slice(0, 4);
 
-  const newRfis      = (rfis || []).filter((r: any) => r.createdAt && r.createdAt >= weekAgo);
+  const newRfis      = (rfis || []).filter((r: any) => r.createdAt && r.createdAt >= weekAgo).slice(0, 4);
   const answeredRfis = (rfis || []).filter(
     (r: any) => r.status === 'answered' && r.updatedAt && r.updatedAt >= weekAgo
-  );
+  ).slice(0, 4);
   const openRfis     = (rfis || []).filter((r: any) => ['draft', 'submitted', 'under_review'].includes(r.status));
 
-  const newCos       = (cos || []).filter((c: any) => c.createdAt && c.createdAt >= weekAgo);
+  const newCos       = (cos || []).filter((c: any) => c.createdAt && c.createdAt >= weekAgo).slice(0, 3);
   const pendingCos   = (cos || []).filter((c: any) => ['draft', 'submitted', 'under_review', 'pending_approval'].includes(c.status));
 
   const sentTransmittals = (transmittals || []).filter(
     (t: any) => t.sentDate && t.sentDate >= weekAgo
-  );
+  ).slice(0, 3);
 
-  const criticalRisks = (risks || []).filter(isCriticalOpenRisk);
+  const criticalRisks = (risks || []).filter(isCriticalOpenRisk).slice(0, 2);
 
   const upcomingEvents = (events || []).slice(0, 5);
 
+  // Provenance is the rows THIS snapshot actually put in front of the model —
+  // exactly the slices above, not the whole register. Deduped by canonical
+  // identity so a task that is both in progress and overdue is one source.
+  const sources: WeeklyReportSource[] = [];
+  const seenSources = new Set<string>();
+  const addSource = (sourceType: WeeklyReportSource['sourceType'], id: unknown, label: unknown) => {
+    const sourceId = String(id ?? '').trim();
+    if (!sourceId) return;
+    const key = `${sourceType}:${sourceId}`;
+    if (seenSources.has(key)) return;
+    seenSources.add(key);
+    sources.push({
+      sourceType,
+      sourceId,
+      label: String(label ?? '').replace(/\s+/gu, ' ').trim().slice(0, 200),
+    });
+  };
+  for (const t of completedThisWeek) addSource('task', t.id, t.title);
+  for (const t of inProgress) addSource('task', t.id, t.title);
+  for (const t of overdue) addSource('task', t.id, t.title);
+  for (const r of newRfis) addSource('rfi', r.id, r.subject || r.rfiNo);
+  for (const r of answeredRfis) addSource('rfi', r.id, r.subject || r.rfiNo);
+  for (const c of newCos) addSource('change_order', c.id, c.title || c.coNumber);
+  for (const t of sentTransmittals) addSource('transmittal', t.id, t.title || t.refNo);
+  for (const r of criticalRisks) addSource('risk', r.id, r.title || r.description);
+  for (const e of upcomingEvents) addSource('event', e.id, e.title);
+  for (const decision of decisions.rows) addSource('note', decision.id, decision.title);
+
   return {
-    completedThisWeek: completedThisWeek.map((t: any) => t.title).slice(0, 8),
-    inProgress:        inProgress.map((t: any) => ({ title: t.title, priority: t.priority })).slice(0, 6),
-    overdue:           overdue.map((t: any) => ({ title: t.title, daysOverdue: Math.floor((now - t.dueDate) / 86400000) })).slice(0, 4),
-    newRfis:           newRfis.map((r: any) => r.subject || r.rfiNo).slice(0, 4),
-    answeredRfis:      answeredRfis.map((r: any) => r.subject || r.rfiNo).slice(0, 4),
+    completedThisWeek: completedThisWeek.map((t: any) => t.title),
+    inProgress:        inProgress.map((t: any) => ({ title: t.title, priority: t.priority })),
+    overdue:           overdue.map((t: any) => ({ title: t.title, daysOverdue: Math.floor((now - t.dueDate) / 86400000) })),
+    newRfis:           newRfis.map((r: any) => r.subject || r.rfiNo),
+    answeredRfis:      answeredRfis.map((r: any) => r.subject || r.rfiNo),
     openRfis:          openRfis.length,
-    newCos:            newCos.map((c: any) => ({ title: c.title || c.coNumber, cost: c.costImpact })).slice(0, 3),
+    newCos:            newCos.map((c: any) => ({ title: c.title || c.coNumber, cost: c.costImpact })),
     pendingCos:        pendingCos.length,
-    sentTransmittals:  sentTransmittals.map((t: any) => t.title || t.refNo).slice(0, 3),
-    criticalRisks:     criticalRisks.map((r: any) => r.title || r.description).slice(0, 2),
+    sentTransmittals:  sentTransmittals.map((t: any) => t.title || t.refNo),
+    criticalRisks:     criticalRisks.map((r: any) => r.title || r.description),
     upcomingEvents:    upcomingEvents.map((e: any) => ({ title: e.title, date: e.startDate ? formatDate(e.startDate) : '?' })),
     recordedDecisions: decisions.rows,
     decisionsState:    decisions.state,
     decisionsError:    decisions.error ?? '',
     sourceReadFailures,
+    sources,
   };
 }
 
@@ -455,9 +508,11 @@ export async function generateWeeklyStatus(
 
   const now     = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const generatedAt = Date.now();
 
   return {
     language,
+    projectId,
     projectName,
     periodStart:  weekAgo.toISOString().slice(0, 10),
     periodEnd:    now.toISOString().slice(0, 10),
@@ -468,7 +523,11 @@ export async function generateWeeklyStatus(
     decisionsState:    snap.decisionsState,
     ...(snap.decisionsError ? { decisionsError: snap.decisionsError } : {}),
     sourceReadFailures: snap.sourceReadFailures,
-    generatedAt:  Date.now(),
+    sources: [
+      { sourceType: 'project', sourceId: projectId, label: projectName },
+      ...snap.sources,
+    ],
+    generatedAt,
     rawMarkdown:  raw,
   };
 }

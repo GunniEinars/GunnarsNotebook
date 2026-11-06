@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 const generated = {
   language: 'en' as const,
+  projectId: 'project-1',
   projectName: 'Synthetic Project',
   periodStart: '2026-10-30',
   periodEnd: '2026-11-06',
@@ -34,6 +35,7 @@ const generated = {
   ],
   decisionsState: 'read' as const,
   sourceReadFailures: [],
+  sources: [],
   generatedAt: 1,
   rawMarkdown: [
     '## Summary',
@@ -54,6 +56,18 @@ const generated = {
 const generateWeeklyStatus = vi.fn(async () => generated);
 vi.mock('../lib/weeklyStatusService', () => ({
   generateWeeklyStatus: (...args: any[]) => (generateWeeklyStatus as any)(...args),
+}));
+
+const saveWeeklyReportArtifact = vi.fn(async () => ({
+  ok: true as const,
+  status: 'created' as const,
+  artifactId: 'art-1',
+  title: 'Weekly status report — Synthetic Project — 2026-11-06',
+  revisionId: 'rev-1',
+  revisionNumber: 1,
+}));
+vi.mock('../lib/weeklyReportArtifact', () => ({
+  saveWeeklyReportArtifact: (...args: any[]) => (saveWeeklyReportArtifact as any)(...args),
 }));
 
 const printHtmlReport = vi.fn(() => true);
@@ -128,6 +142,7 @@ async function generate() {
 
 beforeEach(() => {
   generateWeeklyStatus.mockClear();
+  saveWeeklyReportArtifact.mockClear();
   printHtmlReport.mockClear();
   clipboardWrite.mockClear();
 });
@@ -176,5 +191,21 @@ describe('WeeklyStatusDialog', () => {
     expect(html).toContain('The project is on track.');
     expect(html).toContain('Decision: BREEAM Excellent');
     expect(html).not.toContain('APPROVED by the board');
+  });
+
+  it('saves the reviewed report through the one artifact connection and shows the revision', async () => {
+    await mountOpen();
+    await generate();
+    await act(async () => {
+      findButton('Save to Work Products')!.click();
+    });
+    await flush(8);
+    expect(saveWeeklyReportArtifact).toHaveBeenCalledTimes(1);
+    expect(saveWeeklyReportArtifact.mock.calls[0][0]).toMatchObject({
+      projectId: 'project-1',
+      report: expect.objectContaining({ projectId: 'project-1' }),
+    });
+    const savedHint = document.body.querySelector('[data-testid="weekly-report-saved"]');
+    expect(savedHint?.textContent).toContain('revision 1');
   });
 });

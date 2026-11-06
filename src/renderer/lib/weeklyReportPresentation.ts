@@ -9,7 +9,7 @@
  */
 
 import { esc } from './exportUtils';
-import { formatDateLong } from './dateFormat';
+import { formatDateLong, formatDateTime } from './dateFormat';
 import type { StatusReportLanguage, WeeklyStatusReport } from './weeklyStatusService';
 import { weeklySourceLabel } from './weeklyReportSources';
 
@@ -140,7 +140,10 @@ export function weeklyReportCopyText(report: WeeklyStatusReport, projectName: st
 /** The complete HTML document handed to `printHtmlReport`. */
 export function weeklyReportPrintHtml(report: WeeklyStatusReport, projectName: string): string {
   const labels = WEEKLY_SECTION_LABELS[report.language];
-  const now = formatDateLong(Date.now(), report.language);
+  // The report's OWN generation instant, never the moment Print was pressed.
+  // The saved revision records `formatDateTime(report.generatedAt)`, so the
+  // printed document and the durable snapshot must name the same moment.
+  const generated = formatDateTime(report.generatedAt);
   const incomplete = weeklyReportIncompleteText(report, report.language);
 
   const section = (title: string, content: string) => {
@@ -193,7 +196,7 @@ body{margin:16mm;font-family:'Segoe UI',Arial,sans-serif;font-size:9.5pt;color:#
       report.periodEnd,
       report.language
     )}</div></div>
-    <div class="meta">${labels.generated} ${now}</div>
+    <div class="meta">${labels.generated} ${esc(generated)}</div>
   </div>
 </div>
 ${warning}

@@ -599,3 +599,39 @@ is a `CONNECT` inside the existing generator, not a second one:
 - Limits: fixture evidence, not live-model quality. The weekly status report is a rendered report
   (Print/Copy); the durable file path is the work-product artifact. Classification remains
   title-marker based.
+
+### Part B2 — the durable save connection (2026-11-06, uncommitted)
+
+The reviewed report could already be printed/copied, and a `weekly_report` artifact could already be
+created by a separate chat turn. The missing connection was between the TWO: no action saved the
+report the user was looking at into the existing work-product library.
+
+- **REUSE + CONNECT, no new engine.** `lib/weeklyReportArtifact.ts` builds artifact blocks from the
+  reviewed `WeeklyStatusReport`, maps its `sources` to the existing revision source manifest, and
+  writes through `artifactService.create` / `revise`. The existing block validator, lifecycle
+  authority and workspace are unchanged. See `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`.
+- **The snapshot, not a new generation.** The report object reviewed in the dialog is mapped
+  directly. No model call, no second report, no new facts. `WeeklyStatusReport` gained `projectId`
+  and `sources` (the exact rows the snapshot put in front of the model; captured during the same
+  read, never re-read at save time).
+- **Save is not publish.** The artifact is created as `draft`; this path never calls
+  `publish_artifact` and never writes an `artifact_publications` row. The dialog says so.
+- **One series per project + reporting period** via the stored `templateKey`
+  (`weekly_status_v1:<projectId>:<start>:<end>`). A first save creates; a later save for the same
+  period revises the same artifact with `baseRevisionId`; an identical retry is `unchanged`.
+- **Previous revisions are immutable.** Editing a task or a decision note does not move a saved
+  revision; the next explicit save appends revision N+1 and cites the updated evidence.
+- **Truthful refusals.** A mismatch between the dialog project and `report.projectId`, a
+  frozen/closed/finished/unrecognised project, an archived series, an ambiguous duplicate series and
+  a failed read-back are all refused with nothing written (or, for a read-back failure, an explicit
+  unverified warning and no publication).
+- **Limits.** No automatic save/publication and no multi-version merge. A project with NO linked
+  notebook is fully supported: the artifact is reachable from the owning project's own **Work
+  Products** tab (as well as Notebook → Work Products), because ownership is the project id. The
+  series check is database-authoritative inside `artifact_create`; a concurrent stale revision is
+  refused and retried explicitly.
+- **Native:** `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **27/27** on binary
+  `DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B` (save → reopen in the real
+  project Work Products tab and the Notebook workspace → restart → revise → idempotent retry → no
+  publication → decoy isolated → production byte-identical). Evidence:
+  `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.

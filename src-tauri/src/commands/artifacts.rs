@@ -730,6 +730,103 @@ pub fn artifact_revision_get(id: String) -> Result<Option<ArtifactRevision>, Str
     }
 }
 
+struct NewArtifactInput<'a> {
+    project_id: &'a str,
+    title: &'a str,
+    artifact_type: &'a str,
+    blocks: &'a serde_json::Value,
+    manifest: &'a serde_json::Value,
+    created_by: &'a str,
+    template_key: &'a str,
+}
+
+/// Insert an artifact and its first revision inside the CALLER'S transaction.
+///
+/// The caller MUST already hold `BEGIN IMMEDIATE` (`database::with_transaction`
+/// does): the project check, the template-series check and both inserts have to
+/// be one database-authoritative step. Two app processes that both saw an empty
+/// series will otherwise both insert, creating two artifacts and two revision
+/// chains for one weekly report. SQLite's write lock serialises them, so the
+/// second transaction sees the first row and refuses instead of duplicating it.
+fn create_artifact_row(
+    conn: &rusqlite::Connection,
+    input: &NewArtifactInput<'_>,
+) -> Result<String, String> {
+    let exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM projects WHERE id = ?1",
+            rusqlite::params![input.project_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if exists == 0 {
+        return Err(format!(
+            "No project with id \"{}\" exists — nothing was created.",
+            input.project_id
+        ));
+    }
+
+    // A non-empty template key is a SERIES identity (the weekly report uses
+    // `weekly_status_v1:<project>:<period>`). Exactly one artifact per project
+    // and series may exist; the check and the insert share one write lock.
+    if !input.template_key.is_empty() {
+        let duplicate: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM artifacts WHERE project_id = ?1 AND template_key = ?2",
+                rusqlite::params![input.project_id, input.template_key],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if duplicate > 0 {
+            return Err(
+                "A work product with this template key already exists for this project. \
+                 Nothing was created."
+                    .to_string(),
+            );
+        }
+    }
+
+    let artifact_id = new_id("art");
+    let revision_id = new_id("rev");
+    let now = now_ms();
+    let blocks_json = serde_json::to_string(input.blocks).map_err(|e| e.to_string())?;
+    let manifest_json = serde_json::to_string(input.manifest).map_err(|e| e.to_string())?;
+
+    conn.execute(
+        "INSERT INTO artifacts (id, project_id, title, artifact_type, status, template_key, \
+         current_revision_id, current_revision_number, published_document_id, created_by, \
+         created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, 'draft', ?5, ?6, 1, '', ?7, ?8, ?8)",
+        rusqlite::params![
+            artifact_id,
+            input.project_id,
+            input.title,
+            input.artifact_type,
+            input.template_key,
+            revision_id,
+            input.created_by,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, \
+         change_summary, source_manifest, created_by, created_at) \
+         VALUES (?1, ?2, 1, ?3, ?4, 'Initial version', ?5, ?6, ?7)",
+        rusqlite::params![
+            revision_id,
+            artifact_id,
+            input.title,
+            blocks_json,
+            manifest_json,
+            input.created_by,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(artifact_id)
+}
+
 /// Create an artifact and its first revision.
 ///
 /// `data`: `{ projectId, title, artifactType?, templateKey?, blocks, sourceManifest?, createdBy? }`
@@ -762,63 +859,22 @@ pub fn artifact_create(data: serde_json::Value) -> Result<ArtifactDetail, String
         .unwrap_or(serde_json::Value::Array(vec![]));
     validate_source_manifest(&manifest)?;
 
-    // The project must exist. Verified here rather than assumed, because an
-    // artifact for a project that does not exist is invisible in every view
-    // that scopes by project — the orphaned-contact failure, repeated.
-    let exists: i64 = {
-        let sql = "SELECT COUNT(*) FROM projects WHERE id = ?1";
-        database::query(sql, &[&project_id], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .next()
-            .unwrap_or(0)
-    };
-    if exists == 0 {
-        return Err(format!("No project with id \"{}\" exists — nothing was created.", project_id));
-    }
-
-    let artifact_id = new_id("art");
-    let revision_id = new_id("rev");
-    let now = now_ms();
     let created_by = str_field(&data, "createdBy", "user");
     let template_key = str_field(&data, "templateKey", "");
-    let blocks_json = serde_json::to_string(&blocks).map_err(|e| e.to_string())?;
-    let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
 
-    database::with_transaction(|conn| {
-        conn.execute(
-            "INSERT INTO artifacts (id, project_id, title, artifact_type, status, template_key, \
-             current_revision_id, current_revision_number, published_document_id, created_by, \
-             created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, 'draft', ?5, ?6, 1, '', ?7, ?8, ?8)",
-            rusqlite::params![
-                artifact_id,
-                project_id,
-                title,
-                artifact_type,
-                template_key,
-                revision_id,
-                created_by,
-                now
-            ],
+    let artifact_id = database::with_transaction(|conn| {
+        create_artifact_row(
+            conn,
+            &NewArtifactInput {
+                project_id: &project_id,
+                title: &title,
+                artifact_type: &artifact_type,
+                blocks: &blocks,
+                manifest: &manifest,
+                created_by: &created_by,
+                template_key: &template_key,
+            },
         )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, \
-             change_summary, source_manifest, created_by, created_at) \
-             VALUES (?1, ?2, 1, ?3, ?4, 'Initial version', ?5, ?6, ?7)",
-            rusqlite::params![
-                revision_id,
-                artifact_id,
-                title,
-                blocks_json,
-                manifest_json,
-                created_by,
-                now
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
     })?;
 
     load_detail(&artifact_id)
@@ -1565,6 +1621,33 @@ mod tests {
         result
     }
 
+    /// The same migrated on-disk database, but exposes the path so a test can
+    /// open a SECOND real connection and contend for the write lock.
+    fn with_db_path<T>(name: &str, f: impl FnOnce(&str) -> T) -> T {
+        let path = std::env::temp_dir().join(format!(
+            "gn_artifacts_concurrent_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::database::init_database(path.to_str().unwrap()).expect("init");
+        let result = f(path.to_str().unwrap());
+        let _ = std::fs::remove_file(&path);
+        result
+    }
+
+    fn open_second_connection(path: &str) -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open(path).expect("second connection");
+        conn.busy_timeout(std::time::Duration::from_millis(5000)).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+        conn
+    }
+
     fn seed_project(id: &str) {
         database::execute(
             "INSERT OR IGNORE INTO projects (id, name, description, type, status, color, created_at, updated_at, project_nr)
@@ -1621,6 +1704,113 @@ mod tests {
             assert!(err.contains("No project"), "{}", err);
             let rows = artifact_list(None).unwrap();
             assert!(rows.is_empty());
+        });
+    }
+
+    /// Two independent connections each believe the series is empty, exactly as
+    /// two app processes do. The first insert holds the write lock; the second
+    /// transaction must SEE the committed row and refuse. Result: one artifact,
+    /// one revision, no orphaned revision chain.
+    #[test]
+    fn concurrent_creation_of_one_template_series_is_exactly_once() {
+        with_db_path("template", |path| {
+            seed_project("p1");
+            let blocks = blocks_fixture();
+            let manifest = serde_json::json!([]);
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let mut handles = Vec::new();
+
+            for _ in 0..2 {
+                let path = path.to_string();
+                let blocks = blocks.clone();
+                let manifest = manifest.clone();
+                let barrier = barrier.clone();
+                handles.push(std::thread::spawn(move || {
+                    let conn = open_second_connection(&path);
+                    barrier.wait();
+                    conn.execute_batch("BEGIN IMMEDIATE").expect("begin immediate");
+                    let result = create_artifact_row(
+                        &conn,
+                        &NewArtifactInput {
+                            project_id: "p1",
+                            title: "Weekly status report — Synthetic — 2026-11-06",
+                            artifact_type: "weekly_report",
+                            blocks: &blocks,
+                            manifest: &manifest,
+                            created_by: "user",
+                            template_key: "weekly_status_v1:p1:2026-10-30:2026-11-06",
+                        },
+                    );
+                    if result.is_ok() {
+                        conn.execute_batch("COMMIT").expect("commit");
+                    } else {
+                        conn.execute_batch("ROLLBACK").expect("rollback");
+                    }
+                    result
+                }));
+            }
+
+            let results: Vec<Result<String, String>> =
+                handles.into_iter().map(|h| h.join().expect("thread")).collect();
+            let created = results.iter().filter(|r| r.is_ok()).count();
+            let refused = results.iter().filter(|r| r.is_err()).count();
+            assert_eq!(created, 1, "exactly one create must win: {:?}", results);
+            assert_eq!(refused, 1, "exactly one create must be refused: {:?}", results);
+            assert!(
+                results
+                    .iter()
+                    .filter_map(|r| r.as_ref().err())
+                    .any(|e| e.contains("already exists")),
+                "the loser must be refused by the series check, not by a generic failure: {:?}",
+                results
+            );
+
+            let artifacts: i64 = database::query(
+                "SELECT COUNT(*) FROM artifacts WHERE project_id = 'p1'",
+                &[],
+                |row| row.get(0),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+            let revisions: i64 = database::query(
+                "SELECT COUNT(*) FROM artifact_revisions",
+                &[],
+                |row| row.get(0),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+            assert_eq!(artifacts, 1, "one artifact series, never two");
+            assert_eq!(revisions, 1, "one initial revision, never an orphaned chain");
+        });
+    }
+
+    /// A template key is scoped to its project, and the empty key (every other
+    /// artifact type) is never treated as one shared series.
+    #[test]
+    fn template_series_is_scoped_to_project_and_empty_keys_never_conflict() {
+        with_db("template-scope", || {
+            seed_project("p1");
+            seed_project("p2");
+            let make = |project: &str, key: &str| {
+                artifact_create(serde_json::json!({
+                    "projectId": project,
+                    "title": format!("Report {}", key),
+                    "artifactType": "weekly_report",
+                    "templateKey": key,
+                    "blocks": blocks_fixture()
+                }))
+            };
+            make("p1", "weekly_status_v1:p1:2026-10-30:2026-11-06").expect("p1 series");
+            make("p2", "weekly_status_v1:p1:2026-10-30:2026-11-06")
+                .expect("the same key in another project is a different series");
+            make("p1", "").expect("empty key 1");
+            make("p1", "").expect("empty key 2");
+            assert_eq!(artifact_list(Some("p1".into())).unwrap().len(), 3);
+            assert_eq!(artifact_list(Some("p2".into())).unwrap().len(), 1);
         });
     }
 
