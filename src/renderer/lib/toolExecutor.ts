@@ -189,6 +189,7 @@ import { parseIsoDay } from './calendarSense';
 import { formatDate, formatTime, toIsoDate } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
+import { validateTaskBatch } from './taskBatch';
 import {
   applyPriceIndex,
   diffEstimates,
@@ -5373,6 +5374,30 @@ export class ToolExecutor {
           };
         }
 
+        case 'create_tasks': {
+          const rawTasks = toolCall.args?.tasks;
+          if (!Array.isArray(rawTasks) || rawTasks.length === 0) {
+            return {
+              content: 'A task batch needs at least one task. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const batchProject = await resolveTargetProject(
+            { projectId: toolCall.args?.projectId, _projectName: toolCall.args?._projectName },
+            context
+          );
+          if (batchProject.kind !== 'resolved') return projectResolutionError(batchProject);
+          const batch = await this.applyTaskBatch({
+            projectId: batchProject.id,
+            rawTasks,
+            mode: 'direct',
+            userMessage: context?.rawUserMessage,
+            context,
+            workingSet,
+          });
+          return { content: batch.content, metadata: batch.metadata };
+        }
+
         case 'create_task': {
           const { _projectName, task_name, deadline, ...taskData } = toolCall.args;
 
@@ -9649,12 +9674,92 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             projectId: proposalProjectId,
           });
           const persisted = await saveWorkflowState(convId, nextState);
-          const lines = proposalSet.items.map((i, n) => `${n + 1}. ${i.title} [${i.itemId}]`);
+          let lines = proposalSet.items.map((i, n) => `${n + 1}. ${i.title} [${i.itemId}]`);
+          let planHeader = `Proposed ${proposalSet.items.length} ${regKey} — NOTHING was created yet.`;
+          let planNotes = '';
+          if (regKey === 'task') {
+            // The reviewable PLAN: title, owner, due date, priority and evidence
+            // basis, with the problems the apply will refuse or skip already
+            // marked. A plan the user cannot inspect is not a plan they can
+            // approve.
+            const planProjectId = String(proposalProjectId ?? '').trim();
+            let planTasks: any[] = [];
+            let planContacts: any[] = [];
+            let planProjectName = '';
+            if (planProjectId) {
+              try {
+                planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
+              } catch {
+                planTasks = [];
+              }
+              try {
+                planContacts = await tauriAdapter.invoke<any[]>('contact:list');
+              } catch {
+                planContacts = [];
+              }
+              try {
+                const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
+                planProjectName = String(project?.name ?? '').trim();
+              } catch {
+                planProjectName = '';
+              }
+            }
+            const planCheck = validateTaskBatch(
+              proposalSet.items.map((item) => item.payload),
+              {
+                projectId: planProjectId,
+                mode: 'approved',
+                existingTasks: planTasks,
+                contacts: planContacts,
+                now: Date.now(),
+              }
+            );
+            lines = proposalSet.items.map((item, index) => {
+              const payload = (item.payload ?? {}) as Record<string, unknown>;
+              const bits: string[] = [];
+              const owner = String(payload.assignee ?? payload.owner ?? '').trim();
+              if (owner) bits.push(`owner ${owner}`);
+              const rawDue = payload.dueDate;
+              const rawDueText = String(rawDue ?? '').trim();
+              const parsedIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDueText)
+                ? parseIsoDay(rawDueText)
+                : null;
+              const due =
+                typeof rawDue === 'number'
+                  ? formatDate(rawDue)
+                  : parsedIso
+                    ? formatDate(parsedIso)
+                    : rawDueText;
+              if (due) bits.push(`due ${due}`);
+              const priority = String(payload.priority ?? '').trim();
+              if (priority) bits.push(`priority ${priority}`);
+              if (Array.isArray(item.sourceIds) && item.sourceIds.length > 0) {
+                bits.push(`${item.sourceIds.length} source${item.sourceIds.length === 1 ? '' : 's'}`);
+              }
+              const blocked = planCheck.blocked.find((b) => b.index === index);
+              const duplicate = planCheck.duplicates.find((d) => d.index === index);
+              const flag = blocked
+                ? `  ⚠ ${blocked.message}`
+                : duplicate
+                  ? '  ⚠ a task with this title, owner and due date already exists'
+                  : '';
+              return `${index + 1}. ${item.title}${bits.length ? ` — ${bits.join(' · ')}` : ''} [${item.itemId}]${flag}`;
+            });
+            planHeader =
+              `Proposed ${proposalSet.items.length} task${proposalSet.items.length === 1 ? '' : 's'}` +
+              (planProjectName ? ` for "${planProjectName}"` : '') +
+              ' — NOTHING was created yet.';
+            if (planCheck.blocked.length > 0 || planCheck.duplicates.length > 0) {
+              planNotes =
+                '\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.';
+            }
+          }
           return {
             content:
-              `Proposed ${proposalSet.items.length} ${regKey} — NOTHING was created yet. ` +
+              `${planHeader} ` +
               `The user can say "create the first two", "create them", or "don't create them yet".\n` +
               lines.join('\n') +
+              planNotes +
               (persisted ? '' : '\n(Note: this proposal could not be retained for later turns.)'),
             metadata: {
               workflowReferent: {
@@ -9715,6 +9820,94 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true, workflowApply: { setId: set.setId, preview: true, itemIds: requested } },
             };
           }
+
+          // ── A TASK set is applied as ONE validated, atomic batch ──────────
+          //
+          // The user approved this SET. The payloads come from the app-recorded
+          // proposal items — never from the model's arguments — so a later model
+          // response cannot widen or re-aim what was reviewed. `create_tasks`
+          // validates every item and the native transaction writes them together
+          // or not at all; blocked items are reported per task.
+          if (spec.tool === 'create_task') {
+            const selectedItems = requested
+              .map((id) => set.items.find((item) => item.itemId === id))
+              .filter((item): item is NonNullable<typeof item> => !!item);
+            const pending = selectedItems.filter(
+              (item) => item.state !== 'applied' && item.state !== 'dismissed'
+            );
+            const alreadyApplied = selectedItems.filter((item) => item.state === 'applied');
+            const dismissed = selectedItems.filter((item) => item.state === 'dismissed');
+            if (pending.length === 0) {
+              return {
+                content:
+                  dismissed.length > 0
+                    ? 'Those proposal items were dismissed, so nothing was created. Nothing was changed.'
+                    : `All ${alreadyApplied.length} of these tasks had already been created; nothing was duplicated. Nothing was changed.`,
+                metadata: {
+                  notApplied: true,
+                  workflowApply: {
+                    setId: set.setId,
+                    alreadyApplied: alreadyApplied.length,
+                    dismissed: dismissed.length,
+                  },
+                },
+              };
+            }
+            const batchProjectId = String(set.projectId ?? applyProjectId ?? '').trim();
+            if (!batchProjectId) {
+              return {
+                content:
+                  'I could not resolve the project this proposal belongs to, so no tasks were created. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            const batch = await this.applyTaskBatch({
+              projectId: batchProjectId,
+              rawTasks: pending.map((item) => ({ ...item.payload })),
+              mode: 'approved',
+              context,
+              workingSet,
+            });
+            let taskState = state;
+            const now = Date.now();
+            pending.forEach((item, position) => {
+              const outcome = batch.outcomes.find((o) => o.index === position);
+              if (!outcome) return;
+              if (outcome.status === 'created' || outcome.status === 'already_exists') {
+                const ref = outcome.task?.id
+                  ? {
+                      kind: 'task',
+                      id: String(outcome.task.id),
+                      label: String(outcome.task.title ?? item.title),
+                    }
+                  : outcome.existingId
+                    ? { kind: 'task', id: outcome.existingId, label: item.title }
+                    : undefined;
+                taskState = markProposalItemApplied(taskState, set.setId, item.itemId, ref, now);
+              } else {
+                taskState = markProposalItemFailed(
+                  taskState,
+                  set.setId,
+                  item.itemId,
+                  String(outcome.message ?? 'not created').slice(0, 200),
+                  now
+                );
+              }
+            });
+            const taskPersisted = await saveWorkflowState(convId, taskState);
+            return {
+              content: batch.content,
+              metadata: {
+                ...batch.metadata,
+                workflowApply: {
+                  setId: set.setId,
+                  batchId: batch.batchId,
+                  persisted: taskPersisted,
+                },
+              },
+            };
+          }
+
           const results: Array<Record<string, unknown>> = [];
           let workingState = state;
           for (const itemId of requested) {
@@ -14794,6 +14987,343 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         error: e instanceof Error ? e.message : String(e),
       });
     }
+  }
+
+  /**
+   * The ONE persistence path for a validated task BATCH (2026-11-06).
+   *
+   * Both producers use it:
+   *   • `create_tasks` — the user named the tasks in their own message;
+   *   • `apply_workflow_proposals` — the user approved a reviewed task plan.
+   *
+   * The renderer validates every item BEFORE the native call (title/owner/date
+   * provenance, owner ambiguity, duplicates, vocabulary), re-checks the project
+   * lifecycle at apply time, and the Rust transaction re-checks the project and
+   * writes all rows atomically. A replay of the same batch id returns the rows
+   * it already created, so a retry or restart never duplicates a task.
+   *
+   * The summary is computed from what the database RETURNED, never from the
+   * request: "Created N" is only said for N rows the batch created.
+   */
+  private async applyTaskBatch(params: {
+    projectId: string;
+    rawTasks: unknown[];
+    mode: 'direct' | 'approved';
+    userMessage?: string;
+    context?: any;
+    workingSet?: any;
+  }): Promise<{
+    content: string;
+    metadata: Record<string, unknown>;
+    applied: boolean;
+    outcomes: Array<{
+      index: number;
+      status: 'created' | 'already_exists' | 'blocked';
+      task?: any;
+      existingId?: string;
+      code?: string;
+      message?: string;
+    }>;
+    batchId: string;
+    created: any[];
+  }> {
+    const outcomes: Array<{
+      index: number;
+      status: 'created' | 'already_exists' | 'blocked';
+      task?: any;
+      existingId?: string;
+      code?: string;
+      message?: string;
+    }> = [];
+
+    const lifecycleBlock = await blockMutationForProjectId(params.projectId);
+    if (lifecycleBlock) {
+      return {
+        content: lifecycleBlock.content,
+        metadata: { ...(lifecycleBlock.metadata ?? {}), notApplied: true },
+        applied: false,
+        outcomes,
+        batchId: '',
+        created: [],
+      };
+    }
+
+    // A failed read cannot prove the absence of a duplicate. Fail closed.
+    let existingTasks: any[] = [];
+    try {
+      existingTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: params.projectId });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return {
+        content: `I could not read this project's tasks, so the batch was not created: ${msg}. Nothing was changed.`,
+        metadata: { notApplied: true },
+        applied: false,
+        outcomes,
+        batchId: '',
+        created: [],
+      };
+    }
+
+    // Contacts are optional evidence for OWNER AMBIGUITY. A failed read means we
+    // cannot prove a name is ambiguous; the owner is still bound to the user's
+    // own words (direct) or to the approved plan.
+    let contacts: any[] = [];
+    try {
+      // `contact_list` is global (it takes no project argument); the name match
+      // is about PEOPLE, and the caller still binds every owner to the user's
+      // words or to the approved plan.
+      contacts = await tauriAdapter.invoke<any[]>('contact:list');
+    } catch {
+      contacts = [];
+    }
+
+    const validation = validateTaskBatch(params.rawTasks, {
+      projectId: params.projectId,
+      mode: params.mode,
+      userMessage: params.userMessage,
+      existingTasks,
+      contacts,
+      now: Date.now(),
+    });
+
+    for (const duplicate of validation.duplicates) {
+      outcomes.push({
+        index: duplicate.index,
+        status: 'already_exists',
+        existingId: duplicate.existingId,
+        message: 'a task with this title, owner and due date already exists',
+      });
+    }
+    for (const blocked of validation.blocked) {
+      outcomes.push({
+        index: blocked.index,
+        status: 'blocked',
+        code: blocked.code,
+        message: blocked.message,
+      });
+    }
+
+    const titleAt = (index: number): string => {
+      const row = (params.rawTasks[index] ?? {}) as Record<string, unknown>;
+      return String(row.title ?? '').trim() || `item ${index + 1}`;
+    };
+    const blockedLine = (): string =>
+      outcomes
+        .filter((o) => o.status === 'blocked')
+        .map((o) => `${titleAt(o.index)} — ${o.message ?? 'not created'}`)
+        .join(' | ');
+
+    const refuseAll = (reason?: string): {
+      content: string;
+      metadata: Record<string, unknown>;
+      applied: false;
+      outcomes: typeof outcomes;
+      batchId: '';
+      created: [];
+    } => {
+      const blocked = outcomes.filter((o) => o.status === 'blocked').length;
+      const existing = outcomes.filter((o) => o.status === 'already_exists').length;
+      const parts: string[] = [];
+      if (reason) parts.push(reason);
+      if (existing > 0) {
+        parts.push(
+          `No new tasks were created — ${existing} already existed and ${existing === 1 ? 'was' : 'were'} not duplicated.`
+        );
+      }
+      if (blocked > 0) parts.push(`${blocked} could not be created: ${blockedLine()}`);
+      if (parts.length === 0) parts.push('No tasks were created.');
+      parts.push('Nothing was changed.');
+      return {
+        content: parts.join(' '),
+        metadata: {
+          notApplied: true,
+          taskBatch: {
+            batchId: '',
+            createdCount: 0,
+            existingCount: existing,
+            blockedCount: blocked,
+            outcomes: outcomes.map((o) => ({
+              index: o.index,
+              status: o.status,
+              id: o.task?.id ?? o.existingId,
+              title: titleAt(o.index),
+              code: o.code,
+              message: o.message,
+            })),
+          },
+        },
+        applied: false,
+        outcomes,
+        batchId: '',
+        created: [],
+      };
+    };
+
+    if (validation.errors.length > 0) {
+      return refuseAll(validation.errors[0].message);
+    }
+    if (validation.items.length === 0) {
+      return refuseAll();
+    }
+
+    // Stable, content-derived identity: a retry, a resumed apply or a restart
+    // presents the SAME id and the native transaction returns the rows it
+    // already wrote instead of inserting them again.
+    const identity = validation.items
+      .map((item) => `${item.title}|${item.assignee ?? ''}|${item.dueDate ?? ''}|${item.priority}`)
+      .join('\u0001');
+    let hash = 0xcbf29ce484222325n;
+    const prime = 0x100000001b3n;
+    for (const byte of new TextEncoder().encode(`${params.projectId}\u0002${identity}`)) {
+      hash ^= BigInt(byte);
+      hash = (hash * prime) & 0xffffffffffffffffn;
+    }
+    const batchId = `task-batch:${hash.toString(16).padStart(16, '0')}`;
+
+    let result: any;
+    try {
+      result = await tauriAdapter.invoke<any>('task:createBatch', {
+        projectId: params.projectId,
+        batchId,
+        tasks: validation.items.map((item) => ({
+          title: item.title,
+          description: item.description,
+          ...(item.assignee ? { assignee: item.assignee } : {}),
+          ...(item.dueDate !== undefined ? { dueDate: item.dueDate } : {}),
+          ...(item.startDate !== undefined ? { startDate: item.startDate } : {}),
+          priority: item.priority,
+          status: item.status,
+          ...(item.estimatedHours !== undefined ? { estimatedHours: item.estimatedHours } : {}),
+        })),
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return refuseAll(`The task batch was not created: ${msg}.`);
+    }
+
+    const createdRows: any[] = Array.isArray(result?.created) ? result.created : [];
+    const existingRows: any[] = Array.isArray(result?.existing) ? result.existing : [];
+    const replayed = result?.replayed === true;
+    const persistedRows = replayed ? existingRows : createdRows;
+
+    if (!replayed && persistedRows.length !== validation.items.length) {
+      // The native transaction is all-or-nothing. A mismatch means the rows
+      // were not returned as promised; report per item rather than claiming a
+      // count the database did not confirm.
+      validation.items.forEach((item) => {
+        outcomes.push({
+          index: item.index,
+          status: 'blocked',
+          code: 'NOT_PERSISTED',
+          message: 'the task was not confirmed by the write',
+        });
+      });
+      return refuseAll('The task batch could not be confirmed.');
+    }
+
+    validation.items.forEach((item, position) => {
+      const task = persistedRows[position];
+      if (!task?.id) {
+        outcomes.push({
+          index: item.index,
+          status: 'blocked',
+          code: 'NOT_PERSISTED',
+          message: 'the task was not confirmed by the write',
+        });
+        return;
+      }
+      outcomes.push({
+        index: item.index,
+        status: replayed ? 'already_exists' : 'created',
+        task,
+        ...(replayed ? { existingId: String(task.id) } : {}),
+      });
+    });
+
+    if (!replayed) {
+      for (const outcome of outcomes) {
+        const task = outcome.task;
+        if (outcome.status !== 'created' || !task?.id) continue;
+        if (params.workingSet) {
+          recordCreatedInto(params.workingSet, 'task', String(task.id), String(task.title ?? ''), params.projectId);
+        } else {
+          recordCreatedChat('task', String(task.id), String(task.title ?? ''), params.projectId);
+        }
+        if (params.context?.aiSource) {
+          recordAiCreation('task', String(task.id), String(task.title ?? ''), params.context.aiSource);
+        }
+        emitDataChanged(
+          { type: 'task', action: 'create', id: String(task.id), projectId: params.projectId },
+          { origin: 'atlas' }
+        );
+        eventBus.emit('task:created', { task }, params.projectId);
+        await this.logOperation({
+          sessionId: params.context?.sessionId || 'unknown',
+          toolName: 'create_tasks',
+          entityType: 'task',
+          entityId: String(task.id),
+          action: 'create',
+          args: {
+            title: task.title,
+            assignee: task.assignee,
+            dueDate: task.dueDate,
+            priority: task.priority,
+          },
+          result: `Created task "${task.title}"`,
+          undoData: { undoAction: 'delete', entityType: 'task' },
+        });
+      }
+    }
+
+    const createdCount = outcomes.filter((o) => o.status === 'created').length;
+    const existingCount = outcomes.filter((o) => o.status === 'already_exists').length;
+    const blockedCount = outcomes.filter((o) => o.status === 'blocked').length;
+    const applied = createdCount > 0;
+
+    const parts: string[] = [];
+    if (createdCount > 0) parts.push(`Created ${createdCount} task${createdCount === 1 ? '' : 's'}.`);
+    if (existingCount > 0) {
+      parts.push(
+        `${existingCount} already existed and ${existingCount === 1 ? 'was' : 'were'} not duplicated.`
+      );
+    }
+    if (blockedCount > 0) parts.push(`${blockedCount} could not be created: ${blockedLine()}`);
+    if (!applied) parts.push('No new tasks were created. Nothing was changed.');
+    if (applied && blockedCount > 0) {
+      // The created rows ARE applied. Say exactly what did not happen: the
+      // BLOCKED items were not created. "The rest of the batch was not applied"
+      // read as if the created tasks had not landed.
+      parts.push('The blocked item(s) were not created.');
+    }
+
+    return {
+      content: parts.join(' '),
+      metadata: {
+        ...(applied ? {} : { notApplied: true }),
+        taskBatch: {
+          batchId,
+          replayed,
+          createdCount,
+          existingCount,
+          blockedCount,
+          createdIds: outcomes
+            .filter((o) => o.status === 'created')
+            .map((o) => String(o.task?.id ?? '')),
+          outcomes: outcomes.map((o) => ({
+            index: o.index,
+            status: o.status,
+            id: o.task?.id ?? o.existingId,
+            title: o.task?.title ?? titleAt(o.index),
+            code: o.code,
+            message: o.message,
+          })),
+        },
+      },
+      applied,
+      outcomes,
+      batchId,
+      created: createdRows,
+    };
   }
 
   /**

@@ -301,6 +301,54 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'create_tasks',
+      description:
+        'Create a WHOLE batch of project tasks in ONE atomic transaction. Use this when the user explicitly names the tasks in THIS message (a numbered/bulleted list, or quoted titles with a multi-task cue) and asks you to create them. Every title must appear in the user\'s message; the application refuses a title it cannot find there. Use `propose_canonical_records` instead when the tasks would be GENERATED from documents, analysis or project context — that produces a plan the user reviews and approves with "create them". Never call `create_task` once per task for a batch: one batch is one decision, one `create_tasks` call.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tasks: {
+            type: 'array',
+            minItems: 2,
+            maxItems: 25,
+            description: 'The tasks, in the user\'s order. Every field comes from the user\'s message.',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Task title, copied from the user\'s list' },
+                description: { type: 'string', description: 'Task description, when the user supplied one' },
+                assignee: { type: 'string', description: 'Owner named in the user\'s message' },
+                dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format, as the user gave it' },
+                startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format, when given' },
+                priority: {
+                  type: 'string',
+                  enum: [...TASK_PRIORITIES],
+                  description: 'Task priority',
+                },
+                status: {
+                  type: 'string',
+                  enum: [...TASK_STATUSES],
+                  description: 'Initial task status (normally todo)',
+                },
+                estimatedHours: { type: 'number', description: 'Estimated hours, when given' },
+              },
+              required: ['title'],
+            },
+          },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Must exactly match one project or uniquely narrow to one; an ambiguous or unmatched name is refused.',
+          },
+        },
+        required: ['tasks'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'update_task',
       description:
         'Update one existing task. Identify it by id, or by `targetName` (its exact title); if you name neither, the app uses the task that is open or selected on screen ("this task"). Use status "archived" to take stale work off the board — NEVER mark something "done" that was not actually done, because completion metrics and project health are built on that. An ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
@@ -3291,6 +3339,7 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_project_profile',
   // Tasks
   'create_task',
+  'create_tasks',
   'update_task',
   'update_tasks',
   'check_schedule',

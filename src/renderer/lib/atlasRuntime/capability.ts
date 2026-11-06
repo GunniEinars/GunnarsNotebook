@@ -31,6 +31,7 @@
  */
 
 import { classifyTurn, extractReferences, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
+import { parseTaskBatchRequest } from './taskBatchRequest';
 import type { ArtifactTypeId } from '../artifacts/blocks';
 import { renderVisualInclusionLine, visualInclusionPolicy, type VisualInclusionPolicy } from '../artifacts/visualInclusion';
 import type { EnvelopeCapabilityHint } from './writeEnvelope';
@@ -1048,6 +1049,41 @@ function routeCapabilityCore(
     return decision('answer_in_chat', 'high', 'the request explicitly asked for no change');
   }
 
+  // ── A CONCRETE multi-task batch is a TASK request (2026-11-06) ──────────
+  //
+  // Checked before the document/durable-noun rules because a task TITLE is
+  // content, not a destination: the live batch "...8. Contract signing" is
+  // fine, but "4. Tender documents" made the whole request route to
+  // `create_artifact` — a document route for a task list. The concrete items
+  // (a list or several quoted titles) are the discriminator.
+  //
+  // A stated count with NO concrete items is a request for a PLAN: the app
+  // cannot name those tasks, so the model proposes them and the user approves.
+  const taskWord = /(?:\btasks?\b|verkþætt\p{L}*|verkþátt\p{L}*)/iu.test(authorityText);
+  if (taskWord && intent.verb === 'write') {
+    // `positiveRequestText` joins the clauses with spaces, which deliberately
+    // drops the LINE structure a numbered list relies on. The batch parser is
+    // read from the user's original message here (classification only — the
+    // AUTHORITY is separately parsed from the trusted message by
+    // `chatAuthority`).
+    const batchIntent = parseTaskBatchRequest(text);
+    if (batchIntent.isBatch) {
+      return decision(
+        'create_canonical_records',
+        'high',
+        'the user named a concrete batch of tasks to create'
+      );
+    }
+    if (batchIntent.statedCount >= 2) {
+      return decision(
+        'propose_canonical_records',
+        'high',
+        'the user asked for several tasks without naming them, so the application prepares a plan to approve',
+        { proposalRegister: 'task' }
+      );
+    }
+  }
+
   // ── Tasks FROM a document ───────────────────────────────────────────────
   //
   // Checked before the durable-noun rules: "Review this execution plan and
@@ -1487,6 +1523,8 @@ export function renderCapabilityForPrompt(
           : 'Set "register" to the register the user named.',
         'Pass the proposed records as "items", each an object of the arguments that register\'s create tool takes',
         '(for an RFI: subject, question, sentTo; for a risk or task: title, description/priority as relevant).',
+        'For a TASK include assignee, dueDate as YYYY-MM-DD, and priority when the evidence supports them — omit a',
+        'field rather than inventing one. The application validates every item and shows the user the complete plan.',
         'This is a PROPOSAL ONLY: do NOT call any create_* tool, do NOT claim anything was created, and do NOT say you saved anything. ' +
           'The application records the proposal set with its own ids; the user accepts it later with "create the first two" or "create them".',
         'These are DRAFTS the user reviews before anything is created: propose the records the request and the project context support, ' +
@@ -1567,6 +1605,17 @@ export function renderCapabilityForPrompt(
         // project row means LINKING the row that exists.
         'To relate a project record (a task, an RFI, a risk, a meeting) to the document, insert an entity link to the',
         'EXISTING row by the id you were shown — never create a register row to have something to link.'
+      );
+      break;
+    case 'create_canonical_records':
+      lines.push(
+        'Create ONLY the canonical records the user named in THIS message — never one more, and never a record the',
+        'message does not name.',
+        'If the user named SEVERAL tasks (a numbered/bulleted list, or several quoted titles), make ONE `create_tasks`',
+        'call containing every task. Do NOT call `create_task` once per task for a batch: one batch is one decision.',
+        'A task or register change you would GENERATE from documents, analysis or project context is NOT authorised',
+        'here — propose it (`propose_canonical_records`) and let the user approve the concrete plan.',
+        'Report exactly the number the tool confirms; never say every task was created when some were refused.'
       );
       break;
     case 'publish_artifact':

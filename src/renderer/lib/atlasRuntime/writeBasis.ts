@@ -248,7 +248,40 @@ function earliestRegisterOf(registers: Set<RegisterId>, text: string): RegisterI
     if (!Number.isFinite(index)) continue;
     if (!best || index < best.index) best = { id: spec.id, index };
   }
-  return best?.id;
+  if (!best) return undefined;
+  // "these eight PROJECT TASKS" / "verkefnis VERKÞÆTTIR": the project noun is a
+  // QUALIFIER and the following register noun is the head. Without this the
+  // clause was settled as a PROJECT create, `isProjectCreateRequest` correctly
+  // refused it (the noun is followed by "tasks"), and the TASK batch grant was
+  // never issued — a legitimate multi-task request got no authority at all.
+  if (best.id === 'project') {
+    const projectSpec = REGISTERS.find((spec) => spec.id === 'project');
+    let projectEnd = -1;
+    for (const pattern of projectSpec?.patterns ?? []) {
+      const re = pattern.global
+        ? new RegExp(pattern.source, pattern.flags.replace(/g/g, ''))
+        : pattern;
+      const match = re.exec(text);
+      if (match) projectEnd = Math.max(projectEnd, (match.index ?? 0) + match[0].length);
+    }
+    if (projectEnd >= 0) {
+      const after = text
+        .slice(projectEnd)
+        .replace(/^['\u2019]s?\b/iu, '')
+        .replace(/^\s+/, '');
+      for (const spec of REGISTERS) {
+        if (spec.id === 'project' || !registers.has(spec.id)) continue;
+        for (const pattern of spec.patterns) {
+          const re = pattern.global
+            ? new RegExp(pattern.source, pattern.flags.replace(/g/g, ''))
+            : pattern;
+          const match = re.exec(after);
+          if (match && (match.index ?? 999) <= 1) return spec.id;
+        }
+      }
+    }
+  }
+  return best.id;
 }
 
 /**

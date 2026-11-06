@@ -409,3 +409,17 @@ restart. Details:
 [`ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md) and
 [`ONE_ATLAS_CAPABILITY_MATRIX.md`](ONE_ATLAS_CAPABILITY_MATRIX.md). Committed locally; no
 installer, installation or push.
+
+## 2026-11-06 — batch task planning (closed locally)
+
+The new-project workflow's three separate task turns are replaced by one bounded batch. A user
+who names the tasks in one message gets `create_tasks` (one atomic transaction, one capped batch
+grant); a user who asks for a plan gets a reviewable proposal and one approval applies exactly the
+reviewed items. Validation covers title/owner/date provenance, impossible dates, vocabulary,
+ambiguous owners, duplicates, Frozen/Closed and cross-project substitution; a replay is idempotent
+per project, refuses a reused id whose titles differ, and replays in the batch's own item order.
+The approval turn is now a durable conversation turn: "Create them." and the verified result
+survive a restart once, and a replay creates nothing while recording its own truthful answer.
+Native **76/76** on unbundled `C4FC0635…478C6`; Rust batch tests **12/12** (including concurrency,
+project scope and LIKE escaping); focused renderer batch suites **48/48**.
+See `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.

@@ -6637,3 +6637,52 @@ Remaining gaps: one create per family per turn, text documents have no semantic 
 are notes, Atlas cannot upload/attach an existing notebook, and publication is approval-gated.
 Adversarial review then corrected four authority gaps (project-create object rule, bare `register`/`record` verbs, clause-? loss, `create_document` lifecycle) and re-ran **62/62** on case SHA-256 `0BC92897…AF1C`. Committed locally; no installer, push or production write. See
 `docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md` and `docs/ONE_ATLAS_CAPABILITY_MATRIX.md`.
+## 2026-11-06 — bounded batch task planning (development tree, uncommitted)
+
+Atlas can create a whole task batch from ONE explicit request without weakening the single-use
+grant system. Two entry points, ONE validation/persistence path.
+
+- **Explicit named batch** — `create_tasks` when the user names the tasks in THIS message (a
+  numbered/bulleted list, or at least two title-shaped quoted spans with a multi-task cue). One
+  bounded `batch` grant: `maxItems` = the concrete items (≤ 25), project-bound, consumed once;
+  `create_task` is deliberately NOT offered on that turn. Every title, owner and date must appear
+  in the user's message; an impossible date, an unknown priority/status, an owner matching more
+  than one contact, or an in-batch duplicate is refused per item. The model cannot add an item:
+  more than the cap, or a quoted injection, refuses the WHOLE call.
+- **Generated plan** — "review these requirements and prepare a project task plan" routes to
+  `propose_canonical_records` (register `task`). The plan shows title, project, owner, due date,
+  priority, evidence and ⚠ flags, and writes NOTHING. "Create them" / "create the first two" /
+  "Já, búðu þau til." applies exactly the app-resolved set: the controller mints a batch grant
+  bound to `setId` + `itemIds`, the payloads come from the app-recorded plan, and the model cannot
+  widen or re-aim it. "Hætta við tillöguna" creates zero.
+- **Persistence** — `task_create_batch` is one `BEGIN IMMEDIATE` transaction: the project exists
+  and is Active/not finished, every date is strict, then all rows. `batchId` (content-stable) is
+  stored in task metadata, so a retry/restart returns the rows it already created. Replay is
+  hardened at the persistence boundary: LIKE metacharacters in the id are escaped, a reused id
+  whose titles do not match the batch is refused, and returned rows are ordered by the batch's own
+  index so a drag-reorder cannot mis-map an approved item. Duplicate rows are skipped and
+  reported; blocked items are named; created counts are the database's, never the request's. One
+  operation-log row per created task with delete-undo.
+- **Partial success contract** — task items are independent. Every request is validated first;
+  the native transaction is atomic over the ACCEPTED subset; a blocked or ambiguous item is named
+  and never silently dropped, and an `already_exists` row is skipped, never duplicated. The
+  summary and `metadata.taskBatch` report `createdCount`, `existingCount` and `blockedCount` from
+  what the database returned. Nothing is reported as applied when zero rows were created.
+- **The approval turn is durable** — `resume`/`clear`/`dismiss`/`revise`/`show`/`apply` go through
+  the same `updateContext` path as a model turn. The user's "Create them." and the verified result
+  are stored once in `ai_conversations`, survive a restart, and a replayed approval creates zero
+  tasks while persisting its own truthful answer.
+- **Authority boundaries unchanged** — cloud consent (including project egress scope) is separate;
+  Frozen/Closed refuses; another project's set cannot be applied; the unattended loop has no batch
+  tool; `publish_artifact` and destructive-tool approvals are untouched.
+- **Acceptance** — native `.e2e-tauri/one-atlas-batch-task-planning.mjs` **76/76** on unbundled
+  binary SHA-256 `C4FC0635…478C6`: plan/no-write, one approval/8 tasks, durable approval turn,
+  replay before and after a restart, dismiss, per-item partial success, ambiguous owner, impossible
+  date, Frozen, cross-project, explicit batch in one turn, injected instruction, project-scoped and
+  concurrent native idempotency, task register, fixture isolation. Rust
+  `commands::entities::task_create_batch_tests` **12/12** (concurrency, replay mismatch, LIKE
+  escape, batch-index ordering, project scope). Focused renderer batch suites **48/48**. Fake
+  model only — no live model-quality claim.
+- **Deliberate limits** — titles/owners/dates must be in the user's words (a paraphrase is
+  refused); a stated count with no concrete items becomes a plan; local 4B batch quality is
+  unmeasured; a changed field is a new batch (the unchanged sibling is skipped as an existing row).

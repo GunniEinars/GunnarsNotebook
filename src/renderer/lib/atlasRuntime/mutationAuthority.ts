@@ -132,7 +132,24 @@ export interface ResolvedWriteGrant {
   allowedFields?: readonly string[];
   /** field -> the ONLY permitted values (2c status reports). */
   allowedValues?: ReadonlyMap<string, readonly string[]>;
-  cardinality: 'single' | 'unbounded';
+  /**
+   * `batch` (2026-11-06) — ONE app-derived authorisation for a BOUNDED task
+   * batch. It covers exactly the tool in `batch.tool`, at most
+   * `batch.maxItems` tasks, and — when `setId`/`itemIds` are present — exactly
+   * the reviewed proposal items. It is consumed like a single grant: the whole
+   * batch is one decision, and a second call is a replay.
+   */
+  cardinality: 'single' | 'unbounded' | 'batch';
+  batch?: {
+    /** The only tool this batch authorises. */
+    tool: string;
+    /** The maximum number of tasks the one call may contain. */
+    maxItems: number;
+    /** For an approved proposal set: the app-owned set identity. */
+    setId?: string;
+    /** For an approved proposal set: the app-resolved item ids. */
+    itemIds?: readonly string[];
+  };
   clauseProvenance: GrantClauseProvenance;
 }
 
@@ -229,6 +246,11 @@ function freezeGrant(grant: ResolvedWriteGrant): ResolvedWriteGrant {
   }
   if (grant.allowedFields) (grant as any).allowedFields = Object.freeze([...grant.allowedFields]);
   if (grant.targetAliases) (grant as any).targetAliases = Object.freeze([...grant.targetAliases]);
+  if (grant.batch) {
+    const batch = { ...grant.batch };
+    if (batch.itemIds) batch.itemIds = Object.freeze([...batch.itemIds]);
+    (grant as any).batch = Object.freeze(batch);
+  }
   return Object.freeze(grant);
 }
 
@@ -799,6 +821,43 @@ function grantMatches(
   projectBinding?: string,
   projectBindingName?: string
 ): boolean {
+  // A BATCH grant (2026-11-06) is checked FIRST: it authorises one bounded
+  // call, never a per-row tool, and must not be reachable through the
+  // single-record rules below.
+  if (grant.cardinality === 'batch') {
+    const batch = grant.batch;
+    if (!batch || batch.tool !== tool) return false;
+    if (grant.operation !== mutationOperationOf(tool)) return false;
+    // The batch tool is fixed by the grant. `create_tasks` derives the `task`
+    // family; `apply_workflow_proposals` is a coordinator whose own group key is
+    // not a register, so the SET's register is what the grant was minted for.
+    if (tool === 'create_tasks' && grant.family !== 'task') return false;
+    if (tool === 'apply_workflow_proposals' && grant.register !== 'task') return false;
+    const batchProject = projectArgOf(args);
+    if (projectBinding && !matchesProjectBinding(batchProject, projectBinding, projectBindingName)) {
+      return false;
+    }
+    if (tool === 'create_tasks') {
+      const tasks = args?.tasks;
+      if (!Array.isArray(tasks) || tasks.length === 0) return false;
+      if (tasks.length > batch.maxItems) return false;
+    }
+    // An approved proposal set: the call may name ONLY the reviewed set and its
+    // app-resolved items — not a subset the model selected, not a wider one.
+    if (batch.setId !== undefined || batch.itemIds !== undefined) {
+      if (String(args?.setId ?? '') !== String(batch.setId ?? '')) return false;
+      const boundIds = (batch.itemIds ?? []).map(String);
+      const callIds = Array.isArray(args?.itemIds) ? args.itemIds.map((v: unknown) => String(v)) : [];
+      if (callIds.length === 0 || callIds.length !== boundIds.length) return false;
+      const remaining = new Set(boundIds);
+      for (const id of callIds) {
+        if (!remaining.delete(id)) return false;
+      }
+      if (remaining.size !== 0) return false;
+    }
+    return true;
+  }
+
   // The tool must be a proven single-record operation. This is what stops a
   // single-target grant from matching `update_tasks`, whose `updates[]` array
   // mutates rows the top-level `id` never named.
@@ -1096,7 +1155,7 @@ export function authorizeMutation(
     // if the handler changed nothing. The reservation is synchronous (before the
     // first `await`), so two concurrent calls cannot both claim the same grant.
     const grant = state.grants[found.index];
-    if (grant.cardinality === 'single') {
+    if (grant.cardinality === 'single' || grant.cardinality === 'batch') {
       state.grantConsumed[found.index] = true;
       state.grantReservations.push(found.index);
     } else {

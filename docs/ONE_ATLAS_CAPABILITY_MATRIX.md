@@ -153,3 +153,26 @@ user message (surface-supplied, trusted)
 - Focused gates: `tsc` 0; changed-file ESLint 0 errors; **59 renderer files / 1,363
   tests passed / 1 skipped**; Rust `commands::knowledge::tests` **22 passed / 1
   ignored**. This is a builder acceptance, not an independent certification.
+
+## Batch task planning (2026-11-06, closed locally)
+
+| Surface | Before | Now |
+|---|---|---|
+| Multi-task creation | one single-use grant per row, one turn per task | `create_tasks`: ONE bounded batch grant (cap = the user's concrete items), one atomic native transaction |
+| Tasks from requirements | no reviewable task plan | "prepare a project task plan" → `propose_canonical_records` (task) → reviewable plan + ⚠ flags → one approval applies exactly the reviewed set |
+| Validation | per-row only | per-item title/owner/date provenance, real calendar days, vocabulary, ambiguous owners, in-batch and existing duplicates, cross-project isolation |
+| Idempotency | per-row only | content-stable `batchId` in task metadata; retry/restart returns the rows it already created; a reused id is project-scoped, escapes LIKE metacharacters, must match the batch's titles, and replays in the batch's own item order |
+| Partial failure | — | valid subset created atomically, blocked items named, "Nothing was changed." when zero; operation log + undo per created task |
+| Approval durability | the deterministic approval answer was live-only | "Create them." and the verified result are persisted once through the normal conversation path; they survive a restart; a replay creates nothing and records its own truthful answer |
+
+**Executable without approval**: an explicit named task batch (`create_tasks`), a single task
+create, and the first application of a reviewed task plan (the user's "create them" is the
+approval). **Requires a plan + approval**: tasks generated from documents, analysis or project
+context; a stated count with no concrete items; "prepare a task plan". **Never**: the unattended
+loop cannot create a batch; `publish_artifact`/destructive tools keep their existing approval card.
+
+Guard: `.e2e-tauri/one-atlas-batch-task-planning.mjs` **76/76** on unbundled binary
+`C4FC0635…478C6` (durable approval turn, replay before/after restart, native project-scoped and
+concurrent idempotency, partial success, lifecycle, provider isolation); Rust
+`task_create_batch_tests` **12/12**; focused renderer batch suites **48/48**. Report:
+`docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.

@@ -28,6 +28,7 @@
 import { hasWord, parseSubsetSpec, resolveSelectionForSet, defaultSelectionForSet, openProposalItems, type ProposalSet, type ReferentKind, type SubsetSpec, type WorkflowContinuityState } from './workflowContinuity';
 import { resolveProposalSet, resolveReferent } from './workflowContinuity';
 import type { TurnIntent } from './intent';
+import { parseTaskBatchRequest } from './taskBatchRequest';
 
 export type ContinuityMode =
   | 'none'
@@ -114,6 +115,12 @@ export function referencesProposalSet(message: string, intent: TurnIntent, hasSp
   if (/the\s+(rfis?|risks?|tasks?|items?|proposals?|suggestions?|change\s+orders?|submittals?|deliverables?)/i.test(t)) return true;
   if (safeWord(t, ['tillögurnar', 'tillögum', 'sem þú lagðir til', 'sem þú stakk upp', 'atriðin', 'þau', 'þær', 'þeir'])) return true;
   if (/rf[ií]?[- ]?in\s+sem|skráðu\s+þau|stofnaðu\s+þau/i.test(t)) return true;
+  // "Já, búðu þau til." — the object sits BETWEEN the verb and `til`, so the
+  // contiguous `búa til` cue never matched and a natural Icelandic approval
+  // resolved to nothing.
+  if (/(?<!\p{L})búðu\s+(?:þau|þær|þá|þetta|þessa|þessar|allt)\s+til(?!\p{L})/iu.test(t)) {
+    return true;
+  }
   // A write verb plus a proposal noun is enough even without a pronoun.
   if ((intent.verb === 'write' || intent.verb === 'analyze') && safeWord(t, ['tillögur', 'proposals', 'suggestions'])) return true;
   return false;
@@ -149,6 +156,14 @@ export function decideContinuityTurn(input: {
   const { message, intent, state } = input;
   if (!state) return NONE;
 
+  // A NEW, concrete task batch is a request of its own, not an approval of a
+  // pending proposal. Without this, "Create these three project tasks: …" sent
+  // while an older task plan was pending APPLIED the old plan and never reached
+  // the model — the exact hijack a live batch request must not suffer. A bare
+  // approval ("create them", "create the first two") has no concrete items and
+  // is unaffected.
+  if (parseTaskBatchRequest(message).isBatch) return NONE;
+
   // Stage 1 wins: an explicit no-write fence is never turned into an apply.
   const noWrite = intent.noWrite === true;
 
@@ -175,7 +190,8 @@ export function decideContinuityTurn(input: {
   const proposalCue = referencesProposalSet(message, intent, !!spec);
   const applyVerb =
     intent.verb === 'write' ||
-    safeWord(message, ['create', 'apply', 'stofna', 'búa til', 'buid til', 'skráðu', 'skradu']);
+    safeWord(message, ['create', 'apply', 'stofna', 'búa til', 'buid til', 'skráðu', 'skradu']) ||
+    /(?<!\p{L})búðu\s+(?:\p{L}+\s+){0,2}?til(?!\p{L})/iu.test(message);
   const showOnly =
     safeWord(message, ['show', 'list', 'display', 'again', 'sýndu', 'sýna', 'listaðu']) ||
     /hvað\s+(eigum|er)\s+(við\s+)?(eftir|óklað)/i.test(message);

@@ -2113,6 +2113,44 @@ export class AgentController {
       toolCalls: [],
       metadata: { model: 'System', tier: 'ultraFast', ...meta },
     });
+    // A deterministic continuity answer is a REAL turn: the user said
+    // "Create them." and the application answered. It goes through the ONE
+    // durable conversation path exactly like a model turn — otherwise the live
+    // approval and its verified result existed only in the mounted panel, and a
+    // reload/restart lost both halves of the turn while the tasks remained
+    // created. Persistence failure is logged, never reported as a failed write:
+    // an applied batch really did apply.
+    const persistContinuityTurn = async (response: AgentResponse): Promise<void> => {
+      try {
+        const continuityContext = await this.getContext(
+          conversationId,
+          turnMessageProjectId,
+          conversationProjectOverride
+        );
+        this.attachVisiblePersistence(
+          continuityContext,
+          rawVisibleConversationId,
+          rawVisibleConversationProjectId,
+          sourceDocuments
+        );
+        const userMessageId = newConversationMessageId();
+        continuityContext.activeUserMessageId = userMessageId;
+        continuityContext.history.push({
+          role: 'user',
+          kind: 'user',
+          content: authorityMessage,
+          messageId: userMessageId,
+          projectId: effectiveProjectId,
+        });
+        onTurnUserMessageId?.(userMessageId);
+        await this.updateContext(continuityContext, authorityMessage, response);
+      } catch (error) {
+        appError(
+          '[AgentController] Could not persist a deterministic continuity turn',
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+    };
     if (
       continuityDecision.mode !== 'none' &&
       continuityDecision.mode !== 'referent' &&
@@ -2129,6 +2167,7 @@ export class AgentController {
         summary ?? 'There is no working workflow to resume in this conversation yet.',
         { workflowContinuity: { mode: 'resume' } }
       );
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -2138,6 +2177,7 @@ export class AgentController {
         'Cleared the working workflow for this conversation. No Tasks, RFIs, Risks or documents were changed.',
         { workflowContinuity: { mode: 'clear' } }
       );
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -2156,6 +2196,7 @@ export class AgentController {
         'Set that proposal item aside. No Task, RFI, Risk or document was changed.',
         { workflowContinuity: { mode: 'dismiss', setId: continuityDecision.setId } }
       );
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -2173,6 +2214,7 @@ export class AgentController {
           'Nothing has been created yet; say "create them" when you are ready.',
         { workflowContinuity: { mode: 'revise', setId: continuityDecision.setId } }
       );
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -2181,6 +2223,7 @@ export class AgentController {
         `${continuityDecision.message ?? 'Here is the current proposal set.'}\n\nNo changes were made.`,
         { workflowContinuity: { mode: 'show', setId: continuityDecision.setId } }
       );
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -2190,10 +2233,46 @@ export class AgentController {
       continuityDecision.setId &&
       continuityDecision.itemIds
     ) {
+      // A TASK proposal set is applied as ONE bounded batch. The authorisation
+      // is minted HERE from the app-recorded set and the app-resolved item ids —
+      // never from the model's own output — and covers exactly that set. Every
+      // other register keeps the existing per-call path unchanged.
+      const applySet = workflowState?.proposalSets.find(
+        (set) => set.setId === continuityDecision.setId
+      );
+      const applyItemIds = continuityDecision.itemIds;
+      const applyAuthority =
+        applySet?.kind === 'task'
+          ? createChatMutationAuthority({
+              turnId,
+              projectBinding: authorityProjectBinding,
+              projectBindingName: authorityProjectName,
+              grants: [
+                {
+                  operation: 'create' as const,
+                  family: 'task',
+                  register: 'task',
+                  cardinality: 'batch' as const,
+                  batch: {
+                    tool: 'apply_workflow_proposals',
+                    maxItems: applyItemIds.length,
+                    setId: continuityDecision.setId,
+                    itemIds: applyItemIds,
+                  },
+                  clauseProvenance: {
+                    clause: authorityMessage,
+                    instruction: authorityMessage,
+                    start: 0,
+                    end: authorityMessage.length,
+                  },
+                },
+              ],
+            })
+          : chatMutationAuthority;
       const result = await toolExecutor.execute(
         {
           name: 'apply_workflow_proposals',
-          args: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
+          args: { setId: continuityDecision.setId, itemIds: applyItemIds },
         } as any,
         {
           sessionId: continuityConversationId,
@@ -2212,8 +2291,8 @@ export class AgentController {
               : untrustedTurnMutationPolicy(),
             turnWriteGate
           ),
-          mutationAuthority: chatMutationAuthority,
-          workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
+          mutationAuthority: applyAuthority,
+          workflowSelection: { setId: continuityDecision.setId, itemIds: applyItemIds },
         } as any
       );
       const response: AgentResponse = {
@@ -2227,6 +2306,7 @@ export class AgentController {
           ...(result.metadata ?? {}),
         },
       };
+      await persistContinuityTurn(response);
       yield response;
       return response;
     }
@@ -8746,6 +8826,7 @@ User's original request: "${message}"`;
       'link_notebook_to_project',
       // Tasks
       'create_task',
+      'create_tasks',
       'update_task',
       'update_tasks',
       'check_schedule',

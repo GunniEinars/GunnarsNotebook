@@ -1273,6 +1273,228 @@ pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
     Ok(task)
 }
 
+/// Create a whole validated task batch in ONE transaction (2026-11-06).
+///
+/// The renderer has already resolved the project and validated every item
+/// (title/owner/date/priority/duplicates) under the user's own authority. This
+/// command is the PERSISTENCE boundary, so it re-checks the two things a
+/// concurrent change could invalidate — the project exists and is Active — and
+/// refuses rather than writing into a parked project.
+///
+/// Exactly-once: `batchId` is an application-minted, stable identity stored in
+/// each row's metadata. A replay of the same batch (a retry, a resumed apply, a
+/// restart) returns the rows it already created instead of inserting again. The
+/// INSERTs and the idempotency check share one `BEGIN IMMEDIATE` transaction, so
+/// a crash leaves either the whole batch or nothing.
+///
+/// `task_from_data` deliberately treats an unparseable date string as "no
+/// date". The batch path is stricter: an impossible date is a REFUSAL here, not
+/// a silently dropped field.
+#[command]
+pub fn task_create_batch(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let project_id = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("projectId is required for a task batch")?
+        .to_string();
+    let batch_id = data
+        .get("batchId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("batchId is required for a task batch")?
+        .to_string();
+    if batch_id.len() > 160
+        || !batch_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
+    {
+        return Err("the batch id is not a valid application identity".to_string());
+    }
+    let items = data
+        .get("tasks")
+        .and_then(|v| v.as_array())
+        .ok_or("tasks must be an array")?;
+    if items.is_empty() {
+        return Err("a task batch needs at least one task".to_string());
+    }
+    if items.len() > 25 {
+        return Err("a task batch is limited to 25 tasks".to_string());
+    }
+
+    database::with_transaction(|conn| {
+        // ── 1. The project must exist and be writable ────────────────────────
+        let project: Option<(Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT lifecycle, status FROM projects WHERE id = ?1",
+                params![&project_id],
+                |row| Ok((row.get(0).ok(), row.get(1).ok())),
+            )
+            .ok();
+        let (lifecycle, status) = project.ok_or_else(|| {
+            format!("no project {} exists, so the batch was not created", project_id)
+        })?;
+        let lifecycle = lifecycle
+            .unwrap_or_else(|| "active".to_string())
+            .trim()
+            .to_lowercase();
+        if lifecycle != "active" {
+            return Err(format!(
+                "the project is {}; a task batch is not applied to a parked or unknown-state project. Nothing was changed.",
+                lifecycle
+            ));
+        }
+        let status = status.unwrap_or_default().trim().to_lowercase();
+        if matches!(status.as_str(), "completed" | "archived" | "cancelled") {
+            return Err(format!(
+                "the project status is {}; a task batch is not applied to a finished project. Nothing was changed.",
+                status
+            ));
+        }
+
+        // ── 2. Exactly-once: has this batch already been persisted? ──────────
+        //
+        // `_` is a LIKE wildcard and the identity legitimately allows it, so an
+        // unescaped pattern would let `batch-a_b` match `batch-aXb` (the same
+        // defect class as `atlas_proposal_list`'s prefix lookup). Escape the
+        // identity and declare the escape character.
+        let escaped = batch_id
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let marker = format!("%\"batchId\":\"{}\"%", escaped);
+        let mut existing: Vec<Task> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT * FROM tasks WHERE project_id = ?1 AND metadata LIKE ?2 ESCAPE '\\' ORDER BY sort_order ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![&project_id, &marker], map_task_row)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+        // The renderer maps `existing[position]` back to the approved item at the
+        // SAME position. A drag-reorder changes `sort_order`, so the replay must
+        // order by the batch's own index, not the presentation order.
+        existing.sort_by_key(|task| {
+            task.metadata
+                .as_ref()
+                .and_then(|m| m.get("batchIndex"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(i64::from(task.sort_order))
+        });
+        if !existing.is_empty() {
+            if existing.len() != items.len() {
+                return Err(
+                    "this batch has already been partially persisted; refusing to apply it again. Nothing was changed."
+                        .to_string(),
+                );
+            }
+            // An application identity is still caller-supplied input. A replay
+            // may return ONLY the rows this batch created — never a different
+            // task set that happened to present the same id. Titles are the
+            // stable identity the renderer derives and validates against the
+            // user's own words.
+            let same_titles = items.iter().zip(existing.iter()).all(|(item, task)| {
+                let requested = item
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                requested == task.title.trim()
+            });
+            if !same_titles {
+                return Err(
+                    "this batch id is already used by a different task batch; refusing to reuse it. Nothing was changed."
+                        .to_string(),
+                );
+            }
+            return Ok(serde_json::json!({
+                "batchId": batch_id,
+                "created": [],
+                "existing": serde_json::to_value(&existing).unwrap_or(serde_json::json!([])),
+                "replayed": true,
+            }));
+        }
+
+        // ── 3. Validate every row BEFORE the first INSERT ────────────────────
+        let mut sort_order = next_task_sort_order(conn, &project_id);
+        let mut built: Vec<Task> = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let label = format!("task {}", index + 1);
+            let object = item
+                .as_object()
+                .ok_or_else(|| format!("{} is not an object", label))?;
+            let title = object
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if title.is_empty() {
+                return Err(format!("{} has no title", label));
+            }
+            if title.chars().count() > 200 {
+                return Err(format!("{} has a title longer than 200 characters", label));
+            }
+            for (field, kind) in [("dueDate", "due"), ("startDate", "start")] {
+                if let Some(value) = object.get(field) {
+                    match value {
+                        serde_json::Value::String(text) => {
+                            if chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").is_err() {
+                                return Err(format!(
+                                    "{} has an invalid {} \"{}\"; nothing was created",
+                                    label, kind, text
+                                ));
+                            }
+                        }
+                        serde_json::Value::Number(number) => {
+                            if number.as_i64().is_none() {
+                                return Err(format!("{} has an invalid {} value", label, kind));
+                            }
+                        }
+                        serde_json::Value::Null => {}
+                        _ => {
+                            return Err(format!("{} has an invalid {} type", label, kind));
+                        }
+                    }
+                }
+            }
+            for field in ["priority", "status"] {
+                if let Some(value) = object.get(field) {
+                    if !value.is_string() {
+                        return Err(format!("{} has a non-text {}", label, field));
+                    }
+                }
+            }
+
+            // Provenance is the APP's, never the model's: overwrite any supplied
+            // metadata with the stable batch identity.
+            let mut row = item.clone();
+            row["metadata"] = serde_json::json!({
+                "batchId": batch_id,
+                "batchIndex": index,
+            });
+            let task = task_from_data(&row, project_id.clone(), sort_order)?;
+            sort_order += 1;
+            built.push(task);
+        }
+
+        // ── 4. Insert the whole batch ────────────────────────────────────────
+        for task in &built {
+            insert_task_row(conn, task, "")?;
+        }
+        Ok(serde_json::json!({
+            "batchId": batch_id,
+            "created": serde_json::to_value(&built).unwrap_or(serde_json::json!([])),
+            "existing": [],
+            "replayed": false,
+        }))
+    })
+}
+
 #[command]
 pub fn task_list(project_id: Option<String>) -> Result<Vec<Task>, String> {
     let guard = database::get_connection();
@@ -3621,6 +3843,382 @@ mod n01_project_create_lifecycle_tests {
         let before = project_count();
         assert!(project_create(json!({ "name": "Number", "lifecycle": 7 })).is_err());
         assert_eq!(project_count(), before);
+        cleanup(&path);
+    }
+}
+
+mod task_create_batch_tests {
+    //! The batch persistence boundary: one transaction, a stable batch identity
+    //! and exactly-once replay. Run serially (the tests share the app's global
+    //! connection), like every other on-disk SQLite test in this module.
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_task_batch_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn task_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn cleanup(path: &str) {
+        // The global connection keeps the file open; truncating is enough for a
+        // temp DB on Windows, and the name is unique per process.
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn two_tasks() -> serde_json::Value {
+        json!([
+            { "title": "Survey the north quay", "assignee": "Anna Jonsdottir", "dueDate": "2026-12-01", "priority": "high" },
+            { "title": "Review the ground investigation", "assignee": "Jon Jonsson", "dueDate": "2026-12-08", "priority": "medium" }
+        ])
+    }
+
+    #[test]
+    fn creates_the_whole_batch_and_returns_the_rows() {
+        let path = init_test_db("creates");
+        let project = project_create(json!({ "name": "North Harbor" })).unwrap();
+        let before = task_count();
+
+        let result = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:abc123",
+            "tasks": two_tasks(),
+        }))
+        .expect("the batch must be created");
+
+        assert_eq!(task_count(), before + 2);
+        assert_eq!(result["replayed"], json!(false));
+        let created = result["created"].as_array().expect("created rows");
+        assert_eq!(created.len(), 2);
+        assert_eq!(created[0]["title"], json!("Survey the north quay"));
+        assert_eq!(created[0]["priority"], json!("high"));
+        assert!(created[0]["dueDate"].is_i64(), "an ISO date is stored as epoch ms");
+        assert_eq!(created[1]["title"], json!("Review the ground investigation"));
+
+        // The stable identity is persisted on every row.
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let stamped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE metadata LIKE '%\"batchId\":\"task-batch:abc123\"%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamped, 2);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_replay_returns_the_existing_rows_and_creates_nothing() {
+        let path = init_test_db("replay");
+        let project = project_create(json!({ "name": "North Harbor Replay" })).unwrap();
+        let first = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:replay1",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+        let ids: Vec<String> = first["created"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_string())
+            .collect();
+        let after_first = task_count();
+
+        let second = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:replay1",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+
+        assert_eq!(second["replayed"], json!(true));
+        assert_eq!(second["created"], json!([]));
+        assert_eq!(task_count(), after_first, "a replay must not insert a row");
+        let existing: Vec<String> = second["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(existing, ids, "the replay returns the rows it created");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_invalid_date_refuses_the_whole_batch_and_writes_nothing() {
+        let path = init_test_db("bad_date");
+        let project = project_create(json!({ "name": "Bad Date" })).unwrap();
+        let before = task_count();
+
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:bad-date",
+            "tasks": [
+                { "title": "Valid first task" },
+                { "title": "Impossible date", "dueDate": "2026-02-31" }
+            ],
+        }))
+        .expect_err("an impossible date must refuse the batch");
+
+        assert!(err.contains("invalid due"), "{err}");
+        assert_eq!(task_count(), before, "a refused batch writes NOTHING (atomic)");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_frozen_project_refuses_the_batch() {
+        let path = init_test_db("frozen");
+        let project =
+            project_create(json!({ "name": "Parked", "lifecycle": "frozen" })).unwrap();
+        let before = task_count();
+
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:frozen",
+            "tasks": two_tasks(),
+        }))
+        .expect_err("a frozen project must refuse a batch");
+
+        assert!(err.contains("frozen"), "{err}");
+        assert_eq!(task_count(), before);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_unknown_project_is_refused() {
+        let path = init_test_db("unknown_project");
+        let err = task_create_batch(json!({
+            "projectId": "11111111-1111-4111-8111-111111111111",
+            "batchId": "task-batch:none",
+            "tasks": two_tasks(),
+        }))
+        .expect_err("an unknown project must be refused");
+        assert!(err.contains("no project"), "{err}");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_oversized_or_unsafe_batch_is_refused_before_any_write() {
+        let path = init_test_db("oversized");
+        let project = project_create(json!({ "name": "Too Many" })).unwrap();
+        let before = task_count();
+        let tasks: Vec<serde_json::Value> = (0..26)
+            .map(|i| json!({ "title": format!("Task {i}") }))
+            .collect();
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:oversized",
+            "tasks": tasks,
+        }))
+        .expect_err("more than 25 tasks must be refused");
+        assert!(err.contains("25"), "{err}");
+        assert_eq!(task_count(), before);
+
+        // A batch id is an application identity, never a LIKE pattern.
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:%",
+            "tasks": two_tasks(),
+        }))
+        .expect_err("an unsafe batch id must be refused");
+        assert!(err.contains("not a valid application identity"), "{err}");
+        assert_eq!(task_count(), before);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_replay_cannot_return_a_different_task_set() {
+        let path = init_test_db("replay_mismatch");
+        let project = project_create(json!({ "name": "Replay Mismatch" })).unwrap();
+        task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:mismatch",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+        let before = task_count();
+
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:mismatch",
+            "tasks": [
+                { "title": "A different first task" },
+                { "title": "A different second task" }
+            ],
+        }))
+        .expect_err("a reused id must not return another batch's rows");
+
+        assert!(err.contains("different task batch"), "{err}");
+        assert_eq!(task_count(), before);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn an_underscore_in_a_batch_id_is_not_a_like_wildcard() {
+        let path = init_test_db("underscore");
+        let project = project_create(json!({ "name": "Underscore" })).unwrap();
+        task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:a_b",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+        let before = task_count();
+
+        let second = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:aXb",
+            "tasks": two_tasks(),
+        }))
+        .expect("a different id must be a different batch");
+
+        assert_eq!(second["replayed"], json!(false));
+        assert_eq!(task_count(), before + 2);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_replay_returns_rows_in_batch_index_order_after_a_reorder() {
+        let path = init_test_db("replay_order");
+        let project = project_create(json!({ "name": "Replay Order" })).unwrap();
+        task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:order",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            // A drag-reorder changes the PRESENTATION order; the replay must
+            // still map each row back to the item the user approved.
+            conn.execute("UPDATE tasks SET sort_order = -sort_order", [])
+                .unwrap();
+        }
+
+        let replay = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:order",
+            "tasks": two_tasks(),
+        }))
+        .unwrap();
+
+        let titles: Vec<String> = replay["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["title"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(titles[0], "Survey the north quay");
+        assert_eq!(titles[1], "Review the ground investigation");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn concurrent_identical_batches_create_exactly_one_set() {
+        let path = init_test_db("concurrent_identical");
+        let project = project_create(json!({ "name": "Concurrent Identical" })).unwrap();
+        let before = task_count();
+        let payload = json!({
+            "projectId": project.id,
+            "batchId": "task-batch:concurrent",
+            "tasks": two_tasks(),
+        });
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let args = payload.clone();
+            let gate = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                gate.wait();
+                task_create_batch(args)
+            }));
+        }
+        let outcomes: Vec<Result<serde_json::Value, String>> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+
+        assert_eq!(task_count(), before + 2);
+        let created = outcomes
+            .iter()
+            .filter(|r| matches!(r, Ok(v) if v["replayed"] == json!(false)))
+            .count();
+        let replayed = outcomes
+            .iter()
+            .filter(|r| matches!(r, Ok(v) if v["replayed"] == json!(true)))
+            .count();
+        assert_eq!(created, 1);
+        assert_eq!(replayed, 1);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn concurrent_distinct_batches_both_persist() {
+        let path = init_test_db("concurrent_distinct");
+        let project = project_create(json!({ "name": "Concurrent Distinct" })).unwrap();
+        let before = task_count();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let payloads = vec![
+            json!({
+                "projectId": project.id,
+                "batchId": "task-batch:dist-a",
+                "tasks": [{ "title": "Alpha task" }, { "title": "Alpha task two" }],
+            }),
+            json!({
+                "projectId": project.id,
+                "batchId": "task-batch:dist-b",
+                "tasks": [{ "title": "Beta task" }, { "title": "Beta task two" }],
+            }),
+        ];
+        let mut handles = Vec::new();
+        for args in payloads {
+            let gate = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                gate.wait();
+                task_create_batch(args)
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap().expect("each distinct batch must persist");
+        }
+        assert_eq!(task_count(), before + 4);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn the_same_task_set_in_two_projects_creates_in_both() {
+        let path = init_test_db("project_scope");
+        let a = project_create(json!({ "name": "Batch Project A" })).unwrap();
+        let b = project_create(json!({ "name": "Batch Project B" })).unwrap();
+        let before = task_count();
+
+        for project in [&a, &b] {
+            let result = task_create_batch(json!({
+                "projectId": project.id,
+                "batchId": "task-batch:shared-id",
+                "tasks": two_tasks(),
+            }))
+            .unwrap();
+            assert_eq!(result["replayed"], json!(false));
+        }
+
+        assert_eq!(task_count(), before + 4);
         cleanup(&path);
     }
 }

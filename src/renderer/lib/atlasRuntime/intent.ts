@@ -1293,6 +1293,15 @@ const PROPOSAL_PATTERNS: RegExp[] = [
   /(?<!\p{L})drög\s+að(?!\p{L})/iu,
   // "sýndu mér möguleg …".
   /(?<!\p{L})sýndu\s+mér\s+(?:\p{L}+\s+){0,3}?möguleg\p{L}*/iu,
+  // ── A TASK PLAN is a proposal, never persistence (2026-11-06) ────────────
+  // "Review these requirements and prepare a project task plan" asks for a
+  // reviewable plan. The plan noun is what separates it from an explicit,
+  // fully-specified batch ("create these eight tasks"), which is a direct
+  // authorised write. The user approves the concrete plan with "create them".
+  /\b(?:prepare|prepares|preparing|build|builds|building|make|makes|making|create|creates|creating|draft|drafts|drafting|develop|develops|developing|put\s+together)\s+(?:a\s+|an\s+|the\s+|this\s+|our\s+|me\s+)?(?:\p{L}+\s+){0,2}?task[\s-]*plans?\b/iu,
+  /\bplan\s+(?:out\s+)?(?:the\s+|these\s+|our\s+|all\s+)?(?:\p{L}+\s+){0,2}?tasks?\b/iu,
+  /(?<!\p{L})(?:búðu|biddu|gerðu|undirbúðu|semdu|settu\s+saman|útbúðu)\s+(?:\p{L}+\s+){0,3}?verkþáttaáætlun\p{L}*/iu,
+  /(?<!\p{L})(?:búa|búðu|gera|geraðu|setja)\s+til\s+(?:\p{L}+\s+){0,2}?áætlun\s+um\s+verkþætti/iu,
 ];
 
 /** Clause/sentence boundaries for the per-clause proposal test. */

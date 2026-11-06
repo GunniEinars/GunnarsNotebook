@@ -80,6 +80,7 @@ const channelMap: Record<string, string> = {
 
   // Task
   'task:create': 'task_create',
+  'task:createBatch': 'task_create_batch',
   'task:list': 'task_list',
   'task:get': 'task_get',
   'task:update': 'task_update',

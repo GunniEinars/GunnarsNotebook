@@ -108,6 +108,7 @@ const PROJECT_READ: ReadonlySet<string> = new Set([
 /** Writes whose handler resolves a project and changes rows of that project. */
 const PROJECT_WRITE: ReadonlySet<string> = new Set([
   'create_task',
+  'create_tasks',
   'update_task',
   'reschedule_project',
   'update_tasks',

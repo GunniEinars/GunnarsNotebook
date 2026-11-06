@@ -573,6 +573,7 @@ fn main() {
             commands::project_get_linked_knowledge_bases,
             // Task commands
             commands::task_create,
+            commands::task_create_batch,
             commands::task_list,
             commands::task_get,
             commands::task_update,

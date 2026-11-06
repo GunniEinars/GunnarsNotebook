@@ -701,3 +701,16 @@ single-use grants mean one task per turn (a three-task plan used three turns), t
 no semantic index, decisions are notes, Atlas cannot upload/attach an existing notebook, and
 formal publication is approval-gated and not exercised natively. Committed locally after adversarial review corrections; no installer,
 installation, push or production-data write.
+
+## Addendum — 2026-11-06 batch task planning (closed locally)
+
+A bounded batch task capability is implemented and natively accepted on an unbundled build
+(`C4FC0635…478C6`): `create_tasks` (one atomic transaction, one capped grant) and a reviewed task
+plan applied once through the existing proposal/approval flow. The single-use grant system was not
+made reusable. The approval turn is now durably persisted through the normal conversation path,
+and replay identity is hardened (project scope, LIKE escaping, title match, batch-index ordering).
+Native **76/76** (including durable approval, replay before/after a restart, partial success and
+native concurrent idempotency); Rust `task_create_batch_tests` **12/12**; focused renderer batch
+suites **48/48**; tsc 0; changed-file ESLint 0 errors. **No installer was built, nothing was
+installed, and no version was bumped.** Production remains 3.79.39-rc.1. Evidence:
+`docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.

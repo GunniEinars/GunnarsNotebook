@@ -1,4 +1,4 @@
-﻿# ATLAS RUNTIME — CURRENT STATE
+# ATLAS RUNTIME — CURRENT STATE
 
 > **This is the practical "how does Atlas work right now?" document.**
 > It describes the **current** system — the installed base and the certified history behind
@@ -3883,3 +3883,43 @@ Guards: `projectCreationAuthorityAdversarial.test.ts` (51 cases),
 `fileWriteContainment.test.ts` 17b/17c, `workdayTaskCreateAuthority.test.ts`. Focused
 renderer **1,363 passed / 1 skipped** (59 files); Rust `commands::knowledge::tests`
 **22 passed / 1 ignored**; `tsc` 0; changed-file ESLint 0 errors.
+
+## 2026-11-06 — bounded batch task planning (development tree, uncommitted)
+
+A single explicit multi-task request now becomes ONE bounded, atomic batch instead of one chat turn
+per task. The single-use grant system is unchanged; a new `batch` cardinality authorises exactly
+one capped `create_tasks` call, or one reviewed task-plan set through `apply_workflow_proposals`.
+
+- **Direct**: the user names the tasks (numbered/bulleted list, or ≥2 title-shaped quoted spans
+  with a multi-task cue). `maxItems` is the concrete item count (≤25); every title/owner/date must
+  be in the user's message; dates must be real calendar days; priority/status must be vocabulary;
+  ambiguous owners and in-batch duplicates are blocked per item. A model that sends more items, or
+  follows a quoted injection, is refused WHOLE. `create_task` is not granted on a batch turn.
+- **Plan**: "prepare a project task plan" routes to `propose_canonical_records` (register task) and
+  writes nothing. The plan renders title/project/owner/due/priority/evidence plus ⚠ flags. "Create
+  them" mints a batch grant bound to the app-resolved set + item ids; the payloads come from app
+  state, never from the confirming model turn. Dismiss/clear creates zero; a replay returns the
+  rows already created.
+- **Persistence**: Rust `task_create_batch` runs one `BEGIN IMMEDIATE` transaction (project exists,
+  Active/not finished, strict dates, then all inserts). A content-stable `batchId` in task metadata
+  makes retry/restart idempotent. Replay is hardened at the boundary: LIKE metacharacters in the id
+  are escaped, a reused id whose titles do not match the batch is refused, and returned rows are
+  ordered by the batch's own index so a drag-reorder cannot mis-map an approved item. One op-log
+  row + delete-undo per created task.
+- **Partial success contract**: task items are independent. The request is validated first; the
+  native transaction is atomic over the ACCEPTED subset; blocked/ambiguous items are named and
+  never silently dropped; an existing row is skipped, never duplicated; counts come from the
+  database. Zero created means `notApplied` and "Nothing was changed.".
+- **The approval turn is durable**: `resume`/`clear`/`dismiss`/`revise`/`show`/`apply` persist the
+  user turn and the verified answer through the same `updateContext`/`appendTurnEntries` path as a
+  model turn. "Create them." plus "Created N tasks." therefore survive a reload/restart once, and a
+  replay creates zero tasks while recording its own truthful answer.
+- **Unchanged boundaries**: cloud consent and project egress scope, lifecycle gate, cross-project
+  isolation, high-impact approvals, the unattended-loop whitelist (no batch tool) and destructive
+  approvals.
+- **Evidence**: native `.e2e-tauri/one-atlas-batch-task-planning.mjs` **76/76** on unbundled binary
+  SHA-256 `C4FC0635…478C6` (durable approval turn, replay before and after restart, native
+  project-scoped and concurrent idempotency, partial success, lifecycle, provider isolation); Rust
+  `commands::entities::task_create_batch_tests` **12/12**; focused renderer batch suites **48/48**.
+  Fake model only. Report:
+  `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.

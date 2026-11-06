@@ -37,10 +37,11 @@
  */
 
 import type { RegisterId } from './intent';
-import { REGISTERS, extractReferences, isMissionCommand, isNoWriteRequest, isReminderCommand, isWatchCommand } from './intent';
+import { REGISTERS, classifyTurn, extractReferences, isMissionCommand, isNoWriteRequest, isReminderCommand, isWatchCommand } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { MIN_LABEL_CHARS, normalizeRef } from './entityPreflight';
 import { findQuotedSpans, withoutQuotedSpans } from './quotedSpans';
+import { parseTaskBatchRequest } from './taskBatchRequest';
 import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
@@ -678,6 +679,14 @@ export function resolveChatMutationAuthority(
   const projectBinding = input.establishedProjectContext?.projectId;
   const grants: ResolvedWriteGrant[] = [];
   const userMessage = input.userMessage ?? '';
+  // A PROPOSAL turn (including "prepare a task plan") authorises ZERO canonical
+  // writes. The proposal tool is a read that records conversation-scoped
+  // continuity; the rows exist only after the user approves the concrete plan in
+  // a later turn. The capability router already hands such a turn a
+  // `proposalOnly` envelope, and this is the authority half of the same rule:
+  // "create a task plan" must never leave a create_task grant the model could
+  // spend on one guessed row.
+  if (classifyTurn(userMessage).proposal) return grants;
   // A reminder command owns its clause, so the whole-message auxiliary
   // detectors (minutes create/edit, readiness) must not read a reminder's
   // SUBJECT as a present-tense instruction. "Remind me to write the meeting
@@ -799,6 +808,31 @@ export function resolveChatMutationAuthority(
         cardinality: 'single',
         clauseProvenance,
       };
+      if (register === 'task') {
+        // A MULTI-TASK batch is ONE bounded decision (2026-11-06). The cap comes
+        // from the user's OWN concrete items — a numbered/bulleted list, or
+        // quoted titles accompanied by a multi-task cue. A count word alone is
+        // not an authorisation to invent rows; that request is a PLAN, and the
+        // model must propose items the user approves.
+        //
+        // On a batch turn the SINGLE `create_task` grant is deliberately NOT
+        // issued: one row plus a "done" claim is the failure this replaces.
+        // `create_tasks` validates every item and the native transaction writes
+        // them together.
+        const batchRequest = parseTaskBatchRequest(input.userMessage);
+        if (batchRequest.isBatch) {
+          if (grants.some((g) => g.cardinality === 'batch' && g.register === 'task')) continue;
+          grants.push({
+            operation,
+            family: spec.family,
+            register,
+            cardinality: 'batch',
+            batch: { tool: 'create_tasks', maxItems: batchRequest.maxItems },
+            clauseProvenance,
+          });
+          continue;
+        }
+      }
       if (register === 'mission') {
         // Delivery 6 — the Mission create grant is the ONE missing piece of the
         // chat-authority contract. It is bounded on every axis the application

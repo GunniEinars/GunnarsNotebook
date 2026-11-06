@@ -427,3 +427,19 @@ Missions/Watches were verified. An adversarial review then corrected four author
 acceptance with a deterministic model, not a live-model-quality claim. Remaining gaps and evidence:
 [`docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md),
 [`docs/ONE_ATLAS_CAPABILITY_MATRIX.md`](docs/ONE_ATLAS_CAPABILITY_MATRIX.md).
+
+### Batch task planning (closed locally)
+
+The owner can now say *"create these eight project tasks with these owners and due dates"* and Atlas
+creates the whole validated batch in ONE atomic native transaction — or, when the tasks come from
+requirements, it prepares a reviewable plan and writes nothing until the user says *"create them"*.
+One bounded authorisation covers exactly the named or reviewed tasks; it is consumed once, cannot be
+replayed, cannot be widened by a later model response, and cannot be pointed at another project.
+Impossible dates, unknown priorities, ambiguous owners, duplicates and Frozen/Closed projects are
+refused truthfully, and a count with no concrete items becomes a plan rather than invented rows.
+The approval turn is durable: "Create them." and the verified result are stored once in the
+conversation, survive a restart, and a replay creates nothing. Replay identity is project-scoped,
+escapes LIKE metacharacters, must match the batch's titles and returns rows in the batch's own item
+order. Native acceptance: **76/76** on an isolated data root with a deterministic fixture model (the
+real authority, transaction, IPC, SQLite and UI); Rust batch tests **12/12**. Evidence:
+[`docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`](docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md).

@@ -84,7 +84,29 @@ export const ipc = {
         note: options.note ?? '',
       }),
   },
-  task: crud<Task>('task'),
+  task: {
+    ...crud<Task>('task'),
+    /**
+     * Create a whole VALIDATED task batch in one native transaction.
+     *
+     * The renderer validates and authorises every item first; Rust re-checks the
+     * project is Active and uses `batchId` as the exactly-once identity, so a
+     * retry or restart returns the rows it already created instead of inserting
+     * them twice. This is the only path that creates more than one task per
+     * decision.
+     */
+    createBatch: (data: {
+      projectId: string;
+      batchId: string;
+      tasks: Array<Record<string, unknown>>;
+    }) =>
+      tauriAdapter.invoke<{
+        batchId: string;
+        created: Task[];
+        existing: Task[];
+        replayed: boolean;
+      }>('task:createBatch', data),
+  },
   note: crud<Note>('note'),
   rfi: {
     ...crud<Rfi>('rfi'),
