@@ -170,6 +170,13 @@ export interface CapabilityDecision {
    * `envelopeHintFor` and `writeEnvelope.proposalOnly`.
    */
   proposalRegister?: string;
+  /**
+   * The turn names a project DECISION. The application has no separate decision
+   * register: the supported record is a project note. The model is told that
+   * explicitly so it records the user's words instead of refusing, and it is
+   * told NOT to present the note as a formally approved decision.
+   */
+  decisionAsNote?: boolean;
 }
 
 /** An operation on an authored document. */
@@ -968,6 +975,14 @@ function routeCapabilityCore(
   // artifact, review language, past-action questions) still see the whole
   // message.
   const authorityText = positiveRequestText(text);
+  // The one decision-as-note test, used by every canonical write path below.
+  // The application has no decision register: a decision is a project note.
+  const decisionAsNote =
+    // `classifyTurn` always supplies a Set, but callers that test one capability
+    // decision in isolation construct a partial intent. A missing register set
+    // must mean "no note decision", never a crash mid-routing.
+    intent.registers?.has('note') === true &&
+    /(?<!\p{L})(?:ákvörðun\p{L}*|ákvarðan\p{L}*|decision\p{L}*)(?!\p{L})/iu.test(authorityText);
   // 3.79.6 — the type of the REQUESTED document, from the create clause; a
   // downstream/future mention ("grunnur að … gátlista", "the checklist later")
   // no longer hijacks it. See `primaryArtifactType`. It reads the RAW text so
@@ -1286,7 +1301,8 @@ function routeCapabilityCore(
       return decision(
         intent.writeKind === 'create' ? 'create_canonical_records' : 'update_canonical_records',
         'high',
-        'the request changes canonical project records, not an authored document'
+        'the request changes canonical project records, not an authored document',
+        decisionAsNote ? { decisionAsNote: true } : {}
       );
     }
     if (hasOpenArtifact) {
@@ -1323,13 +1339,28 @@ function routeCapabilityCore(
   // create, matching the previous register-known branch.
   if (intent.verb === 'write') {
     if (intent.writeKind === 'create') {
-      return decision('create_canonical_records', 'high', 'the request creates canonical project records');
+      return decision(
+        'create_canonical_records',
+        'high',
+        'the request creates canonical project records',
+        decisionAsNote ? { decisionAsNote: true } : {}
+      );
     }
     if (intent.writeKind === 'update' || intent.writeKind === 'delete') {
-      return decision('update_canonical_records', 'high', 'the request changes canonical project records');
+      return decision(
+        'update_canonical_records',
+        'high',
+        'the request changes canonical project records',
+        decisionAsNote ? { decisionAsNote: true } : {}
+      );
     }
     // A write the classifier could not narrow is still a write.
-    return decision('create_canonical_records', 'medium', 'the request asks for a project change');
+    return decision(
+      'create_canonical_records',
+      'medium',
+      'the request asks for a project change',
+      decisionAsNote ? { decisionAsNote: true } : {}
+    );
   }
 
   // ── Search / retrieval ──────────────────────────────────────────────────
@@ -1563,7 +1594,17 @@ export function renderCapabilityForPrompt(
         'cells as there are columns; callout {tone,text}; divider; and entity_reference {entityType,entityId} for a',
         'project row you were shown.',
         ...(visualShapeLine ? [visualShapeLine] : []),
-        'Do not wrap a table in prose and do not invent block types.'
+        'Do not wrap a table in prose and do not invent block types.',
+        // A DECISION summary/briefing must include decisions that are already
+        // RECORDED, not only decisions that are still open. Decisions are
+        // project notes; read them with list_notes and use their excerpts.
+        ...(['weekly_report', 'project_brief', 'decision_summary'].includes(decidedType)
+          ? [
+              'If the document has a DECISIONS section (decisions made, not decisions still open), read `list_notes` and',
+              'use the saved decision notes. A project decision is recorded as a project NOTE — never describe a note as a',
+              'formally approved decision, and never invent an approval, decider or date the note does not contain.',
+            ]
+          : [])
       );
       break;
     }
@@ -1622,7 +1663,16 @@ export function renderCapabilityForPrompt(
         'call containing every task. Do NOT call `create_task` once per task for a batch: one batch is one decision.',
         'A task or register change you would GENERATE from documents, analysis or project context is NOT authorised',
         'here — propose it (`propose_canonical_records`) and let the user approve the concrete plan.',
-        'Report exactly the number the tool confirms; never say every task was created when some were refused.'
+        'Report exactly the number the tool confirms; never say every task was created when some were refused.',
+        ...(decision.decisionAsNote
+          ? [
+              'This request records a project DECISION. The application has no separate decision register; the supported',
+              'record is a project NOTE. Call `create_note` with a title that starts with "Ákvörðun:" / "Decision:", and put',
+              'the decision, the person who decided it (only when the user stated one), the date only when stated, and any',
+              'conditions in the content. File it to the current project. This is a saved NOTE, not a formally approved',
+              'decision record: never claim a status, approval or approver the user did not supply.',
+            ]
+          : [])
       );
       break;
     case 'publish_artifact':

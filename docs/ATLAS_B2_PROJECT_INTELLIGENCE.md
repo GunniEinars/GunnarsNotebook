@@ -441,3 +441,45 @@ spreadsheet numeric answer, real paraphrase scores (0.417–0.586), cross-notebo
 deletion of chunks/vectors/jobs, an evidence-grounded task plan (one proposed task, written once on approval), and no restart resurrection: **111/111 assertions**. The historical
 2026-11-05 deletion evidence is preserved; the new evidence is in
 `docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`.
+
+---
+
+## 2026-11-06 — live DeepSeek project acceptance (development tree, uncommitted)
+
+Real OpenRouter `deepseek/deepseek-v4.1-flash-1017` drove the existing agent, tools and executor
+through a synthetic five-format project: **34/35 live checks**, 16/16 provider requests, $0.0315,
+isolated root, production untouched. It named both conflicting tender dates, proposed a grounded
+8-task plan (0 rows), created exactly those 8 after approval, registered a risk, stored the project
+profile, produced a 21-block status artifact, and refused an unknown RFI, a frozen-project write and
+a consent-denied write. Restart preserved 8 tasks. Two application defects were fixed: the Icelandic
+task-plan route (was `create_artifact`) and proposal-set continuity swallowing unrelated writes.
+The one failed check is the decision step — there is no decision register and the model truthfully
+refused to call a note a formal decision. Evidence:
+`docs/acceptance-evidence/2026-11-06-live-deepseek-project/`. The decision-as-note increment is
+committed locally in the decision-integration closeout.
+---
+
+## 2026-11-06 — decision capability connected; open-issue continuity rechecked (committed locally)
+
+Part A (routing/continuity) is committed at `6c1c095`. The decision-as-note increment (Part B/C)
+is committed locally in the decision-integration closeout; the later durable project-intelligence
+layer — notes in the briefing and evidence bundle — remains uncommitted for architectural review.
+
+- **A decision has a supported representation: a project NOTE.** The live DeepSeek turn was
+  classified as a note create, held a `create:note` grant and was offered `create_note`, but the
+  model refused because no layer said a note IS the record. `CapabilityDecision.decisionAsNote` now
+  tells it to call `create_note`, file the decision to the project, state only the decider/date the
+  user supplied, and never claim formal approval. `create_note`/`list_notes`/`search_notes`
+  descriptions say the same.
+- **Retrieval was the other half.** `list_notes`/`search_notes` returned only a title. They now
+  return a bounded, encoded content excerpt; `search_notes` applies its advertised project filter
+  (it was ignored, a cross-project disclosure path) and defaults to the conversation project;
+  `list_notes` resolves a project name and defaults the same way.
+- **No first-class decision register was added.** No schema, table, tool, agent or executor. A
+  `decisions` register remains the ADR-01 proposal; a note has no decision status/approval field.
+- **Open-issue continuity.** The final live answer DID name the piling decision, both tender dates
+  and the BREEAM gap; the earlier “omitted” note is not reproduced. The durable piling record was a
+  task, not an open loop (correctly: loops are only for obligations no register covers).
+  `list_open_loops` now says outright that an empty loop list is not an all-clear and points to
+  tasks/RFIs/risks/deliverables.
+- Evidence: `docs/acceptance-evidence/2026-11-06-decision-open-issues/REPORT.md`.

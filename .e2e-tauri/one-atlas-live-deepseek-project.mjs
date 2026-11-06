@@ -661,7 +661,8 @@ async function main() {
       if (after.risks === before.risks) modelFinding('D_risk', 'no risk row was registered');
     }
 
-    // 5. A decision.
+    // 5. A decision. The supported record is a project NOTE (no decision register).
+    let decisionNote = null;
     {
       const before = counts();
       const t = await sendTurn(
@@ -670,8 +671,35 @@ async function main() {
       );
       const after = counts();
       check('E_decision', after.notes > before.notes, `${before.notes} -> ${after.notes} note(s)`);
-      report.decisionTurn = { answer: t.answer, toolCalls: t.toolCalls, created: after.notes - before.notes };
+      decisionNote = dbRows(
+        'SELECT id, title, content, project_id FROM notes ORDER BY created_at DESC LIMIT 1',
+      )[0] ?? null;
+      const noteText = `${decisionNote?.title ?? ''} ${decisionNote?.content ?? ''}`;
+      check('E_decision_note_content', /BREEAM/i.test(noteText), noteText.slice(0, 160));
+      check('E_decision_note_decider', /Elín|Elín/i.test(noteText), 'the stated decider is in the note');
+      check('E_decision_project', decisionNote?.project_id === projectId, decisionNote?.project_id ?? 'none');
+      report.decisionTurn = {
+        answer: t.answer,
+        toolCalls: t.toolCalls,
+        created: after.notes - before.notes,
+        note: decisionNote
+          ? { id: decisionNote.id, title: decisionNote.title, content: decisionNote.content, projectId: decisionNote.project_id }
+          : null,
+      };
       if (after.notes === before.notes) modelFinding('E_decision', 'no decision/note row was written');
+    }
+
+    // 5b. Read the decision back from the record.
+    {
+      const t = await sendTurn(driver, 'Hvaða ákvörðun var tekin um BREEAM Excellent, og hver tók hana?');
+      const answer = `${t.answer} ${t.turnText}`;
+      check('E_retrieval', /BREEAM/i.test(answer) && /Elín|Elín/i.test(answer), answer.slice(0, 200));
+      check(
+        'E_retrieval_used_note',
+        t.toolCalls.some((c) => /list_notes|search_notes/i.test(String(c.name ?? c))),
+        t.toolCalls.map((c) => c.name).join(',') || 'no tool call',
+      );
+      report.decisionRetrievalTurn = { answer: t.answer, toolCalls: t.toolCalls };
     }
 
     // 6. Durable project profile.
@@ -703,8 +731,22 @@ async function main() {
       );
       const after = counts();
       check('G_report', after.documents > before.documents || after.artifacts > before.artifacts, `docs ${before.documents}->${after.documents}, artifacts ${before.artifacts}->${after.artifacts}`);
-      report.reportTurn = { answer: t.answer, toolCalls: t.toolCalls, documents: after.documents - before.documents, artifacts: after.artifacts - before.artifacts };
+      const artifactRow = dbRows(
+        'SELECT r.blocks_json FROM artifacts a JOIN artifact_revisions r ON r.id = a.current_revision_id WHERE a.project_id = ? ORDER BY a.created_at DESC LIMIT 1',
+        [projectId],
+      )[0];
+      const reportText = `${artifactRow?.blocks_json ?? ''} ${t.answer} ${t.turnText}`;
+      check('G_report_decision', /BREEAM/i.test(reportText), 'the recorded decision is in the status report');
+      check('G_report_decision_decider', /Elín|Elín/i.test(reportText), 'the stated decider is in the status report');
+      report.reportTurn = {
+        answer: t.answer,
+        toolCalls: t.toolCalls,
+        documents: after.documents - before.documents,
+        artifacts: after.artifacts - before.artifacts,
+        decisionIncluded: /BREEAM/i.test(reportText),
+      };
       if (after.documents === before.documents && after.artifacts === before.artifacts) modelFinding('G_report', 'no report document/artifact was created');
+      if (!/BREEAM/i.test(reportText)) modelFinding('G_report', 'the recorded decision was not included in the status report');
     }
 
     // 8. Open issues + persisted-state follow-up.

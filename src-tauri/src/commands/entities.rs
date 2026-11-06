@@ -2260,16 +2260,33 @@ pub fn note_delete(id: String) -> Result<usize, String> {
 
 #[command]
 #[allow(dead_code)]
-pub fn note_search(query: String) -> Result<Vec<Note>, String> {
+pub fn note_search(query: String, project_id: Option<String>) -> Result<Vec<Note>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
     let search = format!("%{}%", query);
-    let mut stmt = conn.prepare("SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes WHERE title LIKE ?1 OR content LIKE ?1 OR plain_text LIKE ?1 ORDER BY updated_at DESC")
+    // The project filter is part of the QUERY, not a post-hoc filter in the
+    // renderer. `list_notes`/`search_notes` are project-scoped reads, and a
+    // project conversation must not be able to load another project's notes at
+    // all. A `None` project is the portfolio conversation, which is the only
+    // case where the wide read is intended.
+    let normalized_project: Option<String> = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at \
+             FROM notes \
+             WHERE (title LIKE ?1 OR content LIKE ?1 OR plain_text LIKE ?1) \
+               AND (?2 IS NULL OR project_id = ?2) \
+             ORDER BY updated_at DESC",
+        )
         .map_err(|e| e.to_string())?;
 
     let rows = stmt
-        .query_map([&search], |row| {
+        .query_map(rusqlite::params![search, normalized_project], |row| {
             Ok(Note {
                 id: row.get(0)?,
                 project_id: row.get(1)?,
@@ -4219,6 +4236,63 @@ mod task_create_batch_tests {
         }
 
         assert_eq!(task_count(), before + 4);
+        cleanup(&path);
+    }
+}
+
+/// A note SEARCH is project-scoped in the QUERY, not only in the renderer.
+///
+/// The renderer's second row-level lock is proven in
+/// `atlasDecisionCapability.test.ts`; this test proves the first lock, so a
+/// project conversation cannot load another project's notes at all.
+#[cfg(test)]
+mod note_search_project_filter_tests {
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_note_search_{}_{}.db",
+            name,
+            std::process::id()
+        ));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn cleanup(path: &str) {
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn filters_by_project_and_keeps_the_portfolio_read_when_no_project_is_named() {
+        let path = init_test_db("filter");
+        let a = project_create(json!({ "name": "Note Project A" })).unwrap();
+        let b = project_create(json!({ "name": "Note Project B" })).unwrap();
+
+        note_create(json!({
+            "projectId": a.id,
+            "title": "Ákvörðun: BREEAM Excellent",
+            "content": "Notast verður við BREEAM Excellent.",
+        }))
+        .unwrap();
+        note_create(json!({
+            "projectId": b.id,
+            "title": "Ákvörðun: DECOY",
+            "content": "Notast verður við BREEAM Excellent.",
+        }))
+        .unwrap();
+
+        let in_a = note_search("BREEAM".to_string(), Some(a.id.clone())).unwrap();
+        assert_eq!(in_a.len(), 1, "only project A's note may be returned");
+        assert_eq!(in_a[0].project_id.as_deref(), Some(a.id.as_str()));
+
+        let portfolio = note_search("BREEAM".to_string(), None).unwrap();
+        assert_eq!(portfolio.len(), 2, "a portfolio read keeps both projects' notes");
+
         cleanup(&path);
     }
 }

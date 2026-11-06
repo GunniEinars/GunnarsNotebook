@@ -6734,3 +6734,43 @@ builds the same synthetic-question index. No second parser, no second vector sto
 - **Residual:** embeddings require the local Ollama `nomic-embed-text` runtime; question
   generation uses the local text model and is best-effort; schema v45 is the first schema change
   since 44; no live cloud embedding is used or authorised.
+
+## 2026-11-06 — live DeepSeek Atlas project acceptance (builder acceptance, uncommitted)
+
+Real OpenRouter `deepseek/deepseek-v4.1-flash-1017` drove the EXISTING agent, tools and executor
+through one synthetic project and five synthetic sources (PDF/MD/DOCX/TXT/XLSX): **34/35 live
+checks**, 16/16 provider requests succeeded, $0.0315, isolated data root and WebView2 profile,
+production untouched. It retrieved both conflicting tender dates, proposed a grounded 8-task plan
+(citing PDF/DOCX/site-note evidence and owners/dates), created exactly those 8 tasks after approval,
+registered a risk, stored the project profile, produced a 21-block status report, refused an unknown
+RFI and a frozen-project write, and preserved 8 tasks across a restart. Evidence:
+`docs/acceptance-evidence/2026-11-06-live-deepseek-project/`.
+
+- **Fixed — an Icelandic task plan routed to `create_artifact`.** `classifyTurn` knew English
+  "task plan" only; "Gerðu mér verkefnaáætlun með 8 verkþáttum … úr skjölunum" classified `read`,
+  added the artifact register and suppressed the proposal, so the model read registers instead of
+  proposing. Shared `TASK_PLAN_PATTERNS` now decide it, and an explicit **lead** task plan overrides
+  the artifact suppression. A multi-part project-creation request stays a project workflow (the
+  lead-only rule keeps `create_project` authorised). Guards: `atlasCapability.test.ts` +
+  `projectCreationAuthorityAdversarial.test.ts`.
+- **Fixed — an exhausted proposal set hijacked unrelated writes.** After the batch applied,
+  `decideContinuityTurn` treated ANY write verb as an approval; "Skráðu áhættu …" and the profile/
+  report requests were answered "There is nothing left to create in that proposal set" and never
+  reached the model. An apply now requires a proposal cue; a bare "Búðu þau til." still applies.
+  Guard: `workflowContinuity.test.ts`.
+- **Decision capability connected (Part B, uncommitted).** A decision is a project NOTE. The live
+  turn was already authorised and offered `create_note`; the model refused because no layer said a
+  note IS the record. The capability prompt and tool descriptions now say so, forbid a
+  formal-approval claim, and `list_notes`/`search_notes` return a project-scoped content excerpt.
+  No decision register, schema or new tool was added.
+- **Open issues were not omitted.** The final answer named the piling decision, both tender dates and
+  the BREEAM gap; the empty-loop tool output now says explicitly that it is not an all-clear.
+- **Model-quality findings, not app defects.** The model twice claimed "nothing is registered"; the
+  app's claim verifier corrected both with the real rows.
+- **Gates (Part A):** `tsc` 0; focused routing/continuity **126/126**; authority/consent/invariant
+  **272/272**; changed-file ESLint 0 errors; deterministic batch **76/76**; live DeepSeek **34/35**
+  (only the pre-fix decision check). Decision increment: `tsc` 0; decision/routing/note/authority
+  **398/398**; changed-file ESLint 0 errors; final live DeepSeek **42/42** (0 failures) on
+  `B37BB57E…5373`. The decision-as-note increment is committed locally in the decision-integration
+  closeout, with the additional note-read scoping and lifecycle regressions added by that review.
+  Installed production remains `3.79.39-rc.1` and was not modified.

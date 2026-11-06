@@ -47,6 +47,15 @@ const invoke = vi.fn(async (command: string, args: any) => {
     }
     case 'task:list':
       return [{ id: uuid(2), projectId: PROJECT, title: 'Steypuvinna', status: 'in-progress' }];
+    case 'note:list':
+      return [{ id: uuid(3), projectId: PROJECT, title: 'Ákvörðun: BREEAM', content: 'x' }];
+    case 'note:create':
+      return {
+        id: uuid(4),
+        projectId: PROJECT,
+        title: args?.data?.title ?? args?.title ?? 'note',
+        content: args?.data?.content ?? args?.content ?? '',
+      };
     case 'atlas_proposal_list':
       return [];
     case 'app_state_get':
@@ -82,7 +91,14 @@ const run = async (name: string, args: Record<string, unknown>, context?: any) =
   // A bounded test authority so these LIFECYCLE cases reach the lifecycle gate;
   // the mutation-authority permission gate (2b-1) is proven separately.
   return toolExecutor.execute({ name, args } as any, {
-    mutationAuthority: testAuthority(['update_rfi', 'create_task', 'create_mission', 'watch_for_event', 'analyze_and_create_tasks']),
+    mutationAuthority: testAuthority([
+      'update_rfi',
+      'create_task',
+      'create_note',
+      'create_mission',
+      'watch_for_event',
+      'analyze_and_create_tasks',
+    ]),
     ...(context ?? {}),
   });
 };
@@ -308,6 +324,54 @@ describe('a project that cannot be READ does not authorise an Atlas write (3.67.
       expect(res.content).toContain('Nothing was changed.');
       expect(res.metadata).toMatchObject({ notApplied: true });
       expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+    } finally {
+      if (previous) invoke.mockImplementation(previous);
+    }
+  });
+});
+
+describe('a decision note is a project write like any other', () => {
+  const decision = {
+    title: 'Ákvörðun: BREEAM Excellent',
+    content: 'Notast verður við BREEAM Excellent. Ákvarðanataka: Elín Sigurðardóttir.',
+    projectId: PROJECT,
+  };
+
+  it('refuses decision-note creation on a Frozen project', async () => {
+    projectRow.lifecycle = 'frozen';
+    const res = await run('create_note', decision);
+    expect(res.content).toContain('frozen');
+    expect(res.content).toContain('Nothing was changed.');
+    expect(res.metadata).toMatchObject({ notApplied: true });
+    expect(invoke.mock.calls.some(([c]) => c === 'note:create')).toBe(false);
+  });
+
+  it('refuses decision-note creation on a Closed project', async () => {
+    projectRow.lifecycle = 'closed';
+    const res = await run('create_note', decision);
+    expect(res.content).toContain('closed');
+    expect(res.metadata).toMatchObject({ notApplied: true });
+    expect(invoke.mock.calls.some(([c]) => c === 'note:create')).toBe(false);
+  });
+
+  it('still READS notes from a parked project', async () => {
+    projectRow.lifecycle = 'frozen';
+    const res = await run('list_notes', { projectId: PROJECT });
+    expect(res.content).toContain('Ákvörðun: BREEAM');
+  });
+
+  it('a failed note write is a failure, never a successful note', async () => {
+    projectRow.lifecycle = 'active';
+    const previous = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, args: any) => {
+      if (command === 'note:create') throw new Error('disk is full');
+      return previous ? previous(command, args) : null;
+    });
+    try {
+      const res = await run('create_note', decision);
+      expect(res.content).toContain('Failed to create note');
+      expect(res.content).toContain('disk is full');
+      expect(res.metadata).toMatchObject({ notApplied: true, isError: true });
     } finally {
       if (previous) invoke.mockImplementation(previous);
     }

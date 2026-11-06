@@ -2890,6 +2890,58 @@ type StrictProjectResolution =
       candidates?: Array<{ id: string; name: string }>;
     };
 
+/**
+ * The project a NOTE READ is scoped to.
+ *
+ * `list_notes`/`search_notes` are reads, but a project conversation must not
+ * silently widen to every project when the model supplies a project reference
+ * that does not resolve. That was a real cross-project disclosure path: the
+ * lenient resolver returned "no project id", and `note:list`/`note:search`
+ * then ran UNSCOPED. This helper mirrors `list_tasks` exactly:
+ *
+ *   • an ambiguous or explicitly unresolved project in the USER's message
+ *     refuses rather than reading the whole portfolio;
+ *   • the turn's own trusted project is the default;
+ *   • with no turn scope, the active route is the default;
+ *   • a PORTFOLIO conversation (no scope, no route) stays wide, because the
+ *     user is asking across projects there.
+ */
+type NoteReadScope =
+  | { ok: true; id: string | null; trusted: boolean }
+  | { ok: false; content: string; code: string; candidates?: Array<{ id: string; name: string }> };
+
+function noteReadScope(context?: ExecutionContext): NoteReadScope {
+  const scope = resolveProjectScope(context);
+  if (scope.kind === 'ambiguous') {
+    const list = scope.candidates.map((p) => `- "${p.name}" (id: ${p.id})`).join('\n');
+    return {
+      ok: false,
+      code: 'AMBIGUOUS_TARGET',
+      candidates: scope.candidates,
+      content:
+        'Could not identify which project the question is about, so I did not read any notes. ' +
+        `This is NOT a zero result. Which project:\n${list}\nNothing was changed.`,
+    };
+  }
+  if (scope.kind === 'explicit_unresolved') {
+    return {
+      ok: false,
+      code: 'TARGET_NOT_FOUND',
+      content:
+        `Could not identify the project "${scope.reference}", so I did not read any notes. ` +
+        'This is NOT a zero result. Nothing was changed.',
+    };
+  }
+  if (scope.kind === 'trusted') {
+    return { ok: true, id: scope.projectId, trusted: true };
+  }
+  return {
+    ok: true,
+    id: context?.projectId ? String(context.projectId) : null,
+    trusted: false,
+  };
+}
+
 async function resolveProjectReferenceStrict(
   reference: unknown,
   purpose: string
@@ -5842,16 +5894,63 @@ export class ToolExecutor {
         case 'list_notes': {
           const { projectId, limit } = toolCall.args;
           const params: any = {};
-          if (projectId) params.projectId = projectId;
+          // Resolve a project NAME as well as an id, and default to the
+          // conversation's project. `note:list` compares the raw column, so a
+          // name used to return zero rows while the app held the rows.
+          //
+          // A supplied reference MUST resolve, exactly like `list_tasks`: the
+          // old lenient path degraded an unknown/ambiguous name to "no project"
+          // and then listed EVERY project's notes. A read that names a project
+          // reads that project or nothing.
+          const noteScope = noteReadScope(context);
+          if (!noteScope.ok) {
+            return {
+              content: noteScope.content,
+              metadata: {
+                notApplied: true,
+                outcomeCode: noteScope.code,
+                ...(noteScope.candidates ? { projectCandidates: noteScope.candidates } : {}),
+              },
+            };
+          }
+          let noteProjectId: string | null = noteScope.id;
+          if (projectId) {
+            const resolved = await resolveProjectReferenceStrict(projectId, 'notes');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  outcomeCode: resolved.code,
+                  ...(resolved.candidates ? { projectCandidates: resolved.candidates } : {}),
+                },
+              };
+            }
+            if (noteScope.trusted && noteScope.id && resolved.id !== noteScope.id) {
+              return {
+                content:
+                  `The request names project "${resolved.name}", but this turn is scoped to a different ` +
+                  'project, so I did not read any notes. This is NOT a zero result. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'PROJECT_SCOPE_CONFLICT' },
+              };
+            }
+            noteProjectId = resolved.id;
+          }
+          if (noteProjectId) params.projectId = noteProjectId;
           if (limit) params.limit = limit;
           const notes = (await tauriAdapter.invoke<any>('note:list', params)) || [];
           if (notes.length === 0) return { content: 'No notes found.' };
           const noteLines = notes
             .slice(0, 20)
-            .map(
-              (n: any) =>
-                `- [${n.id}] ${n.title}${n.projectId ? ` (project: ${n.projectId})` : ''}${n.updatedAt ? ` — ${formatDate(n.updatedAt)}` : ''}`
-            )
+            .map((n: any) => {
+              // A title alone cannot answer "what was decided?". The note body
+              // is the record; show a bounded, encoded excerpt so Atlas can
+              // retrieve and cite it without a second tool (and without being
+              // able to forge context structure with a note's own text).
+              const body = String(n.plainText || n.content || '').replace(/\s+/g, ' ').trim();
+              const excerpt = body ? ` — ${enc(body, 260)}` : '';
+              return `- [${n.id}] ${enc(n.title, 200)}${n.projectId ? ` (project: ${n.projectId})` : ''}${n.updatedAt ? ` — ${formatDate(n.updatedAt)}` : ''}${excerpt}`;
+            })
             .join('\n');
           return { content: `Found ${notes.length} note(s):\n${noteLines}` };
         }
@@ -6754,15 +6853,116 @@ export class ToolExecutor {
           };
         }
 
-        case 'search_notes':
-          result = await tauriAdapter.invoke<Note[]>('note:search', toolCall.args.query);
-          if (!result || result.length === 0)
-            return { content: `No notes found for "${toolCall.args.query}".` };
+        case 'search_notes': {
+          const snArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const snQuery = String(snArgs.query ?? '').trim();
+          if (!snQuery) {
+            // An empty LIKE is `%%` — the whole notes table. A search with no
+            // query is refused rather than becoming an unbounded portfolio
+            // dump that happens to look like a search result.
+            return {
+              content:
+                'Error: "query" must not be empty. I did not search any notes. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'INVALID_ARGUMENT' },
+            };
+          }
+
+          // The project is resolved BEFORE the query so the filter is applied
+          // by the Rust command itself, not only to the returned array. The
+          // collector keeps a second row-level lock below.
+          const searchScope = noteReadScope(context);
+          if (!searchScope.ok) {
+            return {
+              content: searchScope.content,
+              metadata: {
+                notApplied: true,
+                outcomeCode: searchScope.code,
+                ...(searchScope.candidates ? { projectCandidates: searchScope.candidates } : {}),
+              },
+            };
+          }
+          let searchProjectId: string | null = searchScope.id;
+          if (snArgs.projectId) {
+            const resolved = await resolveProjectReferenceStrict(snArgs.projectId, 'notes');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  outcomeCode: resolved.code,
+                  ...(resolved.candidates ? { projectCandidates: resolved.candidates } : {}),
+                },
+              };
+            }
+            if (searchScope.trusted && searchScope.id && resolved.id !== searchScope.id) {
+              return {
+                content:
+                  `The request names project "${resolved.name}", but this turn is scoped to a different ` +
+                  'project, so I did not read any notes. This is NOT a zero result. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'PROJECT_SCOPE_CONFLICT' },
+              };
+            }
+            searchProjectId = resolved.id;
+          }
+
+          const searchArgs: Record<string, unknown> = { query: snQuery };
+          if (searchProjectId) searchArgs.projectId = searchProjectId;
+          let rawNotes = await tauriAdapter.invoke<Note[]>('note:search', searchArgs);
+          // `note:search` is a single `%phrase%` LIKE. A PM asks "BREEAM
+          // Excellent ákvörðun" while the note says "Ákvörðun: … BREEAM
+          // Excellent …"; the contiguous phrase matches nothing, so a saved
+          // decision looked absent. Retry a phrase miss as an AND over its
+          // meaningful words (bounded), which is what "keyword search" means to
+          // the caller. No new command, index or storage.
+          if ((!rawNotes || rawNotes.length === 0) && snQuery) {
+            const tokens = Array.from(
+              new Set(
+                snQuery
+                  .split(/[^\p{L}\p{N}]+/u)
+                  .map((t) => t.trim())
+                  .filter((t) => t.length >= 3)
+              )
+            ).slice(0, 6);
+            if (tokens.length > 1) {
+              const lists = await Promise.all(
+                tokens.map((t) => {
+                  const args: Record<string, unknown> = { query: t };
+                  if (searchProjectId) args.projectId = searchProjectId;
+                  return tauriAdapter.invoke<Note[]>('note:search', args).catch(() => [] as Note[]);
+                })
+              );
+              const first = lists[0] ?? [];
+              rawNotes = first.filter((n: any) =>
+                lists.every((list) => list.some((x: any) => String(x.id) === String(n.id)))
+              );
+            }
+          }
+          if (!rawNotes || rawNotes.length === 0)
+            return {
+              content: `No notes found for "${snQuery}"${searchProjectId ? ' in this project' : ''}.`,
+            };
+          // Second lock: `note:search` now filters by project, and this row
+          // check means a backend that ever ignored the filter still cannot
+          // disclose another project's decision note through this tool.
+          const scopedNotes = searchProjectId
+            ? rawNotes.filter((n: any) => String(n.projectId ?? n.project_id ?? '') === searchProjectId)
+            : rawNotes;
+          if (scopedNotes.length === 0) {
+            return {
+              content: `No notes found for "${snQuery}"${searchProjectId ? ' in this project' : ''}.`,
+            };
+          }
+          const noteLine = (n: any) => {
+            const body = String(n.plainText || n.content || '').replace(/\s+/g, ' ').trim();
+            const excerpt = body ? ` — ${enc(body, 260)}` : '';
+            return `- ${enc(n.title, 200)} (ID: ${n.id})${excerpt}`;
+          };
           return {
             content:
-              `Found ${result.length} notes:\n` +
-              result.map((n: any) => `- ${n.title} (ID: ${n.id})`).join('\n'),
+              `Found ${scopedNotes.length} note(s):\n` +
+              scopedNotes.slice(0, 20).map(noteLine).join('\n'),
           };
+        }
 
         case 'list_events': {
           // The schema advertises YYYY-MM-DD strings; `event_list` takes epoch
@@ -12371,7 +12571,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               content:
                 `No ${lolArgs.includeResolved === true ? '' : 'unresolved '}open loops` +
                 `${lolProjectRes.id ? ' for this project' : ''}. ` +
-                `Loops come from validated correspondence analysis — nothing has been read as an outstanding obligation.`,
+                `Loops come from validated correspondence analysis — nothing has been read as an outstanding obligation. ` +
+                `This is NOT an all-clear about open work: a task, RFI, risk or deliverable that already represents an ` +
+                `obligation IS that obligation, not a loop. Read those registers (and the source documents) before ` +
+                `saying nothing is unresolved.`,
             };
           }
 

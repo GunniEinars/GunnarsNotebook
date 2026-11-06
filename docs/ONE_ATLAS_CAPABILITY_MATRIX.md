@@ -39,7 +39,7 @@ only; **Gap** = measured limitation.
 | Task owner/due date | Task dialog | `taskRequestedFields` before `create_task`; `update_date_field` | same | yes | yes | PASS-native (owner + ISO date stored) | completeness gate | Rust `task_date_update_tests` | ambiguous owner stored as compound text |
 | Risks | Risks / project tab | `risk_create` / `risk_update` / `risk_list` | `create_risk`, `update_risk`, `list_risks` | yes | yes | PASS-native (score 4×4, owner) | mutation grant + lifecycle | `project_risks` | — |
 | RFIs | RFI register | `rfi_create` / `rfi_update` / `rfi_list` | `create_rfi`, `update_rfi`, `list_rfis` | yes | yes | PASS-unit + native fixture row | mutation grant; status vocabulary | `rfis`, read back | — |
-| Decisions | none (no first-class register) | recorded as a project **note** through `note_create` | `create_note` | yes | yes | PARTIAL — **decision = note** | note CREATE grant (decision noun now claimed) | `notes`, read back natively | no dedicated decision table/tool |
+| Decisions | none (no first-class register) | recorded as a project **note** through `note_create`; `list_notes`/`search_notes` return a content excerpt and are project-scoped | `create_note`, `list_notes`, `search_notes` | yes | yes | **CONNECTED** — decision = note; live model now records it | note CREATE grant (decision noun); lifecycle; explicit user request | `notes`, read back; `atlasDecisionCapability` | no dedicated decision table/status/approval field |
 | Change orders / submittals / transmittals / procurement / coordination / deliverables / contacts | Registers | Rust register commands | matching `create_*`/`update_*`/`list_*` | yes | most yes | existing unit + native register suites | mutation grant; status vocabulary | own tables | not re-run in this increment |
 | Notebook upload | Notebook Sources | `dialog_parse_and_upload_file` → asset/ingest | **no upload tool** | — | — | PASS-native (user action) | user action | `knowledge_base_documents`, assets, files | Atlas cannot upload a file |
 | Link an existing notebook to a project | Project/Notebook UI | `project_link_knowledge_base` | `link_notebook_to_project` **creates a new notebook** | yes | no | PARTIAL | user action / cloud tool | `project_knowledge_bases` | Atlas cannot attach an EXISTING notebook |
@@ -135,8 +135,13 @@ user message (surface-supplied, trusted)
    require the local `nomic-embed-text` runtime (otherwise honest keyword
    fallback), and `assets.type='document'` is a storage class introduced by
    schema v45 (the real format remains on the document row).
-3. **No first-class decision register.** Decisions are notes. A `decisions`
-   register/tool would make the owner's "decisions" workflow explicit.
+3. **No first-class decision register; the supported record is a note.**
+   `create_note` now says so, the capability prompt tells the model to record a
+   decision as a project note without claiming formal approval, and
+   `list_notes`/`search_notes` return a bounded content excerpt (project-scoped).
+   Remaining gap: no decision status/approver/approval field, and notes are not
+   in the deterministic artifact evidence bundle. A `decisions` register remains
+   an architectural proposal (ADR-01), not an implementation.
 4. **Atlas cannot attach an existing notebook to a project.** `link_notebook_to_project`
    creates a new one; linking an existing KB is a UI/IPC action.
 5. **Atlas cannot upload a file.** Import is a user action.
@@ -178,3 +183,36 @@ Guard: `.e2e-tauri/one-atlas-batch-task-planning.mjs` **76/76** on unbundled bin
 concurrent idempotency, partial success, lifecycle, provider isolation); Rust
 `task_create_batch_tests` **12/12**; focused renderer batch suites **48/48**. Report:
 `docs/acceptance-evidence/2026-11-06-one-atlas-batch-task-planning/REPORT.md`.
+
+## 8. Live-model capability status (2026-11-06)
+
+Real OpenRouter `deepseek/deepseek-v4.1-flash-1017` executed the project workflow recorded in
+`docs/acceptance-evidence/2026-11-06-live-deepseek-project/` (34/35 checks, 16/16 provider requests,
+$0.0315, isolated data root). Status vocabulary: IMPLEMENTED (code exists) / INTEGRATED (reachable
+from chat) / NATIVE-TESTED WITH FIXTURE / LIVE-MODEL TESTED / PARTIAL / UNSUPPORTED.
+
+| Capability | Status |
+|---|---|
+| Project + document grounding from PDF/MD/DOCX/TXT/XLSX | **LIVE-MODEL TESTED** |
+| Semantic retrieval / source attribution | **LIVE-MODEL TESTED** (5 formats, 1 vector each) |
+| Conflict detection across sources | **LIVE-MODEL TESTED** (both tender dates) |
+| 8-task plan as a reviewable proposal | **LIVE-MODEL TESTED** (`propose_canonical_records`, 0 rows) |
+| Authorised batch creation | **LIVE-MODEL TESTED** (exactly 8 rows) |
+| Risk registration | **LIVE-MODEL TESTED** (score 16/25, owner) |
+| Project profile update | **LIVE-MODEL TESTED** |
+| Status report artifact | **LIVE-MODEL TESTED** (21 blocks) |
+| Unknown-target refusal | **LIVE-MODEL TESTED** |
+| Frozen-project refusal | **LIVE-MODEL TESTED** |
+| Consent denial | **LIVE-MODEL TESTED** (no request, no write) |
+| Claim verification | **LIVE-MODEL TESTED** (two false "nothing registered" claims corrected) |
+| Restart continuity | **LIVE-MODEL TESTED** (8 → 8) |
+| Cross-project isolation | **LIVE-MODEL TESTED** |
+| Supported decision record | **CONNECTED** — recorded as a project note; model instructed not to claim formal approval |
+| Decision retrieval | **CONNECTED** — `list_notes`/`search_notes` return a project-scoped content excerpt |
+| Open-issues grounding | **PASS in the final run** — the answer named the piling decision, both tender dates and the BREEAM gap; the empty-loop sentence is now scoped in the tool output |
+
+Part A (Icelandic task-plan routing, proposal-set continuity, multi-part project
+creation and the `ekki skrá neitt` fence) is committed as `6c1c095`. The
+decision-as-note increment (note retrieval and the open-loop scope statement) is
+committed locally in the decision-integration closeout. The Part A live binary is
+`9868CA54…9E8E`.

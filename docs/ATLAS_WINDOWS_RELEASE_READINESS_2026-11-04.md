@@ -727,3 +727,36 @@ failed / 12 ignored**; renderer **9,337 passed / 1 failed / 25 skipped** (the pr
 historical audit Markdown); `tsc` 0; encoding/i18n 10/10. **No installer, install, version bump or
 push.** Production and its SQLite schema remain untouched. Evidence:
 `docs/acceptance-evidence/2026-11-06-text-semantic-retrieval/`.
+
+## Addendum — 2026-11-06 live DeepSeek Atlas project acceptance (development tree, uncommitted)
+
+Real OpenRouter `deepseek/deepseek-v4.1-flash-1017` executed the project workflow: **34/35 live
+checks** and 16/16 provider requests in an isolated root; production and its schema remain
+untouched. It retrieved the cross-format contradiction, proposed and then created exactly 8 tasks,
+registered a risk, stored the profile, produced a status artifact, and refused unknown, frozen and
+consent-denied writes; a restart preserved the 8 tasks. Two application defects were corrected
+(Icelandic task-plan routing; proposal-set continuity hijacking unrelated writes) and are
+uncommitted for review. The one failed check is the absence of a decision register. The live binary
+is `6405EDDE…EA59`; the final lead-only refinement is unit-proven and needs a rebuild before an
+installer. Full renderer **9,341 passed / 1 known historical failure / 25 skipped**; deterministic
+batch **76/76**. Evidence: `docs/acceptance-evidence/2026-11-06-live-deepseek-project/`.
+---
+
+## 2026-11-06 addendum - live DeepSeek routing and decision capability verification
+
+Part A (Icelandic task-plan routing, proposal-set continuity, multi-part project
+creation and the "ekki skra neitt" no-write fence) is committed at `6c1c095` /
+tree `b056b82`; its final unbundled binary is `9868CA54...9E8E` and the live
+DeepSeek workflow passed 34/35, with only the pre-fix decision step failing.
+
+Part B/C (decision-as-note connection, note content retrieval and project-scoped
+note search, open-loop scope statement) is committed locally in the
+decision-integration closeout. Final live DeepSeek: 42/42 assertions, 0 failures
+on binary
+`B37BB57E80E11B14BB5FC43934F14E792DC50124C4744CBC06D4917157B95373`
+(3.79.39-rc.1, 28,682,295 bytes). The decision was recorded as a project note,
+read back with search_notes, and included in the generated status report.
+
+No installer, installation, push, tag or production write was made. The release
+readiness verdict is unchanged; the installed application remains 3.79.39-rc.1.
+Evidence: `docs/acceptance-evidence/2026-11-06-decision-open-issues/REPORT.md`.

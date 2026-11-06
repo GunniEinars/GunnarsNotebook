@@ -262,10 +262,17 @@ const handlers: Record<string, (input: any) => any> = {
       persistMockData();
     }
   },
-  'note:search': (query: string) => {
+  'note:search': (input: string | { query?: string; projectId?: string }) => {
+    // Mirrors `note_search(query, project_id)`: the project filter belongs to
+    // the query, exactly as it does in Rust. A string stays supported for any
+    // older caller, but the production tool passes the object form.
+    const query = typeof input === 'string' ? input : String(input?.query ?? '');
+    const projectId = typeof input === 'string' ? undefined : input?.projectId;
     const q = query.toLowerCase();
-    return storage.notes.filter((n: Note) =>
-      n.title.toLowerCase().includes(q) || n.plainText.toLowerCase().includes(q)
+    return storage.notes.filter(
+      (n: Note) =>
+        (!projectId || n.projectId === projectId) &&
+        (n.title.toLowerCase().includes(q) || n.plainText.toLowerCase().includes(q))
     );
   },
 

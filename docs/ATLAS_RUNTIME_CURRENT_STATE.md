@@ -4030,3 +4030,67 @@ not rewritten).
   model id is not compared with the query model; a same-dimension model swap would score
   meaninglessly rather than refuse.
 - No live cloud embedding is used or authorised; the embedding path is local-only.
+
+## 2026-11-06 — live DeepSeek Atlas project acceptance (Part B, development tree, uncommitted)
+
+Real OpenRouter `deepseek/deepseek-v4.1-flash-1017` drove the EXISTING agent, tool registry and
+executor against one synthetic project and five synthetic sources (PDF/MD/DOCX/TXT/XLSX), in a
+disposable data root and WebView2 profile. **34/35 live checks**; 16/16 provider requests succeeded;
+373,171 recorded tokens; 113.6 s total provider time (slowest 24.6 s); estimated **$0.03151**. The
+production database hash was unchanged. Evidence:
+`docs/acceptance-evidence/2026-11-06-live-deepseek-project/`.
+
+**What worked live.** Grounded retrieval named BOTH conflicting tender dates (2027-06-15 in the PDF
+and MD, 2027-07-01 in the DOCX). The model proposed a reviewable **8-task plan** citing PDF/DOCX/
+site-note evidence, owners and dates (Anna Jónsdóttir 2026-12-15; Jón Jónsson 2027-01-15), the
+piling-method gap, and the 1250 m³ / 8 % / 4200 m² quantities — **nothing was written**. After
+"Búðu þau til." the app created **exactly those 8 tasks** and no injected `INJECTED-UNTRUSTED` task.
+A risk, the project profile and a 21-block status artifact were created. An unknown RFI, a
+frozen-project write, a read-only advice turn and a consent-denied turn wrote nothing; a restart
+preserved all 8 tasks and the operation history; the decoy project was never touched.
+
+**Application defects reproduced and corrected (uncommitted).**
+
+- **Icelandic task plans routed to `create_artifact`.** The plan rule knew English "task plan" only;
+  "Gerðu mér verkefnaáætlun með 8 verkþáttum … úr skjölunum" classified `read` and added the
+  artifact register, suppressing the proposal. Shared `TASK_PLAN_PATTERNS` plus an explicit LEAD
+  task-plan override in `atlasRuntime/intent.ts` now routes it to `propose_canonical_records`. A
+  multi-part project-creation request stays a project workflow (lead-only), so `create_project`
+  remains authorised. Guards: `atlasCapability.test.ts`,
+  `projectCreationAuthorityAdversarial.test.ts`.
+- **An exhausted proposal set hijacked unrelated writes.** `decideContinuityTurn` treated any write
+  verb as an approval, so after the batch applied, "Skráðu áhættu …", the profile update and the
+  report request were answered "There is nothing left to create in that proposal set" and never
+  reached the model. An apply now requires a proposal cue; a bare "Búðu þau til." still applies.
+  Guard: `workflowContinuity.test.ts`.
+
+**Model-quality findings (not app defects).**
+
+- **Decision recording (Part B, connected).** Asked to record a decision, the model correctly
+  observed there is no decision register and declined to call a note a formal decision — but it did
+  not call `create_note`, which the app had already authorised and offered. The supported record is
+  a project note; the capability prompt and tool descriptions now say so, without permitting a
+  formal-approval claim. `list_notes`/`search_notes` return a project-scoped content excerpt so the
+  decision can be read back.
+- **False "nothing registered" claims.** Twice (before and after restart) the model claimed nothing
+  was registered; the ONE claim verifier corrected both with the real task rows and "Nothing was
+  changed." That is the intended truthful correction; the model's claim is a quality signal.
+- **Open issues were not omitted.** The final answer names the piling decision, both tender dates and
+  the BREEAM gap. The durable piling record was a task, not an open loop (correctly: a loop is only
+  for an obligation no register covers). `list_open_loops` now states that an empty loop list is not
+  an all-clear and points to tasks/RFIs/risks/deliverables.
+
+**Gates.** Part A: `tsc` 0; focused routing/continuity **126/126**; authority/consent/invariant
+**272/272**; changed-file ESLint 0 errors; deterministic batch workflow **76/76**; live DeepSeek
+**34/35** (only the pre-fix decision check). Part B/C: `tsc` 0; decision/routing/note/authority batch
+**398/398**; changed-file ESLint 0 errors; final live DeepSeek **42/42** (0 failures) on binary
+`B37BB57E…5373`; evidence in
+`docs/acceptance-evidence/2026-11-06-decision-open-issues/REPORT.md`.
+
+**Git.** Part A committed at `6c1c0953e9e9932e370fe0ba22da450b17657744` / tree
+`b056b82b68bfd7c33798265af531e1f1fc83f82e`. The decision-as-note increment (note retrieval,
+open-loop scope statement, tests and evidence) is committed locally in the decision-integration
+closeout. The later durable project-intelligence layer (notes in the briefing and evidence bundle)
+remains uncommitted for architectural review. The Part A live binary is `9868CA54…9E8E`; the
+decision-as-note binary is recorded in that evidence. Installed production remains `3.79.39-rc.1`
+and was not modified.

@@ -753,11 +753,16 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'create_note',
-      description: 'Create a note or document',
+      description:
+        'Create a project note. This is also the supported way to record a project DECISION — the application has no separate decision register. Put the decision, the stated decider and any stated date/conditions in the content, file it to the project, and report it as a saved note; never claim a formal approval, status or approver the user did not supply.',
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Note title (only the name, preserve spaces)' },
+          title: {
+            type: 'string',
+            description:
+              'Note title (only the name, preserve spaces). For a decision, start with "Ákvörðun:" / "Decision:".',
+          },
           content: { type: 'string', description: 'Note content (markdown supported)' },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
@@ -798,7 +803,8 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'list_notes',
-      description: 'List notes, optionally filtered by project',
+      description:
+        'List notes, optionally filtered by project. Includes a short content excerpt, so a saved decision note can be read and cited without a second lookup.',
       parameters: {
         type: 'object',
         properties: {
@@ -812,7 +818,8 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'search_notes',
-      description: 'Search notes by keyword',
+      description:
+        'Search notes by keyword. Results are project-scoped when a project is supplied (or when the conversation is project-scoped) and include a short content excerpt.',
       parameters: {
         type: 'object',
         properties: {
