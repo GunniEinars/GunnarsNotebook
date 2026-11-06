@@ -305,6 +305,9 @@ function record(args) {
     ? path.resolve(REPO, args.exe)
     : path.join(REPO, 'src-tauri', 'target', TARGET, 'release', 'gunnars-notebook.exe');
   const installer = args.installer && args.installer !== true ? path.resolve(REPO, args.installer) : null;
+  // A recorded installer IS the evidence that this build was packaged. The
+  // manifest must say so, or it contradicts the artifact it names.
+  const bundled = !!installer;
 
   const artifact = fs.existsSync(exe)
     ? {
@@ -351,9 +354,11 @@ function record(args) {
         args['build-command'] && args['build-command'] !== true
           ? String(args['build-command'])
           : `npx --no-install tauri build --no-bundle --target ${TARGET}`,
-      configuration: 'release, unbundled (no NSIS package)',
-      bundle: 'none',
-      packaged: false,
+      configuration: bundled
+        ? 'release, bundled (NSIS)'
+        : 'release, unbundled (no NSIS package)',
+      bundle: bundled ? 'nsis' : 'none',
+      packaged: bundled,
     },
     artifact,
     installer: installer
@@ -372,7 +377,7 @@ function record(args) {
     },
     acceptanceEvidence: args.acceptance && args.acceptance !== true ? [String(args.acceptance)] : [],
     knownExclusions: [
-      'NSIS installer not built by this record',
+      ...(bundled ? [] : ['NSIS installer not built by this record']),
       'No byte-for-byte reproducibility is claimed',
       'Untracked and unrelated dirty documentation paths are recorded, not silently excluded',
     ],
