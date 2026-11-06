@@ -30,6 +30,7 @@ import { isOpenRisk } from '../riskStatus';
 import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
 import { isOpenDeliverable, isOverdueDeliverable } from '../registerStatus';
 import { isOpenLoop } from '../assistant/openLoops';
+import { isDecisionNote, noteExcerpt, noteProjectId, noteTitle, noteUpdatedAt } from '../projectNotes';
 import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
 import { classifyAttachmentModality } from './documentClass';
@@ -89,6 +90,8 @@ export const COLLECT_CAPS = {
   events: 16,
   minutes: 12,
   communications: { cloud: 60, local: 20 },
+  /** Project notes are bounded like a register; decision notes sort first. */
+  notes: 40,
   anchorSearches: 3,
   loops: 24,
   documents: 40,
@@ -676,6 +679,63 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
   }
 
   // ── Open loops (assistant memory — evidence, never a manifest source) ────
+  // ── Project notes ────────────────────────────────────────────────────────
+  //
+  // A decision is a project NOTE in this application. Notes are the user's own
+  // durable record, so they are EVIDENCE (`reported_information`), never
+  // application state and never an approval. `decision` is the conservative
+  // title-marker classification from `projectNotes.ts`; the renderer calls every
+  // row a project note and adds the decision qualifier only where it is true.
+  if (wants('note')) {
+    const notes = await safeInvoke<any[]>('note:list', { projectId });
+    if (!Array.isArray(notes)) unavailable.push('notes');
+    else {
+      const scopedNotes = notes.filter((note) => noteProjectId(note) === projectId);
+      // Decision notes sort first so a project with many ordinary notes cannot
+      // push the recorded decision out of the bounded candidate set.
+      scopedNotes.sort((a, b) => {
+        const decisionDelta = (isDecisionNote(b) ? 1 : 0) - (isDecisionNote(a) ? 1 : 0);
+        if (decisionDelta !== 0) return decisionDelta;
+        return (noteUpdatedAt(b) ?? 0) - (noteUpdatedAt(a) ?? 0);
+      });
+      for (const note of capEligible(
+        scopedNotes,
+        COLLECT_CAPS.notes,
+        (n) => `${noteTitle(n)} ${noteExcerpt(n, 400)}`,
+        scopeMatcher
+      )) {
+        const id = String(note?.id ?? '').trim();
+        if (!id) continue;
+        const decision = isDecisionNote(note);
+        const title = noteTitle(note) || '(untitled note)';
+        candidates.push({
+          id,
+          sourceType: 'note',
+          title,
+          status: '',
+          timestamp: null,
+          updatedAt: noteUpdatedAt(note),
+          text: noteExcerpt(note, 600),
+          anchors: [...(anchorEdges.get(id) ?? [])],
+          epistemic: 'observed',
+          sourceClass: 'project_evidence',
+          evidenceBasis: 'reported_information',
+          narrative: true,
+          // A recorded decision is materially important on its own; the ranking
+          // layer adds the named 'recorded project decision' signal so recency
+          // can never decide whether a report mentions it.
+          materiality: decision ? 20 : 0,
+          open: false,
+          manifestEligible: true,
+          note: decision
+            ? 'decision note (saved project note, not a formal approval)'
+            : 'project note',
+          raw: { ...note, decision },
+        });
+      }
+    }
+  }
+
   if (wants('open_loop')) {
     const loops = await safeInvoke<any[]>('assistant_open_loop_list', {
       projectId,

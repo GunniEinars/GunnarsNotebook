@@ -39,7 +39,7 @@ only; **Gap** = measured limitation.
 | Task owner/due date | Task dialog | `taskRequestedFields` before `create_task`; `update_date_field` | same | yes | yes | PASS-native (owner + ISO date stored) | completeness gate | Rust `task_date_update_tests` | ambiguous owner stored as compound text |
 | Risks | Risks / project tab | `risk_create` / `risk_update` / `risk_list` | `create_risk`, `update_risk`, `list_risks` | yes | yes | PASS-native (score 4×4, owner) | mutation grant + lifecycle | `project_risks` | — |
 | RFIs | RFI register | `rfi_create` / `rfi_update` / `rfi_list` | `create_rfi`, `update_rfi`, `list_rfis` | yes | yes | PASS-unit + native fixture row | mutation grant; status vocabulary | `rfis`, read back | — |
-| Decisions | none (no first-class register) | recorded as a project **note** through `note_create`; `list_notes`/`search_notes` return a content excerpt and are project-scoped | `create_note`, `list_notes`, `search_notes` | yes | yes | **CONNECTED** — decision = note; live model now records it | note CREATE grant (decision noun); lifecycle; explicit user request | `notes`, read back; `atlasDecisionCapability` | no dedicated decision table/status/approval field |
+| Decisions | none (no first-class register) | recorded as a project **note** through `note_create`; `list_notes`/`search_notes` return a content excerpt and are project-scoped; the deterministic briefing and artifact evidence bundle now cite the note | `create_note`, `list_notes`, `search_notes`; `get_project_overview` (briefing), evidence `note` source | yes | yes | **CONNECTED** — decision = note; live model records it; durable briefing/report evidence | note CREATE grant (decision noun); lifecycle; explicit user request | `notes`, read back; `atlasDecisionCapability`, `projectNoteEvidence`, `projectBriefing` | no dedicated decision table/status/approval field; classification is title-based |
 | Change orders / submittals / transmittals / procurement / coordination / deliverables / contacts | Registers | Rust register commands | matching `create_*`/`update_*`/`list_*` | yes | most yes | existing unit + native register suites | mutation grant; status vocabulary | own tables | not re-run in this increment |
 | Notebook upload | Notebook Sources | `dialog_parse_and_upload_file` → asset/ingest | **no upload tool** | — | — | PASS-native (user action) | user action | `knowledge_base_documents`, assets, files | Atlas cannot upload a file |
 | Link an existing notebook to a project | Project/Notebook UI | `project_link_knowledge_base` | `link_notebook_to_project` **creates a new notebook** | yes | no | PARTIAL | user action / cloud tool | `project_knowledge_bases` | Atlas cannot attach an EXISTING notebook |
@@ -139,9 +139,14 @@ user message (surface-supplied, trusted)
    `create_note` now says so, the capability prompt tells the model to record a
    decision as a project note without claiming formal approval, and
    `list_notes`/`search_notes` return a bounded content excerpt (project-scoped).
-   Remaining gap: no decision status/approver/approval field, and notes are not
-   in the deterministic artifact evidence bundle. A `decisions` register remains
-   an architectural proposal (ADR-01), not an implementation.
+   A note whose title begins with the documented marker (`Ákvörðun:` /
+   `Decision:`) is also collected as evidence for the deterministic project
+   briefing and the artifact evidence profiles (`project_brief`,
+   `decision_summary`, `weekly_report`, `freeform_professional`,
+   `focused_question`), with its id in the source manifest. Ordinary notes are
+   counted and never presented as decisions; a failed note read is UNKNOWN.
+   Remaining gap: no decision status/approver/approval field. A `decisions`
+   register remains an architectural proposal (ADR-01), not an implementation.
 4. **Atlas cannot attach an existing notebook to a project.** `link_notebook_to_project`
    creates a new one; linking an existing KB is a UI/IPC action.
 5. **Atlas cannot upload a file.** Import is a user action.
@@ -209,6 +214,7 @@ from chat) / NATIVE-TESTED WITH FIXTURE / LIVE-MODEL TESTED / PARTIAL / UNSUPPOR
 | Cross-project isolation | **LIVE-MODEL TESTED** |
 | Supported decision record | **CONNECTED** — recorded as a project note; model instructed not to claim formal approval |
 | Decision retrieval | **CONNECTED** — `list_notes`/`search_notes` return a project-scoped content excerpt |
+| Durable decision evidence in a fresh briefing/report | **CONNECTED — native 39/39 (deterministic, development tree)** — `note` evidence source + `RECORDED DECISIONS — PROJECT NOTES`; ordinary notes are not promoted; a failed read is UNKNOWN; a recorded decision outranks a newer ordinary note (named ranking signal); survives restart and a cleared conversation |
 | Open-issues grounding | **PASS in the final run** — the answer named the piling decision, both tender dates and the BREEAM gap; the empty-loop sentence is now scoped in the tool output |
 
 Part A (Icelandic task-plan routing, proposal-set continuity, multi-part project

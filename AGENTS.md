@@ -7234,3 +7234,54 @@ RFI and a frozen-project write, and preserved 8 tasks across a restart. Evidence
   `B37BB57E…5373`. The decision-as-note increment is committed locally in the decision-integration
   closeout, with the additional note-read scoping and lifecycle regressions added by that review.
   Installed production remains `3.79.39-rc.1` and was not modified.
+
+## 2026-11-06 — durable project intelligence: recorded decisions reach the briefing and evidence
+
+The decision-as-note increment made a decision RECORDABLE and RETRIEVABLE. This increment makes it
+DURABLE CONTEXT: a fresh project conversation can ask for the project's decisions without the
+creating conversation, because the recorded note now reaches the deterministic project briefing and
+the artifact/report evidence bundle. **No decision register, schema migration, agent, memory store or
+report engine was added.** (Development tree, uncommitted for architectural review.)
+
+- **One conservative classifier** — `src/renderer/lib/projectNotes.ts`: `isDecisionNote()` is true
+  only when the title begins with the documented marker (`Ákvörðun:` / `Decision:`). Everything else
+  is an ordinary note. A decision note is a SAVED PROJECT NOTE, never an approval: no status, decider
+  or date is inferred.
+- **Deterministic project briefing** — `gatherProjectBriefing()` reads `note:list { projectId }` and
+  renders `RECORDED DECISIONS — PROJECT NOTES` with the note's own title, excerpt and `[id:…]`.
+  Decision notes sort first, so the bound cannot hide one. Ordinary notes are counted and explicitly
+  NOT presented as decisions. A failed note read is UNKNOWN, never "no decisions".
+- **Evidence bundle** — `note` is a first-class evidence source in `lib/evidence/` for `project_brief`,
+  `decision_summary`, `weekly_report`, `freeform_professional` and `focused_question`. A candidate
+  carries `epistemic: observed`, `sourceClass: project_evidence`, `evidenceBasis: reported_information`,
+  `manifestEligible: true`, and the `decision note` / `project note` qualifier. Rust already accepts
+  `note` as an artifact entity type, so provenance is written, not invented. **A recorded decision is
+  primary evidence, not a recency-ranked note**: the candidate carries materiality 20 and
+  `rankEvidence` adds a named `recorded project decision` signal (weight 90), so an OLD decision
+  cannot lose its place in a weekly report to a newer ordinary note. That omission was reproduced
+  during the Part A adversarial review and is guarded by `projectNoteEvidence.test.ts`.
+- **Pre-inference grounding** — `assistantSituation.ts` includes at most three recorded decision notes
+  from the project on screen in the chat prompt's volatile tail. A failed read says so; a successful
+  empty read says the record is empty without claiming no decision was made. This is the existing
+  record, not a second state store, and it does not replace `claimCheck`.
+- **Isolation and lifecycle** — all note reads are project-scoped twice (Rust `note_search(query,
+  project_id)` plus a row-level check), and `note_list` is project-filtered. Frozen/Closed projects
+  remain readable; note creation is refused by the existing lifecycle gate. A `list_notes` /
+  `search_notes` reference that does not resolve now REFUSES instead of widening to the portfolio; an
+  empty search is refused.
+- **Not built, deliberately:** a decision register/approval workflow, a new memory system, background
+  autonomous reasoning, a new report engine. A formal decision status/approver remains ADR-01, not an
+  implementation.
+- **Limit:** classification is title-based and conservative; a note titled without the marker is not
+  presented as a decision.
+- **Guards:** `projectNoteEvidence.test.ts`, `projectBriefing.test.ts`,
+  `projectOverviewController.test.ts` (fresh deterministic briefing turn),
+  `assistantSituation.test.ts`, `projectLifecycleAuthority.test.ts` (Frozen/Closed note create, read
+  allowed, failed write is a failure), `visualInclusion.test.ts` (partial-intent routing), plus
+  `atlasDecisionCapability.test.ts` (no portfolio widening, empty search refused, query-level filter).
+- **Verification:** `tsc` 0; full renderer **9,378 passed / 1 pre-existing `markdownIntegrity`
+  failure** (U+000C in the 2026-11-04 audit evidence file, not touched) / 25 skipped; changed-file
+  ESLint 0 errors; Rust focused **1/1**; native `one-atlas-briefing-acceptance.mjs` **39/39** on
+  binary `DFD7CC93…54C2` (decision note, ordinary-note non-promotion, project isolation, zero
+  writes, restart + cleared fresh conversation, zero provider requests). No live model run for this
+  increment (the new path makes no model call).

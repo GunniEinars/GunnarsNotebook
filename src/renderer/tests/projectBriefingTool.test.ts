@@ -35,6 +35,7 @@ const READ_COMMANDS = new Set([
   'entity_link_list',
   'scheduled_intent_list',
   'communication_list',
+  'note:list',
   'appState:get',
 ]);
 
@@ -149,6 +150,9 @@ const invoke = vi.fn(async (command: string, args: any) => {
     case 'communication_list':
       if (failCommunications) throw new Error('communications unavailable');
       return [communication, decoyCommunication];
+    case 'note:list':
+    case 'note_list':
+      return [];
     case 'appState:get':
       if (args?.key === SYNC_STATE_KEY) return syncRaw;
       return null;

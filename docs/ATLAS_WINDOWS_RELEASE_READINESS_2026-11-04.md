@@ -760,3 +760,14 @@ read back with search_notes, and included in the generated status report.
 No installer, installation, push, tag or production write was made. The release
 readiness verdict is unchanged; the installed application remains 3.79.39-rc.1.
 Evidence: `docs/acceptance-evidence/2026-11-06-decision-open-issues/REPORT.md`.
+
+## 2026-11-06 addendum - durable project intelligence (development tree, uncommitted)
+
+Recorded decision notes now reach the deterministic project briefing and the artifact evidence
+bundle, so a FRESH conversation can answer from durable records. A decision is still a project
+note (no register, no schema change): title-marker classification only, ordinary notes counted and
+not promoted, a failed note read is UNKNOWN, and note reads are project-scoped in SQL and again by
+row. Pre-inference assistant state carries at most three recorded decision notes with distinct
+`read` / `failed` / `not_scoped` states. The release verdict is unchanged, no installer/installation/
+push/production write was made, and the source version remains `3.79.39-rc.1`. Evidence:
+`docs/acceptance-evidence/2026-11-06-durable-project-intelligence/REPORT.md`.

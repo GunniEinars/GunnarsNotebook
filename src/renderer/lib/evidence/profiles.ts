@@ -27,6 +27,7 @@ export const DEFAULT_SECTION_TITLES: Record<EvidenceSourceType, string> = {
   event: 'Upcoming calendar items',
   meeting_minutes: 'Recent meeting minutes',
   communication: 'Recent correspondence',
+  note: 'Project notes (a decision is a saved note, not a formal approval)',
   open_loop: 'Unresolved items (open loops)',
   document: 'Project documents (an excerpt means it was read; a name alone is not a source)',
   material: 'Material supplied in this request',
@@ -158,7 +159,7 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   weekly_report: {
     id: 'weekly_report',
-    order: ['task', 'risk', 'rfi', 'deliverable', 'open_loop', 'communication', 'meeting_minutes', 'event', 'document'],
+    order: ['task', 'risk', 'rfi', 'deliverable', 'note', 'open_loop', 'communication', 'meeting_minutes', 'event', 'document'],
     types: Object.fromEntries([
       // The weekly report is the ONE profile where recency decides most of the
       // order: "what changed this week" is the question.
@@ -166,6 +167,8 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
       policy('risk', 9, 1, 8),
       policy('rfi', 9, 1, 10),
       policy('deliverable', 8, 1, 8),
+      // Decisions recorded this week are a report section, not hidden context.
+      policy('note', 8, 0, 6),
       // Unresolved items belong in a weekly report — "what is still owed" is
       // half of what the reader is looking for. This profile was the only one
       // of the eleven that did not name `open_loop` at all, so the type was
@@ -202,13 +205,17 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   project_brief: {
     id: 'project_brief',
-    order: ['task', 'risk', 'rfi', 'deliverable', 'communication', 'meeting_minutes', 'event', 'open_loop', 'document'],
+    order: ['task', 'risk', 'rfi', 'deliverable', 'communication', 'note', 'meeting_minutes', 'event', 'open_loop', 'document'],
     types: Object.fromEntries([
       policy('task', 9, 2, 14),
       policy('risk', 9, 1, 8),
       policy('rfi', 9, 1, 10),
       policy('deliverable', 8, 1, 8),
       policy('communication', 6, 0, 5),
+      // A project's own recorded decisions are primary evidence for a brief,
+      // not background. The candidate renders as a saved NOTE, never as an
+      // approval.
+      policy('note', 9, 0, 8),
       policy('meeting_minutes', 6, 0, 3),
       policy('event', 5, 0, 5),
       policy('open_loop', 6, 0, 6),
@@ -220,8 +227,9 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   decision_summary: {
     id: 'decision_summary',
-    order: ['meeting_minutes', 'communication', 'open_loop', 'task', 'rfi', 'risk', 'deliverable', 'event'],
+    order: ['note', 'meeting_minutes', 'communication', 'open_loop', 'task', 'rfi', 'risk', 'deliverable', 'event'],
     types: Object.fromEntries([
+      policy('note', 13, 1, 12),
       policy('meeting_minutes', 11, 1, 5),
       policy('communication', 9, 1, 8),
       policy('open_loop', 8, 1, 8),
@@ -252,12 +260,13 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   freeform_professional: {
     id: 'freeform_professional',
-    order: ['task', 'risk', 'rfi', 'deliverable', 'communication', 'meeting_minutes', 'open_loop', 'event', 'document'],
+    order: ['task', 'risk', 'rfi', 'deliverable', 'note', 'communication', 'meeting_minutes', 'open_loop', 'event', 'document'],
     types: Object.fromEntries([
       policy('task', 9, 2, 14),
       policy('risk', 8, 1, 8),
       policy('rfi', 8, 1, 10),
       policy('deliverable', 7, 1, 8),
+      policy('note', 6, 0, 6),
       policy('communication', 6, 0, 6),
       policy('meeting_minutes', 6, 0, 3),
       policy('open_loop', 6, 0, 6),
@@ -270,7 +279,7 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   focused_question: {
     id: 'focused_question',
-    order: ['rfi', 'task', 'risk', 'deliverable', 'communication', 'open_loop', 'meeting_minutes', 'event', 'document'],
+    order: ['rfi', 'task', 'risk', 'deliverable', 'note', 'communication', 'open_loop', 'meeting_minutes', 'event', 'document'],
     // No reservations: a focused answer is small, and the explicit targets are
     // guaranteed by the must-include rule rather than by a per-type minimum.
     types: Object.fromEntries([
@@ -278,6 +287,9 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
       policy('task', 8, 0, 5, { sectionTitle: 'Tasks' }),
       policy('risk', 8, 0, 4),
       policy('deliverable', 7, 0, 4),
+      // "What did we decide about X?" is an ordinary focused question, so a
+      // relevant saved note must be reachable without a second tool.
+      policy('note', 7, 0, 4),
       policy('communication', 8, 0, 5, { sectionTitle: 'Related correspondence' }),
       policy('open_loop', 7, 0, 4),
       policy('meeting_minutes', 6, 0, 3),

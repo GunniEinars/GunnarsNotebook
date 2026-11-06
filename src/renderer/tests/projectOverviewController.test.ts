@@ -50,6 +50,7 @@ const state = vi.hoisted(() => {
     localChatRequests: 0,
     cloudReplies: [] as string[],
     commands: [] as string[],
+    notes: [] as any[],
     failTasks: false,
     failRisks: false,
     cloudConfigured: true,
@@ -252,7 +253,12 @@ const invoke = vi.hoisted(() =>
       case 'coordinationMilestone:list':
       case 'coordinationInterface:list':
       case 'entity_link_list':
+      case 'note_list':
         return [];
+      case 'note:list':
+        return state.notes.filter(
+          (note: any) => !args?.projectId || note.projectId === args.projectId
+        );
       case 'scheduled_intent_list':
         return syntheticBriefingRows(state.projectId).commitments;
       case 'communication_list': {
@@ -417,6 +423,7 @@ beforeEach(() => {
   state.localChatRequests = 0;
   state.cloudReplies = [];
   state.commands = [];
+  state.notes = [];
   state.failTasks = false;
   state.failRisks = false;
   state.failCommunications = false;
@@ -563,6 +570,54 @@ describe('deterministic project BRIEFING turn', () => {
     expect(final.metadata?.overviewMode).toBe('briefing');
     expect(state.cloudStreams).toBe(0);
     expect(state.localStreams).toBe(0);
+  });
+
+  it('includes a recorded decision note in a FRESH briefing turn, scoped to the project', async () => {
+    seedSuccessfulMailbox();
+    state.notes = [
+      {
+        id: 'note-decision',
+        projectId: state.projectId,
+        title: 'Ákvörðun: BREEAM Excellent',
+        content: 'Notast verður við BREEAM Excellent. Ákvarðanataka: Elín Sigurðardóttir.',
+        plainText: 'Notast verður við BREEAM Excellent. Ákvarðanataka: Elín Sigurðardóttir.',
+        updatedAt: Date.now(),
+      },
+      {
+        id: 'note-ordinary',
+        projectId: state.projectId,
+        title: 'Fundargerð 12. ágúst',
+        content: 'Almenn fundarnóta, ekki ákvörðun.',
+        plainText: 'Almenn fundarnóta, ekki ákvörðun.',
+        updatedAt: Date.now() - 1000,
+      },
+      {
+        id: 'note-decoy',
+        projectId: 'bbbbbbbb-2222-4222-8222-222222222222',
+        title: 'Ákvörðun: DECOY',
+        content: 'DECOY PROJECT DECISION',
+        plainText: 'DECOY PROJECT DECISION',
+        updatedAt: Date.now(),
+      },
+    ];
+
+    // A brand-new conversation: nothing from the creating turn is supplied.
+    const chunks = await run('Give me a complete briefing on Alpha B2 Native');
+    const final = chunks.find((c) => typeof c === 'object' && c && c.content);
+
+    expect(final.content).toContain('RECORDED DECISIONS — PROJECT NOTES');
+    expect(final.content).toContain('Ákvörðun: BREEAM Excellent');
+    expect(final.content).toContain('Elín Sigurðardóttir');
+    expect(final.content).toContain('[id:note-decision]');
+    expect(final.content).toContain('not a formal approval record');
+    expect(final.content).toContain('1 other project note(s) are recorded and are NOT presented as decisions');
+    expect(final.content).not.toContain('DECOY PROJECT DECISION');
+
+    // No write, no model call: the durable record answered the fresh turn.
+    expect(state.cloudStreams).toBe(0);
+    expect(state.localStreams).toBe(0);
+    expect(state.commands).not.toContain('task:create');
+    expect(state.commands).not.toContain('note:create');
   });
 
   it('a partial briefing does not advance the review mark and says what failed', async () => {

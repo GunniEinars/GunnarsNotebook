@@ -196,6 +196,15 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
         sender ? ` — ${sender}` : ''
       }${note} —${reported} ${clip(candidate.text, 280)} ${id}`;
     }
+    case 'note': {
+      // A decision is a SAVED NOTE, not an approval: the qualifier says which
+      // conservative classification applied, and the body is the note's own
+      // words. `reported` is present because a note is user-authored narrative.
+      const decision = raw.decision === true;
+      const kind = decision ? ' [decision note]' : ' [project note]';
+      const excerpt = candidate.text ? ` — ${clip(candidate.text, 240)}` : '';
+      return `- ${tokens}${reported}${kind} ${label(candidate.title, '(untitled note)')}${excerpt} ${id}`;
+    }
     case 'open_loop': {
       const owner = raw.ownerName ? ` — ${label(raw.ownerName)}` : '';
       const state = raw.state && raw.state !== 'open' ? ` [${label(raw.state)}]` : '';
@@ -399,6 +408,7 @@ const NAMED_SECTION_TITLES: Partial<Record<EvidenceSourceType, string>> = {
   event: 'Calendar items named in the request',
   meeting_minutes: 'Meeting minutes named in the request',
   communication: 'Correspondence named in the request',
+  note: 'Project notes named in the request',
   open_loop: 'Unresolved items named in the request',
   document: 'Project documents named in the request',
   material: 'Material supplied in this request',

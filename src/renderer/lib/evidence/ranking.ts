@@ -76,6 +76,13 @@ export const EVIDENCE_WEIGHTS = {
    * named row's own evidence.
    */
   attachmentRequested: 45,
+  /**
+   * A saved project DECISION is primary evidence for a status/brief/report,
+   * not a recency-ranked note. Without this an OLD decision lost its place to a
+   * newer ordinary note whenever the note type had no reserved minimum — the
+   * decision was then absent from the report that exists to record it.
+   */
+  recordedDecision: 90,
   /** Open/unresolved evidence, when the profile asks for it. */
   openBoost: 6,
   /** Recency bonus ceiling before the profile multiplier. */
@@ -222,6 +229,19 @@ export function rankEvidence(
     if (candidate.sourceType === 'attachment') {
       score += EVIDENCE_WEIGHTS.attachmentRequested;
       reasons.push('from the file the request asked to read');
+    }
+
+    // ── 1c. A recorded project DECISION ────────────────────────────────────
+    //
+    // A decision is a saved project NOTE (`projectNotes.ts`). For a status,
+    // brief or report it is primary evidence, so it is admissible on its own
+    // and outranks the recency bonus an ordinary note may carry — an OLD
+    // decision must not disappear from the report that exists to record it.
+    // The flag is the candidate's own trusted classification, never a guess
+    // from its text; an ordinary note gets neither the score nor the reason.
+    if (candidate.sourceType === 'note' && (candidate.raw as Record<string, any> | undefined)?.decision === true) {
+      score += EVIDENCE_WEIGHTS.recordedDecision;
+      reasons.push('recorded project decision');
     }
 
     // ── 2. Anchored relatedness ────────────────────────────────────────────

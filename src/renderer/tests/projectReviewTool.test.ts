@@ -152,6 +152,8 @@ const invoke = vi.fn(async (command: string, args: any) => {
     case 'entity_link_list':
     case 'event_list':
     case 'assistant_open_loop_list':
+    case 'note:list':
+    case 'note_list':
       return [];
     case 'atlas_proposal_list':
       return [

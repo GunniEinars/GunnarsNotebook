@@ -483,3 +483,89 @@ layer — notes in the briefing and evidence bundle — remains uncommitted for 
   `list_open_loops` now says outright that an empty loop list is not an all-clear and points to
   tasks/RFIs/risks/deliverables.
 - Evidence: `docs/acceptance-evidence/2026-11-06-decision-open-issues/REPORT.md`.
+
+---
+
+## 2026-11-06 — durable project intelligence: notes as durable decision evidence
+
+**Status: development tree, uncommitted for architectural review. No decision register, schema
+migration, agent, memory store or report engine was added.**
+
+A fresh project conversation must be able to answer "summarise the status, the important decisions,
+the unresolved questions and what we should do next" from DURABLE RECORDS. The decision-as-note
+increment made the note retrievable with a tool call; it did not put the note into the deterministic
+briefing or the artifact evidence bundle, so a deterministic briefing and a report had no decisions
+section. This increment connects the EXISTING note record to both.
+
+### Existing evidence/briefing architecture inventory (source-verified)
+
+| Surface | Existing source | Project scope | Query implementation | Decision representation | Provenance | Current tests | Gap before this increment |
+|---|---|---|---|---|---|---|---|
+| **Project notes** | `notes` table; `note:list/search/get/create/update` | `project_id` column; Rust `note_list` filters it | `note_list` (SQL project filter); `note_search` (now SQL project filter + title/content/plain_text LIKE) | Free text; a decision note is a note whose title starts with the documented marker | Note id, title, content, `project_id` | `noteDrafts`, `atlasDecisionCapability`, lifecycle tests | Retrievable, but absent from briefing/evidence |
+| **Deterministic project briefing** | `gatherProjectBriefing()` → `projectIntelligence/briefing.ts` | `projectId`, row-level checks on commitments/communications | `scheduled_intent_list`, `communication_list`, `appState:get` | **None** (commitments + correspondence only) | `BriefingEvidenceRef` | `projectBriefing`, `projectBriefingTool`, `projectOverviewController` | No decisions-made section |
+| **Evidence bundle** | `lib/evidence/collect.ts` + `selection.ts` + `profiles.ts` | `projectId` passed to every command; row checks | `task_list`, `risk_list`, `rfi_list`, `deliverable_list`, `meeting_minutes_list`, `communication_list`, `assistant_open_loop_list`, `event_list` | Meeting `decisions[]` and open loops only; **notes absent** | `EvidenceCandidate` → source manifest | `evidenceContract`, `evidenceSelection`, artifact suites | Notes unreachable as report evidence |
+| **Artifact / report generation** | `artifacts/contextBuilder.ts` → `buildEvidenceBundle(profileForArtifactType(...))` | Artifact's project | Same evidence bundle | `decision_summary` profile existed but had no note source | Revision source manifest | artifact suites | A decision summary could not cite a decision note |
+| **Weekly status** | `weeklyStatusService.ts` (model prompt) | Project | Tasks/risks/RFIs/COs/meetings/etc. | "Decisions Needed" (open decisions), not decisions made | Model prose | weekly status tests | No recorded-decision input |
+| **Hand-over** | `handoverService.ts` | Project | `note:list` | "Key notes & decisions" section | Rendered note rows | `handoverCoverage` | Already includes notes; reused, not duplicated |
+| **Open loops** | `assistant_open_loops` | `project_id` | `assistant_open_loop_list` | Unresolved obligation no register covers | Source id + verbatim excerpt | `assistantOpenLoops`, E2E | Not a decision record; correctly separate |
+| **Project overview "decisions"** | `projectIntelligence/overview.ts` `DecisionItem` | Project | Derived from RFIs/COs/interfaces/meeting actions | A decision still NEEDED | `EvidenceRef` | project intelligence suites | Not a decision made |
+| **Meeting minutes** | `meeting_minutes.data` | Project | `meeting_minutes_list` | Prose/legacy `decisions[]` | Meeting id + item | `meetingMinutes*` | Meeting outcome, not a project note |
+| **Pre-inference state** | `assistantSituation.ts` | Project (or portfolio) | `appState:get`, `communication_*`, `event:*`, `atlas_activity` | None | Recorded fact lines | `assistantSituation` | No visible decision note before inference |
+
+### What changed
+
+- **`lib/projectNotes.ts`** is the ONE conservative classifier. `isDecisionNote()` is true only for
+  a title beginning with `Ákvörðun:` / `Decision:` (colon or dash). Nothing else is a decision, and
+  the module never claims an approval, decider or date that the note does not state.
+- **Briefing.** `readNotes(projectId)` reads `note:list`, filters the `project_id` again, sorts
+  decision notes first, bounds to 20, and returns counts. `briefingNotesSection()` renders
+  `RECORDED DECISIONS — PROJECT NOTES`, each decision note with its own title, excerpt, date and
+  `[id:…]`, then states plainly that a decision here is a saved note, not a formal approval. A
+  successful empty read says the note record is empty and is not a claim that no decision was made;
+  a failed read is UNKNOWN and names the failure. Ordinary notes are counted and explicitly not
+  presented as decisions. Note text is encoded so it cannot forge a briefing section.
+- **Evidence.** `note` is a first-class `EvidenceSourceType`; it is collected with
+  `note:list { projectId }`, a row-level project check, decision-first ordering and
+  `COLLECT_CAPS.notes = 40`. It is in the profiles for `project_brief`, `decision_summary`,
+  `weekly_report`, `freeform_professional` and `focused_question`. Candidates carry
+  `epistemic: observed`, `sourceClass: project_evidence`, `evidenceBasis: reported_information`,
+  `manifestEligible: true` and a `decision note` / `project note` qualifier. The renderer emits
+  `[decision note]` or `[project note]`, never "approved". A recorded decision is PRIMARY evidence,
+  not a recency-ranked note: the candidate carries materiality 20 and `rankEvidence` adds a named
+  `recorded project decision` signal (weight 90). Without that signal a 120-day-old decision lost its
+  place in a weekly report to an ordinary note updated the same day — reproduced by
+  `projectNoteEvidence.test.ts` and corrected before closeout.
+- **Pre-inference state.** `assistantSituation` reads the project's decision notes (at most three)
+  and renders them in the prompt's volatile tail. `decisionNotesState` distinguishes `read`,
+  `failed` and `not_scoped`, so a failed read can never read as "none". This is the existing note
+  record, not a new store; `claimCheck` remains the final correction layer.
+
+### Project isolation and lifecycle
+
+- `note_search` now takes `project_id` and filters in SQL; the renderer keeps a second row-level
+  lock. `list_notes`/`search_notes` use strict project resolution and refuse an unknown/ambiguous
+  reference instead of widening. A turn whose own named project is trusted cannot read a different
+  project's notes. An empty search is refused.
+- Frozen/Closed projects remain READABLE (briefing and evidence read notes). Note CREATION is
+  blocked by the existing central lifecycle gate; a failed note write is a failure, never a
+  successful note.
+- No deleted note can appear as current evidence: the read is the live table, no cache is added.
+
+### Tests and limitations
+
+- Focused: `projectNoteEvidence` (classification, id/provenance, ordinary-note non-promotion,
+  failed read, project isolation), `projectBriefing` (decision section, empty/failed/forged text),
+  `projectOverviewController` (fresh deterministic briefing turn), `assistantSituation`
+  (pre-inference truth, failed read, portfolio), plus the Part A authority tests.
+- **Not built, deliberately:** a decision register/approval workflow (ADR-01), a new memory system,
+  background autonomous reasoning, a new report engine. A note is not a formal approval.
+- **Limits:** classification is title-based and conservative. Weekly status (the model-prompt
+  service) was not given a new prompt section; the artifact `weekly_report` profile and the
+  deterministic briefing now carry the note evidence. The model can still make a quality mistake;
+  the application's claim verifier corrects a false absence claim.
+- **Verification (development tree):** `tsc` 0; full renderer **9,378 passed / 1 pre-existing
+  `markdownIntegrity` failure** (U+000C in the 2026-11-04 audit evidence file, not touched) / 25
+  skipped; Rust focused **1/1**; native `one-atlas-briefing-acceptance.mjs` **39/39** on binary
+  `DFD7CC93…54C2` — two projects with a decision note, an ordinary note and a decoy; EN/IS briefing;
+  project isolation; zero provider requests; zero note/register writes; a process restart and a
+  cleared fresh conversation. No live model run for this increment (the path makes no model call).

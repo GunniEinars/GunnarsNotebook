@@ -159,6 +159,7 @@ export function defaultSourceClass(type: EvidenceSourceType): SourceClass {
       return 'application_state';
     case 'communication':
     case 'meeting_minutes':
+    case 'note':
       return 'project_evidence';
     case 'material':
       return 'conversation';

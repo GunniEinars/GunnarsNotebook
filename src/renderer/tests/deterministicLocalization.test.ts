@@ -42,7 +42,11 @@ function briefing(): ProjectBriefing {
         catchUpIncompleteReason: '',
       },
       mailboxState: { state: 'read' },
+      notes: { state: 'read' },
     },
+    notes: [],
+    notesOtherCount: 0,
+    foreignNotesDropped: 0,
     commitments: [
       {
         id: 'commit-1',

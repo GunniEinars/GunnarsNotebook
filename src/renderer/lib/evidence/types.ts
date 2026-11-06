@@ -44,6 +44,14 @@ export type EvidenceSourceType =
   | 'event'
   | 'meeting_minutes'
   | 'communication'
+  /**
+   * A durable PROJECT NOTE. This is also the supported record for a project
+   * DECISION (there is no separate decision register), but a note is reported
+   * information, never an approval: the candidate's `note` qualifier says
+   * `decision note` only when the title carries the documented marker, and the
+   * rendered line calls it a project note either way.
+   */
+  | 'note'
   | 'open_loop'
   | 'document'
   /** Material the user supplied in THIS turn (a paste). Never canonical. */
@@ -74,6 +82,7 @@ export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
   'event',
   'meeting_minutes',
   'communication',
+  'note',
   'open_loop',
   'document',
   'material',

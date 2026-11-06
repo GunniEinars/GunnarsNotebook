@@ -133,6 +133,23 @@ export interface BriefingRecency {
   deletionsDetectable: false;
 }
 
+/**
+ * A durable PROJECT NOTE included in the deterministic briefing.
+ *
+ * `decision` is a CONSERVATIVE classification: true only when the note title
+ * carries the documented decision marker (`Ákvörðun:` / `Decision:`). It never
+ * means "approved", and the briefing says so. `excerpt` is the note's own
+ * record text, bounded and collapsed — never model prose.
+ */
+export interface BriefingNote {
+  id: string;
+  title: string;
+  excerpt: string;
+  updatedAt: number | null;
+  decision: boolean;
+  evidence: { source: 'notes'; id: string; label: string };
+}
+
 export interface ProjectBriefing {
   mode: 'briefing';
   sources: {
@@ -145,9 +162,25 @@ export interface ProjectBriefing {
      * successful read.
      */
     mailboxState: BriefingSourceStatus;
+    /**
+     * Recorded project notes. Optional only so pre-existing hand-built
+     * fixtures keep compiling; the production gather ALWAYS sets it, and an
+     * absent value is rendered as "not read" rather than "none".
+     */
+    notes?: BriefingSourceStatus;
   };
   commitments: BriefingCommitment[];
   communications: BriefingCommunication[];
+  /**
+   * Project notes, bounded. The decisions-made section renders the `decision`
+   * ones; ordinary notes are counted, never presented as decisions.
+   */
+  notes?: BriefingNote[];
+  /** Ordinary notes that were read but are not decision notes. */
+  notesOtherCount?: number;
+  /** Total decision notes read, even beyond the bounded list. */
+  decisionNotesTotal?: number;
+  foreignNotesDropped?: number;
   foreignCommitmentsDropped: number;
   foreignCommunicationsDropped: number;
   recency: BriefingRecency;

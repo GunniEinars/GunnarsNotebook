@@ -1,5 +1,7 @@
 /**
- * ONE ATLAS Increment 1B — native acceptance for deterministic PROJECT BRIEFING.
+ * ONE ATLAS — native acceptance for deterministic PROJECT BRIEFING and durable
+ * decision evidence (2026-11-06 extension: decision notes, project isolation,
+ * zero writes, process restart and a cleared/fresh conversation).
  *
  * Drives the REAL built release binary (unbundled, no installer) under:
  *   • a disposable `GUNNARS_DATA_DIR` (SQLite + library + logs),
@@ -36,7 +38,7 @@ const TAURI_DRIVER =
 const ROOT = join(os.tmpdir(), `gn_one_atlas_briefing_${process.pid}_${Date.now()}`);
 const DB_PATH = join(ROOT, 'database', 'gunnars.db');
 const WEBVIEW_PROFILE = join(ROOT, 'webview2');
-const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-01-one-atlas-briefing');
+const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-06-durable-project-intelligence');
 const DAY = 86_400_000;
 const NOW = Date.now();
 const FAKE_PORT = 18000 + (process.pid % 1000);
@@ -144,6 +146,44 @@ async function openAtlas(driver) {
     await driver.executeScript('arguments[0].click()', btn);
     await sleep(700);
   }
+}
+
+async function clearConversation(driver) {
+  const trigger = await driver.wait(
+    until.elementLocated(By.css('[data-testid="atlas-clear"]')),
+    15000,
+    'Clear Chat control missing'
+  );
+  await driver.executeScript('arguments[0].click()', trigger);
+  await sleep(500);
+  // Radix AlertDialog uses role="alertdialog". The page-level Clear trigger is
+  // also a button named "Clear", so scope the confirm click to the dialog.
+  const confirm = await driver.wait(
+    until.elementLocated(
+      By.xpath("//*[@role='alertdialog']//button[normalize-space(.)='Clear']")
+    ),
+    8000,
+    'Clear Chat confirmation missing'
+  );
+  await driver.executeScript('arguments[0].click()', confirm);
+  await sleep(1200);
+  await waitFor(
+    async () => (await driver.findElements(By.css('[role="alertdialog"]'))).length === 0,
+    15000,
+    'Clear Chat confirmation did not close'
+  );
+  await waitFor(
+    async () => {
+      try {
+        const ta = await chatTextarea(driver);
+        return (await ta.isDisplayed()) && (await ta.getAttribute('disabled')) === null;
+      } catch {
+        return false;
+      }
+    },
+    30000,
+    'chat input did not become ready after Clear'
+  );
 }
 
 async function chatTextarea(driver) {
@@ -353,6 +393,27 @@ async function seedProject(
       senderEmail: 'anna@example.invalid',
     },
   });
+  // A DECISION is a project NOTE in this application. The decision note carries
+  // the documented title marker; the ordinary note deliberately does not, so the
+  // briefing must count it and must not present it as a decision.
+  const decisionNote = await invoke(driver, 'note_create', {
+    data: {
+      projectId: project.id,
+      title: `Ákvörðun: BREEAM Excellent — ${name}`,
+      content: `Notast verður við BREEAM Excellent fyrir ${name}. Ákvarðanataka: Anna Jónsdóttir, 2026-11-01.`,
+    },
+  });
+  const ordinaryNote = await invoke(driver, 'note_create', {
+    data: {
+      projectId: project.id,
+      title: `${name} — fundargerð 12. ágúst`,
+      content: 'Almenn fundarnóta. Hún er ekki ákvörðun og á ekki að birtast sem slík.',
+    },
+  });
+  if (!decisionNote?.id || !ordinaryNote?.id) {
+    throw new Error(`notes for "${name}" were not created`);
+  }
+
   if (!upserted?.record?.id) throw new Error(`communication for "${name}" was not created`);
   // Associate first, THEN store the analysis: changing the project re-arms an
   // existing conclusion (the truthful behaviour), so seeding both in one call
@@ -377,6 +438,8 @@ async function seedProject(
     taskIds: [openA?.id],
     commitmentId: commitment.id,
     communicationId: upserted.record.id,
+    decisionNoteId: decisionNote.id,
+    ordinaryNoteId: ordinaryNote.id,
   };
 }
 
@@ -392,6 +455,7 @@ async function snapshotCounts(driver, projectId) {
     meetingMinutes: await count('meeting_minutes_list', { projectId }),
     commitments: await count('scheduled_intent_list', { projectId }),
     communications: await count('communication_list', { projectId }),
+    notes: await count('note_list', { projectId }),
   };
 }
 
@@ -445,10 +509,35 @@ function readDb() {
     meetingMinutes: count('meeting_minutes'),
     commitments: count('scheduled_intents'),
     communications: count('communications'),
+    notes: count('notes'),
     conversations: count('ai_conversations'),
   };
   db.close();
   return { counts, conversations, bookmark };
+}
+
+async function openIsolatedSession() {
+  const opened = await openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: {
+      GUNNARS_DATA_DIR: ROOT,
+      WEBVIEW2_USER_DATA_FOLDER: WEBVIEW_PROFILE,
+      GNN_LLAMA_BASE_URL: FAKE_BASE,
+    },
+    label: 'one-atlas-fresh-conversation',
+    mountTimeoutMs: 90000,
+  });
+  await waitFor(
+    async () =>
+      await opened.driver.executeScript(
+        "const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"
+      ),
+    60000,
+    'app UI did not mount'
+  );
+  return opened;
 }
 
 async function main() {
@@ -469,27 +558,8 @@ async function main() {
 
   let fatal = null;
   try {
-    session = await openTauriSession({
-      appExe: APP_EXE,
-      tauriDriverPath: TAURI_DRIVER,
-      msedgedriverPath: MSEDGEDRIVER,
-      env: {
-        GUNNARS_DATA_DIR: ROOT,
-        WEBVIEW2_USER_DATA_FOLDER: WEBVIEW_PROFILE,
-        GNN_LLAMA_BASE_URL: FAKE_BASE,
-      },
-      label: 'one-atlas-briefing',
-      mountTimeoutMs: 90000,
-    });
-    const driver = session.driver;
-    await waitFor(
-      async () =>
-        await driver.executeScript(
-          "const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"
-        ),
-      60000,
-      'app UI did not mount'
-    );
+    session = await openIsolatedSession();
+    let driver = session.driver;
 
     const rootStatus = await invoke(driver, 'data_root_status');
     check(
@@ -580,6 +650,22 @@ async function main() {
       en.answer.match(/RECENT CORRESPONDENCE[\s\S]*?(?=\n\n|$)/)?.[0]?.slice(0, 500) ?? ''
     );
     check(
+      'EN briefing: recorded decision note is shown with its id and decider',
+      en.answer.includes('RECORDED DECISIONS — PROJECT NOTES') &&
+        en.answer.includes('Ákvörðun: BREEAM Excellent — Briefing Alpha') &&
+        en.answer.includes('Anna Jónsdóttir') &&
+        en.answer.includes(`[id:${alpha.decisionNoteId}]`) &&
+        en.answer.includes('not a formal approval record'),
+      en.answer.match(/RECORDED DECISIONS[\s\S]*?(?=\n\n|$)/)?.[0]?.slice(0, 700) ?? ''
+    );
+    check(
+      'EN briefing: ordinary note is counted, never promoted to a decision',
+      en.answer.includes('1 other project note(s) are recorded and are NOT presented as decisions') &&
+        !en.answer.includes('Briefing Alpha — fundargerð 12. ágúst') &&
+        !en.answer.includes('Almenn fundarnóta'),
+      en.answer.match(/RECORDED DECISIONS[\s\S]*?(?=\n\n|$)/)?.[0]?.slice(0, 700) ?? ''
+    );
+    check(
       'EN briefing: honest mailbox freshness and coverage limitation',
       en.answer.includes('the read succeeded') &&
         en.answer.includes('does not prove complete coverage for this project'),
@@ -619,6 +705,12 @@ async function main() {
       'IS briefing: project-scoped commitment and recorded correspondence',
       is.answer.includes('Briefing Alpha — chase the lift-pit answer') &&
         is.answer.includes('Briefing Alpha recorded correspondence')
+    );
+    check(
+      'IS briefing: recorded decision section and note',
+      is.answer.includes('SKRÁÐAR ÁKVARÐANIR — VERKEFNISNÓTUR') &&
+        is.answer.includes('Ákvörðun: BREEAM Excellent — Briefing Alpha') &&
+        !is.answer.includes('Briefing Decoy')
     );
     check(
       'IS briefing: zero provider/model requests',
@@ -703,6 +795,67 @@ async function main() {
       'a briefing with unknown mailbox coverage does not advance the decoy baseline',
       !bookmarkAfterFailure?.projects?.[decoy.project.id],
       JSON.stringify(bookmarkAfterFailure?.projects?.[decoy.project.id] ?? null)
+    );
+
+    // ── 5. Restart, then a completely fresh conversation ───────────────────
+    await session.stop();
+    session = null;
+    await sleep(1800);
+    session = await openIsolatedSession();
+    driver = session.driver;
+    await openAtlas(driver);
+    // Clear the restored transcript through the REAL control: this turn must be
+    // answered from durable SQLite records, not from the creating conversation.
+    await clearConversation(driver);
+
+    const freshText =
+      'Give me a complete briefing on Briefing Alpha: key decisions, unresolved items, risks and next actions.';
+    const fresh = await runTurn(driver, freshText);
+    report.turns.push({ id: 'briefing-after-restart', text: freshText, ...fresh });
+    check(
+      'restart + fresh turn: the recorded decision is still the durable evidence',
+      fresh.answer.includes('RECORDED DECISIONS — PROJECT NOTES') &&
+        fresh.answer.includes('Ákvörðun: BREEAM Excellent — Briefing Alpha') &&
+        fresh.answer.includes(`[id:${alpha.decisionNoteId}]`) &&
+        fresh.answer.includes('not a formal approval record') &&
+        !fresh.answer.includes('Briefing Decoy'),
+      fresh.answer.match(/RECORDED DECISIONS[\s\S]*?(?=\n\n|$)/)?.[0]?.slice(0, 700) ?? ''
+    );
+    check(
+      'restart + fresh turn: unresolved work is still visible (task/RFI prompt)',
+      /Tasks: 5 tasks — 3 open, 2 done, 0 archived; 1 overdue, 0 blocked/.test(fresh.answer) &&
+        fresh.answer.includes('PRIORITIES — deterministic calculation'),
+      fresh.answer.match(/Tasks:[^\n]*/)?.[0] ?? ''
+    );
+    check(
+      'restart + fresh turn: zero provider/model requests',
+      fresh.newRequests.length === 0 && fresh.calls.length === 0,
+      JSON.stringify({ fake: fresh.newRequests.map((r) => r.path), calls: fresh.calls })
+    );
+    const afterRestartAlpha = await snapshotCounts(driver, alpha.project.id);
+    check(
+      'restart + fresh turn: no register or note write',
+      JSON.stringify(afterRestartAlpha) === JSON.stringify(beforeAlpha),
+      JSON.stringify({ before: beforeAlpha, after: afterRestartAlpha })
+    );
+
+    // The durable-clear transcript now holds the fresh briefing. Run the
+    // compact status request here too, so the post-mortem can prove it
+    // persisted in the SAME fresh conversation.
+    const freshStatusText = 'Hvað er staðan á verkefninu Briefing Alpha?';
+    const freshStatus = await runTurn(driver, freshStatusText);
+    report.turns.push({ id: 'status-after-restart', text: freshStatusText, ...freshStatus });
+    check(
+      'restart + fresh turn: compact status remains status mode',
+      freshStatus.answer.includes('STAÐREYNDIR — úr verkefnaskrám') &&
+        !freshStatus.answer.includes('SKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR') &&
+        !freshStatus.answer.includes('NÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR'),
+      freshStatus.answer.slice(0, 240)
+    );
+    check(
+      'restart + fresh turn: status request made zero provider/model requests',
+      freshStatus.newRequests.length === 0 && freshStatus.calls.length === 0,
+      JSON.stringify({ fake: freshStatus.newRequests.map((r) => r.path), calls: freshStatus.calls })
     );
 
     const productionAfter = collectProductionSnapshot();

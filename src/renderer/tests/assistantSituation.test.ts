@@ -151,3 +151,50 @@ describe('the block', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('recorded decision notes — pre-inference truth from an existing record', () => {
+  it('names the saved decision note so a fresh conversation cannot say nothing is registered', () => {
+    const text = summarizeSituation(
+      inputs({
+        decisionNotes: [
+          {
+            id: 'note-1',
+            title: 'Ákvörðun: BREEAM Excellent',
+            excerpt: 'Notast verður við BREEAM Excellent.',
+          },
+        ],
+        decisionNotesState: 'read',
+      }),
+    );
+    expect(text).toContain('Recorded decision notes in this project (1)');
+    expect(text).toContain('Ákvörðun: BREEAM Excellent');
+    expect(text).toContain('Notast verður við BREEAM Excellent.');
+    // A note is never promoted to an approval.
+    expect(text).not.toMatch(/approved|samþykkt/i);
+  });
+
+  it('says the note record is empty without claiming no decision was made', () => {
+    const text = summarizeSituation(inputs({ decisionNotes: [], decisionNotesState: 'read' }));
+    expect(text).toContain('none found');
+    expect(text).toContain('not evidence that no decision was made');
+  });
+
+  it('a failed note read is reported, never rendered as an empty record', () => {
+    const text = summarizeSituation(
+      inputs({
+        decisionNotes: [],
+        decisionNotesState: 'failed',
+        decisionNotesError: 'database is locked',
+      }),
+    );
+    expect(text).toContain('could not be read');
+    expect(text).toContain('database is locked');
+    expect(text).toContain('Do not say that none are recorded');
+    expect(text).not.toContain('none found');
+  });
+
+  it('does not read notes on a portfolio turn', () => {
+    const text = summarizeSituation(inputs({ decisionNotesState: 'not_scoped' }));
+    expect(text).not.toContain('Recorded decision notes');
+  });
+});

@@ -4094,3 +4094,41 @@ closeout. The later durable project-intelligence layer (notes in the briefing an
 remains uncommitted for architectural review. The Part A live binary is `9868CA54…9E8E`; the
 decision-as-note binary is recorded in that evidence. Installed production remains `3.79.39-rc.1`
 and was not modified.
+
+---
+
+## 2026-11-06 — decision-integration closeout and durable project intelligence (development tree)
+
+The decision/open-issue increment is committed locally as
+`3f436039f1437e18a2a20bfc065602835ee35965` / tree
+`a5e891eb4d73b1f0c5f0821f19e7a1072e1926e0` (`fix(atlas): connect project decisions to existing
+notes and retrieval`). It includes the reviewed decision-as-note connection, note content retrieval,
+the SQL-level `note_search` project filter, the refusal to widen an unresolved project to the whole
+portfolio, the empty-query refusal, and explicit Frozen/Closed note-write tests.
+
+The later durable project-intelligence layer remains **uncommitted for architectural review**:
+
+- `src/renderer/lib/projectNotes.ts` — ONE conservative classifier; a decision note is a note whose
+  title begins with `Ákvörðun:` / `Decision:`, never an approval.
+- `projectIntelligence/briefing.ts` + `render.ts` — `RECORDED DECISIONS — PROJECT NOTES` with the
+  note's id, title, excerpt and date; ordinary notes counted, not promoted; a failed read is UNKNOWN.
+- `evidence/` — `note` is a first-class evidence source for `project_brief`, `decision_summary`,
+  `weekly_report`, `freeform_professional` and `focused_question`, with a source manifest entry. A
+  recorded decision carries materiality 20 and a named `recorded project decision` ranking signal
+  (weight 90), so an OLD decision cannot be displaced by a newer ordinary note in a report
+  (`projectNoteEvidence.test.ts` replays that exact case).
+- `assistantSituation.ts` — at most three recorded decision notes pre-inference, with `read` /
+  `failed` / `not_scoped` as distinct states.
+- No decision register, schema migration, agent, memory store or report engine was added. The one
+  crash found by the full suite (`capability.ts` assuming `intent.registers` on a partial-intent
+  caller) was corrected in the Part A commit.
+
+Tests: `projectNoteEvidence`, `projectBriefing`, `projectOverviewController` (fresh deterministic
+briefing turn), `assistantSituation`, `projectLifecycleAuthority`, `atlasDecisionCapability`, plus
+the SQL filter test `commands::entities::note_search_project_filter_tests`.
+
+Verification: full renderer **9,378 passed / 1 pre-existing `markdownIntegrity` failure** (U+000C
+in the 2026-11-04 audit evidence file, not touched) / 25 skipped; `tsc` 0; changed-file ESLint 0
+errors; Rust focused **1/1**; native `one-atlas-briefing-acceptance.mjs` **39/39** on binary
+`DFD7CC93…54C2` (two projects, decision note + ordinary note + decoy, EN/IS, zero provider requests,
+zero writes, restart, cleared fresh conversation).

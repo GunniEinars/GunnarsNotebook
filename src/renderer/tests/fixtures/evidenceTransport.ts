@@ -76,6 +76,12 @@ class CorpusTransport {
           .sort((a, b) => b.createdAt - a.createdAt);
       case 'assistant_open_loop_list':
         return this.scoped(corpus.loops, projectId, command).slice(0, args.limit ?? 50);
+      // Project notes are a first-class evidence source. This corpus has none,
+      // so the route returns an honest empty read rather than throwing (which
+      // would make every bundle report "notes could not be read").
+      case 'note:list':
+      case 'note_list':
+        return this.scoped((corpus as { notes?: any[] }).notes ?? [], projectId, command);
       case 'knowledgebase_list_documents':
         return corpus.documents.filter((d) => d.knowledgeBaseId === args.id);
       case 'entity_link_list': {

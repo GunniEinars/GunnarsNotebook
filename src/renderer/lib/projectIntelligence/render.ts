@@ -18,6 +18,7 @@
 
 import { formatCurrency } from '../currencyFormat';
 import { formatDate, formatDateTime } from '../dateFormat';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import { renderProjectReviewSections } from './renderReview';
 import { counted, dt, translate } from '../deterministicText';
 import type { OutputLanguage } from '../outputLanguage';
@@ -26,6 +27,7 @@ import type {
   BriefingCommitment,
   BriefingCommunication,
   BriefingMailboxState,
+  BriefingNote,
   ChangeSummary,
   DecisionItem,
   EvidenceRef,
@@ -631,6 +633,61 @@ function briefingCorrespondenceSection(language: L, briefing: ProjectBriefing): 
   return out;
 }
 
+/** One saved note, its own title and bounded excerpt, never a fabricated status. */
+function briefingNoteLine(language: L, note: BriefingNote): string {
+  const title = encodeEvidenceValue(note.title, 160) || dt(language, 'noteUntitled');
+  const excerpt = note.excerpt ? ` — ${encodeEvidenceValue(note.excerpt, 260)}` : '';
+  const at = note.updatedAt !== null ? ` — ${formatDate(note.updatedAt)}` : '';
+  return dt(language, 'noteLine', { title, excerpt, at, id: note.id });
+}
+
+/**
+ * RECORDED DECISIONS — PROJECT NOTES.
+ *
+ * A decision in ONE ATLAS is a project NOTE, not a formal approval. This
+ * section lists ONLY notes whose title carries the conservative decision
+ * marker; ordinary notes are counted and explicitly not presented as
+ * decisions. The empty state says the note record is empty, never that no
+ * decision was made.
+ */
+function briefingNotesSection(language: L, briefing: ProjectBriefing): string[] {
+  const out: string[] = ['', dt(language, 'hdrRecordedDecisions')];
+  if (briefing.sources.notes?.state === 'failed') {
+    out.push(
+      dt(language, 'notesFailed', {
+        error: briefing.sources.notes.error ?? dt(language, 'noReasonRecorded'),
+      })
+    );
+    return out;
+  }
+  if (briefing.sources.notes === undefined) {
+    // A hand-built briefing that predates the note read. Say the record was
+    // not read rather than implying it holds no decision.
+    out.push(dt(language, 'notesNotRead'));
+    return out;
+  }
+  if ((briefing.foreignNotesDropped ?? 0) > 0) {
+    out.push(dt(language, 'notesForeign', { n: briefing.foreignNotesDropped }));
+  }
+  const decisions = (briefing.notes ?? []).filter((note) => note.decision);
+  if (decisions.length === 0) {
+    out.push(dt(language, 'notesRecordedNone'));
+  } else {
+    out.push(...decisions.slice(0, 12).map((note) => briefingNoteLine(language, note)));
+    // Count from the FULL read, not the bounded list, so a project with more
+    // than the cap cannot report a smaller remainder than it has.
+    const totalDecisions = briefing.decisionNotesTotal ?? decisions.length;
+    if (totalDecisions > 12) {
+      out.push(dt(language, 'notesRecordedMore', { n: totalDecisions - 12 }));
+    }
+  }
+  if ((briefing.notesOtherCount ?? 0) > 0) {
+    out.push(dt(language, 'notesOtherNotDecisions', { n: briefing.notesOtherCount }));
+  }
+  out.push(dt(language, 'notesRecordedNote'));
+  return out;
+}
+
 function briefingRecencySection(language: L, briefing: ProjectBriefing): string[] {
   const recency = briefing.recency;
   const out: string[] = ['', dt(language, 'hdrRecency', { days: recency.windowDays })];
@@ -693,7 +750,11 @@ function briefingSourceLine(language: L, briefing: ProjectBriefing): string {
           error: briefing.sources.mailboxState.error ?? dt(language, 'noReasonRecorded'),
         })
       : dt(language, 'sourceMailboxRead', { state: briefing.sources.mailbox.state });
-  return dt(language, 'briefingSources', { commitments, communications, mailbox });
+  const notes =
+    briefing.sources.notes === undefined
+      ? dt(language, 'sourceNotRead')
+      : status(briefing.sources.notes, dt(language, 'sourceRead'));
+  return dt(language, 'briefingSources', { commitments, communications, mailbox, notes });
 }
 
 function projectStatusLabel(language: L, status: string): string {
@@ -1032,6 +1093,7 @@ export function renderProjectOverview(
   if (overview.briefing) {
     out.push(...briefingCommitmentSection(language, overview.briefing));
     out.push(...briefingCorrespondenceSection(language, overview.briefing));
+    out.push(...briefingNotesSection(language, overview.briefing));
   }
 
   // Increment 1C — the review's own deterministic sections. Present ONLY in

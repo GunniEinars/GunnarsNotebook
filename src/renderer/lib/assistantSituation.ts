@@ -39,6 +39,7 @@ import {
   type BriefingMark,
 } from './communications/briefingWatermark';
 import { loadAtlasActivity } from './atlasActivity';
+import { isDecisionNote, noteExcerpt, noteProjectId, noteTitle, noteUpdatedAt } from './projectNotes';
 
 export const SITUATION_BUDGET_CLOUD = 1400;
 export const SITUATION_BUDGET_LOCAL = 700;
@@ -51,6 +52,18 @@ export interface SituationActivityRow {
 export interface SituationEventRow {
   title: string;
   startDate: number;
+}
+
+/**
+ * A recorded DECISION NOTE, as a pointer for the model.
+ *
+ * Bounded title + excerpt only. A decision is a saved project note, not a
+ * formal approval, and this block never says otherwise.
+ */
+export interface SituationDecisionNote {
+  id: string;
+  title: string;
+  excerpt: string;
 }
 
 export interface SituationInputs {
@@ -67,6 +80,14 @@ export interface SituationInputs {
   todayEvents: SituationEventRow[];
   /** Activity recorded since the start of the local day (bounded). */
   activityToday: SituationActivityRow[];
+  /**
+   * Decision notes recorded for the project on screen. Present only when a
+   * project-scoped read succeeded; `failed` is its own state so the model can
+   * never read a failed note read as "no decisions are recorded".
+   */
+  decisionNotes?: SituationDecisionNote[];
+  decisionNotesState?: 'read' | 'failed' | 'not_scoped';
+  decisionNotesError?: string;
   /**
    * "Since we last spoke" — assembled from the DURABLE watermark, not from a
    * timestamp in the prompt. `markAt` is when the last briefing was actually
@@ -121,7 +142,13 @@ export function summarizeSituation(inputs: SituationInputs): string {
   // Nothing has ever been read and nothing is pending: one honest line beats two
   // "never read yet" lines that read as a broken sense. (A fresh install, and the
   // small local budget, both prefer this.)
+  // A project-scoped note read is itself recorded state: even "none found" is
+  // a fact about the project, not an empty install. Only the pre-feature
+  // fixture (no note state at all) may take the empty-install shortcut.
+  const hasDecisionNoteState =
+    inputs.decisionNotesState === 'read' || inputs.decisionNotesState === 'failed';
   const nothingRecorded =
+    !hasDecisionNoteState &&
     !sync.lastInboxAttemptAt &&
     !sync.lastCalendarAttemptAt &&
     !sync.lastCatchUpIncomplete &&
@@ -130,7 +157,8 @@ export function summarizeSituation(inputs: SituationInputs): string {
     inputs.pendingProposals === 0 &&
     inputs.ambiguous === 0 &&
     inputs.todayEvents.length === 0 &&
-    inputs.activityToday.length === 0;
+    inputs.activityToday.length === 0 &&
+    (inputs.decisionNotes?.length ?? 0) === 0;
   if (nothingRecorded) {
     return (
       '## Atlas assistant state\n' +
@@ -183,6 +211,38 @@ export function summarizeSituation(inputs: SituationInputs): string {
       .map((a) => encodeEvidenceValue(a.title, 80))
       .join('; ');
     lines.push(`Atlas activity today (${inputs.activityToday.length} recorded): ${names}.`);
+  }
+
+  // ── Recorded decision notes ─────────────────────────────────────────────
+  //
+  // The live failure this closes: a fresh conversation said nothing was
+  // registered while a decision note existed. The note record is a source the
+  // assistant ALREADY has; this makes it visible before inference, bounded, and
+  // without ever calling a saved note an approval. `failed` is never rendered
+  // as "none".
+  if (inputs.decisionNotesState === 'read') {
+    const notes = inputs.decisionNotes ?? [];
+    if (notes.length > 0) {
+      const names = notes
+        .slice(0, 3)
+        .map(
+          (note) =>
+            `"${encodeEvidenceValue(note.title, 80)}" — ${encodeEvidenceValue(note.excerpt, 120)}`,
+        )
+        .join('; ');
+      lines.push(`Recorded decision notes in this project (${notes.length}): ${names}.`);
+    } else {
+      lines.push(
+        'Recorded decision notes in this project: none found. This is not evidence that no decision was made.',
+      );
+    }
+  } else if (inputs.decisionNotesState === 'failed') {
+    const why = inputs.decisionNotesError
+      ? ` (${encodeEvidenceValue(inputs.decisionNotesError, 120)})`
+      : '';
+    lines.push(
+      `Recorded decision notes: could not be read${why}. Do not say that none are recorded.`,
+    );
   }
 
   // ── Since we last spoke ────────────────────────────────────────────────
@@ -328,6 +388,34 @@ export async function loadSituationInputs(
     /* same */
   }
 
+  // Recorded decision notes for the project on screen. One bounded read of the
+  // EXISTING note command; the row is filtered again on its project so a
+  // backend that ever ignored the filter cannot leak another project's note.
+  // A project-less (portfolio) turn does not read notes at all.
+  let decisionNotes: SituationDecisionNote[] = [];
+  let decisionNotesState: SituationInputs['decisionNotesState'] = 'not_scoped';
+  let decisionNotesError = '';
+  if (projectId) {
+    try {
+      const rows = (await ipc.note.list<any>(projectId)) ?? [];
+      if (!Array.isArray(rows)) throw new Error('the command did not return a list');
+      decisionNotes = rows
+        .filter((note) => noteProjectId(note) === projectId && isDecisionNote(note))
+        .sort((a, b) => (noteUpdatedAt(b) ?? 0) - (noteUpdatedAt(a) ?? 0))
+        .slice(0, 3)
+        .map((note) => ({
+          id: String(note?.id ?? '').trim(),
+          title: noteTitle(note) || '(untitled note)',
+          excerpt: noteExcerpt(note, 160),
+        }))
+        .filter((note) => Boolean(note.id));
+      decisionNotesState = 'read';
+    } catch (error) {
+      decisionNotesState = 'failed';
+      decisionNotesError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   const briefing = await loadBriefingInputs(projectId);
 
   return {
@@ -339,6 +427,9 @@ export async function loadSituationInputs(
     ambiguous,
     todayEvents,
     activityToday,
+    decisionNotes,
+    decisionNotesState,
+    decisionNotesError,
     briefing,
   };
 }

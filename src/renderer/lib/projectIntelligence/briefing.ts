@@ -38,11 +38,13 @@ import {
   type CommitmentRuntimeSnapshot,
 } from '../autonomousAgent/commitmentStatus';
 import { dt } from '../deterministicText';
+import { isDecisionNote, noteExcerpt, noteProjectId, noteTitle, noteUpdatedAt } from '../projectNotes';
 import type { OutputLanguage } from '../outputLanguage';
 import type {
   BriefingCommitment,
   BriefingCommunication,
   BriefingMailboxState,
+  BriefingNote,
   BriefingSourceStatus,
   ChangeSummary,
   OverviewChangeOrder,
@@ -61,6 +63,8 @@ import type {
 const DAY_MS = 86_400_000;
 export const BRIEFING_RECENCY_DAYS = 14;
 export const BRIEFING_COMMUNICATION_LIMIT = 8;
+/** One bounded note read; decision notes sort first, so the cap cannot hide one. */
+export const BRIEFING_NOTE_LIMIT = 20;
 
 /** A commitment whose persisted lifecycle (or Mission outcome) is over. */
 const TERMINAL_COMMITMENT_STATUSES = new Set(['fired', 'expired', 'cancelled']);
@@ -276,6 +280,78 @@ async function readCommunications(projectId: string): Promise<{
   }
 }
 
+function mapNote(note: any): BriefingNote {
+  const id = String(note?.id ?? '').trim();
+  const title = noteTitle(note) || '(untitled note)';
+  return {
+    id,
+    title,
+    excerpt: noteExcerpt(note, 260),
+    updatedAt: noteUpdatedAt(note),
+    decision: isDecisionNote(note),
+    evidence: { source: 'notes', id, label: title },
+  };
+}
+
+/**
+ * Recorded project notes, read through the EXISTING `note:list` command.
+ *
+ * A decision is a project NOTE in this application; there is no separate
+ * decision register and this read does not create one. The row-level project
+ * check is a second lock behind the command's own filter, exactly like the
+ * briefing's other sources. A failed read is FAILED, never "no notes".
+ *
+ * DECISION NOTES COME FIRST so a long-lived project's ordinary notes cannot
+ * push a decision out of the bound. `notesOtherCount` reports ordinary notes
+ * that were read, so the renderer can say they are not being presented as
+ * decisions instead of silently dropping them.
+ */
+async function readNotes(projectId: string): Promise<{
+  rows: BriefingNote[];
+  other: number;
+  decisions: number;
+  foreign: number;
+  failure?: BriefingSourceStatus;
+}> {
+  try {
+    const raw = await ipc.note.list<any>(projectId);
+    if (!Array.isArray(raw)) {
+      return {
+        rows: [],
+        other: 0,
+        decisions: 0,
+        foreign: 0,
+        failure: { state: 'failed', error: 'the command did not return a list' },
+      };
+    }
+    const scoped = raw.filter((note) => noteProjectId(note) === projectId);
+    const foreign = raw.filter((note) => {
+      const id = noteProjectId(note);
+      return Boolean(id) && id !== projectId;
+    }).length;
+    scoped.sort((a, b) => {
+      const decisionDelta = (isDecisionNote(b) ? 1 : 0) - (isDecisionNote(a) ? 1 : 0);
+      if (decisionDelta !== 0) return decisionDelta;
+      const byUpdated = (noteUpdatedAt(b) ?? 0) - (noteUpdatedAt(a) ?? 0);
+      return byUpdated !== 0 ? byUpdated : String(a?.id ?? '').localeCompare(String(b?.id ?? ''));
+    });
+    return {
+      rows: scoped.slice(0, BRIEFING_NOTE_LIMIT).map(mapNote),
+      other: scoped.filter((note) => !isDecisionNote(note)).length,
+      decisions: scoped.filter((note) => isDecisionNote(note)).length,
+      foreign,
+    };
+  } catch (error) {
+    return {
+      rows: [],
+      other: 0,
+      decisions: 0,
+      foreign: 0,
+      failure: { state: 'failed', error: shortError(error) },
+    };
+  }
+}
+
 function mailboxFromSync(sync: CommunicationSyncState): BriefingMailboxState {
   const lastAttemptAt = positive(sync.lastInboxAttemptAt);
   const lastSuccessfulSyncAt = positive(sync.lastInboxSyncAt);
@@ -447,10 +523,11 @@ export async function gatherProjectBriefing(
   // P1-03 — the same live runtime decides whether a saved responsibility is
   // being evaluated. The briefing must not call a stored Mission "Monitoring".
   const runtime = await readCommitmentRuntimeSnapshot();
-  const [commitments, communications, mailbox] = await Promise.all([
+  const [commitments, communications, mailbox, notes] = await Promise.all([
     readCommitments(projectId, projectName, runtime),
     readCommunications(projectId),
     readMailboxState(),
+    readNotes(projectId),
   ]);
 
   const unknowns: string[] = [];
@@ -459,6 +536,9 @@ export async function gatherProjectBriefing(
   }
   if (communications.failure) {
     unknowns.push(L('unknownCommunicationsUnreadable', { error: communications.failure.error }));
+  }
+  if (notes.failure) {
+    unknowns.push(L('unknownNotesUnreadable', { error: notes.failure.error }));
   }
   if (mailbox.source.state === 'failed') {
     unknowns.push(L('unknownMailboxStateUnreadable', { error: mailbox.source.error }));
@@ -480,9 +560,14 @@ export async function gatherProjectBriefing(
       communications: communications.failure ?? { state: 'read' },
       mailbox: mailbox.mailbox,
       mailboxState: mailbox.source,
+      notes: notes.failure ?? { state: 'read' },
     },
     commitments: commitments.rows,
     communications: communications.rows,
+    notes: notes.rows,
+    notesOtherCount: notes.other,
+    decisionNotesTotal: notes.decisions,
+    foreignNotesDropped: notes.foreign,
     foreignCommitmentsDropped: commitments.foreign,
     foreignCommunicationsDropped: communications.foreign,
     recency,
