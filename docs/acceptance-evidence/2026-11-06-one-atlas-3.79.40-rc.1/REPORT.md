@@ -14,6 +14,9 @@ upgrade or first launch, because no disposable Windows environment was available
 | Baseline tree | `2711e493a2f45e8e08fe6f4af6e9ce356f93e91c` |
 | Part A commit | `89840abb9744625d7e1e7d99337bb843a51a2fb4` |
 | Part A tree | `53c1e9a51ac38eccbf1cab1782c429a73f11234d` |
+| Release source commit (provenance) | `6f87ed33e0535a1dababad9b4e1de460e8266384` |
+| Release source tree (provenance) | `4d9659a6e4b50193dc32a6a218d7b7e8d8db757a` |
+| Final evidence HEAD | recorded in the final report; differs only by docs/evidence from the release source commit |
 | Release version | `3.79.40-rc.1` (all five owners, `npm run version:check`) |
 | Installer | `Gunnars Notebook_3.79.40-rc.1_x64-setup.exe` — 9,951,687 bytes |
 | Installer SHA-256 | `C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579` |
