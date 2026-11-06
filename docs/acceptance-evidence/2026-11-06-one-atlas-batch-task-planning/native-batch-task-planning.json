@@ -1,15 +1,15 @@
 {
   "kind": "one-atlas-batch-task-planning",
-  "startedAt": "2026-11-06T20:45:56.151Z",
+  "startedAt": "2026-11-06T21:20:34.527Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_37360_1793997956151",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_7660_1794000034527",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint -> local deterministic fixture",
     "model": "fixture-cloud-model",
     "endpoint": "http://127.0.0.1:18162/v1",
     "externalRequests": 0,
     "note": "Deterministic local fixture only. No real provider was contacted.",
-    "modelRequests": 4,
+    "modelRequests": 6,
     "models": [
       "fixture-cloud-model",
       "qwen3.5:4b"
@@ -18,83 +18,83 @@
   "phases": [
     {
       "name": "setup: project, contacts, requirements document",
-      "at": "2026-11-06T20:46:01.378Z"
+      "at": "2026-11-06T21:20:40.082Z"
     },
     {
       "name": "A: reviewable plan (8 tasks), zero writes",
-      "at": "2026-11-06T20:46:02.521Z"
+      "at": "2026-11-06T21:20:41.330Z"
     },
     {
       "name": "B: one approval applies eight tasks exactly once",
-      "at": "2026-11-06T20:46:07.954Z"
+      "at": "2026-11-06T21:20:46.258Z"
     },
     {
       "name": "B2: replay the same approval",
-      "at": "2026-11-06T20:46:11.511Z"
+      "at": "2026-11-06T21:20:49.829Z"
     },
     {
       "name": "C: task register",
-      "at": "2026-11-06T20:46:14.734Z"
+      "at": "2026-11-06T21:20:53.082Z"
     },
     {
       "name": "C2: approval replay across a restart",
-      "at": "2026-11-06T20:46:17.228Z"
+      "at": "2026-11-06T21:20:55.549Z"
     },
     {
       "name": "D: dismissed plan creates nothing",
-      "at": "2026-11-06T20:46:25.953Z"
+      "at": "2026-11-06T21:21:03.986Z"
     },
     {
       "name": "E: ambiguous owner",
-      "at": "2026-11-06T20:46:34.276Z"
+      "at": "2026-11-06T21:21:12.709Z"
     },
     {
       "name": "F: impossible date",
-      "at": "2026-11-06T20:46:41.568Z"
+      "at": "2026-11-06T21:21:20.011Z"
     },
     {
       "name": "G: Frozen project",
-      "at": "2026-11-06T20:46:48.958Z"
+      "at": "2026-11-06T21:21:27.305Z"
     },
     {
       "name": "H: cross-project substitution",
-      "at": "2026-11-06T20:46:56.313Z"
+      "at": "2026-11-06T21:21:34.605Z"
     },
     {
       "name": "H2: native batch idempotency (project scope + concurrency)",
-      "at": "2026-11-06T20:47:06.325Z"
+      "at": "2026-11-06T21:21:44.775Z"
     },
     {
       "name": "I: explicit named batch in one turn",
-      "at": "2026-11-06T20:47:06.375Z"
+      "at": "2026-11-06T21:21:44.814Z"
     },
     {
       "name": "I2: replay the explicit batch",
-      "at": "2026-11-06T20:47:10.979Z"
+      "at": "2026-11-06T21:21:49.100Z"
     },
     {
       "name": "J: document instruction cannot expand the batch",
-      "at": "2026-11-06T20:47:15.769Z"
+      "at": "2026-11-06T21:21:53.254Z"
     },
     {
       "name": "K: restart",
-      "at": "2026-11-06T20:47:20.420Z"
+      "at": "2026-11-06T21:21:57.522Z"
     },
     {
       "name": "L: final counts and provider isolation",
-      "at": "2026-11-06T20:47:29.493Z"
+      "at": "2026-11-06T21:22:04.175Z"
     }
   ],
   "checks": [
     {
       "name": "setup-project-created",
       "ok": true,
-      "detail": "f45558f8-b707-4367-849f-467c9d36974c"
+      "detail": "c7feba13-0d45-4ea7-bd88-e64325242be1"
     },
     {
       "name": "setup-other-project",
       "ok": true,
-      "detail": "242f2054-4e9e-4be6-8581-b4bb0ece4a40"
+      "detail": "b6a0c458-0dc8-441a-9e0f-8a98e667bcca"
     },
     {
       "name": "setup-contacts-present",
@@ -104,7 +104,7 @@
     {
       "name": "setup-requirements-document",
       "ok": true,
-      "detail": "d8b97cbd-13c8-469c-82eb-62b1aa4bda97"
+      "detail": "a48b9bb9-7d48-4580-85f4-6313fffc4045"
     },
     {
       "name": "plan-creates-nothing",
@@ -344,7 +344,7 @@
     {
       "name": "h2-project-created",
       "ok": true,
-      "detail": "95246570-e25b-4ffa-b302-981f078c0ffc"
+      "detail": "35c27459-2107-4322-93fd-9ca4ceb5b525"
     },
     {
       "name": "h2-same-id-project-scoped",
@@ -464,7 +464,7 @@
     {
       "name": "all-model-requests-used-the-fixture",
       "ok": true,
-      "detail": "4 request(s): fixture-cloud-model, qwen3.5:4b"
+      "detail": "6 request(s): fixture-cloud-model, qwen3.5:4b"
     }
   ],
   "turns": [
@@ -568,7 +568,7 @@
     "No production credential, project, register, conversation or executable was used."
   ],
   "verdict": "BATCH TASK PLANNING ACCEPTED (application contract; fake model)",
-  "finishedAt": "2026-11-06T20:47:30.857Z",
+  "finishedAt": "2026-11-06T21:22:05.328Z",
   "assertions": {
     "total": 76,
     "failed": 0
