@@ -129,6 +129,11 @@ When an NSIS package is eventually produced, the manifest gains:
 - the install mode (`currentUser`) and payload contents;
 - the installer **icon** (from `bundle.windows.nsis.installerIcon`).
 
+A manifest that names an installer MUST also say `build.packaged: true`,
+`build.bundle: "nsis"` and `build.configuration: "release, bundled (NSIS)"`, and MUST NOT keep
+the "NSIS installer not built by this record" exclusion. A manifest that says "unbundled" while
+naming a packaged installer contradicts its own artifact.
+
 The installer's source identity is the same recorded source snapshot. Packaging
 does not make a dirty build clean.
 
