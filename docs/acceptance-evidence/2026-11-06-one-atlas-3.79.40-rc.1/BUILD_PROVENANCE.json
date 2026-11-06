@@ -1,0 +1,183 @@
+{
+  "manifestVersion": 1,
+  "generatedAt": "2026-11-06T21:18:48.597Z",
+  "application": {
+    "name": "Gunnars Notebook",
+    "identifier": "com.gunnar.notebook",
+    "version": "3.79.40-rc.1"
+  },
+  "versionOwners": [
+    {
+      "id": "package.json",
+      "kind": "declared",
+      "version": "3.79.40-rc.1"
+    },
+    {
+      "id": "package-lock.json#version",
+      "kind": "derived",
+      "version": "3.79.40-rc.1"
+    },
+    {
+      "id": "package-lock.json#packages[\"\"].version",
+      "kind": "derived",
+      "version": "3.79.40-rc.1"
+    },
+    {
+      "id": "src-tauri/Cargo.toml [package]",
+      "kind": "declared",
+      "version": "3.79.40-rc.1"
+    },
+    {
+      "id": "src-tauri/Cargo.lock gunnars-notebook",
+      "kind": "derived",
+      "version": "3.79.40-rc.1"
+    },
+    {
+      "id": "src-tauri/tauri.conf.json",
+      "kind": "declared",
+      "version": "3.79.40-rc.1"
+    }
+  ],
+  "source": {
+    "branch": "feat/atlas-b2-project-intelligence",
+    "head": "6f87ed33e0535a1dababad9b4e1de460e8266384",
+    "tree": "4d9659a6e4b50193dc32a6a218d7b7e8d8db757a",
+    "worktreeClean": false,
+    "buildInputsClean": true,
+    "dirtyPaths": [
+      "docs/ARCHITECTURE_GUIDE.md",
+      "release-archive/v3.79.37-rc/RELEASE_CANDIDATE_MANIFEST.md",
+      ".e2e-tauri/atlas-jarvis-benchmark-report.json",
+      ".e2e-tauri/atlas-jarvis-costs.mjs",
+      ".e2e-tauri/claude-haiku-5.5-high-hybrid-exploratory-v8.json",
+      ".e2e-tauri/claude-haiku-5.5-high-preflight-v8.json",
+      ".e2e-tauri/claude-haiku-5.5-hybrid-exploratory-v8.json",
+      ".e2e-tauri/claude-haiku-5.5-preflight-v8.json",
+      ".e2e-tauri/deepseek-configured-live-report-37928.json",
+      ".e2e-tauri/deepseek-configured-records.json",
+      ".e2e-tauri/deepseek-direct-live-report.json",
+      ".e2e-tauri/deepseek-narrow-live-report.json",
+      ".e2e-tauri/deepseek-narrow-live.mjs",
+      ".e2e-tauri/gemini-3.1-flash-lite-hybrid-exploratory-v8.json",
+      ".e2e-tauri/glm-5.3-flash-preflight-v8.json",
+      ".e2e-tauri/installed-restore-smoke.mjs",
+      ".e2e-tauri/mimo-v2.6-flash-preflight-v8.json",
+      ".e2e-tauri/one-atlas-daily-probe.mjs",
+      ".e2e-tauri/qwen3.5-flash-preflight-v8.json",
+      "docs/ATLAS_B2_FINAL_ACCEPTANCE_RECORD.md",
+      "docs/GUNNARS_NOTEBOOK_PERSONAL_SINGLE_MACHINE_POLICY.md",
+      "docs/V3_79_37_ISOLATED_INSTALLER_ACCEPTANCE_BLOCKED.md",
+      "docs/acceptance-evidence/2026-10-25-b2-closeout/",
+      "docs/acceptance-evidence/2026-10-25-v3.79.37-isolated-installer/",
+      "docs/acceptance-evidence/2026-10-27-b2-c8-global-clear/preserved-prior/",
+      "docs/acceptance-evidence/2026-10-30-one-atlas-phase-b/",
+      "docs/acceptance-evidence/2026-10-30-one-atlas-production-activation/",
+      "docs/acceptance-evidence/2026-11-01-one-atlas-conversation-history/conversation-history-integrity.json",
+      "docs/acceptance-evidence/2026-11-01-one-atlas-daily-use/",
+      "docs/acceptance-evidence/2026-11-02-v3.79.38-rc.1-installer/",
+      "docs/acceptance-evidence/2026-11-03-grounded-state-answers/consent-regression/",
+      "docs/acceptance-evidence/2026-11-04-full-system-audit/INTEGRATION_MATRIX.md",
+      "docs/acceptance-evidence/2026-11-04-full-system-audit/MASTER_REPORT.md",
+      "docs/acceptance-evidence/2026-11-04-full-system-audit/PROVENANCE_ADDENDUM.md",
+      "docs/acceptance-evidence/2026-11-04-full-system-audit/TEST_MATRIX.md",
+      "docs/acceptance-evidence/2026-11-04-full-system-audit/agent-reports/",
+      "docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/BUILD_PROVENANCE.json",
+      "docs/architecture-decisions/ADR-01-decision-model.md",
+      "docs/architecture-decisions/ADR-02-meeting-proposal-identity.md",
+      "docs/architecture-decisions/ADR-03-review-apply-contract.md",
+      "docs/architecture-decisions/B3-dependency-graph.md",
+      "docs/architecture-decisions/D-01-D-07-validation-matrix.md",
+      "docs/architecture-decisions/README.md",
+      "docs/architecture-decisions/REVISION-RECORD.md",
+      "docs/architecture-decisions/b3-v1/",
+      "docs/architecture-decisions/documentation-governance.md",
+      "docs/architecture-decisions/implementation-sequencing.md",
+      "docs/architecture-decisions/open-questions.md",
+      "docs/architecture-decisions/reliability-remediation.md",
+      "docs/architecture-decisions/reuse-map.md",
+      "docs/architecture-decisions/reviews/",
+      "docs/architecture-discovery/",
+      "release-archive/rollback-v3.79.27-before-v3.79.28-20261021-124012/",
+      "release-archive/rollback-v3.79.28-before-v3.79.30-20261021-234302/",
+      "release-archive/rollback-v3.79.30-before-v3.79.31-20261022-044911/",
+      "release-archive/rollback-v3.79.31-before-v3.79.32-20261022-110916/",
+      "release-archive/rollback-v3.79.32-before-v3.79.33-20261022-135848/",
+      "release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/",
+      "release-archive/rollback-v3.79.34-before-v3.79.35-20261023-101240/",
+      "release-archive/rollback-v3.79.35-before-v3.79.36-20261023-224450/",
+      "release-archive/v3.79.27/",
+      "release-archive/v3.79.30/",
+      "release-archive/v3.79.31/",
+      "release-archive/v3.79.32/",
+      "release-archive/v3.79.33-preflight-failed-20261022/",
+      "release-archive/v3.79.37/",
+      "release-archive/v3.79.38-rc.1/",
+      "release-archive/v3.79.40-rc.1/BUILD_METADATA.txt",
+      "release-archive/v3.79.40-rc.1/PROVENANCE.json"
+    ],
+    "buildInputDirtyPaths": [],
+    "notes": "Release candidate 3.79.40-rc.1; installer not executed (no disposable Windows environment); unsigned. Two unrelated untracked test probes (tmpProbe4/5) were temporarily relocated out of src for this record and restored afterwards; they are test-only and not part of the bundle."
+  },
+  "toolchain": {
+    "node": "v24.12.0",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "target": "x86_64-pc-windows-gnu",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "build": {
+    "command": "powershell -ExecutionPolicy Bypass -File .\\\\build.ps1 (npx tauri build --target x86_64-pc-windows-gnu, NSIS)",
+    "configuration": "release, bundled (NSIS)",
+    "bundle": "nsis",
+    "packaged": true
+  },
+  "artifact": {
+    "path": "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe",
+    "bytes": 28693836,
+    "sha256": "D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE",
+    "windowsVersion": {
+      "FileVersion": "3.79.40-rc.1",
+      "ProductVersion": "3.79.40-rc.1",
+      "FileDescription": "Gunnars Notebook",
+      "ProductName": "Gunnars Notebook"
+    },
+    "icon": {
+      "extracted": true,
+      "exeWidth": 32,
+      "exeHeight": 32,
+      "referenceWidth": 32,
+      "referenceHeight": 32,
+      "mismatchPixels": 0,
+      "matched": true
+    }
+  },
+  "installer": {
+    "path": "release-archive/v3.79.40-rc.1/Gunnars Notebook_3.79.40-rc.1_x64-setup.exe",
+    "bytes": 9951687,
+    "sha256": "C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579"
+  },
+  "schemaVersion": 45,
+  "branding": {
+    "iconIco": "src-tauri/icons/icon.ico",
+    "iconIcoSha256": "F0371B9094B83B82C13251AB371CBD017C71F7B1C95B97F3EDF825BB5E584EE7",
+    "master": "src-tauri/icons/source/one-atlas-logo-master.png",
+    "masterSha256": "7B67D3AD098D26F7A1E65F3BF2F5485A581B93AC6492F7BE9E4ED3ABFBFAC2AB"
+  },
+  "acceptanceEvidence": [
+    "docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/REPORT.md"
+  ],
+  "knownExclusions": [
+    "No byte-for-byte reproducibility is claimed",
+    "Untracked and unrelated dirty documentation paths are recorded, not silently excluded"
+  ],
+  "packaging": {
+    "tauriConfig": "src-tauri/tauri.conf.json",
+    "targets": [
+      "nsis"
+    ],
+    "installMode": "currentUser",
+    "webviewInstallMode": "downloadBootstrapper",
+    "installerIcon": "icons/icon.ico"
+  }
+}
