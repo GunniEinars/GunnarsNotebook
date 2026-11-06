@@ -267,7 +267,14 @@ export function decideContinuityTurn(input: {
 
   // A correction that names a subset but issues no write verb is a REVISION of
   // the pending selection ("actually only the first two"), not an apply.
-  if (applyVerb) {
+  //
+  // An APPLY must concern the proposal set. A write verb alone is NOT enough:
+  // found live 2026-11-06, after a task plan was applied, "Skráðu áhættu …"
+  // (register a risk) was swallowed by the exhausted set — "There is nothing
+  // left to create in that proposal set" — and never reached the model. A bare
+  // approval ("Búðu þau til", "create them", "create the first two") still has
+  // a proposal cue, so it applies exactly as before.
+  if (applyVerb && proposalCue) {
     const open = openProposalItems(set);
     const applicable = indices.filter((i) => set.items[i] && set.items[i].state !== 'dismissed');
     if (applicable.length === 0) {

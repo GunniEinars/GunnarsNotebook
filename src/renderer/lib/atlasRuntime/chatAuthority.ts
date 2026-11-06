@@ -1366,7 +1366,7 @@ function lastCreateVerbBefore(
   return last;
 }
 
-function isProjectCreateRequest(text: string): boolean {
+export function isProjectCreateRequest(text: string): boolean {
   const source = String(text ?? '');
   const noun = new RegExp(PROJECT_NOUN.source, PROJECT_NOUN.flags);
   let match: RegExpExecArray | null;

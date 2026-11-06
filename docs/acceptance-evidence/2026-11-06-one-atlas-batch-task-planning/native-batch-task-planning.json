@@ -1,8 +1,8 @@
 {
   "kind": "one-atlas-batch-task-planning",
-  "startedAt": "2026-11-06T08:25:53.009Z",
+  "startedAt": "2026-11-06T13:32:11.105Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_10104_1793953553009",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_4132_1793971931104",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint -> local deterministic fixture",
     "model": "fixture-cloud-model",
@@ -18,83 +18,83 @@
   "phases": [
     {
       "name": "setup: project, contacts, requirements document",
-      "at": "2026-11-06T08:25:57.735Z"
+      "at": "2026-11-06T13:32:19.660Z"
     },
     {
       "name": "A: reviewable plan (8 tasks), zero writes",
-      "at": "2026-11-06T08:25:58.936Z"
+      "at": "2026-11-06T13:32:20.994Z"
     },
     {
       "name": "B: one approval applies eight tasks exactly once",
-      "at": "2026-11-06T08:26:04.046Z"
+      "at": "2026-11-06T13:32:27.709Z"
     },
     {
       "name": "B2: replay the same approval",
-      "at": "2026-11-06T08:26:07.659Z"
+      "at": "2026-11-06T13:32:31.900Z"
     },
     {
       "name": "C: task register",
-      "at": "2026-11-06T08:26:11.198Z"
+      "at": "2026-11-06T13:32:35.360Z"
     },
     {
       "name": "C2: approval replay across a restart",
-      "at": "2026-11-06T08:26:13.701Z"
+      "at": "2026-11-06T13:32:37.967Z"
     },
     {
       "name": "D: dismissed plan creates nothing",
-      "at": "2026-11-06T08:26:22.798Z"
+      "at": "2026-11-06T13:32:49.959Z"
     },
     {
       "name": "E: ambiguous owner",
-      "at": "2026-11-06T08:26:31.101Z"
+      "at": "2026-11-06T13:32:58.709Z"
     },
     {
       "name": "F: impossible date",
-      "at": "2026-11-06T08:26:38.542Z"
+      "at": "2026-11-06T13:33:06.532Z"
     },
     {
       "name": "G: Frozen project",
-      "at": "2026-11-06T08:26:46.108Z"
+      "at": "2026-11-06T13:33:14.131Z"
     },
     {
       "name": "H: cross-project substitution",
-      "at": "2026-11-06T08:26:53.623Z"
+      "at": "2026-11-06T13:33:21.745Z"
     },
     {
       "name": "H2: native batch idempotency (project scope + concurrency)",
-      "at": "2026-11-06T08:27:03.793Z"
+      "at": "2026-11-06T13:33:32.162Z"
     },
     {
       "name": "I: explicit named batch in one turn",
-      "at": "2026-11-06T08:27:03.844Z"
+      "at": "2026-11-06T13:33:32.223Z"
     },
     {
       "name": "I2: replay the explicit batch",
-      "at": "2026-11-06T08:27:08.467Z"
+      "at": "2026-11-06T13:33:37.422Z"
     },
     {
       "name": "J: document instruction cannot expand the batch",
-      "at": "2026-11-06T08:27:12.927Z"
+      "at": "2026-11-06T13:33:42.149Z"
     },
     {
       "name": "K: restart",
-      "at": "2026-11-06T08:27:17.850Z"
+      "at": "2026-11-06T13:33:47.623Z"
     },
     {
       "name": "L: final counts and provider isolation",
-      "at": "2026-11-06T08:27:25.372Z"
+      "at": "2026-11-06T13:33:56.960Z"
     }
   ],
   "checks": [
     {
       "name": "setup-project-created",
       "ok": true,
-      "detail": "c50a4496-d89b-477e-a9c4-2f245fe18773"
+      "detail": "9b86b079-9406-40bd-b539-91183ca50587"
     },
     {
       "name": "setup-other-project",
       "ok": true,
-      "detail": "d103c6fb-0d1b-42b0-8b4c-e2760c826db6"
+      "detail": "bc81e383-8417-43ec-a3bf-d0282bf00b18"
     },
     {
       "name": "setup-contacts-present",
@@ -104,7 +104,7 @@
     {
       "name": "setup-requirements-document",
       "ok": true,
-      "detail": "49b4973d-f81f-4f51-9eec-e13a9fc33967"
+      "detail": "1229abf0-934a-43ff-8afa-838ccce8864c"
     },
     {
       "name": "plan-creates-nothing",
@@ -344,7 +344,7 @@
     {
       "name": "h2-project-created",
       "ok": true,
-      "detail": "a9fd384b-bfa7-4ae0-863d-16d6966d8e1b"
+      "detail": "2793487c-af26-4755-b487-ac073399cabc"
     },
     {
       "name": "h2-same-id-project-scoped",
@@ -568,7 +568,7 @@
     "No production credential, project, register, conversation or executable was used."
   ],
   "verdict": "BATCH TASK PLANNING ACCEPTED (application contract; fake model)",
-  "finishedAt": "2026-11-06T08:27:26.482Z",
+  "finishedAt": "2026-11-06T13:33:58.702Z",
   "assertions": {
     "total": 76,
     "failed": 0

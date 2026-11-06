@@ -174,7 +174,17 @@ async function fakeQueue(...responses) {
   await fetch(`${FAKE_BASE}/__test__/queue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ responses }),
+    // Tag every scripted reply with the fixture cloud model. Auxiliary LOCAL
+    // calls (the settings status dots, RAG helper prompts) share this one HTTP
+    // endpoint; an untyped FIFO entry let one of them steal the plan reply, so
+    // the turn received the follow-up prose and the plan was never recorded.
+    // The fake server already routes typed entries by `model`; this makes the
+    // cloud turn the only consumer of a cloud reply. Test tooling only.
+    body: JSON.stringify({
+      responses: responses.map((r) =>
+        typeof r === 'string' ? { text: r, model: CLOUD_MODEL } : r
+      ),
+    }),
   });
   await sleep(150);
 }

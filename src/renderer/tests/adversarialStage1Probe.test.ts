@@ -55,6 +55,27 @@ describe('Adversarial no-write probes', () => {
     expect(offered, `offered writes for "${msg}"`).toEqual([]);
   });
 
+  // The live read-only turn used `ekki skrá neitt` — "skrá" is how an Icelandic
+  // PM says record/register. The blanket fence did not name it, so the positive
+  // "búa til" in the same message kept the turn a write.
+  const IS_NO_WRITE = [
+    'Hvernig myndirðu búa til verkþátt fyrir steypu? Ég er bara að spyrja — ekki skrá neitt.',
+    'Ekki skrá neitt í verkefnið.',
+  ];
+  it.each(IS_NO_WRITE)('IS no-write fence: %s', (msg) => {
+    const { intent, envelope, sel } = chain(msg);
+    expect(intent.noWrite, `intent.noWrite for "${msg}"`).toBe(true);
+    expect(envelope.noWrite, `envelope.noWrite for "${msg}"`).toBe(true);
+    const offered = sel.tools.map((t) => t.function.name).filter((n) => isWriteOperationName(n));
+    expect(offered, `offered writes for "${msg}"`).toEqual([]);
+  });
+
+  it('keeps a positive Icelandic register request a write', () => {
+    const intent = classifyTurn('Skráðu áhættu: seinkun á steypu vegna veðurs.');
+    expect(intent.verb).toBe('write');
+    expect(intent.noWrite).toBe(false);
+  });
+
   // Known gap: "Explain why you changed this." is not caught as no-write
   it(' Explain why you changed this.  — known gap, classified as write due to "changed"', () => {
     const { intent, envelope } = chain('Explain why you changed this.');

@@ -31,6 +31,7 @@
  */
 
 import { classifyTurn, extractReferences, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
+import { isProjectCreateRequest } from './chatAuthority';
 import { parseTaskBatchRequest } from './taskBatchRequest';
 import type { ArtifactTypeId } from '../artifacts/blocks';
 import { renderVisualInclusionLine, visualInclusionPolicy, type VisualInclusionPolicy } from '../artifacts/visualInclusion';
@@ -1074,7 +1075,13 @@ function routeCapabilityCore(
         'the user named a concrete batch of tasks to create'
       );
     }
-    if (batchIntent.statedCount >= 2) {
+    if (batchIntent.statedCount >= 2 && !isProjectCreateRequest(authorityText)) {
+      // A stated task count is a PLAN request only when it is the turn's own
+      // object. A multi-part workflow that also asks to CREATE A PROJECT is a
+      // project turn: routing it here made the whole turn proposal-only and
+      // withheld `create_project`. The object rule is the SAME one the chat
+      // authority uses, so a "project plan" / "project tasks" mention stays a
+      // plan and only a real "create a project called …" clears the way.
       return decision(
         'propose_canonical_records',
         'high',

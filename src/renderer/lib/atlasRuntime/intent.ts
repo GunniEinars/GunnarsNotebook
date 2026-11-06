@@ -1123,12 +1123,16 @@ export function isNoWriteRequest(message: string): boolean {
 const BLANKET_NO_CHANGE: RegExp[] = [
   // Change verbs AND the persistence verbs: "don't save anything" is as global
   // a no-change fence as "don't change anything".
-  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?!\s+(?:forget|fail|neglect|hesitate|miss))(?:\s+\w+){0,3}?\s+(?:change|modify|touch|update|edit|write|create|add|append|delete|remove|make|alter|save|persist|store|commit)\b(?:\s+\w+){0,2}?\s+(?:anything|a\s+thing)(?!\s+else)\b/i,
+  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?!\s+(?:forget|fail|neglect|hesitate|miss))(?:\s+\w+){0,3}?\s+(?:change|modify|touch|update|edit|write|create|add|append|delete|remove|make|alter|save|persist|store|commit|record|register)\b(?:\s+\w+){0,2}?\s+(?:anything|a\s+thing)(?!\s+else)\b/i,
   // "Don't save it yet." — deferring the persistence defers the durable write,
   // whatever positive verb prepared the content. Deliberately requires the
   // deferral marker: "Create an RFI, but don't save it." keeps its write intent.
   /\b(?:do\s+not|don'?t|never|avoid|without)\b(?!\s+(?:forget|fail|neglect|hesitate|miss))(?:\s+\w+){0,3}?\s+(?:save|persist|store|commit)\b(?:\s+\w+){0,3}?\s+(?:yet|for\s+now|at\s+all)\b/i,
-  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
+  // "ekki skrá neitt" is the same global fence: `skrá` is how an Icelandic PM
+  // says "record/register", and the live read-only turn used exactly this
+  // wording. Without it, a message that also contains "búa til" kept a positive
+  // write verb and the turn was routed as a write despite the explicit fence.
+  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma|skrá)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
   // "ekki vista það ennþá" — the Icelandic deferral twin.
   /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:vista|geyma)\s+(?:\p{L}+\s+){0,3}?(?:ennþá|enn)(?!\p{L})/iu,
 ];
@@ -1266,6 +1270,30 @@ const PROPOSAL_REGISTER_BY_ID: ReadonlyMap<RegisterId, string> = new Map<Registe
 ]);
 
 /**
+ * Explicit TASK PLAN language. A task plan is a PROPOSAL, never persistence —
+ * but it must also survive the presence of the source documents it is based on:
+ * "Gerðu mér verkefnaáætlun með 8 verkþáttum úr skjölunum" names documents, so
+ * the artifact register is present, yet what the user wants is a reviewable
+ * task plan. "Draft an execution plan" is deliberately NOT here — that is a
+ * work product.
+ */
+const TASK_PLAN_PATTERNS: RegExp[] = [
+  // "Review these requirements and prepare a project task plan" asks for a
+  // reviewable plan. The plan noun is what separates it from an explicit,
+  // fully-specified batch ("create these eight tasks"), which is a direct
+  // authorised write. The user approves the concrete plan with "create them".
+  /\b(?:prepare|prepares|preparing|build|builds|building|make|makes|making|create|creates|creating|draft|drafts|drafting|develop|develops|developing|put\s+together)\s+(?:a\s+|an\s+|the\s+|this\s+|our\s+|me\s+)?(?:\p{L}+\s+){0,2}?task[\s-]*plans?\b/iu,
+  /\bplan\s+(?:out\s+)?(?:the\s+|these\s+|our\s+|all\s+)?(?:\p{L}+\s+){0,2}?tasks?\b/iu,
+  /(?<!\p{L})(?:búðu|biddu|gerðu|undirbúðu|semdu|settu\s+saman|útbúðu)\s+(?:\p{L}+\s+){0,3}?verkþáttaáætlun\p{L}*/iu,
+  /(?<!\p{L})(?:búa|búðu|gera|geraðu|setja)\s+til\s+(?:\p{L}+\s+){0,2}?áætlun\s+um\s+verkþætti/iu,
+  // "Gerðu mér verkefnaáætlun með 8 verkþáttum" — the phrasing the owner actually
+  // types. `verkefnaáætlun` (project plan) + an explicit task count/word is a
+  // TASK PLAN, not a work product. Clause-scoped: the verb and the plan noun
+  // must share the clause (the caller splits first).
+  /(?<!\p{L})(?:búðu|biddu|gerðu|undirbúðu|semdu|settu\s+saman|útbúðu|búa|gera|setja)\b(?=[^.;!?\n]{0,80}?(?:verkefnaáætlun|verkþáttaáætlun|áætlun\s+(?:með|um)\s+(?:\d+\s+)?verkþætti))/iu,
+];
+
+/**
  * The proposal verbs. English requires an imperative / request shape for
  * `draft` (sentence start, a polite opener or an infinitive) so a statement
  * ("the draft RFI needs review") is not read as a request; Icelandic matches
@@ -1294,14 +1322,10 @@ const PROPOSAL_PATTERNS: RegExp[] = [
   // "sýndu mér möguleg …".
   /(?<!\p{L})sýndu\s+mér\s+(?:\p{L}+\s+){0,3}?möguleg\p{L}*/iu,
   // ── A TASK PLAN is a proposal, never persistence (2026-11-06) ────────────
-  // "Review these requirements and prepare a project task plan" asks for a
-  // reviewable plan. The plan noun is what separates it from an explicit,
-  // fully-specified batch ("create these eight tasks"), which is a direct
-  // authorised write. The user approves the concrete plan with "create them".
-  /\b(?:prepare|prepares|preparing|build|builds|building|make|makes|making|create|creates|creating|draft|drafts|drafting|develop|develops|developing|put\s+together)\s+(?:a\s+|an\s+|the\s+|this\s+|our\s+|me\s+)?(?:\p{L}+\s+){0,2}?task[\s-]*plans?\b/iu,
-  /\bplan\s+(?:out\s+)?(?:the\s+|these\s+|our\s+|all\s+)?(?:\p{L}+\s+){0,2}?tasks?\b/iu,
-  /(?<!\p{L})(?:búðu|biddu|gerðu|undirbúðu|semdu|settu\s+saman|útbúðu)\s+(?:\p{L}+\s+){0,3}?verkþáttaáætlun\p{L}*/iu,
-  /(?<!\p{L})(?:búa|búðu|gera|geraðu|setja)\s+til\s+(?:\p{L}+\s+){0,2}?áætlun\s+um\s+verkþætti/iu,
+  // Shared with `isExplicitTaskPlan`, which lets this survive a mention of the
+  // source documents (an artifact-register word) without turning a work-product
+  // request ("draft an execution plan") into a task plan.
+  ...TASK_PLAN_PATTERNS,
 ];
 
 /** Clause/sentence boundaries for the per-clause proposal test. */
@@ -1338,6 +1362,21 @@ export function detectProposal(message: string): { proposal: boolean; register?:
     if (register) return { proposal: true, register };
   }
   return { proposal: false };
+}
+
+/**
+ * Explicit task-plan language in the LEAD clause, even when the message also
+ * names the source documents it is based on. Only the task-plan vocabulary
+ * qualifies; "draft an execution plan" remains a work product.
+ *
+ * LEAD-ONLY is load-bearing: a multi-part project-creation request ("Create a
+ * project … create a task plan, register risks, prepare a status report") is a
+ * project workflow, not a proposal-only turn. Reading a later clause as the
+ * lead made that request proposal-only and withheld `create_project`.
+ */
+function isExplicitTaskPlan(text: string): boolean {
+  const lead = String(text ?? '').split(PROPOSAL_CLAUSE_SPLIT)[0] ?? '';
+  return TASK_PLAN_PATTERNS.some((p) => p.test(lead));
 }
 
 /**
@@ -1486,11 +1525,14 @@ export function classifyTurn(message: string): TurnIntent {
   // the user's own words (see `detectProposal`). Excluded when the message names
   // a durable WORK PRODUCT (the artifact register owns "draft an execution
   // plan"), when it asks about the past ("did you suggest …"), and when it asks
-  // for ADVICE rather than action ("should we propose …"). `proposalRegister` is
-  // the register the language settled, carried so the model is told which one to
-  // propose for.
+  // for ADVICE rather than action ("should we propose …"). An EXPLICIT task plan
+  // is exempt: it may name the source documents it is built from without
+  // becoming a work product. `proposalRegister` is the register the language
+  // settled, carried so the model is told which one to propose for.
   const proposalDecision =
-    !registers.has('artifact') && !isPastActionQuestion(text) && !isInterrogativeNoWrite(text)
+    (!registers.has('artifact') || isExplicitTaskPlan(ownText)) &&
+    !isPastActionQuestion(text) &&
+    !isInterrogativeNoWrite(text)
       ? detectProposal(ownText)
       : { proposal: false as const };
   const proposal = proposalDecision.proposal;

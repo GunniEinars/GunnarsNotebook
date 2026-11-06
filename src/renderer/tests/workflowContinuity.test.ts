@@ -267,6 +267,32 @@ describe('continuityTurn — decisions', () => {
     expect(d.itemIds).toEqual(['P1.1', 'P1.2', 'P1.3']);
   });
 
+  it('still applies a bare Icelandic approval', () => {
+    const { state } = withRfis();
+    expect(decide('Búðu þau til.', state).mode).toBe('apply');
+  });
+
+  it('does not hijack an unrelated write while a proposal set is pending or exhausted', () => {
+    // Reported live 2026-11-06: after a task plan was applied, every following
+    // write request was answered "There is nothing left to create in that
+    // proposal set" and never reached the model. A write verb alone is not an
+    // approval of an unrelated proposal.
+    const pending = withRfis();
+    expect(decide('Skráðu áhættu: seinkun á steypu vegna veðurs.', pending.state).mode).toBe('none');
+    expect(decide('Uppfærðu verkefnasniðið: samningsgerð er föst verð.', pending.state).mode).toBe('none');
+    expect(decide('Búðu til stöðuskýrslu fyrir verkefnið.', pending.state).mode).toBe('none');
+
+    let { state } = withRfis();
+    for (const id of ['P1.1', 'P1.2', 'P1.3']) {
+      state = markProposalItemApplied(state, 'P1', id, { kind: 'rfi', id: `RFI-${id}`, label: id }, 1200);
+    }
+    expect(decide('Skráðu áhættu: seinkun á steypu vegna veðurs.', state).mode).toBe('none');
+    // A real re-approval of the exhausted set is still answered truthfully.
+    const again = decide('Búðu þau til.', state);
+    expect(again.mode).toBe('show');
+    expect(again.message).toMatch(/nothing left/i);
+  });
+
   it('handles Icelandic "stofnaðu fyrstu tvö"', () => {
     const { state } = withRfis();
     const d = decide('Stofnaðu fyrstu tvö.', state);

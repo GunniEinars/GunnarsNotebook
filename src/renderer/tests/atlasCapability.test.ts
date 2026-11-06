@@ -26,7 +26,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { classifyTurn, selectTools } from '../lib/atlasRuntime';
+import { classifyTurn, routeCapability, selectTools } from '../lib/atlasRuntime';
 import { getChatTools, getLocalChatTools } from '../lib/toolSchemas';
 
 // ── One adapter mock for the whole file ──────────────────────────────────────
@@ -130,6 +130,70 @@ describe('a local turn can reach the tool its request needs', () => {
       `"${message}" classified as ${intent.verb}/${[...intent.registers].join('+') || 'no register'} ` +
         `and the ${selection.tools.length}-tool subset did not include ${tool}`
     ).toContain(tool);
+  });
+});
+
+/**
+ * A task plan is a REVIEWABLE PROPOSAL, not a work product — and it must stay
+ * one when the user names the source documents it is based on. Reported live:
+ * "Gerðu mér verkefnaáætlun með 8 verkþáttum … úr skjölunum" classified `read`,
+ * exposed the `artifact` register, and routed to `create_artifact`; the model
+ * read the registers instead of proposing the batch even though the proposal
+ * tool was advertised. The English rule only knew "task plan"; the Icelandic
+ * phrasing and the source-document mention defeated it.
+ */
+describe('an Icelandic task plan is a proposal, not a work product', () => {
+  const request =
+    'Gerðu mér verkefnaáætlun með 8 verkþáttum fyrir þetta verkefni. ' +
+    'Notaðu eigendur og dagsetningar úr skjölunum. Ekki búa þá til strax; sýndu mér áætlunina fyrst.';
+
+  it('routes to propose_canonical_records and offers the proposal tool', () => {
+    const intent = classifyTurn(request);
+    expect(intent.proposal, request).toBe(true);
+    expect(intent.proposalRegister).toBe('task');
+    expect(routeCapability(request, intent).target).toBe('propose_canonical_records');
+
+    const selection = selectTools({ target: 'cloud', intent, available: getChatTools() });
+    const names = selection.tools.map((t) => t.function.name);
+    expect(names, selection.reason).toContain('propose_canonical_records');
+  });
+
+  it('does not turn "draft an execution plan" into a task plan', () => {
+    const english = 'Draft a detailed execution plan for the production-floor changes.';
+    const intent = classifyTurn(english);
+    expect(routeCapability(english, intent).target).not.toBe('propose_canonical_records');
+  });
+});
+
+/**
+ * A multi-part workflow that also asks to CREATE A PROJECT is a project turn,
+ * not a task-only proposal — including when it states a task count. Found while
+ * independently verifying the lead-only rule: the count-only branch below the
+ * proposal branch still routed "create a project … create a task plan with 8
+ * tasks …" to `propose_canonical_records`, which withholds `create_project`.
+ * The object rule comes from the SAME predicate the chat authority uses, so a
+ * "project plan"/"project tasks" mention does not clear the way.
+ */
+describe('a multi-part project creation is not reduced to a task proposal', () => {
+  const withoutCount =
+    'Atlas, create a new engineering project called North Harbor Development. ' +
+    'Set up the project structure, review the supplied project documents, identify requirements, ' +
+    'create a task plan, register risks and decisions, prepare a project status report and tell me what I should do next.';
+  const withCount =
+    'Búðu til verkefni sem heitir "Harbor Probe". Búðu síðan til verkefnaáætlun með 8 verkþáttum, ' +
+    'skráðu áhættur og búðu til stöðuskýrslu.';
+
+  it.each([withoutCount, withCount])('routes as a project workflow, never proposal-only: %s', (message) => {
+    const intent = classifyTurn(message);
+    expect(intent.proposal, message).toBe(false);
+    expect(routeCapability(message, intent).target, message).not.toBe('propose_canonical_records');
+  });
+
+  it('still turns a count-only task request into a reviewable plan', () => {
+    const message =
+      'Create these eight project tasks, assign the specified owners and due dates, and organize them by priority.';
+    const intent = classifyTurn(message);
+    expect(routeCapability(message, intent).target).toBe('propose_canonical_records');
   });
 });
 
