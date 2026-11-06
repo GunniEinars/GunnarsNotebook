@@ -7350,3 +7350,20 @@ a CONNECT, not a second report engine: no model call, no new facts, no publicati
   `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **30/30** on binary
   `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`; evidence:
   `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.
+
+### 3.79.40-rc.1 — integrated release candidate (packaged, NOT installed)
+
+The durable-report closeout, the project Work Products tab and the schema-45 text-semantic index
+are packaged as **3.79.40-rc.1** in `release-archive/v3.79.40-rc.1/`. Installer SHA-256
+`C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579`, bundled executable
+`D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`, FileVersion/ProductVersion
+3.79.40-rc.1, **NotSigned, never executed** (no disposable Windows environment). Schema **45**,
+proven by a real-copy 44 → 45 drill with every row and index preserved. Native on the final binary:
+new-project workflow 62/62, durable weekly report 30/30 (including a project with no Notebook),
+batch tasks 76/76, briefing 39/39, weekly decisions 22/22, RAG lifecycle 111/111, lifecycle UI,
+smoke, consent modes 45/45, cloud fixture 34/34. Full renderer 9,415 passed / 1 pre-existing U+000C
+evidence failure / 25 skipped; Rust 806 passed / 0 failed / 13 ignored. **Installed production
+remains 3.79.39-rc.1, schema 44, unchanged.** Verdict:
+`ONE ATLAS RELEASE CANDIDATE READY — installer execution gate NOT RUN`. Evidence:
+`docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/REPORT.md`; contract:
+`docs/RELEASE_PROVENANCE_CONTRACT.md`.
