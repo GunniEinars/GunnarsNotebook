@@ -17,15 +17,17 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > backup.** The v3.79.36 / v3.79.37 / v3.79.38 notes below are retained as history. The ONE ATLAS
 > cloud-first DeepSeek primary closeout is builder-accepted on a changed-source unbundled build.
 >
-> **Development source: `3.79.39-rc.1` (P1-04, 2026-11-05) — installed and packaged.** The NSIS
-> installer, payload and rollback instructions are archived in `release-archive/v3.79.39-rc.1/`;
-> the upgrade evidence is in
+> **Release candidate source: `3.79.40-rc.1` (2026-11-06) — packaged, NOT installed.** The
+> durable-report closeout, the project Work Products tab and the schema-45 text-semantic index are
+> included. The NSIS installer, payload and rollback instructions are archived in
+> `release-archive/v3.79.40-rc.1/`; the candidate evidence is in
+> [`docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/`](docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/).
+> All five version owners moved together under one guard. The installer is **unsigned and was not
+> executed** (no disposable Windows environment); the installed production app remains
+> `3.79.39-rc.1` until an explicit upgrade decision. Contract:
+> [`docs/RELEASE_PROVENANCE_CONTRACT.md`](docs/RELEASE_PROVENANCE_CONTRACT.md). Previous installed
+> release: `3.79.39-rc.1`, archived in `release-archive/v3.79.39-rc.1/` and accepted in
 > [`docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`](docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/).
-> All five version owners moved together under one guard, and an unbundled build records its
-> source snapshot and artifact hash. No NSIS installer exists for this source; the installer
-> upgrade path remains unverified. Contract:
-> [`docs/RELEASE_PROVENANCE_CONTRACT.md`](docs/RELEASE_PROVENANCE_CONTRACT.md). Evidence:
-> [`docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md`](docs/acceptance-evidence/2026-11-05-p1-04-release-provenance/REPORT.md).
 >
 > **Previous installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
 > (2026-10-23) — FIRST LAUNCH PASS.** Superseded by v3.79.38-rc.1 (2026-11-02). ONE fail-closed

@@ -1,9 +1,9 @@
 {
   "kind": "one-atlas-cloud-consent-modes",
-  "startedAt": "2026-11-04T14:56:42.351Z",
+  "startedAt": "2026-11-06T20:52:12.827Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "appExeSha256": "5C74847488DB09086DE33271EE1C0893AC2BB95CF1D9590442004649B8461A1E",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_modes_39280_1793804202351",
+  "appExeSha256": "F78EB5E65AB31D77FD41B4169457ACF1DEADD492340EF7F59C52173073C4579A",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_consent_modes_38448_1793998332827",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint → deterministic local fixture",
     "model": "fixture-cloud-model",
@@ -14,16 +14,16 @@
   "turns": [
     {
       "id": "A-per-request",
-      "text": "Fyrir per-beiðni prófun: skoðaðu verkefnið. 1793804208698",
+      "text": "Fyrir per-beiðni prófun: skoðaðu verkefnið. 1793998337703",
       "consents": [
         {
-          "id": "cloud-consent-1-oni7h4",
+          "id": "cloud-consent-1-s92yhu",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -35,16 +35,16 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:56:52.770Z"
+          "answeredAt": "2026-11-06T20:52:21.112Z"
         },
         {
-          "id": "cloud-consent-3-xstvak",
+          "id": "cloud-consent-3-069jvs",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -56,16 +56,16 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 1,
-          "answeredAt": "2026-11-04T14:56:55.589Z"
+          "answeredAt": "2026-11-06T20:52:23.606Z"
         },
         {
-          "id": "cloud-consent-5-1x02wp",
+          "id": "cloud-consent-5-3a5zq6",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -77,16 +77,16 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 2,
-          "answeredAt": "2026-11-04T14:56:56.450Z"
+          "answeredAt": "2026-11-06T20:52:24.124Z"
         },
         {
-          "id": "cloud-consent-7-j665c7",
+          "id": "cloud-consent-7-uk6flp",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -98,7 +98,7 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 3,
-          "answeredAt": "2026-11-04T14:56:57.284Z"
+          "answeredAt": "2026-11-06T20:52:24.906Z"
         }
       ],
       "dispatchDelta": 4,
@@ -117,16 +117,16 @@
     },
     {
       "id": "B-conversation",
-      "text": "Fyrir samtalsleyfi prófun: skoðaðu verkefnið. 1793804219504",
+      "text": "Fyrir samtalsleyfi prófun: skoðaðu verkefnið. 1793998347274",
       "consents": [
         {
-          "id": "cloud-consent-9-h24vas",
+          "id": "cloud-consent-9-0kxzla",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -138,7 +138,7 @@
           ],
           "decision": "conversation",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:00.859Z"
+          "answeredAt": "2026-11-06T20:52:28.430Z"
         }
       ],
       "dispatchDelta": 4,
@@ -151,22 +151,22 @@
     },
     {
       "id": "B2-related-turn",
-      "text": "Og hvað með næstu viku? 1793804221877",
+      "text": "Og hvað með næstu viku? 1793998349438",
       "consents": [],
       "dispatchDelta": 1
     },
     {
       "id": "C1-other-project",
-      "text": "Skoðaðu þetta verkefni. 1793804223683",
+      "text": "Skoðaðu þetta verkefni. 1793998351033",
       "consents": [
         {
-          "id": "cloud-consent-b-aq9j1b",
+          "id": "cloud-consent-b-pdds9g",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "7c2504ba-b792-4459-8448-e13ae124a3f4",
+          "project": "a4674e93-add0-4adb-8215-be8a5e673693",
           "scope": "project",
           "project-name": "Consent Bravo",
           "scope-hint": null,
@@ -178,29 +178,29 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:04.845Z"
+          "answeredAt": "2026-11-06T20:52:32.256Z"
         }
       ],
       "dispatchDelta": 0
     },
     {
       "id": "C1b-alpha-still-covered",
-      "text": "Aftur í fyrra verkefni. 1793804225851",
+      "text": "Aftur í fyrra verkefni. 1793998353249",
       "consents": [],
       "dispatchDelta": 1
     },
     {
       "id": "C2-model-change",
-      "text": "Með öðru líkani. 1793804229880",
+      "text": "Með öðru líkani. 1793998356841",
       "consents": [
         {
-          "id": "cloud-consent-c-tn9so7",
+          "id": "cloud-consent-c-y5kdx8",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model-alt",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -212,23 +212,23 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:11.258Z"
+          "answeredAt": "2026-11-06T20:52:38.005Z"
         }
       ],
       "dispatchDelta": 0
     },
     {
       "id": "C3-endpoint-change",
-      "text": "Með öðrum endapunkti. 1793804236163",
+      "text": "Með öðrum endapunkti. 1793998362657",
       "consents": [
         {
-          "id": "cloud-consent-d-1dbskz",
+          "id": "cloud-consent-d-6smwqk",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/alt/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -240,23 +240,23 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:17.446Z"
+          "answeredAt": "2026-11-06T20:52:43.773Z"
         }
       ],
       "dispatchDelta": 0
     },
     {
       "id": "D-clear-chat",
-      "text": "Eftir hreinsun. 1793804244111",
+      "text": "Eftir hreinsun. 1793998370118",
       "consents": [
         {
-          "id": "cloud-consent-g-6e9npl",
+          "id": "cloud-consent-g-mkso5s",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -268,23 +268,23 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:25.292Z"
+          "answeredAt": "2026-11-06T20:52:51.181Z"
         }
       ],
       "dispatchDelta": 0
     },
     {
       "id": "E-write-under-grant",
-      "text": "Búðu til verkþátt sem heitir CONSENT-MODES-TASK í þessu verkefni. 1793804246019",
+      "text": "Búðu til verkþátt sem heitir CONSENT-MODES-TASK í þessu verkefni. 1793998371903",
       "consents": [
         {
-          "id": "cloud-consent-h-zjahv7",
+          "id": "cloud-consent-h-4qwrsk",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -296,23 +296,23 @@
           ],
           "decision": "conversation",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:27.449Z"
+          "answeredAt": "2026-11-06T20:52:53.131Z"
         }
       ],
       "dispatchDelta": 1
     },
     {
       "id": "F-icelandic-copy",
-      "text": "Fyrir íslenska leyfistexta: skoðaðu verkefnið. 1793804250150",
+      "text": "Fyrir íslenska leyfistexta: skoðaðu verkefnið. 1793998375501",
       "consents": [
         {
-          "id": "cloud-consent-1-aeloem",
+          "id": "cloud-consent-1-nayq67",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": null,
@@ -324,16 +324,16 @@
           ],
           "decision": "request",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-04T14:57:33.349Z"
+          "answeredAt": "2026-11-06T20:52:58.521Z"
         },
         {
-          "id": "cloud-consent-3-3jf4y5",
+          "id": "cloud-consent-3-5myqa1",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -345,16 +345,16 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 1,
-          "answeredAt": "2026-11-04T14:57:36.095Z"
+          "answeredAt": "2026-11-06T20:53:01.162Z"
         },
         {
-          "id": "cloud-consent-4-8s2wfg",
+          "id": "cloud-consent-4-wv1xil",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -366,16 +366,16 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 1,
-          "answeredAt": "2026-11-04T14:57:36.786Z"
+          "answeredAt": "2026-11-06T20:53:01.990Z"
         },
         {
-          "id": "cloud-consent-5-1kyufb",
+          "id": "cloud-consent-5-jog7y1",
           "trigger": "follow_up",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
           "endpoint": "http://127.0.0.1:18096/v1",
           "fallbacks": "",
-          "project": "20cd06f9-e520-44ff-854f-0e61da46c546",
+          "project": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
           "scope": "project",
           "project-name": "Consent Alpha",
           "scope-hint": "true",
@@ -387,7 +387,7 @@
           ],
           "decision": "deny",
           "preApprovalDispatchCount": 1,
-          "answeredAt": "2026-11-04T14:57:37.685Z"
+          "answeredAt": "2026-11-06T20:53:02.805Z"
         }
       ],
       "dispatchDelta": 1
@@ -397,7 +397,7 @@
     {
       "name": "seed",
       "ok": true,
-      "detail": "alpha=20cd06f9-e520-44ff-854f-0e61da46c546 bravo=7c2504ba-b792-4459-8448-e13ae124a3f4"
+      "detail": "alpha=44396811-c438-4ab2-b5e2-d0b6a88f7b87 bravo=a4674e93-add0-4adb-8215-be8a5e673693"
     },
     {
       "name": "provider-selection",
@@ -492,7 +492,7 @@
     {
       "name": "C1-prompt-names-other-project",
       "ok": true,
-      "detail": "project=7c2504ba-b792-4459-8448-e13ae124a3f4"
+      "detail": "project=a4674e93-add0-4adb-8215-be8a5e673693"
     },
     {
       "name": "C1-denial-sends-nothing",
@@ -567,7 +567,7 @@
     {
       "name": "E-write-in-alpha",
       "ok": true,
-      "detail": "projectId=20cd06f9-e520-44ff-854f-0e61da46c546"
+      "detail": "projectId=44396811-c438-4ab2-b5e2-d0b6a88f7b87"
     },
     {
       "name": "E-verified-confirmation",
@@ -627,10 +627,10 @@
   ],
   "verdict": "CONSENT MODES NATIVE ACCEPTED",
   "seeded": {
-    "alphaId": "20cd06f9-e520-44ff-854f-0e61da46c546",
-    "bravoId": "7c2504ba-b792-4459-8448-e13ae124a3f4"
+    "alphaId": "44396811-c438-4ab2-b5e2-d0b6a88f7b87",
+    "bravoId": "a4674e93-add0-4adb-8215-be8a5e673693"
   },
-  "finishedAt": "2026-11-04T14:57:38.532Z",
+  "finishedAt": "2026-11-06T20:53:03.586Z",
   "assertions": 45,
   "failures": [],
   "screenshots": [

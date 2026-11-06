@@ -630,8 +630,8 @@ report the user was looking at into the existing work-product library.
   Products** tab (as well as Notebook → Work Products), because ownership is the project id. The
   series check is database-authoritative inside `artifact_create`; a concurrent stale revision is
   refused and retried explicitly.
-- **Native:** `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **27/27** on binary
-  `DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B` (save → reopen in the real
+- **Native:** `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **30/30** on binary
+  `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE` (save → reopen in the real
   project Work Products tab and the Notebook workspace → restart → revise → idempotent retry → no
   publication → decoy isolated → production byte-identical). Evidence:
   `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.

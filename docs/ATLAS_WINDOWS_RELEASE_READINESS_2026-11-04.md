@@ -798,3 +798,31 @@ reporting period and enforced by `artifact_create` inside one `BEGIN IMMEDIATE` 
 saves append immutable revisions; an identical retry is unchanged; save never publishes. The
 project's own **Work Products** tab lists and reopens the artifact without a linked Notebook. Contract: `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`. The release verdict and
 installed version are unchanged; this is a new development increment awaiting independent review.
+
+## 2026-11-06 — integrated release candidate `3.79.40-rc.1` (packaged, NOT installed)
+
+The durable-report closeout and the schema-45 text-semantic index were consolidated into one
+release candidate. Source/version identity moved together to `3.79.40-rc.1`; the NSIS installer is
+archived at `release-archive/v3.79.40-rc.1/` (9,951,687 bytes, SHA-256
+`C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579`, FileVersion/ProductVersion
+`3.79.40-rc.1`, **NotSigned, never executed**). Bundled executable SHA-256
+`D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`.
+
+Real-database migration drill on a `VACUUM INTO` copy: schema 44 → 45, `integrity_check = ok`,
+2 projects / 100 tasks / 39 notes / 124 documents / 110 assets / 371 chunks / 371 embeddings /
+1,839 questions / 137 communications unchanged; asset indexes, `assets.type='document'`, FK
+integrity and a idempotent second boot verified. Production was NOT migrated and remains schema 44,
+DB SHA-256 `6633671ABF4EA87704877D1895866115E4BA52ADF2A40EF32B7DB1440B2848CA`.
+
+Native on the final binary: new-project workflow **62/62**, durable weekly report **30/30**
+(including a project with no Notebook), batch tasks **76/76**, briefing **39/39**, weekly decision
+report **22/22**, document/RAG lifecycle **111/111**, lifecycle UI all checks, smoke PASS, cloud
+consent modes **45/45**, cloud fixture acceptance **34/34**. Full renderer **9,415 passed / 1
+pre-existing U+000C evidence failure / 25 skipped**; Rust **806 passed / 0 failed / 13 ignored**;
+tsc 0; changed-file ESLint 0 errors. No new live provider call was made; prior live DeepSeek
+evidence on earlier snapshots is cited separately.
+
+**Verdict: `ONE ATLAS RELEASE CANDIDATE READY` — installer execution gate NOT RUN** (no disposable
+Windows environment; installing over production is forbidden). Production remains `3.79.39-rc.1`
+until an explicit upgrade decision. Evidence:
+`docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/`.

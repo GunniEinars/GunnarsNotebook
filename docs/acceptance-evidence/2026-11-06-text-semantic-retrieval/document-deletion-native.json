@@ -1,56 +1,56 @@
 {
   "kind": "document-deletion-lifecycle-native",
-  "startedAt": "2026-11-06T10:32:57.974Z",
+  "startedAt": "2026-11-06T20:49:27.006Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005",
   "provider": "deterministic localhost fixture (no external request)",
-  "unique": "GN-DEL-16744-1793961177974",
+  "unique": "GN-DEL-23716-1793998167006",
   "phrases": {
-    "pdf": "PDF-UNIQUE-GN-DEL-16744-1793961177974",
-    "docx": "DOCX-UNIQUE-GN-DEL-16744-1793961177974",
-    "xlsx": "XLSX-UNIQUE-GN-DEL-16744-1793961177974",
-    "md": "MD-UNIQUE-GN-DEL-16744-1793961177974",
-    "txt": "TXT-UNIQUE-GN-DEL-16744-1793961177974",
-    "keep": "RETAINED-MD-GN-DEL-16744-1793961177974",
-    "projectB": "PROJECT-B-UNIQUE-GN-DEL-16744-1793961177974"
+    "pdf": "PDF-UNIQUE-GN-DEL-23716-1793998167006",
+    "docx": "DOCX-UNIQUE-GN-DEL-23716-1793998167006",
+    "xlsx": "XLSX-UNIQUE-GN-DEL-23716-1793998167006",
+    "md": "MD-UNIQUE-GN-DEL-23716-1793998167006",
+    "txt": "TXT-UNIQUE-GN-DEL-23716-1793998167006",
+    "keep": "RETAINED-MD-GN-DEL-23716-1793998167006",
+    "projectB": "PROJECT-B-UNIQUE-GN-DEL-23716-1793998167006"
   },
   "ids": {
-    "alpha": "625760a0-1b25-4fbc-914c-9bd114d81c15",
-    "bravo": "e95084da-8d7c-43e8-8b41-0528b07cf90d",
-    "kbA": "32a18e47-570a-4ba0-821e-c11be80891f8",
-    "kbB": "af1ab201-dfc3-4d32-9531-7e3f025ca9f7",
-    "taskB": "ba308825-2987-4c9d-b872-1a531a8cfc6e",
+    "alpha": "0b466c66-526d-4c60-ac32-a00730668ec6",
+    "bravo": "8e35500f-09fe-422b-9ac8-df41e7688303",
+    "kbA": "65d7ef07-bc8c-45a6-888f-c90291f67290",
+    "kbB": "769f1103-b43f-48a0-b4f8-4880782eea15",
+    "taskB": "8136f339-d02e-48b8-bd9a-11f90f54e3be",
     "documents": {
-      "pdf": "481278a2-5648-46dd-a44f-9bd188945cc5",
-      "docx": "cd712b77-103a-4e7c-bdba-1d41222ba268",
-      "xlsx": "0190380c-c26b-4509-a8d1-456d2b8d1068",
-      "md": "830aa260-c8e9-4a75-af33-66d3e6c13f08",
-      "txt": "9631f1b1-0c4f-48c8-bfdd-2c064cfdb4d8",
-      "keep": "62b1137c-c9b6-4f88-b80a-ffa05cac9e25",
-      "png": "4fb4ffe1-702c-4a4e-998c-875409fbba8e",
-      "projectB": "3aaeec9d-7cdb-4367-94d9-a9e0b070e7f0"
+      "pdf": "60cb9e8c-7bef-4c3b-89f0-b306ba2f0630",
+      "docx": "fd232aff-90f1-4aad-a875-1266e092e670",
+      "xlsx": "abbda765-9f00-479e-859a-4d62fb3b91e9",
+      "md": "6d0da6f2-5d92-4cb4-a8eb-1218db0aea1b",
+      "txt": "736746a6-ff98-497a-9aa5-8f2d7ea0140f",
+      "keep": "94b4ca0f-2dfa-40ae-84bd-b2abc595fb61",
+      "png": "2eff3daa-4f02-43c7-9194-9fedd0bb80f7",
+      "projectB": "8883c157-14f6-4d5d-9a3e-5e8f7d1076e9"
     },
-    "pngAsset": "c7496b97-abce-4ae8-b3b9-1813b7f62602",
-    "pngManagedPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\source_assets\\c7496b97-abce-4ae8-b3b9-1813b7f62602\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png",
-    "pdfAsset": "79510533-29a9-4349-8082-c6bdd1271c25",
+    "pngAsset": "2261efbb-51f2-4dae-b4a1-578928a76ae1",
+    "pngManagedPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\source_assets\\2261efbb-51f2-4dae-b4a1-578928a76ae1\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png",
+    "pdfAsset": "56b71592-5859-4d64-a7cf-80faae15dde2",
     "deletedAssets": [
-      "79510533-29a9-4349-8082-c6bdd1271c25",
-      "6e6daecc-5525-4792-9e39-f4cdcab5cae4",
-      "6dd0fd37-9ed9-4edf-b348-0c5da90d8c01",
-      "c3bed308-9c32-4893-acac-a7d3cd00327d",
-      "c7496b97-abce-4ae8-b3b9-1813b7f62602"
+      "56b71592-5859-4d64-a7cf-80faae15dde2",
+      "d4de0dde-9142-4021-8545-c6b5d8262d7a",
+      "f2fdf504-228f-4ae2-b059-dd7d12ec546a",
+      "bb0a7289-7416-4a03-9881-3c65ad5df668",
+      "2261efbb-51f2-4dae-b4a1-578928a76ae1"
     ]
   },
   "checks": [
     {
       "name": "seed-projects",
       "ok": true,
-      "detail": "alpha=625760a0-1b25-4fbc-914c-9bd114d81c15 bravo=e95084da-8d7c-43e8-8b41-0528b07cf90d"
+      "detail": "alpha=0b466c66-526d-4c60-ac32-a00730668ec6 bravo=8e35500f-09fe-422b-9ac8-df41e7688303"
     },
     {
       "name": "seed-task-B",
       "ok": true,
-      "detail": "KEEP-B-TASK-GN-DEL-16744-1793961177974"
+      "detail": "KEEP-B-TASK-GN-DEL-23716-1793998167006"
     },
     {
       "name": "upload-all",
@@ -95,7 +95,7 @@
     {
       "name": "png-managed-copy-inside-app-root",
       "ok": true,
-      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\source_assets\\c7496b97-abce-4ae8-b3b9-1813b7f62602\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\source_assets\\2261efbb-51f2-4dae-b4a1-578928a76ae1\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
     },
     {
       "name": "ingest-worker-finished",
@@ -155,7 +155,7 @@
     {
       "name": "indexing-model-and-dimensions",
       "ok": true,
-      "detail": "site-notes.txt:nomic-embed-text:latest:768d, source.xlsx:nomic-embed-text:latest:768d, source.docx:nomic-embed-text:latest:768d, source.pdf:nomic-embed-text:latest:768d, source.md:nomic-embed-text:latest:768d, source.png:nomic-embed-text:latest:768d, retained.md:nomic-embed-text:latest:768d"
+      "detail": "retained.md:nomic-embed-text:latest:768d, source.pdf:nomic-embed-text:latest:768d, site-notes.txt:nomic-embed-text:latest:768d, source.md:nomic-embed-text:latest:768d, source.docx:nomic-embed-text:latest:768d, source.xlsx:nomic-embed-text:latest:768d"
     },
     {
       "name": "seeded-renderer-index",
@@ -165,32 +165,32 @@
     {
       "name": "retrieval-before-pdf",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-docx",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-xlsx",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-md",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-txt",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-keep",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "retrieval-before-projectB",
@@ -205,17 +205,17 @@
     {
       "name": "spreadsheet-numeric-evidence",
       "ok": true,
-      "detail": "7 result(s)"
+      "detail": "6 result(s)"
     },
     {
       "name": "semantic-paraphrase-hit",
       "ok": true,
-      "detail": "79510533-29a9-4349-8082-c6bdd1271c25:0.585, 6dd0fd37-9ed9-4edf-b348-0c5da90d8c01:0.540, 2e8fc4b3-b8e3-4203-9bd7-2f9a72c9d5ac:0.489, c3bed308-9c32-4893-acac-a7d3cd00327d:0.475, c7496b97-abce-4ae8-b3b9-1813b7f62602:0.468, 6e6daecc-5525-4792-9e39-f4cdcab5cae4:0.436, d80a42cb-4057-4c59-9bc3-cd640c9cfa97:0.424"
+      "detail": "56b71592-5859-4d64-a7cf-80faae15dde2:0.585, f2fdf504-228f-4ae2-b059-dd7d12ec546a:0.539, 8b481d16-4ba3-4ec8-bbaf-e93a4a5f5d6e:0.484, bb0a7289-7416-4a03-9881-3c65ad5df668:0.471, d4de0dde-9142-4021-8545-c6b5d8262d7a:0.430, 2a21fe13-d686-41e2-944f-fa8335fa9684:0.412"
     },
     {
       "name": "cross-project-isolation",
       "ok": true,
-      "detail": "7 result(s), 0 from another notebook"
+      "detail": "6 result(s), 0 from another notebook"
     },
     {
       "name": "cross-project-b-owns-its-source",
@@ -225,7 +225,7 @@
     {
       "name": "atlas-tool-found-before",
       "ok": true,
-      "detail": "\"Found 7 matching document(s) across 1 notebook(s) using semantic chunk search:\n\nAction: search_knowledge_base\n· 7 rows\n10:35\nAtlas\""
+      "detail": "\"Found 6 matching document(s) across 1 notebook(s) using semantic chunk search:\n\nAction: search_knowledge_base\n· 6 rows\n20:50\nAtlas\""
     },
     {
       "name": "atlas-source-content-before",
@@ -245,32 +245,32 @@
     {
       "name": "evidence-plan-applied-exactly-once",
       "ok": true,
-      "detail": "1 row(s); \"Created 1 task.\n\nAction: apply_workflow_proposals\n10:35\nAtlas\""
+      "detail": "1 row(s); \"Created 1 task.\n\nAction: apply_workflow_proposals\n20:51\nAtlas\""
     },
     {
       "name": "ui-delete-pdf",
       "ok": true,
-      "detail": "481278a2-5648-46dd-a44f-9bd188945cc5"
+      "detail": "60cb9e8c-7bef-4c3b-89f0-b306ba2f0630"
     },
     {
       "name": "ui-delete-docx",
       "ok": true,
-      "detail": "cd712b77-103a-4e7c-bdba-1d41222ba268"
+      "detail": "fd232aff-90f1-4aad-a875-1266e092e670"
     },
     {
       "name": "ui-delete-xlsx",
       "ok": true,
-      "detail": "0190380c-c26b-4509-a8d1-456d2b8d1068"
+      "detail": "abbda765-9f00-479e-859a-4d62fb3b91e9"
     },
     {
       "name": "ui-delete-md",
       "ok": true,
-      "detail": "830aa260-c8e9-4a75-af33-66d3e6c13f08"
+      "detail": "6d0da6f2-5d92-4cb4-a8eb-1218db0aea1b"
     },
     {
       "name": "ui-delete-png",
       "ok": true,
-      "detail": "4fb4ffe1-702c-4a4e-998c-875409fbba8e"
+      "detail": "2eff3daa-4f02-43c7-9194-9fedd0bb80f7"
     },
     {
       "name": "delete-no-model-call",
@@ -395,17 +395,17 @@
     {
       "name": "delete-managed-png-copy",
       "ok": true,
-      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\source_assets\\c7496b97-abce-4ae8-b3b9-1813b7f62602\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\source_assets\\2261efbb-51f2-4dae-b4a1-578928a76ae1\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
     },
     {
       "name": "delete-keeps-external-original",
       "ok": true,
-      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.pdf"
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.pdf"
     },
     {
       "name": "delete-keeps-upload-original",
       "ok": true,
-      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.png"
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.png"
     },
     {
       "name": "retrieval-after-pdf",
@@ -455,7 +455,7 @@
     {
       "name": "atlas-no-citation-after",
       "ok": true,
-      "detail": "\"Found 2 matching document(s) across 1 notebook(s) using semantic chunk search:\n\nAction: search_knowledge_base\n· 2 rows\n10:35\nAtlas\""
+      "detail": "\"Found 2 matching document(s) across 1 notebook(s) using semantic chunk search:\n\nAction: search_knowledge_base\n· 2 rows\n20:51\nAtlas\""
     },
     {
       "name": "idle-no-background-ai",
@@ -525,7 +525,7 @@
     {
       "name": "shared-asset-survives-first-delete",
       "ok": true,
-      "detail": "asset 49929122-5089-4616-a881-1ae18b0d2ef5"
+      "detail": "asset 36c929fe-b1ff-454f-9906-a2b20b102be4"
     },
     {
       "name": "shared-asset-removed-with-last-document",
@@ -535,7 +535,7 @@
     {
       "name": "whole-notebook-seeded",
       "ok": true,
-      "detail": "kb=11fc4c64-d591-4eef-8187-31ffc42aad36"
+      "detail": "kb=d058ddc4-1108-48b2-94f9-62811a6770db"
     },
     {
       "name": "unlink-project-keeps-shared-notebook",
@@ -585,7 +585,7 @@
     {
       "name": "orphan-cannot-be-reanalysed",
       "ok": true,
-      "detail": "The image asset 74c5d059-8f12-44be-bc4f-838f6ef05dda is not a document source in any Notebook (its document was deleted "
+      "detail": "The image asset 422f0407-303f-4b30-bf49-62be599575c0 is not a document source in any Notebook (its document was deleted "
     },
     {
       "name": "orphan-not-retrievable",
@@ -677,65 +677,57 @@
   ],
   "assets": [
     {
-      "id": "2e8fc4b3-b8e3-4203-9bd7-2f9a72c9d5ac",
-      "type": "document",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\site-notes.txt"
-    },
-    {
-      "id": "6dd0fd37-9ed9-4edf-b348-0c5da90d8c01",
-      "type": "document",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.xlsx"
-    },
-    {
-      "id": "6e6daecc-5525-4792-9e39-f4cdcab5cae4",
-      "type": "document",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.docx"
-    },
-    {
-      "id": "79510533-29a9-4349-8082-c6bdd1271c25",
-      "type": "pdf",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.pdf"
-    },
-    {
-      "id": "c3bed308-9c32-4893-acac-a7d3cd00327d",
-      "type": "document",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\source.md"
-    },
-    {
-      "id": "c7496b97-abce-4ae8-b3b9-1813b7f62602",
+      "id": "2261efbb-51f2-4dae-b4a1-578928a76ae1",
       "type": "image",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\source_assets\\c7496b97-abce-4ae8-b3b9-1813b7f62602\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\source_assets\\2261efbb-51f2-4dae-b4a1-578928a76ae1\\c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png"
     },
     {
-      "id": "d80a42cb-4057-4c59-9bc3-cd640c9cfa97",
+      "id": "2a21fe13-d686-41e2-944f-fa8335fa9684",
       "type": "document",
-      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_16744_1793961177974\\originals\\retained.md"
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\retained.md"
+    },
+    {
+      "id": "56b71592-5859-4d64-a7cf-80faae15dde2",
+      "type": "pdf",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.pdf"
+    },
+    {
+      "id": "8b481d16-4ba3-4ec8-bbaf-e93a4a5f5d6e",
+      "type": "document",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\site-notes.txt"
+    },
+    {
+      "id": "bb0a7289-7416-4a03-9881-3c65ad5df668",
+      "type": "document",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.md"
+    },
+    {
+      "id": "d4de0dde-9142-4021-8545-c6b5d8262d7a",
+      "type": "document",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.docx"
+    },
+    {
+      "id": "f2fdf504-228f-4ae2-b059-dd7d12ec546a",
+      "type": "document",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_doc_delete_23716_1793998167005\\originals\\source.xlsx"
     }
   ],
   "ingest": {
     "jobs": 8,
-    "chunks": 8,
-    "chunkEmbeddings": 8
+    "chunks": 7,
+    "chunkEmbeddings": 7
   },
   "indexing": [
     {
-      "name": "site-notes.txt",
-      "type": "document",
-      "chunks": 1,
-      "embeddings": 1,
-      "vectorBytes": 3072,
-      "model": "nomic-embed-text:latest"
+      "name": "source.png",
+      "type": "image",
+      "chunks": 0,
+      "embeddings": 0,
+      "vectorBytes": null,
+      "model": null
     },
     {
-      "name": "source.xlsx",
-      "type": "document",
-      "chunks": 1,
-      "embeddings": 1,
-      "vectorBytes": 3072,
-      "model": "nomic-embed-text:latest"
-    },
-    {
-      "name": "source.docx",
+      "name": "retained.md",
       "type": "document",
       "chunks": 1,
       "embeddings": 1,
@@ -751,6 +743,14 @@
       "model": "nomic-embed-text:latest"
     },
     {
+      "name": "site-notes.txt",
+      "type": "document",
+      "chunks": 1,
+      "embeddings": 1,
+      "vectorBytes": 3072,
+      "model": "nomic-embed-text:latest"
+    },
+    {
       "name": "source.md",
       "type": "document",
       "chunks": 1,
@@ -759,15 +759,15 @@
       "model": "nomic-embed-text:latest"
     },
     {
-      "name": "source.png",
-      "type": "image",
+      "name": "source.docx",
+      "type": "document",
       "chunks": 1,
       "embeddings": 1,
       "vectorBytes": 3072,
       "model": "nomic-embed-text:latest"
     },
     {
-      "name": "retained.md",
+      "name": "source.xlsx",
       "type": "document",
       "chunks": 1,
       "embeddings": 1,
@@ -785,7 +785,7 @@
         "exists": true,
         "files": 1815,
         "bytes": 966283307,
-        "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+        "digest": "9d0afdaf3768845d6e95b5fc835efd1e687ce6630da7943908d369c364940062"
       },
       "local": {
         "exists": true,
@@ -803,7 +803,7 @@
         "exists": true,
         "files": 1815,
         "bytes": 966283307,
-        "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+        "digest": "9d0afdaf3768845d6e95b5fc835efd1e687ce6630da7943908d369c364940062"
       },
       "local": {
         "exists": true,
@@ -824,7 +824,7 @@
           "exists": true,
           "files": 1815,
           "bytes": 966283307,
-          "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+          "digest": "9d0afdaf3768845d6e95b5fc835efd1e687ce6630da7943908d369c364940062"
         },
         "local": {
           "exists": true,
@@ -842,7 +842,7 @@
           "exists": true,
           "files": 1815,
           "bytes": 966283307,
-          "digest": "14f36c8d78c8fb04572cfdd49b9e081e3e2f5e5224116dbcf9a4c1527ab38fe0"
+          "digest": "9d0afdaf3768845d6e95b5fc835efd1e687ce6630da7943908d369c364940062"
         },
         "local": {
           "exists": true,
@@ -853,7 +853,7 @@
       }
     }
   },
-  "finishedAt": "2026-11-06T10:35:45.407Z",
+  "finishedAt": "2026-11-06T20:51:29.033Z",
   "assertions": 111,
   "failures": []
 }

@@ -4186,3 +4186,13 @@ report is not regenerated; the save path makes no model call and never publishes
 - Evidence: `.e2e-tauri/one-atlas-durable-weekly-report.mjs` and
   `docs/acceptance-evidence/2026-11-06-durable-weekly-report/` (see the report there for the exact
   native result and binary hash).
+
+## 2026-11-06 — `3.79.40-rc.1` integrated release candidate
+
+The durable-report closeout, the project Work Products tab and the schema-45 text-semantic index
+are packaged as `3.79.40-rc.1`. Installer: `release-archive/v3.79.40-rc.1/`, 9,951,687 bytes,
+SHA-256 `C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579`, NotSigned. Bundled exe
+SHA-256 `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`. Schema 45, proven by a
+real-copy 44 → 45 drill. The installer was **not executed**; production remains `3.79.39-rc.1`,
+schema 44, unchanged. Verdict: `ONE ATLAS RELEASE CANDIDATE READY — installer execution gate NOT
+RUN`. Evidence: `docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/REPORT.md`.

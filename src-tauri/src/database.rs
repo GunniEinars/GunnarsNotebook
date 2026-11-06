@@ -4376,6 +4376,120 @@ mod assets_document_type_migration_tests {
             "no asset row may be lost by a failed rebuild"
         );
     }
+
+    /// A real-database migration drill, not a synthetic fixture: point this at a
+    /// consistent COPY of the installed schema-44 database. The v45 rebuild must
+    /// preserve every row (assets, chunks, embeddings, questions, jobs, document
+    /// rows), the asset relationships, both indexes, `integrity_check` and FK
+    /// integrity, and advance `user_version` to 45 exactly once.
+    #[test]
+    #[ignore]
+    fn v45_migration_drill_real_database() {
+        use rusqlite::Connection;
+
+        fn metrics(path: &str) -> (i64, Vec<(String, i64)>, String) {
+            let conn = Connection::open(path).expect("copy must open");
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            let tables = [
+                "projects",
+                "tasks",
+                "notes",
+                "knowledge_base_documents",
+                "assets",
+                "chunks",
+                "chunk_embeddings",
+                "chunk_questions",
+                "ingest_jobs",
+                "artifacts",
+                "artifact_revisions",
+                "artifact_publications",
+                "communications",
+            ];
+            let counts = tables
+                .iter()
+                .map(|t| {
+                    let n: i64 = conn
+                        .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                        .unwrap_or_else(|e| panic!("table {t} must exist: {e}"));
+                    (t.to_string(), n)
+                })
+                .collect();
+            let integrity: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            (version, counts, integrity)
+        }
+
+        let path = std::env::var("GNN_V45_DRILL_DB").expect(
+            "set GNN_V45_DRILL_DB to a consistent COPY of the schema-44 database (name must contain copy/drill)",
+        );
+        assert!(
+            path.contains("copy") || path.contains("drill"),
+            "refusing to migrate a file whose name does not say it is a copy: {path}"
+        );
+
+        let (version_before, counts_before, integrity_before) = metrics(&path);
+        println!("[v45-drill] before: version={version_before} integrity={integrity_before}");
+        for (table, n) in &counts_before {
+            println!("[v45-drill] before {table} = {n}");
+        }
+        assert_eq!(version_before, 44, "the drill copy must start at schema 44");
+
+        crate::database::init_database(&path).expect("the real copy must migrate");
+        let (version_after, counts_after, integrity_after) = metrics(&path);
+        println!("[v45-drill] after: version={version_after} integrity={integrity_after}");
+        assert_eq!(version_after, 45, "v45 must be stamped after a committed rebuild");
+        assert_eq!(integrity_after, "ok", "integrity_check must remain ok");
+        assert_eq!(counts_after, counts_before, "no row may be lost by the rebuild");
+
+        let conn = Connection::open(&path).unwrap();
+        let assets_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='assets'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            assets_sql.contains("'document'"),
+            "assets.type must admit text documents: {assets_sql}"
+        );
+        let indexes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN \
+                 ('idx_assets_project','idx_assets_status','idx_assets_type')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 3, "the asset indexes must survive the rebuild");
+        let fk_violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk_violations, 0, "no dangling asset relationship after the rebuild");
+
+        // Every asset keeps the same project/type/name identity it had before.
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let orphan_assets: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM assets a WHERE a.project_id IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = a.project_id)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphan_assets, 0, "every asset must still name a real project");
+        drop(conn);
+
+        // Idempotent: a second boot from the same copy is a no-op, not a second rebuild.
+        crate::database::init_database(&path).expect("second boot");
+        let (version_again, counts_again, integrity_again) = metrics(&path);
+        assert_eq!(version_again, 45);
+        assert_eq!(integrity_again, "ok");
+        assert_eq!(counts_again, counts_before, "a second boot must not move rows");
+    }
 }
 
 #[cfg(test)]

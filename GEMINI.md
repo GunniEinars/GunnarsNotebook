@@ -6887,6 +6887,6 @@ a CONNECT, not a second report engine: no model call, no new facts, no publicati
   weekly-report series; the renderer re-reads and resolves as unchanged or exactly one revision.
 - Contract: `docs/DURABLE_WEEKLY_REPORT_WORKFLOW.md`. Guards: `weeklyReportArtifact.test.ts`,
   `weeklyStatusDialog.test.tsx`, `weeklyStatusConsent.test.ts`; native:
-  `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **27/27** on binary
-  `DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B`; evidence:
+  `.e2e-tauri/one-atlas-durable-weekly-report.mjs` **30/30** on binary
+  `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`; evidence:
   `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.

@@ -9,8 +9,8 @@ not an installer/release certification.
 
 - Unbundled changed-source Windows/GNU release build
   `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`.
-- SHA-256 `DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B`
-  (28,693,940 bytes).
+- SHA-256   `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`
+  (28,693,836 bytes; the NSIS release build of the same source).
 - Source: the reviewed durable-report working tree on top of Part A commit
   `cd4bb47cf30a6ef980654c25d5bacf2ad596073e`, tree
   `2711e493a2f45e8e08fe6f4af6e9ce356f93e91c` (the build-input snapshot includes the
@@ -24,7 +24,7 @@ not an installer/release certification.
 
 ## Result
 
-**27/27 checks PASS.**
+**30/30 checks PASS.**
 
 | # | Check | Result |
 |---|---|---|
@@ -55,6 +55,9 @@ not an installer/release certification.
 | 25 | Production data root and profile untouched | PASS |
 | 26 | The saved report is listed and opens from the owning PROJECT Work Products tab, through the real tab control | PASS |
 | 27 | After a restart, the owning PROJECT Work Products tab still finds and opens the report | PASS |
+| 28 | A third project has genuinely NO linked notebook (`project_get_linked_knowledge_bases` returns `[]`) | PASS |
+| 29 | The no-notebook project saves the reviewed report as a draft work product | PASS |
+| 30 | The no-notebook project finds and opens its report from its OWN Work Products tab | PASS |
 
 ## SQLite evidence (isolated database)
 
@@ -62,15 +65,15 @@ Read directly from the isolated `gunnars.db` after the run:
 
 | Table | Rows |
 |---|---|
-| `projects` | 2 |
-| `tasks` | 4 (2 per project) |
-| `project_risks` | 2 |
-| `rfis` | 2 |
-| `notes` | 6 (decision + ordinary + proposal per project) |
-| `artifacts` | **1** (the main project's weekly report) |
-| `artifact_revisions` | **2** (the reviewed snapshot and the explicit revision) |
+| `projects` | 3 (main, decoy, no-notebook) |
+| `tasks` | 6 (2 per project) |
+| `project_risks` | 3 |
+| `rfis` | 3 |
+| `notes` | 9 (decision + ordinary + proposal per project) |
+| `artifacts` | **2** (the main project's weekly report + the no-notebook project's report) |
+| `artifact_revisions` | **3** (two for main, one for the no-notebook project) |
 | `artifact_publications` | **0** |
-| `knowledge_base_documents` | 1 |
+| `knowledge_base_documents` | 1 (only the main project has a notebook) |
 
 The two revisions' stored blocks and `source_manifest` were inspected directly: revision 1 cites the
 original task title and decision note; revision 2 cites the updated `REBASED` task title and the
@@ -104,10 +107,12 @@ re-reads the winner and resolves as `unchanged` or appends exactly one revision.
 `commands::artifacts::tests::concurrent_creation_of_one_template_series_is_exactly_once` plus the
 race cases in `weeklyReportArtifact.test.ts`.
 
+The no-notebook path is now proven natively: a third project with
+`project_get_linked_knowledge_bases → []` saves the reviewed report and reopens it from its own
+Work Products tab.
+
 **Not proven:** live-model quality (the provider is deterministic); installer/installed-app
-behaviour (no installer was built); the no-linked-notebook path is exercised by the integrated
-release scenario (this weekly harness's main project has a Notebook, though the tab itself reads
-only project-owned artifacts).
+behaviour (no installer was built in this run).
 
 ## Reproduce
 

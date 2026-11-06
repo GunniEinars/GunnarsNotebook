@@ -1,8 +1,8 @@
 {
   "kind": "one-atlas-new-project-workflow",
-  "startedAt": "2026-11-06T01:46:23.646Z",
+  "startedAt": "2026-11-06T21:05:10.875Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_new_project_22060_1793929583646",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_new_project_28956_1793999110875",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint -> local deterministic fixture",
     "model": "fixture-cloud-model",
@@ -25,7 +25,7 @@
     {
       "name": "create_project-by-atlas",
       "ok": true,
-      "detail": "7689243e-5f91-4e4d-bd8b-50b61a0eb3d1"
+      "detail": "8364a5c5-7f5b-4043-a23b-2fba53698db6"
     },
     {
       "name": "create_project-lifecycle-active",
@@ -45,7 +45,7 @@
     {
       "name": "notebook-created",
       "ok": true,
-      "detail": "d0313b07-6824-42d3-9926-aa269306fb00"
+      "detail": "1b110d61-f76a-4cd5-8950-1ceac3276c27"
     },
     {
       "name": "documents-uploaded",
@@ -90,7 +90,7 @@
     {
       "name": "document-review-answer-has-both-tender-dates",
       "ok": true,
-      "detail": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**02-technical-requirements.md** (relevance: 7.00, keyword search)\n[class:unknown][observed][basis:u"
+      "detail": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**03-decision-log.md** (relevance: 2.00, keyword search)\n[class:unknown][observed][basis:unknown][cu"
     },
     {
       "name": "document-review-found-the-text-sources",
@@ -100,7 +100,7 @@
     {
       "name": "document-review-labels-what-ran",
       "ok": true,
-      "detail": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**02-technical-requirements.md** (releva"
+      "detail": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**03-decision-log.md** (relevance: 2.00,"
     },
     {
       "name": "review-wrote-nothing",
@@ -180,7 +180,7 @@
     {
       "name": "project-profile-persisted",
       "ok": true,
-      "detail": "{\"clientDisposition\":\"Client wants everything in writing; Elin is the single point of contact.\",\"contractType\":\"Fixed-price IST 35\",\"currentPhase\":\"Detailed design\",\"priorityNotes\":\"Protect the tender date; resolve the north quay ground risk before pricing.\",\"updatedAt\":1793929633254,\"updatedBy\":\"atlas\"}"
+      "detail": "{\"clientDisposition\":\"Client wants everything in writing; Elin is the single point of contact.\",\"contractType\":\"Fixed-price IST 35\",\"currentPhase\":\"Detailed design\",\"priorityNotes\":\"Protect the tender date; resolve the north quay ground risk before pricing.\",\"updatedAt\":1793999147034,\"updatedBy\":\"atlas\"}"
     },
     {
       "name": "project-profile-contract-type",
@@ -200,12 +200,12 @@
     {
       "name": "status-report-marked-generated",
       "ok": true,
-      "detail": "{\"bytes\":877,\"createdAt\":1793929636792,\"format\":\"md\",\"generated\":true,\"libraryPath\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_new_project_22060_1793929583646\\\\library\\\\d0313b07-6824-42d3-9926-aa269306fb00\\\\North-Harbor-Development---Project-Status-Report.md\"}"
+      "detail": "{\"bytes\":877,\"createdAt\":1793999150552,\"format\":\"md\",\"generated\":true,\"libraryPath\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_new_project_28956_1793999110875\\\\library\\\\1b110d61-f76a-4cd5-8950-1ceac3276c27\\\\North-Harbor-Development---Project-Status-Report.md\"}"
     },
     {
       "name": "status-report-file-on-disk",
       "ok": true,
-      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_new_project_22060_1793929583646\\library\\d0313b07-6824-42d3-9926-aa269306fb00\\North-Harbor-Development---Project-Status-Report.md"
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_new_project_28956_1793999110875\\library\\1b110d61-f76a-4cd5-8950-1ceac3276c27\\North-Harbor-Development---Project-Status-Report.md"
     },
     {
       "name": "status-report-content-stored",
@@ -215,7 +215,7 @@
     {
       "name": "status-report-searchable",
       "ok": true,
-      "detail": "4 hit(s): Matches found using semantic chunk search plus keyword search over text documents (these sources have no semantic index)."
+      "detail": "6 hit(s): Matches found using semantic chunk search plus keyword search over text documents (these sources have no semantic index)."
     },
     {
       "name": "next-actions-sees-project-tasks",
@@ -225,7 +225,7 @@
     {
       "name": "next-actions-answer",
       "ok": true,
-      "detail": "Project: North Harbor Development (id: 7689243e-5f91-4e4d-bd8b-50b61a0eb3d1).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0,"
+      "detail": "Project: North Harbor Development (id: 8364a5c5-7f5b-4043-a23b-2fba53698db6).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0,"
     },
     {
       "name": "next-actions-wrote-nothing",
@@ -255,7 +255,7 @@
     {
       "name": "rfi-fixture-created",
       "ok": true,
-      "detail": "e26ec7d6-a626-465d-b043-97c125e8958f"
+      "detail": "107fe9e2-9d16-4132-a5b3-c53030842be0"
     },
     {
       "name": "watch-persisted",
@@ -295,7 +295,7 @@
     {
       "name": "post-restart-context-grounded",
       "ok": true,
-      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 7689243e-5f91-4e4d-bd8b-50b61a0eb3d1)\nStatus: active | Lifecycle: active | Start: not r"
+      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 8364a5c5-7f5b-4043-a23b-2fba53698db6)\nStatus: active | Lifecycle: active | Start: not r"
     },
     {
       "name": "post-restart-decoy-absent",
@@ -305,7 +305,7 @@
     {
       "name": "post-restart-commitments-still-saved",
       "ok": true,
-      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 7689243e-5f91-4e4d-bd8b-50b"
+      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 8364a5c5-7f5b-4043-a23b-2fb"
     },
     {
       "name": "local-no-consent-prompt",
@@ -324,39 +324,39 @@
     }
   ],
   "project": {
-    "id": "7689243e-5f91-4e4d-bd8b-50b61a0eb3d1",
+    "id": "8364a5c5-7f5b-4043-a23b-2fba53698db6",
     "name": "North Harbor Development",
     "lifecycle": "active"
   },
   "documents": {
-    "knowledgeBaseId": "d0313b07-6824-42d3-9926-aa269306fb00",
+    "knowledgeBaseId": "1b110d61-f76a-4cd5-8950-1ceac3276c27",
     "uploaded": 5,
     "linked": [
-      "d0313b07-6824-42d3-9926-aa269306fb00"
+      "1b110d61-f76a-4cd5-8950-1ceac3276c27"
     ],
     "documents": [
       {
-        "id": "a3a120f6-62c6-4635-9678-8bcd49813746",
+        "id": "6f589946-9124-47b3-af8b-4090b4628a19",
         "name": "05-pdf-brief.pdf",
         "chars": 276
       },
       {
-        "id": "7ed87968-f81b-40a8-a432-6ba7b7393b42",
+        "id": "6eee7595-2c65-46dd-98cf-66f5844d27f5",
         "name": "04-risk-register.md",
         "chars": 336
       },
       {
-        "id": "9793362d-2563-4d04-ba8d-707abf82671b",
+        "id": "3ebcc109-c34c-46aa-b882-933b2d81cb64",
         "name": "03-decision-log.md",
         "chars": 391
       },
       {
-        "id": "90ee5b98-2016-4fc5-a7ba-dee499b4c18f",
+        "id": "272ef6fd-86b4-4915-b75a-d6a6e8b4d1cd",
         "name": "02-technical-requirements.md",
         "chars": 713
       },
       {
-        "id": "445785d3-0f48-4710-9f8f-92d238f52727",
+        "id": "108e62d6-4e37-4822-8545-bdbb37a9c630",
         "name": "01-project-brief.md",
         "chars": 1612
       }
@@ -368,7 +368,7 @@
       "text": "Atlas, create a new engineering project called North Harbor Development. Set up the project structure, review the supplied project documents, identify requirements, create a task plan, register risks and decisions, prepare a project status report and tell me what I should do next.",
       "consents": [
         {
-          "id": "cloud-consent-1-c74z65",
+          "id": "cloud-consent-1-iidqfk",
           "trigger": "cloud_route",
           "provider": "openai-compatible",
           "model": "fixture-cloud-model",
@@ -386,7 +386,7 @@
           ],
           "decision": "conversation",
           "preApprovalDispatchCount": 0,
-          "answeredAt": "2026-11-06T01:46:44.455Z"
+          "answeredAt": "2026-11-06T21:05:19.537Z"
         }
       ],
       "dispatchDelta": 1,
@@ -395,7 +395,7 @@
     {
       "id": "review-documents",
       "text": "Review the supplied project documents for North Harbor Development. List the technical requirements and any conflicting milestone dates you find.",
-      "answer": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**02-technical-requirements.md** (relevance: 7.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# North Harbor Development - Technical Requirements\n\n## Requirement register\n| Ref | Requirement | Verification |\n| --- | --- | --- |\n| REQ-01 | Quay edge for a 50-year wave load | Structural calculation |\n| REQ-02 | BREEAM Excellent | Certification |\n| REQ-03 | EN 1090 execution class 3 for structural steel | Mill certificates…\n\n**01-project-brief.md** (relevance: 4.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n…and a public market hall.\n- Surface water drainage and connection to the municipal network.\n\n## Stakeholders\n- Client: Nordurhofn Properties ehf. (Elin Sigurdardottir, client representative)\n- Design lead: Anna Jonsdottir\n- Site engineer: Jon Jonsson\n- Structural consultant: Hafsteinn Bjornsson\n\n## Technical requirements\n- REQ-01: The quay edge must withstand a 50-year wave load.\n- REQ-02: The office block must achieve BREEAM Excellent.\n- REQ-03: All structural steel must be traceable to EN 1090 execution class 3.\n- REQ-04: The market hall must have a clear internal span of at least 24 m.\n\n## …\n\n**03-decision-log.md** (relevance: 2.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# North Harbor Development - Decision Log\n\n- DEC-01 (2026-10-20): Steel frame adopted for the office block. Owner: Anna Jonsdottir.\n- DEC-02 (2026-10-27): Piled foundation at the north quay pending the ground investigation. Owner: Jon Jonsson.\n- DEC-03 (2026-10-27): Tender issue target moved to 2027-07-01 in the requirements register; the brief still says 2027-06-15 and needs correction.\n\n\n**04-risk-register.md** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n… North Harbor Development - Risk Register\n\n| Risk | Likelihood | Impact | Owner |\n| --- | --- | --- | --- |\n| Ground conditions at the north quay delay piling | 4 | 4 | Jon Jonsson |\n| Planning approval delayed by the traffic assessment | 3 | 4 | Elin Sigurdardottir |\n| Steel price escalation after tender | 3 | 3 | Anna Jonsdottir |\n\n\n**Document Section** (relevance: 0.53, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n--- Page 1 ---\nNorth Harbor Development - PDF Brief\nPDF-REQ-01: The quay edge must withstand a 50-year wave load.\nPDF-REQ-02: The office block must achieve BREEAM Excellent.\nPDF-MILESTONE: Planning approval 2027-03-01.\nPDF-OWNER: Elin Sigurdardottir is the client representative."
+      "answer": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**03-decision-log.md** (relevance: 2.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# North Harbor Development - Decision Log\n\n- DEC-01 (2026-10-20): Steel frame adopted for the office block. Owner: Anna Jonsdottir.\n- DEC-02 (2026-10-27): Piled foundation at the north quay pending the ground investigation. Owner: Jon Jonsson.\n- DEC-03 (2026-10-27): Tender issue target moved to 2027-07-01 in the requirements register; the brief still says 2027-06-15 and needs correction.\n\n\n**05-pdf-brief.pdf** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n[Page 1]\nNorth Harbor Development - PDF Brief\nPDF-REQ-01: The quay edge must withstand a 50-year wave load.\nPDF-REQ-02: The office block must achieve BREEAM Excellent.\nPDF-MILESTONE: Planning approval 2027-03-01.\nPDF-OWNER: Elin Sigurdardottir is the client representative.\n\n\n\n\n**04-risk-register.md** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n… North Harbor Development - Risk Register\n\n| Risk | Likelihood | Impact | Owner |\n| --- | --- | --- | --- |\n| Ground conditions at the north quay delay piling | 4 | 4 | Jon Jonsson |\n| Planning approval delayed by the traffic assessment | 3 | 4 | Elin Sigurdardottir |\n| Steel price escalation after tender | 3 | 3 | Anna Jonsdottir |\n\n\n**Open question** (relevance: 0.66, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# North Harbor Development - Technical Requirements\n\n## Requirement register\n| Ref | Requirement | Verification |\n| --- | --- | --- |\n| REQ-01 | Quay edge for a 50-year wave load | Structural calculation |\n| REQ-02 | BREEAM Excellent | Certification |\n| REQ-03 | EN 1090 execution class 3 for structu…\n\n**Open questions** (relevance: 0.48, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# North Harbor Development - Project Brief\n\n## Objective\nDeliver a 12,000 m2 mixed-use harbour development at North Harbor for Nordurhofn Properties ehf.\n\n## Scope\n- Demolition of the existing warehouse.\n- New quay edge and piled foundation.\n- Two buildings: a four-storey office block and a public m…"
     },
     {
       "id": "create-task-1",
@@ -435,7 +435,7 @@
     {
       "id": "next-actions",
       "text": "What open questions and next actions should I address on North Harbor Development?",
-      "answer": "Project: North Harbor Development (id: 7689243e-5f91-4e4d-bd8b-50b61a0eb3d1).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-06)\nFound 3 tasks:\n- [todo] Confirm the north quay ground investigation scope and cost (due 2026-12-01, priority medium, Jon Jonsson) (ID: 1d26134f-f947-483d-873b-c8ac714032ae)\n- [todo] Resolve the tender date inconsistency between the brief and the requirements register (due 2026-12-05, priority medium, Anna Jonsdottir) (ID: 187485a0-83dd-4981-b83c-fe19958e42fc)\n- [todo] Issue the revised traffic assessment to the planning authority (due 2026-12-10, priority medium, Elin Sigurdardottir) (ID: b33c3353-dfab-4ab3-af49-78d4fd4aed2d)\n\nThe open questions are the north quay piling scope and the conflicting tender dates. Next: confirm the ground investigation scope, resolve the tender date, and issue the revised traffic assessment."
+      "answer": "Project: North Harbor Development (id: 8364a5c5-7f5b-4043-a23b-2fba53698db6).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-06)\nFound 3 tasks:\n- [todo] Confirm the north quay ground investigation scope and cost (due 2026-12-01, priority medium, Jon Jonsson) (ID: 6e3189d1-07c8-4366-a9a9-ef32b1942e2f)\n- [todo] Resolve the tender date inconsistency between the brief and the requirements register (due 2026-12-05, priority medium, Anna Jonsdottir) (ID: a1410de3-048a-478a-bb5c-2583fb61d8a7)\n- [todo] Issue the revised traffic assessment to the planning authority (due 2026-12-10, priority medium, Elin Sigurdardottir) (ID: 3579aa88-98f9-4eb1-8b31-ddcad5b73ab3)\n\nThe open questions are the north quay piling scope and the conflicting tender dates. Next: confirm the ground investigation scope, resolve the tender date, and issue the revised traffic assessment."
     },
     {
       "id": "refused-write",
@@ -455,12 +455,12 @@
     {
       "id": "post-restart-recall",
       "text": "What is the current status of North Harbor Development?",
-      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 7689243e-5f91-4e4d-bd8b-50b61a0eb3d1)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nOperating profile (user-authored): contract Fixed-price IST 35; client Client wants everything in writing; Elin is the single point of contact.; declared phase Detailed design\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 0 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 1 risk — 1 open (1 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 0 records, no usable meeting date; 0 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\n- None in the records read.\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- [open] — Ground conditions at the north quay delay piling — no due date — owner: Jon Jonsson — critical risk, score 16 (ID: 1effa0c0-113f-4a33-b468-53a9eaa98ae5)\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [submitted] — RFI-001 — North quay ground investigation scope — no due date — assigned to: UNKNOWN — rfi awaiting (ID: e26ec7d6-a626-465d-b043-97c125e8958f)\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Ground conditions at the north quay delay piling — critical open risk (score 16) — (ID: 1effa0c0-113f-4a33-b468-53a9eaa98ae5)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- None detected in the records read.\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- 1 RFI(s) awaiting a response have no response date.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links."
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"North Harbor Development\" (ID: 8364a5c5-7f5b-4043-a23b-2fba53698db6)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nOperating profile (user-authored): contract Fixed-price IST 35; client Client wants everything in writing; Elin is the single point of contact.; declared phase Detailed design\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 0 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 1 risk — 1 open (1 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 0 records, no usable meeting date; 0 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\n- None in the records read.\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- [open] — Ground conditions at the north quay delay piling — no due date — owner: Jon Jonsson — critical risk, score 16 (ID: eac0e3c1-492e-4ac3-bd6e-3de79cc6c7f4)\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [submitted] — RFI-001 — North quay ground investigation scope — no due date — assigned to: UNKNOWN — rfi awaiting (ID: 107fe9e2-9d16-4132-a5b3-c53030842be0)\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Ground conditions at the north quay delay piling — critical open risk (score 16) — (ID: eac0e3c1-492e-4ac3-bd6e-3de79cc6c7f4)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- None detected in the records read.\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- 1 RFI(s) awaiting a response have no response date.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links."
     },
     {
       "id": "explicit-local",
       "text": "List the tasks in this project.",
-      "answer": "Project: North Harbor Development (id: 7689243e-5f91-4e4d-bd8b-50b61a0eb3d1).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-06)\nFound 3 tasks:\n- [todo] Confirm the north quay ground investigation scope and cost (due 2026-12-01, priority medium, Jon Jonsson) (ID: 1d26134f-f947-483d-873b-c8ac714032ae)\n- [todo] Resolve the tender date inconsistency between the brief and the requirements register (due 2026-12-05, priority medium, Anna Jonsdottir) (ID: 187485a0-83dd-4981-b83c-fe19958e42fc)\n- [todo] Issue the revised traffic assessment to the planning authority (due 2026-12-10, priority medium, Elin Sigurdardottir) (ID: b33c3353-dfab-4ab3-af49-78d4fd4aed2d)\n\nLocal check: the project has three open tasks."
+      "answer": "Project: North Harbor Development (id: 8364a5c5-7f5b-4043-a23b-2fba53698db6).\nTask counts — Total 3, OPEN 3 (todo 3, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-06)\nFound 3 tasks:\n- [todo] Confirm the north quay ground investigation scope and cost (due 2026-12-01, priority medium, Jon Jonsson) (ID: 6e3189d1-07c8-4366-a9a9-ef32b1942e2f)\n- [todo] Resolve the tender date inconsistency between the brief and the requirements register (due 2026-12-05, priority medium, Anna Jonsdottir) (ID: a1410de3-048a-478a-bb5c-2583fb61d8a7)\n- [todo] Issue the revised traffic assessment to the planning authority (due 2026-12-10, priority medium, Elin Sigurdardottir) (ID: 3579aa88-98f9-4eb1-8b31-ddcad5b73ab3)\n\nLocal check: the project has three open tasks."
     }
   ],
   "limitations": [
@@ -478,13 +478,13 @@
     },
     {
       "role": "assistant",
-      "content": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**02-technical-requirements.md** (relevance: 7.00, keyword search)\n[class:unknow",
+      "content": "Found 5 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**03-decision-log.md** (relevance: 2.00, keyword search)\n[class:unknown][observe",
       "tools": [
         "search_knowledge_base"
       ]
     }
   ],
-  "finishedAt": "2026-11-06T01:47:51.381Z",
+  "finishedAt": "2026-11-06T21:06:23.825Z",
   "assertions": 62,
   "passed": 62,
   "failed": 0,

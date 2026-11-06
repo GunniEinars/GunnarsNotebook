@@ -51,6 +51,7 @@ const LOCAL_BASE = `http://127.0.0.1:${LOCAL_PORT}`;
 const CLOUD_BASE = `http://127.0.0.1:${CLOUD_PORT}`;
 const PROJECT_NAME = 'Synthetic Durable Weekly';
 const DECOY_NAME = 'Synthetic Durable Decoy';
+const SOLO_NAME = 'Synthetic Durable No Notebook';
 
 const results = [];
 const report = {
@@ -616,15 +617,22 @@ async function main() {
 
     const mainProject = await seedProject(driver, PROJECT_NAME, true);
     const decoy = await seedProject(driver, DECOY_NAME, false);
+    // A real project with NO notebook at all: the saved report must still be
+    // discoverable from the project itself.
+    const soloProject = await seedProject(driver, SOLO_NAME, false);
     report.seeded = {
       project: mainProject.project.id,
       decoy: decoy.project.id,
+      solo: soloProject.project.id,
       decisionNoteId: mainProject.decisionNoteId,
       ordinaryNoteId: mainProject.ordinaryNoteId,
       proposalNoteId: mainProject.proposalNoteId,
       knowledgeBaseId: mainProject.kbId,
     };
-    check('two synthetic projects + notebooks seeded', !!mainProject.project.id && !!decoy.project.id);
+    check(
+      'three synthetic projects seeded; two have no notebook',
+      !!mainProject.project.id && !!decoy.project.id && !!soloProject.project.id
+    );
     const countsBefore = await snapshotCounts(driver, mainProject.project.id);
 
     // ── 1. Generate and Save through the REAL dialog ─────────────────────
@@ -828,6 +836,43 @@ async function main() {
     check(
       'the decoy project has its own empty artifact library',
       ((await invoke(driver, 'artifact_list', { projectId: decoy.project.id })) ?? []).length === 0
+    );
+
+    // 7b. A project with NO notebook can still save and reopen the report.
+    const soloLinked = await invoke(driver, 'project_get_linked_knowledge_bases', {
+      id: soloProject.project.id,
+    });
+    check(
+      'the no-notebook project genuinely has no linked notebook',
+      Array.isArray(soloLinked) && soloLinked.length === 0,
+      JSON.stringify(soloLinked)
+    );
+    await gotoProjectNamed(driver, soloProject.project.id, SOLO_NAME);
+    await openWeeklyDialog(driver);
+    await generateWeekly(driver);
+    const soloHint = await clickSave(driver);
+    await closeDialog(driver);
+    const soloArtifact = await artifactForProject(driver, soloProject.project.id);
+    check(
+      'a project with no notebook can save the reviewed report as a draft',
+      !!soloArtifact &&
+        soloArtifact.projectId === soloProject.project.id &&
+        soloArtifact.status === 'draft',
+      `${soloHint} ${JSON.stringify(
+        soloArtifact && { id: soloArtifact.id, projectId: soloArtifact.projectId }
+      )}`
+    );
+    const soloWorkspace = await openArtifactFromProject(
+      driver,
+      soloProject.project.id,
+      SOLO_NAME,
+      soloArtifact.id
+    );
+    check(
+      'the no-notebook project finds and opens its report from its OWN Work Products tab',
+      soloWorkspace.listedText.includes(soloArtifact.title) &&
+        soloWorkspace.editorText.includes('A synthetic durable weekly report.'),
+      JSON.stringify({ listed: soloWorkspace.listedText.slice(0, 160) })
     );
 
     // ── 8. No register/note writes beyond the explicit task/note changes ─

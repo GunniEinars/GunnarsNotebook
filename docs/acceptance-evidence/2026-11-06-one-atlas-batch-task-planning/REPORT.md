@@ -228,6 +228,15 @@ and a fully refused approval (0 created).
 - Native harness integrity: an exception is now counted as a FAILURE. The first run aborted in
   Phase H2 and still printed "0 failure(s)"; that is fixed.
 
+### 9.6 Final re-run on the 3.79.40-rc.1 release binary
+
+The same harness was re-run on the final release-candidate binary (3.79.40-rc.1, schema 45),
+SHA-256 `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`: **76 assertions,
+0 failures**. The batch write path is unchanged by the durable-report and text-index work, and
+this proves it still works on the final source. The committed Part A evidence (on
+`C4FC0635…478C6`) remains the record for that increment; the JSON beside this report is the
+final release re-run.
+
 ### 9.5 Remaining limits (unchanged)
 
 - Titles/owners/dates must be in the user's own words in a DIRECT batch; a paraphrase is refused.

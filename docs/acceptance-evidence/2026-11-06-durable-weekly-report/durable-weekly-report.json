@@ -1,13 +1,13 @@
 {
-  "startedAt": "2026-11-06T20:24:20.346Z",
+  "startedAt": "2026-11-06T21:03:13.548Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_23008_1793996660346",
-  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_23008_1793996660346\\database\\gunnars.db",
-  "localFakeBase": "http://127.0.0.1:19808",
-  "cloudFakeBase": "http://127.0.0.1:20108",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_26880_1793998993548",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_26880_1793998993548\\database\\gunnars.db",
+  "localFakeBase": "http://127.0.0.1:19780",
+  "cloudFakeBase": "http://127.0.0.1:20080",
   "checks": [
     {
-      "step": "two synthetic projects + notebooks seeded",
+      "step": "three synthetic projects seeded; two have no notebook",
       "ok": true,
       "message": ""
     },
@@ -39,37 +39,37 @@
     {
       "step": "the artifact is linked to this project and the period template",
       "ok": true,
-      "message": "{\"projectId\":\"52c4db51-83d1-48ea-b0c3-2b000d0d0854\",\"templateKey\":\"weekly_status_v1:52c4db51-83d1-48ea-b0c3-2b000d0d0854:2026-10-30:2026-11-06\"}"
+      "message": "{\"projectId\":\"d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3\",\"templateKey\":\"weekly_status_v1:d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3:2026-10-30:2026-11-06\"}"
     },
     {
       "step": "the stored body carries the reviewed summary and the recorded decision",
       "ok": true,
-      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 20:24\",\"type\":\"paragraph\"},{\"id\":\"wr_003_h\",\"level\":2,\"text\":\"Summ"
+      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 21:03\",\"type\":\"paragraph\"},{\"id\":\"wr_003_h\",\"level\":2,\"text\":\"Summ"
     },
     {
       "step": "the source manifest cites the decision note, task, risk and RFI",
       "ok": true,
-      "message": "[\"project:52c4db51-83d1-48ea-b0c3-2b000d0d0854\",\"task:c76d33fa-5cab-44cc-bd8f-1d07122e5872\",\"task:ab182208-4c26-4492-9052-043ad3a8572b\",\"rfi:ccd58637-053e-4c73-a0a6-3bc706d686f3\",\"risk:1a2275e4-fbc3-4e3d-9c8c-ba217749b481\",\"note:c108cd90-b8fd-4c3a-981b-f24ba2064cbf\"]"
+      "message": "[\"project:d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3\",\"task:cfd67c7d-abbd-4297-8129-1fc23b4017da\",\"task:fded30ff-bae3-41b4-8a26-d92f9bfaee89\",\"rfi:3bd4182b-c616-4d6c-88dd-6cdea2815fbb\",\"risk:64a4e50b-1963-4fd5-9fae-e438b1293974\",\"note:4fe29395-13e0-40d4-aa22-06e778550225\"]"
     },
     {
       "step": "the manifest does not cite the decoy project or the notebook document",
       "ok": true,
-      "message": "[{\"at\":1793996667121,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly\",\"sourceClass\":\"application_state\",\"sourceId\":\"52c4db51-83d1-48ea-b0c3-2b000d0d0854\",\"sourceType\":\"project\"},{\"at\":1793996667121,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — completed foundation\",\"sourceClass\":\"application_state\",\"sourceId\":\"c76d33fa-5cab-44cc-bd8f-1d07122e5872\",\"sourceType\":\"task\"},{\"at\":1793996667121,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — open structural design\",\"sourceClass\":\"application_state\",\"sourceId\":\"ab182208-4c26-4492-9052-043ad3a8572b\",\"sourceType\":\"task\"},{\"at\":1793996667121,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — staðfesting burðarvirkis\",\"sourceClass\":\"application_state\",\"sourceId\":\"ccd58637-053e-4c73-a0a6-3bc706d686f3\",\"sourceType\":\"rfi\"},{\"at\":1793996667121,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — burðarvirki áhætta\",\"sourceClass\":\"application_state\",\"sourceId\":\"1a2275e4-fbc3-4e3d-9c8c-ba217749b481\",\"sourceType\":\"risk\"},{\"at\":1793996667121,\"evidenceBasis\":\"reported_information\",\"label\":\"Ákvörðun: BREEAM Excellent — Synthetic Durable Weekly\",\"sourceClass\":\"project_evidence\",\"sourceId\":\"c108cd90-b8fd-4c3a-981b-f24ba2064cbf\",\"sourceType\":\"note\"}]"
+      "message": "[{\"at\":1793999009351,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly\",\"sourceClass\":\"application_state\",\"sourceId\":\"d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3\",\"sourceType\":\"project\"},{\"at\":1793999009351,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — completed foundation\",\"sourceClass\":\"application_state\",\"sourceId\":\"cfd67c7d-abbd-4297-8129-1fc23b4017da\",\"sourceType\":\"task\"},{\"at\":1793999009351,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — open structural design\",\"sourceClass\":\"application_state\",\"sourceId\":\"fded30ff-bae3-41b4-8a26-d92f9bfaee89\",\"sourceType\":\"task\"},{\"at\":1793999009351,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — staðfesting burðarvirkis\",\"sourceClass\":\"application_state\",\"sourceId\":\"3bd4182b-c616-4d6c-88dd-6cdea2815fbb\",\"sourceType\":\"rfi\"},{\"at\":1793999009351,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — burðarvirki áhætta\",\"sourceClass\":\"application_state\",\"sourceId\":\"64a4e50b-1963-4fd5-9fae-e438b1293974\",\"sourceType\":\"risk\"},{\"at\":1793999009351,\"evidenceBasis\":\"reported_information\",\"label\":\"Ákvörðun: BREEAM Excellent — Synthetic Durable Weekly\",\"sourceClass\":\"project_evidence\",\"sourceId\":\"4fe29395-13e0-40d4-aa22-06e778550225\",\"sourceType\":\"note\"}]"
     },
     {
       "step": "the saved report is listed and opens from the owning PROJECT Work Products tab",
       "ok": true,
-      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 20:24\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 21:03\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
     },
     {
       "step": "the saved report is listed and opens in Work Products",
       "ok": true,
-      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 20:24\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 21:03\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
     },
     {
       "step": "after restart: the same content and provenance persist",
       "ok": true,
-      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 20:24\",\"type\":\"paragraph\"}"
+      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 21:03\",\"type\":\"paragraph\"}"
     },
     {
       "step": "after restart: the report is still found from the owning PROJECT Work Products tab",
@@ -104,7 +104,7 @@
     {
       "step": "revision 2 carries the updated project evidence and still cites the note",
       "ok": true,
-      "message": "{\"blocks\":\"[{\\\"id\\\":\\\"wr_001_h\\\",\\\"level\\\":1,\\\"text\\\":\\\"Weekly Status Report\\\",\\\"type\\\":\\\"heading\\\"},{\\\"id\\\":\\\"wr_002_p\\\",\\\"text\\\":\\\"Report period: 30 October 2026 – 06 November 2026\\\\nGenerated: 06.11.2026 20:24\\\",\\\"type\\\":\\\"paragraph\\\"}\",\"manifest\":\"[{\\\"at\\\":1793996683406,\\\"evidenceBasis\\\":\\\"canonical_application_state\\\",\\\"label\\\":\\\"Synthetic Durable Weekly\\\",\\\"sourceClass\\\":\\\"application_state\\\",\\\"sourceId\\\":\\\"52c4db51-83d1-48ea-b0c3-2b000d0d0854\\\",\\\"sourceType\\\":\\\"\"}"
+      "message": "{\"blocks\":\"[{\\\"id\\\":\\\"wr_001_h\\\",\\\"level\\\":1,\\\"text\\\":\\\"Weekly Status Report\\\",\\\"type\\\":\\\"heading\\\"},{\\\"id\\\":\\\"wr_002_p\\\",\\\"text\\\":\\\"Report period: 30 October 2026 – 06 November 2026\\\\nGenerated: 06.11.2026 21:03\\\",\\\"type\\\":\\\"paragraph\\\"}\",\"manifest\":\"[{\\\"at\\\":1793999024858,\\\"evidenceBasis\\\":\\\"canonical_application_state\\\",\\\"label\\\":\\\"Synthetic Durable Weekly\\\",\\\"sourceClass\\\":\\\"application_state\\\",\\\"sourceId\\\":\\\"d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3\\\",\\\"sourceType\\\":\\\"\"}"
     },
     {
       "step": "the revised report is still a DRAFT and has no formal publication",
@@ -127,9 +127,24 @@
       "message": ""
     },
     {
+      "step": "the no-notebook project genuinely has no linked notebook",
+      "ok": true,
+      "message": "[]"
+    },
+    {
+      "step": "a project with no notebook can save the reviewed report as a draft",
+      "ok": true,
+      "message": "Saved in Work Products (revision 1). This is a saved report, not a published document. {\"id\":\"art_abbe4661-2ba2-4eb5-a47d-db73d092239b\",\"projectId\":\"3c2d789f-bdc4-4275-a872-e2d3f0574655\"}"
+    },
+    {
+      "step": "the no-notebook project finds and opens its report from its OWN Work Products tab",
+      "ok": true,
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable No Notebook — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 21:03\"}"
+    },
+    {
       "step": "no unintended register/note write",
       "ok": true,
-      "message": "{\"before\":{\"projects\":2,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":0},\"after\":{\"projects\":2,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":1}}"
+      "message": "{\"before\":{\"projects\":3,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":0},\"after\":{\"projects\":3,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":1}}"
     },
     {
       "step": "a denied consent sends no cloud request",
@@ -144,12 +159,13 @@
   ],
   "requests": [],
   "seeded": {
-    "project": "52c4db51-83d1-48ea-b0c3-2b000d0d0854",
-    "decoy": "87d33e1f-3e04-421f-9f73-b63937cce26f",
-    "decisionNoteId": "c108cd90-b8fd-4c3a-981b-f24ba2064cbf",
-    "ordinaryNoteId": "fdfe6f19-f616-4e32-8ace-d23ea8e44aad",
-    "proposalNoteId": "216ebf19-cb80-44b1-ba28-11bc7490cb23",
-    "knowledgeBaseId": "34b6929e-e60a-4ca2-b890-3b4bd6f87069"
+    "project": "d33a2fa0-e9bc-4d1b-ac03-a39b2c4b2ba3",
+    "decoy": "f027e490-1319-4aa5-857e-20da7de1be02",
+    "solo": "3c2d789f-bdc4-4275-a872-e2d3f0574655",
+    "decisionNoteId": "4fe29395-13e0-40d4-aa22-06e778550225",
+    "ordinaryNoteId": "24c38f87-86d7-45e4-a946-510d878e4ffc",
+    "proposalNoteId": "c5206a60-ae67-49b6-b095-27303417ce7e",
+    "knowledgeBaseId": "2390e43b-e919-4e81-95ba-db3f94fef3fe"
   },
   "productionBefore": {
     "roots": {
@@ -188,17 +204,17 @@
     }
   },
   "db": {
-    "projects": 2,
-    "tasks": 4,
-    "risks": 2,
-    "rfis": 2,
-    "notes": 6,
-    "artifacts": 1,
-    "revisions": 2,
+    "projects": 3,
+    "tasks": 6,
+    "risks": 3,
+    "rfis": 3,
+    "notes": 9,
+    "artifacts": 2,
+    "revisions": 3,
     "publications": 0,
     "documents": 1
   },
-  "finishedAt": "2026-11-06T20:24:56.651Z",
+  "finishedAt": "2026-11-06T21:04:02.163Z",
   "fatal": null,
   "failures": [],
   "verdict": "PASS"

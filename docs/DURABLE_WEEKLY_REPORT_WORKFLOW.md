@@ -105,8 +105,9 @@ The only new module is `lib/weeklyReportArtifact.ts` — a deterministic connect
 Focused Node suites drive the real service, the real dialog, the real connector with a mocked
 artifact store, and the real cloud-consent seam. Native acceptance runs the changed-source built
 application against an isolated database/profile and a deterministic provider:
-`.e2e-tauri/one-atlas-durable-weekly-report.mjs` **27/27** on binary
-`DE2302E49B71AB740E4B4A0211CF72837998CEA9BB813B82B79BB0F1D604947B` — saved, reopened in the real
+`.e2e-tauri/one-atlas-durable-weekly-report.mjs` **30/30** on binary
+`D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE` — saved, reopened in the real
 project Work Products tab AND the Notebook workspace, restarted, revised, idempotent on retry,
-never published, decoy isolated, production byte-identical. Full evidence:
+never published, decoy isolated, and a project with NO linked notebook saves and reopens its report
+from its own tab; production byte-identical. Full evidence:
 `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.
