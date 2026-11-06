@@ -17,4 +17,3 @@ Signature: NotSigned
 Installer execution: NOT RUN - no disposable Windows environment; production untouched
 Previous installer: release-archive/v3.79.39-rc.1 (installed production remains 3.79.39-rc.1)
 Previous verified backup: C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.39-rc.1-20261105-172824
-
