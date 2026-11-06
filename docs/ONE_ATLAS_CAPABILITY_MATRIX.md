@@ -1,0 +1,155 @@
+# ONE ATLAS — capability matrix (source-grounded)
+
+Generated from the working tree at `3.79.39-rc.1` during the 2026-11-05 ONE ATLAS
+integration pass. This is a **source inventory plus tested status**, not a promise.
+`PASS-native` means the built application executed it and the durable result was
+read back. `PASS-unit` means only the app contract/plumbing is proven. `PARTIAL`
+names the measured gap. `UNSUPPORTED` means no implementation exists.
+
+## 1. Runtime shape
+
+| Question | Answer (source) |
+|---|---|
+| How many assistants? | One. `agentController.processMessageStream` is shared by Global Atlas (`ChatInterface`) and Notebook Atlas (`EnhancedChatPanel`). |
+| How many executors? | One. `toolExecutor.execute()` dispatches every tool, including the Telegram / renderer bridge (`renderer_tool_bridge` ⇄ `rendererToolBridge.ts`). |
+| Tool catalogue | `toolSchemas.ts` advertises **128** tools. `LOCAL_TOOL_NAMES` has **105**; **23** are cloud-only. |
+| Native commands | ~**370** commands registered in `src-tauri/src/main.rs::generate_handler!`. |
+| Storage | SQLite schema **44**, WAL. Business rows persist. Conversation history is `ai_conversations`; durable operational state is `app_state`; the AI operation log is `ai_operations_log`. |
+| Default cloud route | Fresh profile: `aiProvider='openrouter'`, `cloudProvider='openrouter'`, and an empty OpenRouter model resolves to the pinned `deepseek/deepseek-v4.1-flash-1017` (`lib/defaultCloudRoute.ts`). An explicit provider/model/endpoint always wins. |
+| Cloud consent | `lib/cloudConsent.ts`. Every chat/feature dispatch calls `authorizeCloudDispatch`. A provider selection is not consent. Request grants are content/payload/provider/model/endpoint/project/conversation-bound; the broad scope is the explicit 30-minute conversation grant. |
+| Mutation authority | `atlasRuntime/mutationAuthority.ts` + `chatAuthority.ts`. Separate from cloud consent. Chat grants come from the user's own words, are single-use, and are re-checked against the resolved target/project. |
+| Human approval | `lib/humanApproval.ts`: every `delete_*`, `folder_delete`, `folder_write_file`, `folder_create_directory`, `publish_artifact`, and `sync_calendar` with `preview:false`. The request is one durable row and a non-editable `ApprovalCard`; the grant is bound to tool + canonical arguments and is one-shot. |
+| Claim verification | `atlasRuntime/claimCheck.ts` + `claims.ts`. A completed-change claim with no applied write is corrected; a fabricated confirmation never stands. |
+| Project lifecycle | `projectLifecycle.ts` + `projectAuthority.ts`. `active` is manageable; `frozen`/`closed` are readable but never managed; an unrecognised value fails closed. A failed project read fails closed. |
+
+## 2. Capability table
+
+Legend — **Cloud Atlas** = reachable from the cloud tool catalogue; **Local** = in
+`LOCAL_TOOL_NAMES`; **Native** = tested in the built app; **Unit** = contract test
+only; **Gap** = measured limitation.
+
+| Capability | UI entry | Implementation / IPC | Atlas tool | Cloud | Local | Status | Approval / gate | Persistence & tests | Known gap |
+|---|---|---|---|---|---|---|---|---|---|
+| Global chat | Header Atlas panel | `agentController.processMessageStream` | — | yes | yes | PASS-native (2026-11-05 workflow) | cloud consent | `ai_conversations`, `ai_operations_log` | — |
+| Notebook chat | Notebook page | same controller, `knowledgeBaseId` context | — | yes | yes | PASS-native (retrieval turn) | cloud consent | history + sources | `create_artifact`/`create_document` need a KB id |
+| Create project | Projects / chat | `project_create`, `toolExecutor` `create_project` | `create_project` | yes | yes | **PASS-native (new-project workflow)** | chat grant (now CREATE; was missing) + lifecycle (no target) | `projects` row, read back | project name is model content; no exact-name binding |
+| Project profile | Project → Overview | `update_project_profile` → `projects.metadata.profile` | `update_project_profile` | yes | yes | PASS-native | project UPDATE grant + lifecycle | metadata, read back | — |
+| Project lifecycle | Project card menu / banner | `project_lifecycle_set` | none (human-only) | — | — | PASS-native (existing lifecycle acceptance) | human UI only | audit trio columns | deliberately no model authority |
+| Tasks | Tasks / project tab | `task_create` / `task_update` / `task_list` | `create_task`, `update_task`, `update_tasks`, `list_tasks` | yes | yes | PASS-native (3 tasks, owners + dates) | mutation grant; `targetResolution` | `tasks`, exactly-once in workflow | one create per family per turn; batch intent uses `update_tasks` for updates |
+| Task owner/due date | Task dialog | `taskRequestedFields` before `create_task`; `update_date_field` | same | yes | yes | PASS-native (owner + ISO date stored) | completeness gate | Rust `task_date_update_tests` | ambiguous owner stored as compound text |
+| Risks | Risks / project tab | `risk_create` / `risk_update` / `risk_list` | `create_risk`, `update_risk`, `list_risks` | yes | yes | PASS-native (score 4×4, owner) | mutation grant + lifecycle | `project_risks` | — |
+| RFIs | RFI register | `rfi_create` / `rfi_update` / `rfi_list` | `create_rfi`, `update_rfi`, `list_rfis` | yes | yes | PASS-unit + native fixture row | mutation grant; status vocabulary | `rfis`, read back | — |
+| Decisions | none (no first-class register) | recorded as a project **note** through `note_create` | `create_note` | yes | yes | PARTIAL — **decision = note** | note CREATE grant (decision noun now claimed) | `notes`, read back natively | no dedicated decision table/tool |
+| Change orders / submittals / transmittals / procurement / coordination / deliverables / contacts | Registers | Rust register commands | matching `create_*`/`update_*`/`list_*` | yes | most yes | existing unit + native register suites | mutation grant; status vocabulary | own tables | not re-run in this increment |
+| Notebook upload | Notebook Sources | `dialog_parse_and_upload_file` → asset/ingest | **no upload tool** | — | — | PASS-native (user action) | user action | `knowledge_base_documents`, assets, files | Atlas cannot upload a file |
+| Link an existing notebook to a project | Project/Notebook UI | `project_link_knowledge_base` | `link_notebook_to_project` **creates a new notebook** | yes | no | PARTIAL | user action / cloud tool | `project_knowledge_bases` | Atlas cannot attach an EXISTING notebook |
+| Document text extraction | Upload | Rust `extract_*`, PDF/OCR pipeline | — | — | — | PASS-native (Markdown + PDF content) | user action | `knowledge_base_documents.content` | — |
+| Document indexing | Upload/ingest | `ingest_worker` chunks assets; text docs stay whole | — | — | — | PARTIAL | — | `chunks`, embeddings for assets | text documents have no chunk/semantic index |
+| Keyword retrieval | Notebook / Atlas | `knowledgebase_query` legacy branch | `search_knowledge_base` | yes | yes | PASS-native (both tender dates) | read-only | match-centred excerpt (fixed this pass) | — |
+| Semantic retrieval | Notebook / Atlas | `knowledgebase_query` semantic branch | `search_knowledge_base` | yes | yes | PASS-native on the PDF asset | read-only | chunks + embeddings | mixed notebook used to hide text docs (fixed: text docs always searched) |
+| Report / document artefact | Notebook / chat | `create_document` → real bytes + `knowledgebase_add_document`; or `create_artifact` | `create_document`, `create_artifact` | yes | `create_document`/`create_artifact` not in local set | **PASS-native (real .md file + searchable source)** | artifact/document write grant | `knowledge_base_documents` + library file; read back | formal publication needs human approval |
+| Publish formal document | Results / Work Product | `publish_artifact` → Verkís DOCX + library | `publish_artifact` | yes | no | PASS-unit | **human approval (gated)** | `artifact_publications` + file | not exercised natively here |
+| Project status report from chat | Chat | `create_document` | `create_document` | yes | no | **PASS-native** | artifact/document grant (fixed) | file + source row | no auto-publish |
+| Project brief / profile prompt | Every planning cycle | `projectProfile.ts` → `planningLayer.buildUserPrompt` | `update_project_profile` | yes | yes | PASS-native (profile persisted) | project UPDATE grant | `projects.metadata.profile` | — |
+| Memory / continuity | Chat history + live context | `agentController` live-context tail, `assistantSituation`, `workingSet` | reads | yes | yes | PASS-native across restart (conversation + counts + tasks) | — | `ai_conversations`, registers | model prose is not durable memory |
+| Source citations | Answer `[id:…]` / `AtlasSourceLinks` | `atlasRuntime/stateEvidence` + `AtlasSourceLinks.tsx` | reads | yes | yes | PASS-native (retrieval evidence in answer) | read-only | stored assistant message | only communication ids resolve to a dialog |
+| Missions | Dashboard / chat | `scheduled_intents` + `intentRunner` | `create_mission`, `list_reminders` | yes | local? `create_mission` local yes | PASS-native (saved, monitoring OFF) | CREATE mission grant + lifecycle | `scheduled_intents`; survives restart | not evaluated while proactive monitoring is OFF |
+| Event watches | Chat | `scheduled_intents` + event triggers | `watch_for_event`, `list_reminders` | yes | — | PASS-native (saved, monitoring OFF) | CREATE watch grant bound to one resolved row + event set | `scheduled_intents`; survives restart | notification-only; fires only while proactive monitoring runs |
+| Reminders | Chat | `intentRunner` | `schedule_reminder` | yes | yes | unit + P1-03 native | CREATE reminder grant | `scheduled_intents` | app must be open (startup recovery) |
+| Autonomous loop | Settings / Dashboard | `autonomousAgent/*` | 52-tool whitelist | cloud via consent only if a caller supplies a grant; default local | yes | existing native suite | rate limits, repeatGuard, approval, lifecycle | Activity + action log | OFF by default; explicit opt-in |
+| JARVIS multi-worker | Dashboard | `lib/jarvis/*` | `start_jarvis_workflow` (cloud) | yes | refused | existing Phase B native + live DeepSeek | read-only workers; parent-only writes; approval | durable `app_state` run | not exercised in this pass |
+| Telegram | Bot | `telegram_bot.rs` + renderer bridge | all cloud tools | local chat turn | — | existing P1-01 acceptance | writes fail closed (`NO_MATCHING_GRANT`) | durable approvals | chat generation stays local; not re-run here |
+| Undo | AI audit panel | `aiAuditUndo`, `undo_last` internals | no chat tool | — | — | unit | — | AI audit store / operation log | no model-facing undo |
+| Cross-project isolation | all | project binding in preflight/authority/context | — | — | — | **PASS-native** (decoy never reached the provider) | project binding | — | — |
+| External cloud egress | all cloud paths | `featureCloudConsent`, `cloudConsent` | — | — | — | unit + consent native | grant | — | fixed-host live consent not re-run |
+
+## 3. The authority chain (what actually runs)
+
+```
+user message (surface-supplied, trusted)
+  → instructionBoundary (content vs instruction; writesAllowed)
+  → classifyTurn / writeBasis (clause-scoped candidates)
+  → entityPreflight (references/titles resolved by the APP)
+  → resolveChatMutationAuthority (single-use grants from the user's words)
+  → deriveWriteEnvelope (which registers/operations the request covers)
+  → toolExecutor.execute
+      → cancellation
+      → sandbox / turn policy
+      → projectAuthority (fresh DB read; lifecycle)
+      → authorizeMutation (grant + project + args + exact target)
+      → humanApproval (high-impact only; durable card, one-shot grant)
+      → handler (Rust IPC / renderer service)
+      → wasApplied() + read-back
+  → verified confirmation (app-generated only)
+  → claimCheck (fabricated / announced-only / unattempted)
+  → durable assistant message
+```
+
+## 4. Where capabilities silently shrink to text-only chat
+
+1. **A model-selected tool with no grant is refused, not executed.** That is
+   correct, but it reads as "Atlas did nothing" unless the refusal says why. The
+   executor's refusal ends with `Nothing was changed.` and the claim checker
+   corrects a false completion claim.
+2. **Text documents had no semantic index** and the legacy branch ran only when
+   semantic returned nothing, so one PDF hid every markdown source in a mixed
+   notebook. Fixed: text documents (no chunks for their asset) are always
+   keyword-searched, and both the Rust info line and the `search_knowledge_base`
+   result label say when both methods ran.
+3. **Long text documents returned their opening 200 characters** as the hit's
+   evidence, not the passage that matched. Fixed: match-centred, character-safe
+   excerpt (600 chars).
+4. **Cloud-only tools on Local.** `create_artifact`, `publish_artifact`,
+   `create_document`, `web_search`, `fetch_inbox`, `log_email`, the folder writes
+   and others are not in `LOCAL_TOOL_NAMES`; a Local turn cannot use them.
+   `create_document`/`create_artifact` were also omitted from the local set in
+   this build, so a report must be produced on the cloud route.
+5. **Telegram chat generation** uses the local backend and does not run the
+   renderer router; its writes fail closed by design.
+
+## 5. Defects found and fixed by this pass
+
+| # | Defect | Root cause | Fix | Guard |
+|---|---|---|---|---|
+| 1 | Atlas could not create a project from a realistic multi-part request | `REGISTER_GRANTS.project` was UPDATE-only and `create_project` was absent from `CHAT_SINGLE_RECORD_TOOLS`; only the deterministic bare-sentence fast path worked | project CREATE grant issued only when the project noun is the OBJECT of a create verb; one per turn | `projectCreationChatAuthority.test.ts` + `projectCreationAuthorityAdversarial.test.ts` |
+| 2 | A document-producing write was refused as "not the named register" | `create_document` derived family/group `document`, which no register resolver can grant/claim | `mutationFamilyOf` and `checkWriteAuthority` map `create_document` to the artifact family; shares the single document-write grant | same tests (one create_document, second document write = REPLAY) |
+| 3 | "Register the risk … mitigation: complete …" granted nothing | whole-message `writeKind` became `unknown` because `complete` appears in the mitigation text | the clause's own leading verb decides its family (`leadingWriteFamily`) | same test (risk create) |
+| 4 | "record the decision" granted nothing | decisions had no register noun and `record` was not a create pattern | decision nouns join the note register; `record` is a create verb | same test (note create) |
+| 5 | Watch on a zero-padded reference (`RFI-001`) granted nothing | preflight stores `RFI-1`; the grant compared a raw substring | reference comparison uses `normalizeRef` on both sides | same test (watch target `rfi-id`) |
+| 6 | Mixed notebook: one PDF hid all markdown sources | legacy document search ran only when semantic/chunk results were empty | text documents (no asset) are always keyword-searched; mixed info line | Rust `retrieval_info` test + native workflow |
+| 7 | Retrieval evidence was the opening paragraph | legacy preview was `truncate_ellipsis(content, 200)` | match-centred 600-char excerpt, character-safe | Rust `a_keyword_hit_shows_the_passage_that_matched` |
+| 8 | The search tool said "semantic chunk search" while returning keyword text hits | `toolExecutor` looked only for a semantic hit | the label names both methods when both ran | native new-project workflow (62/62) |
+| 9 | A document request mentioning a project could authorise `create_project` | the guard used an allow-list of nouns after the project word (`project status report`, `summary of project X`, `plan based on project X` all slipped through) | structural rule: no preposition between the create verb and the noun; the noun must be the object and be followed by end-of-clause or an explicit name cue | `projectCreationAuthorityAdversarial.test.ts` (18 project negatives) |
+| 10 | Read questions about a register authorised a create | bare `register`/`record` were create/write verbs; "the risk register" read as an imperative | the verb must GOVERN a register noun (`register the risk`, `record the decision`) | same test (15 read questions) |
+| 11 | `Did you create the task?` / `Did you register the risk?` authorised the create | the clause splitter consumes `?`, so the past-action question verdict never saw it | the source terminator is re-attached for the clause question verdict | same test (past-action questions + a request phrased as a question) |
+| 12 | `create_document` ignored Frozen/Closed lifecycle | it derived scope `document`, which the central lifecycle gate does not cover | lifecycle checked on the project in scope + positive proof the notebook is its library | `fileWriteContainment.test.ts` 17b/17c |
+
+## 6. Remaining gaps, prioritised by owner impact
+
+1. **Multi-task creation from one sentence.** Chat grants are single-use per
+   family; a plan of three tasks needs three turns (or an artifact/proposal flow).
+   This is an authority choice, not a bug. A bounded batch-create tool with one
+   explicit user confirmation would be the next product increment.
+2. **Text documents are not chunked/embedded.** Keyword retrieval works; semantic
+   retrieval does not see them. The ingest worker only processes assets. Fixing
+   this is the next retrieval increment.
+3. **No first-class decision register.** Decisions are notes. A `decisions`
+   register/tool would make the owner's "decisions" workflow explicit.
+4. **Atlas cannot attach an existing notebook to a project.** `link_notebook_to_project`
+   creates a new one; linking an existing KB is a UI/IPC action.
+5. **Atlas cannot upload a file.** Import is a user action.
+6. **Report publication is approval-gated and not exercised natively here.**
+7. **Missions/Watches are saved but not evaluated while proactive monitoring is
+   OFF** (the default). That is truthful, not always-on.
+8. **Local route cannot create artifacts/documents** in this build; the cloud
+   route can.
+
+## 7. Evidence
+
+- Native workflow: `.e2e-tauri/one-atlas-new-project-workflow.mjs` —
+  **62/62** assertions on the review-corrected binary SHA-256 `0BC9289724E833326F9189A7FACE754D4731D762CEC3E7E84B25C6AC2643AF1C`.
+  Report: `docs/acceptance-evidence/2026-11-05-one-atlas-new-project-workflow/native-new-project-workflow.json`.
+- Narrative: [`ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md).
+- Focused gates: `tsc` 0; changed-file ESLint 0 errors; **59 renderer files / 1,363
+  tests passed / 1 skipped**; Rust `commands::knowledge::tests` **22 passed / 1
+  ignored**. This is a builder acceptance, not an independent certification.

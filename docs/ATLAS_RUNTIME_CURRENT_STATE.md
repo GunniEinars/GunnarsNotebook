@@ -3805,3 +3805,81 @@ installed-binary restored-data smoke 11/11.
 
 Production is **3.79.39-rc.1**. The source corrections above are **uncommitted, unbundled and not
 installed**; no installer was built and no deployment occurred.
+
+---
+
+## 2026-11-05 — ONE ATLAS new-project workflow: integration defects and native acceptance (committed locally 2026-11-06)
+
+The recovery increment was committed locally first (`b270aba`, tree `fbf1e468`) so the
+integration changes below are a separate review layer. The owner's priority is a working
+**new-project** path, so the pass created a project from Atlas, imported synthetic
+documents, retrieved grounded requirements, created tasks/risk/decision/profile/report,
+proved isolation, created a Watch + Mission with monitoring OFF, restarted the process
+and recovered everything. Native result: **62/62** assertions on the review-corrected
+binary SHA-256 `0BC92897…AF1C`; report
+`docs/acceptance-evidence/2026-11-05-one-atlas-new-project-workflow/`.
+
+**Eight integration defects were reproduced and fixed** (details in
+[`ONE_ATLAS_CAPABILITY_MATRIX.md`](ONE_ATLAS_CAPABILITY_MATRIX.md) and
+[`ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md)):
+
+- `create_project` had no chat grant (project was UPDATE-only and absent from
+  `CHAT_SINGLE_RECORD_TOOLS`), so a realistic multi-part request could never create the
+  project. A bounded project CREATE grant now requires the project noun to be the OBJECT
+  of a create verb, one per turn.
+- `create_document` derived the `document` family/group, which no resolver claims; a
+  document-producing turn could not file its report. It now shares the artifact family and
+  the single document-write grant.
+- "Register the risk … mitigation: complete …" granted nothing because the whole-message
+  `writeKind` became `unknown`. A clause's own leading verb now decides its family.
+- "Record the decision …" granted nothing. Decision nouns join the note register and
+  `record` is a create verb.
+- A Watch on `RFI-001` granted nothing: preflight stores `RFI-1` and the grant compared a
+  raw substring. References are compared through `normalizeRef`.
+- One matching PDF suppressed every Markdown source in a mixed notebook. Text documents
+  (their asset has no chunks) are now always keyword-searched; the label names both
+  methods.
+- Long-document evidence was the opening 200 characters; it is now a match-centred,
+  character-safe 600-character excerpt.
+- `search_knowledge_base` said "semantic chunk search" while returning keyword text hits.
+
+**Still not implemented / not claimed:** batch task creation from one sentence (grants are
+single-use per family; the tested plan used three turns), semantic indexing of text
+documents, a first-class decision register (decisions are notes), Atlas file upload,
+attaching an existing notebook from Atlas, and native formal publication (approval-gated;
+not exercised). `search_knowledge_base` remains outside `EVIDENCE_READS`, so its turn
+returns the tool evidence block rather than a synthesis — honest and grounded, and the
+reason the native assertion checks the tool result rather than model prose.
+
+The fake model proves the application contract, never model quality. The source changes
+are committed locally; no installer, installation, push or production-data write occurred.
+
+### Independent review corrections (2026-11-06)
+
+The integration layer was reviewed against adversarial user input before closeout. Four
+authority defects were reproduced, corrected and re-tested; the native workflow was re-run
+**62/62** on the corrected binary (`0BC92897…AF1C`).
+
+- **The project-create guard over-granted.** Its allow-list of nouns after the project word
+  missed every compound it was not written for: `Create a summary of project X`,
+  `Create a plan based on project X`, `Búðu til samantekt um verkefni X` and
+  `Create a project status report` all authorised `create_project`. The rule is structural
+  now: no preposition/particle between the create verb and the project noun, and the noun
+  must be followed by the end of the clause or an explicit name cue (`called`/`named`/
+  `heitir`/`sem heitir`/comma/quoted name).
+- **`register`/`record` as bare create verbs over-granted on read questions.**
+  `What does the risk register say?`, `Review the risk register`,
+  `Summarise the risk register` and `List the risks in the register` issued a `create_risk`
+  grant. The verb must govern a register noun (`register the risk`, `record the decision`).
+- **A question lost its terminator at clause level**, so `Did you create the task?` /
+  `Did you register the risk?` authorised the create. The clause's source `?` is re-attached
+  for the question verdict; `Can you create a task?` remains a request.
+- **`create_document` ignored project lifecycle.** It was the only artifact write without a
+  lifecycle check, so a Frozen/Closed project could receive a generated document. It now
+  checks the ONE lifecycle policy on the project in scope and requires positive proof that
+  the notebook is that project's library.
+
+Guards: `projectCreationAuthorityAdversarial.test.ts` (51 cases),
+`fileWriteContainment.test.ts` 17b/17c, `workdayTaskCreateAuthority.test.ts`. Focused
+renderer **1,363 passed / 1 skipped** (59 files); Rust `commands::knowledge::tests`
+**22 passed / 1 ignored**; `tsc` 0; changed-file ESLint 0 errors.

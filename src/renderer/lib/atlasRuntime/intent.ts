@@ -350,7 +350,19 @@ export const REGISTERS: RegisterSpec[] = [
     /\bcalendar\b/i,
     /\bevents?\b/i,
   ]),
-  R('note', ['note'], [/minnispunkt/iu, /glós/iu, /\bnotes?\b/i]),
+  // "Record the decision …" / "Skráðu ákvörðun …". The app has no separate
+  // decision register: a decision is a project note, which is what `create_note`
+  // writes. Without these nouns a PM's ordinary "register the decisions"
+  // classified as conversation, earned no note grant, and the decision was
+  // silently not recorded (see the new-project workflow acceptance).
+  R('note', ['note'], [
+    /minnispunkt/iu,
+    /glós/iu,
+    /\bnotes?\b/i,
+    /ákvörðun/iu,
+    /ákvarðanir/iu,
+    /\bdecisions?\b/i,
+  ]),
   R('rfi', ['rfi'], [/fyrirspurn/iu, /upplýsingabeiðn/iu, /\brfi'?s?\b/i, /\brfi-\d+/i]),
   R('risk', ['risk'], [/(?<!\p{L})áhætt/iu, /\brisks?\b/i]),
   R('changeOrder', ['change_order'], [/breytingaskrá/iu, /aukaverk/iu, /tilkynning um breyt/iu, /\bchange\s*orders?\b/i, /\bco-\d+/i, /\bvariations?\b/i]),
@@ -611,6 +623,11 @@ const WRITE_PATTERNS: RegExp[] = [
   // English. `bump`/`tick … off` verbs a 4B PM assistant sees constantly for
   // "raise priority" / "mark done" and neither stems onto anything above.
   /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule|bump|tick|sync)\b/i,
+  // "Register the risk …", "Record the decision …". The verb must GOVERN a
+  // register noun: the bare word is also the noun ("what does the risk register
+  // say?", "review the register"), and matching it authorised `create_risk` on a
+  // read request. The bounded shape below is what makes it a create.
+  /\b(?:register|record)\s+(?:the\s+|a\s+|an\s+|these\s+|those\s+|new\s+|all\s+)?(?:risks?|issues?|decisions?|notes?)\b/i,
   // "push the deadline (out/back)", "take it/that off (the board/list/agenda)" —
   // idiomatic English for update/remove that "push"/"take" alone would over-match.
   /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,
@@ -650,6 +667,13 @@ const CREATE_PATTERNS: RegExp[] = [
   // the earlier `bæta?\s+við` missed every imperative form ("bættu", "bætir",
   // "bæti"). It is a CREATE: something that did not exist now does.
   /(?<!\p{L})bæt(?:a|tu|ir|i|um|ist)?\s+við(?!\p{L})/iu,
+  // "Register the risk …", "Skráðu ákvörðun …". A PM's ordinary word for
+  // bringing a register row into existence. Deliberately NOT the bare verb: the
+  // same spelling is the noun ("the risk register"), and `register`/`record`
+  // alone made "review the risk register" a create request. The verb must
+  // govern a register noun directly — "register the risk", "record the
+  // decision" — which is the shape that actually brings a row into existence.
+  /\b(?:register|record)\s+(?:the\s+|a\s+|an\s+|these\s+|those\s+|new\s+|all\s+)?(?:risks?|issues?|decisions?|notes?)\b/i,
   // "bókaðu fund" — booking a meeting brings a new calendar entry into
   // existence; it is a create, not an update to an existing one.
   /(?<!\p{L})bóka\p{L}*/iu,
@@ -662,7 +686,7 @@ const CREATE_PATTERNS: RegExp[] = [
   // Asking for a reminder brings a durable deferred commitment into existence.
   // The command/information distinction is owned by `isReminderCommand` (see
   // above) — a raw "remind me" pattern would also authorise a question.
-  /\b(?:create|add|new|make|register)\b/i,
+  /\b(?:create|add|new|make)\b/i,
 ];
 
 /**
@@ -920,7 +944,7 @@ const COMPOUND_WRITE_PATTERNS: RegExp[] = [
 
 /** The write actions a negation can govern — English, common inflections. */
 const WRITE_ACTION_EN =
-  'create|creates|creating|created|add|adds|adding|added|append|appends|appending|appended|make|makes|making|made|generate|generates|generating|generated|new|update|updates|updating|updated|change|changes|changing|changed|modify|modifies|modifying|modified|edit|edits|editing|edited|rewrite|rewrites|rewriting|rewrote|revise|revises|revising|revised|amend|amends|amending|amended|save|saves|saving|saved|persist|persists|persisting|persisted|set|sets|setting|close|closes|closing|closed|reopen|reopens|reopening|reopened|delete|deletes|deleting|deleted|remove|removes|removing|removed|assign|assigns|assigning|assigned|move|moves|moving|moved|mark|marks|marking|marked|log|logs|logging|logged|record|records|recording|recorded|schedule|schedules|scheduling|scheduled|reschedule|reschedules|rescheduling|rescheduled|re-?baseline|bump|bumps|bumping|bumped|tick|ticks|ticking|ticked|approve|approves|approving|approved|reject|rejects|rejecting|rejected|complete|completes|completing|completed|publish|publishes|publishing|published|issue|issues|issuing|issued|release|releases|releasing|released|write|writes|writing|written|wrote|build|builds|building|built|prepare|prepares|preparing|prepared|draft|drafts|drafting|drafted|compose|composes|composing|composed|insert|inserts|inserting|inserted|reorder|reorders|reordering|reordered|fix|fixes|fixing|fixed|attach|attaches|attaching|attached|link|links|linking|linked|send|sends|sending|sent|shorten|shortens|shortening|shortened';
+  'create|creates|creating|created|add|adds|adding|added|append|appends|appending|appended|make|makes|making|made|generate|generates|generating|generated|new|update|updates|updating|updated|change|changes|changing|changed|modify|modifies|modifying|modified|edit|edits|editing|edited|rewrite|rewrites|rewriting|rewrote|revise|revises|revising|revised|amend|amends|amending|amended|save|saves|saving|saved|persist|persists|persisting|persisted|set|sets|setting|close|closes|closing|closed|reopen|reopens|reopening|reopened|delete|deletes|deleting|deleted|remove|removes|removing|removed|assign|assigns|assigning|assigned|move|moves|moving|moved|mark|marks|marking|marked|log|logs|logging|logged|record|records|recording|recorded|register|registers|registering|registered|schedule|schedules|scheduling|scheduled|reschedule|reschedules|rescheduling|rescheduled|re-?baseline|bump|bumps|bumping|bumped|tick|ticks|ticking|ticked|approve|approves|approving|approved|reject|rejects|rejecting|rejected|complete|completes|completing|completed|publish|publishes|publishing|published|issue|issues|issuing|issued|release|releases|releasing|released|write|writes|writing|written|wrote|build|builds|building|built|prepare|prepares|preparing|prepared|draft|drafts|drafting|drafted|compose|composes|composing|composed|insert|inserts|inserting|inserted|reorder|reorders|reordering|reordered|fix|fixes|fixing|fixed|attach|attaches|attaching|attached|link|links|linking|linked|send|sends|sending|sent|shorten|shortens|shortening|shortened';
 
 /** The same, Icelandic — explicit forms, never a stem (`skrá` must not match `skránni`). */
 const WRITE_ACTION_IS =
@@ -1320,6 +1344,37 @@ export function proposalRegisterFor(registers: Iterable<RegisterId>): string | u
     if (key) return key;
   }
   return undefined;
+}
+
+/**
+ * The FIRST write family this clause commands — create, update or delete.
+ *
+ * `classifyTurn.writeKind` answers for the whole message and deliberately
+ * becomes `unknown` when two families appear, because a compound request must
+ * not be narrowed. That is right for tool SELECTION and wrong for ONE clause's
+ * authority: "Register the risk …, mitigation: complete the ground
+ * investigation" carries the create verb `Register` first and the update word
+ * `complete` only inside the mitigation text. The whole-message answer was
+ * `unknown`, so the clause produced no create grant and a legitimate risk was
+ * refused. Position within the clause is the discriminator the app can prove.
+ *
+ * Fail-closed: a clause with no recognised family returns undefined, and the
+ * caller keeps its existing (wider) behaviour.
+ */
+export function leadingWriteFamily(text: string): 'create' | 'update' | 'delete' | undefined {
+  const source = String(text ?? '');
+  const families: Array<{ family: 'create' | 'update' | 'delete'; start: number }> = [
+    ...findWriteOccurrences(source, CREATE_PATTERNS)
+      .filter((o) => !o.negated)
+      .map((o) => ({ family: 'create' as const, start: o.start })),
+    ...findWriteOccurrences(source, UPDATE_PATTERNS)
+      .filter((o) => !o.negated)
+      .map((o) => ({ family: 'update' as const, start: o.start })),
+    ...findWriteOccurrences(source, DELETE_PATTERNS)
+      .filter((o) => !o.negated)
+      .map((o) => ({ family: 'delete' as const, start: o.start })),
+  ].sort((a, b) => a.start - b.start);
+  return families[0]?.family;
 }
 
 export function classifyTurn(message: string): TurnIntent {

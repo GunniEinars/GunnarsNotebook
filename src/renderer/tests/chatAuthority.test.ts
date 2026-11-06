@@ -435,11 +435,13 @@ describe('calendar sync — D1 principal-object authority', () => {
   });
 
   it('E. two independent commands each keep their own grant', () => {
-    // The literal sentence's FIRST command names the PROJECT register
-    // ("verkefni"), for which chat authority issues no grant by design — so the
-    // one ESTABLISHED command is the sync. The equivalent TASK phrasing
-    // establishes both, and neither clause suppresses the other.
+    // A project creation IS an established command: the owner's new-project
+    // workflow starts with "stofnaðu verkefni", and the resolver now issues a
+    // single-use `project` create grant for it (the project noun is the OBJECT
+    // of the create verb, not a destination). The sync keeps its own grant, so
+    // neither clause suppresses the other.
     expect(families('Stofnaðu verkefni og samstilltu fundina í Dagatal fyrir verkefni X.')).toEqual([
+      'project',
       'sync_calendar',
     ]);
 

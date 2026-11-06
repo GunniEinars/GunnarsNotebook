@@ -7082,3 +7082,18 @@ describe their own dates and are preserved as history.
 - Evidence: `docs/acceptance-evidence/2026-11-05-one-atlas-3.79.39-rc.1-production-upgrade/`.
   A separate Windows profile was not available, so installer file placement was exercised on the
   authorised machine after the verified backup, not in a disposable profile.
+
+## 2026-11-05 — ONE ATLAS new-project workflow (committed locally 2026-11-06)
+
+The owner's new-project path was exercised end to end on the built app and eight integration
+defects were fixed: a project CREATE grant from chat, `create_document` sharing the artifact
+authority, a clause-level write family for "register the risk…"/"record the decision…",
+zero-padded Watch references, mixed-notebook retrieval (text documents are always keyword
+searched), match-centred evidence, and honest retrieval labels. Native **62/62** on binary
+SHA-256 `0BC92897…AF1C` against a disposable data root and a deterministic provider: project,
+five documents, three tasks with owners/dates, one risk, one decision note, profile, a real
+searchable report, isolation, Watch/Mission saved with monitoring OFF, and restart recovery.
+Remaining gaps: one create per family per turn, text documents have no semantic index, decisions
+are notes, Atlas cannot upload/attach an existing notebook, and publication is approval-gated.
+Adversarial review then corrected four authority gaps (project-create object rule, bare `register`/`record` verbs, clause-? loss, `create_document` lifecycle) and re-ran **62/62** on case SHA-256 `0BC92897…AF1C`. Committed locally; no installer, push or production write. See
+`docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md` and `docs/ONE_ATLAS_CAPABILITY_MATRIX.md`.

@@ -446,6 +446,13 @@ export function mutationOperationOf(name: string): MutationOperation {
 
 /** The family key for a tool — the canonical `toolGroupKey` derivation. */
 export function mutationFamilyOf(name: string): string {
+  // `create_document` files a generated file into the notebook library. It is a
+  // document-producing write, so it shares the artifact create grant: ONE
+  // document-producing write per turn, whichever tool the model chose. Without
+  // this it derived the family `document`, for which no register resolver can
+  // issue a grant, so a model-invoked `create_document` was always refused even
+  // on a turn whose whole point was a report.
+  if (name === 'create_document') return 'artifact';
   return toolGroupKey(name);
 }
 
@@ -703,6 +710,7 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // 2b-2 register resolver issues only the create grant, and the app-resolved
   // edit/publish grants come from `chatAuthority.resolveArtifactMutationGrants`.
   'create_artifact',
+  'create_document',
   'edit_artifact',
   'publish_artifact',
   // Delivery 6 — a Mission. `create_mission` persists exactly ONE commitment row
@@ -725,6 +733,14 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // request authority instead of the frozen/closed state that actually applied.
   'update_project',
   'update_project_profile',
+  // Creating a NEW project is the first step of every new-project workflow. It
+  // was advertised and implemented but had no chat grant at all (the project
+  // spec was UPDATE-only and this membership was absent), so any request that
+  // reached the model — i.e. every realistic multi-part request, since the
+  // deterministic fast path only matches a bare sentence — was refused with
+  // NO_MATCHING_GRANT. The resolver issues this grant ONLY when the project is
+  // the object of an explicit create request, and the grant is single-use.
+  'create_project',
 ]);
 
 /**

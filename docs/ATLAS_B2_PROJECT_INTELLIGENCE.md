@@ -395,3 +395,17 @@ piece that made `create_mission` advertised but unreachable. It is committed loc
 The boundary relevant to B2: a Mission creation grant is CREATE-ONLY, project-bound, single-use and
 target-bound where the app can resolve the target. It cannot read, update or execute anything, and
 it does not change the B2 read-only `get_project_overview` path.
+
+## 12. New-project workflow (2026-11-05)
+
+B2's read-only overview remains the read side. The new-project pass added the missing **write
+entry point** a new project needs: a bounded project CREATE grant from chat (the project noun must
+be the OBJECT of a create verb; one per turn), the artifact family for `create_document`, and the
+clause-level write family that lets "register the risk … mitigation: complete …" and "record the
+decision …" authorise their records. It also closed the mixed-notebook retrieval hole so one PDF no
+longer hides every Markdown source. Native: 62/62 assertions on the review-corrected binary, including tasks, risk, decision note,
+profile, a real searchable report, isolation, Watch/Mission saved with monitoring OFF, and a
+restart. Details:
+[`ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md) and
+[`ONE_ATLAS_CAPABILITY_MATRIX.md`](ONE_ATLAS_CAPABILITY_MATRIX.md). Committed locally; no
+installer, installation or push.

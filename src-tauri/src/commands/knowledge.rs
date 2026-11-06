@@ -1751,8 +1751,19 @@ pub fn knowledgebase_delete_document(
 /// keyword fallback is NEVER announced as semantic search. A restored backup
 /// deliberately excludes the derived vectors, so this is the normal state after
 /// a recovery and the claim must match what actually ran.
-fn retrieval_info(used_semantic: bool, used_chunk_keyword: bool, empty: bool) -> &'static str {
-    if used_semantic {
+fn retrieval_info(
+    used_semantic: bool,
+    used_chunk_keyword: bool,
+    empty: bool,
+    mixed_legacy: bool,
+) -> &'static str {
+    if mixed_legacy {
+        if used_semantic {
+            "Matches found using semantic chunk search plus keyword search over text documents (these sources have no semantic index)."
+        } else {
+            "Matches found using keyword search over indexed document chunks plus keyword search over text documents (the text sources have no semantic index)."
+        }
+    } else if used_semantic {
         "Matches found using semantic chunk search (asset pipeline)"
     } else if empty {
         "No matches found."
@@ -1761,6 +1772,46 @@ fn retrieval_info(used_semantic: bool, used_chunk_keyword: bool, empty: bool) ->
     } else {
         "Matches found using legacy keyword search. Process documents for better results."
     }
+}
+
+/// A window of the document AROUND the first matching keyword.
+///
+/// The legacy branch used to return the first 200 characters of the document.
+/// On a real brief or specification the word that matched is almost never in
+/// that opening paragraph, so the model was handed a passage that did not
+/// contain the answer while the hit still counted as evidence. The caller has
+/// already scored this document because a keyword matched; show where it
+/// matched, bounded and character-safe (Icelandic text is two bytes per letter).
+fn keyword_excerpt(content: &str, keywords: &[String], window_chars: usize) -> String {
+    let lower = content.to_lowercase();
+    let hit = keywords.iter().filter_map(|k| lower.find(k)).min();
+    let Some(hit) = hit else {
+        return crate::text::truncate_ellipsis(content, window_chars);
+    };
+    // `find` returns a byte offset in `lower`. When lowercasing changed the
+    // byte length (a few non-Icelandic scripts), that offset is not a position
+    // in `content`; fall back to the opening text rather than slicing wrongly.
+    if lower.len() != content.len() {
+        return crate::text::truncate_ellipsis(content, window_chars);
+    }
+    let half = window_chars / 2;
+    let mut start = hit.saturating_sub(half);
+    while start > 0 && !content.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (hit + half).min(content.len());
+    while end < content.len() && !content.is_char_boundary(end) {
+        end += 1;
+    }
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.push_str(&content[start..end]);
+    if end < content.len() {
+        out.push('…');
+    }
+    out
 }
 
 #[command]
@@ -1815,68 +1866,108 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
         }
     }
 
-    // If no semantic results, fall back to legacy document content search
-    if results.is_empty() {
-        let docs = knowledgebase_list_documents(id.clone())?;
+    // Legacy keyword search over document CONTENT.
+    //
+    // It used to run only when the semantic/chunk branches found NOTHING. That
+    // is wrong in a mixed notebook: text documents are not chunked by the
+    // ingest worker, so one matching PDF (an asset with chunks) suppressed every
+    // markdown brief in the same notebook. A real new-project notebook held the
+    // brief, the requirements register, the decision log and a PDF; the model
+    // was handed only the PDF. Run this branch for the documents that have no
+    // semantic index at all, and for every document when nothing else matched.
+    let has_prior_results = !results.is_empty();
+    let docs = knowledgebase_list_documents(id.clone())?;
+    let keywords: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|w| w.len() > 3)
+        .map(|s| s.to_string())
+        .collect();
 
-        let keywords: Vec<String> = query
-            .to_lowercase()
-            .split_whitespace()
-            .filter(|w| w.len() > 3)
-            .map(|s| s.to_string())
-            .collect();
-
-        for doc in docs {
-            let content_lower = doc.content.to_lowercase();
-            let mut score = 0;
-
-            for keyword in &keywords {
-                if content_lower.contains(keyword) {
-                    score += 1;
-                }
-                if doc.name.to_lowercase().contains(keyword) {
-                    score += 2;
-                }
-            }
-
-            if score > 0 {
-                // A delete may have committed after this list was read. Re-read
-                // the row's existence before returning its text as evidence.
-                let still_live: i64 = database::query(
-                    "SELECT COUNT(*) FROM knowledge_base_documents WHERE id = ?1 AND knowledge_base_id = ?2",
-                    &[&doc.id, &id],
-                    |r| r.get(0),
+    for doc in docs {
+        // A document whose ASSET has chunks already had its chance in the
+        // semantic/chunk branches. Every upload gets an asset row, but only the
+        // asset pipeline (PDF/image) writes chunks; a text document has an asset
+        // and NO chunks, so it has never been searched semantically and must
+        // stay in this branch. Checking for the asset rather than its chunks
+        // hid every markdown brief in a notebook that also held one PDF.
+        let has_chunks = doc
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("assetId"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|asset_id| {
+                database::query(
+                    "SELECT COUNT(*) FROM chunks WHERE asset_id = ?1",
+                    &[&asset_id],
+                    |r| r.get::<_, i64>(0),
                 )
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .next()
-                .unwrap_or(0);
-                if still_live == 0 {
-                    continue;
-                }
-                results.push(serde_json::json!({
-                    "id": doc.id,
-                    "name": doc.name,
-                    "score": score,
-                    "preview": crate::text::truncate_ellipsis(&doc.content, 200),
-                    // Every hit says how it was found — including the legacy
-                    // document branch, so no caller has to infer it.
-                    "matchType": "keyword",
-                    "source": "legacy_document"
-                }));
+                .map(|rows| rows.first().copied().unwrap_or(0) > 0)
+                .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if has_prior_results && has_chunks {
+            continue;
+        }
+        let content_lower = doc.content.to_lowercase();
+        let mut score = 0;
+
+        for keyword in &keywords {
+            if content_lower.contains(keyword) {
+                score += 1;
             }
+            if doc.name.to_lowercase().contains(keyword) {
+                score += 2;
+            }
+        }
+
+        if score > 0 {
+            // A delete may have committed after this list was read. Re-read
+            // the row's existence before returning its text as evidence.
+            let still_live: i64 = database::query(
+                "SELECT COUNT(*) FROM knowledge_base_documents WHERE id = ?1 AND knowledge_base_id = ?2",
+                &[&doc.id, &id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .next()
+            .unwrap_or(0);
+            if still_live == 0 {
+                continue;
+            }
+            results.push(serde_json::json!({
+                "id": doc.id,
+                "name": doc.name,
+                "score": score,
+                // Show the passage that matched, not the document's opening
+                // paragraph — the opening 200 chars almost never contain it.
+                "preview": keyword_excerpt(&doc.content, &keywords, 600),
+                // Every hit says how it was found — including the legacy
+                // document branch, so no caller has to infer it.
+                "matchType": "keyword",
+                "source": "legacy_document"
+            }));
         }
     }
 
     // Sort by score descending.
     //
-    // `as_f64()`, not `as_i64()`: the two branches above put different KINDS of
+    // `as_f64()`, not `as_i64()`: the branches above put different KINDS of
     // number in this field — a cosine similarity (semantic) or a keyword hit
-    // count (legacy) — and `as_i64()` returns None for a float, so the semantic
-    // branch compared 0 against 0 for every pair and left the results in
-    // insertion order. `as_f64` reads both, since an integer score converts
-    // cleanly. The branches are mutually exclusive (legacy runs only when
-    // semantic returned nothing), so one result set never mixes the two scales.
+    // count (chunk keyword and legacy) — and `as_i64()` returns None for a
+    // float, so the semantic branch compared 0 against 0 for every pair and left
+    // the results in insertion order. `as_f64` reads both, since an integer score
+    // converts cleanly.
+    //
+    // 2026-11-05: the legacy branch now runs BESIDE the chunk branches in a mixed
+    // notebook (see above), so one result set CAN hold both scales. That is
+    // deliberate: excluding a text document because a PDF matched would return
+    // less evidence than the notebook holds. The ordering between a similarity
+    // and a hit count is not meaningful, so it is made stable rather than
+    // claimed: equal scores keep insertion order and the caller is told which
+    // method produced each hit.
     results.sort_by(|a, b| {
         let bs = b["score"].as_f64().unwrap_or(0.0);
         let as_ = a["score"].as_f64().unwrap_or(0.0);
@@ -1885,7 +1976,16 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
         bs.partial_cmp(&as_).unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    let info = retrieval_info(used_semantic_search, used_chunk_keyword, results.is_empty());
+    let mixed_legacy = (used_semantic_search || used_chunk_keyword)
+        && results
+            .iter()
+            .any(|r| r["source"].as_str() == Some("legacy_document"));
+    let info = retrieval_info(
+        used_semantic_search,
+        used_chunk_keyword,
+        results.is_empty(),
+        mixed_legacy,
+    );
 
     Ok(serde_json::json!({
         "results": results,
@@ -3634,7 +3734,7 @@ mod tests {
     /// when no vector was compared.
     #[test]
     fn a_keyword_fallback_is_never_announced_as_semantic_search() {
-        let keyword = retrieval_info(false, true, false);
+        let keyword = retrieval_info(false, true, false, false);
         assert!(
             keyword.contains("keyword search over indexed document chunks"),
             "{}",
@@ -3646,9 +3746,42 @@ mod tests {
             keyword
         );
 
-        assert!(retrieval_info(true, false, false).contains("semantic chunk search"));
-        assert_eq!(retrieval_info(false, false, true), "No matches found.");
-        assert!(retrieval_info(false, false, false).contains("legacy keyword"));
+        assert!(retrieval_info(true, false, false, false).contains("semantic chunk search"));
+        assert_eq!(retrieval_info(false, false, true, false), "No matches found.");
+        assert!(retrieval_info(false, false, false, false).contains("legacy keyword"));
+        // A mixed notebook must SAY it searched both: claiming every hit was
+        // semantic is a false description of a keyword passage.
+        let mixed = retrieval_info(true, false, false, true);
+        assert!(mixed.contains("plus keyword search over text documents"), "{}", mixed);
+        // Embeddings absent (the normal state after a restore) but the notebook
+        // holds chunked AND text sources: both keyword methods ran, and the
+        // label must not present the result set as chunk-only.
+        let mixed_keyword = retrieval_info(false, true, false, true);
+        assert!(
+            mixed_keyword.contains("indexed document chunks plus keyword search over text documents"),
+            "{}",
+            mixed_keyword
+        );
+    }
+
+    /// The legacy branch used to hand the model the first 200 characters of the
+    /// document, which on a real brief is the title and nothing else. The
+    /// passage that actually matched must be in the evidence, and the cut must
+    /// stay on a character boundary for Icelandic text.
+    #[test]
+    fn a_keyword_hit_shows_the_passage_that_matched() {
+        let opening = "North Harbor Development - Project Brief. ".repeat(20);
+        let content = format!(
+            "{}The tender issue date is 2027-07-01 in the requirements register, \
+             while the brief says 2027-06-15. Þetta er mikilvæg ákvörðun.",
+            opening
+        );
+        let excerpt = keyword_excerpt(&content, &["tender".to_string()], 200);
+        assert!(excerpt.contains("2027-07-01"), "{}", excerpt);
+        assert!(excerpt.contains("2027-06-15"), "{}", excerpt);
+        // The opening paragraph was not the answer; a long document must not
+        // return it as the only evidence.
+        assert!(excerpt.len() < content.len());
     }
 
     /// Fourth-gate M2 — a durable execution attestation is looked up by its

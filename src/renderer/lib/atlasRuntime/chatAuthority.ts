@@ -87,8 +87,12 @@ interface RegisterGrantSpec {
 
 const CRUD: ReadonlySet<MutationOperation> = new Set(['create', 'update', 'delete']);
 const CREATE_ONLY: ReadonlySet<MutationOperation> = new Set(['create']);
-/** Project container edits. Delete stays ungranted from chat (the human gate). */
-const UPDATE_ONLY: ReadonlySet<MutationOperation> = new Set(['update']);
+/**
+ * The project container: a NEW project may be created from chat (the owner's
+ * new-project workflow starts that way), and an existing project's profile may
+ * be edited. Delete stays ungranted (the human gate).
+ */
+const CREATE_UPDATE: ReadonlySet<MutationOperation> = new Set(['create', 'update']);
 
 /** The register types a Mission's target may live in (`MISSION_REGISTRY` owns this). */
 const MISSION_TARGET_REGISTERS: ReadonlySet<RegisterId> = new Set(
@@ -156,7 +160,7 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   // accepts that sibling family for a `project` grant. The grant still binds to
   // the app-established project, and the handler re-resolves and re-checks the
   // target before writing.
-  project: { family: 'project', operations: UPDATE_ONLY },
+  project: { family: 'project', operations: CREATE_UPDATE },
 };
 
 // ── Status field/value constraints ───────────────────────────────────────────
@@ -602,11 +606,19 @@ function resolveWatchTargetBinding(params: {
 } {
   const { entities, userMessage, sentence, projectBinding } = params;
   const message = normaliseText(userMessage);
+  // References are compared through the register's OWN normaliser, because the
+  // preflight row carries `RFI-1` for a stored `RFI-001` (leading zeros are not
+  // identity). A raw substring test against the row's normalised form therefore
+  // missed every zero-padded reference: "Tell me when RFI-001 changes" resolved
+  // the row but bound no watch, and the executor refused with NO_MATCHING_GRANT.
+  const namedRefs = new Set(extractReferences(userMessage).map((ref) => normalizeRef(ref)));
   const named = entities.filter(
     (e) =>
       isWatchEntityType(e.register) &&
       (!e.projectId || e.projectId === projectBinding) &&
-      ((!!e.reference && message.includes(normaliseText(e.reference))) ||
+      ((!!e.reference &&
+        (namedRefs.has(normalizeRef(e.reference)) ||
+          message.includes(normaliseText(e.reference)))) ||
         (!!e.label && !!normaliseText(e.label) && message.includes(normaliseText(e.label))))
   );
   if (named.length !== 1) return {};
@@ -765,6 +777,21 @@ export function resolveChatMutationAuthority(
     if (operation === 'create') {
       // A create needs no existing row. Content is the model's ordinary tool
       // arguments; operation, register, project and cardinality are fixed here.
+      if (register === 'project') {
+        // A PROJECT creation is its own request — the project noun must be the
+        // OBJECT of the create verb, never a destination ("fyrir verkefnið") or
+        // a part of one ("the project structure"). Without this a document
+        // request that merely mentions the project would authorise a new project
+        // row. One grant per turn, whichever clause names the creation.
+        if (!isProjectCreateRequest(candidate.provenance.instruction)) continue;
+        if (
+          grants.some(
+            (g) => g.register === 'project' && g.operation === 'create'
+          )
+        ) {
+          continue;
+        }
+      }
       const grant: ResolvedWriteGrant = {
         operation,
         family: spec.family,
@@ -1249,6 +1276,79 @@ const PROJECT_DESTINATION_LEAD =
 
 function projectIsDestination(text: string, index: number): boolean {
   return PROJECT_DESTINATION_LEAD.test(text.slice(Math.max(0, index - 40), index));
+}
+
+/**
+ * Does this clause ask for a NEW project, or merely mention a project?
+ *
+ * The project noun must be the OBJECT of a create verb, not:
+  *   • a DESTINATION — "fyrir verkefnið", "for the project";
+  *   • a PART of one — "the project structure / plan / report / tasks";
+  *   • a DEFINITE reference to the existing project — "the project".
+ *
+ * This is what keeps "Búðu til vikuskýrslu fyrir verkefnið" and "Create a status
+ * report for the project" from authorising `create_project`, while allowing the
+ * owner's real request ("create a new engineering project called North Harbor
+ * Development …"). Pure recognition, no resolution.
+ */
+const PROJECT_CREATE_VERB =
+  /(?<!\p{L})(?:create|make|start|add|set\s*up|launch|found|establish|b\u00faa\s+til|b\u00fa\u00f0u\s+til|stofna|stofna\u00f0u|hefja|hef\u00f0u)(?!\p{L})/iu;
+const PROJECT_NOUN = /(?<!\p{L})(?:projects?|verkefni|verkefnis|verkefnum)(?!\p{L})/giu;
+/**
+ * Anything between the create verb and the project noun that makes the noun a
+ * DESTINATION or SOURCE of the object rather than the object itself: "create a
+ * report FOR the project", "a summary OF project X", "a plan BASED ON project
+ * X", "samantekt UM verkefni X". A preposition here settles it.
+ */
+const PROJECT_OBJECT_BREAK =
+  /(?<!\p{L})(?:for|from|of|about|on|in|into|to|with|using|based|regarding|concerning|per|by|at|til|fyrir|fr\u00e1|\u00far|um|me\u00f0|\u00e1|\u00ed|af|vi\u00f0|samkv\u00e6mt|skv|innan|utan|hj\u00e1)(?!\p{L})/iu;
+/**
+ * What may FOLLOW the project noun for it to remain the object: the end of the
+ * clause, an explicit naming cue, a quoted name, or a comma apposition.
+ *
+ * A bare noun phrase ("project status report", "project plan", "project
+ * structure") is a PART of the project, not a project. The previous allow-list
+ * of part nouns caught the examples it was written for and missed every other
+ * compound ("project status report" authorised `create_project`).
+ */
+const PROJECT_OBJECT_END =
+  /^\s*(?:[.!?\u2026]?\s*$|[,;:]\s*|["'\u201c\u201d\u00ab\u00bb]|(?:called|named|heitir|nefnist)\b|(?:sem\s+heitir)\b|(?:sem\s+nefnist)\b|(?:a\u00f0\s+nafni)\b|(?:with\s+(?:the\s+)?name)\b|(?:me\u00f0\s+nafninu)\b|(?:nafni\u00f0)\b)/iu;
+/** "the project" / "þetta verkefni" normally refers to an existing row. */
+const DEFINITE_PROJECT_LEAD = /(?:^|[\s,;:])(?:the|\u00feetta|\u00feessi)\s+$/iu;
+
+/** The LAST create verb before `end`, so the nearest verb governs the noun. */
+function lastCreateVerbBefore(
+  source: string,
+  end: number
+): { index: number; length: number } | null {
+  const re = new RegExp(PROJECT_CREATE_VERB.source, 'giu');
+  const before = source.slice(0, end);
+  let match: RegExpExecArray | null;
+  let last: { index: number; length: number } | null = null;
+  while ((match = re.exec(before)) !== null) {
+    last = { index: match.index, length: match[0].length };
+    if (match.index === re.lastIndex) re.lastIndex += 1;
+  }
+  return last;
+}
+
+function isProjectCreateRequest(text: string): boolean {
+  const source = String(text ?? '');
+  const noun = new RegExp(PROJECT_NOUN.source, PROJECT_NOUN.flags);
+  let match: RegExpExecArray | null;
+  while ((match = noun.exec(source)) !== null) {
+    const index = match.index;
+    const verb = lastCreateVerbBefore(source, index);
+    if (!verb) continue;
+    // The object phrase must not route through a preposition.
+    if (PROJECT_OBJECT_BREAK.test(source.slice(verb.index + verb.length, index))) continue;
+    // The noun must head the object, not qualify a compound ("project plan").
+    if (!PROJECT_OBJECT_END.test(source.slice(index + match[0].length))) continue;
+    const before = source.slice(Math.max(0, index - 70), index);
+    if (DEFINITE_PROJECT_LEAD.test(before)) continue;
+    return true;
+  }
+  return false;
 }
 
 /**

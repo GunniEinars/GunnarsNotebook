@@ -411,3 +411,19 @@ can no longer leave the database connection without foreign-key enforcement, a m
 manifest makes companion completeness checkable, and a keyword fallback after restore is labelled
 keyword rather than semantic. Canonical contract:
 [`docs/BACKUP_RESTORE_RECOVERY.md`](docs/BACKUP_RESTORE_RECOVERY.md).
+
+## ONE ATLAS new-project workflow (2026-11-05)
+
+A brand-new project was driven end to end through the built application: Atlas created the
+project, reviewed imported source documents, created three tasks with owners and due dates,
+registered a risk and a decision, wrote the durable project profile, produced a real searchable
+status report, and explained the next actions. Eight integration defects found this way are fixed
+(project CREATE authority, document authority, clause-level write family, zero-padded Watch
+references, mixed-notebook retrieval, evidence excerpts and honest retrieval labels). Native
+acceptance is **62/62** on an isolated data root; restart, isolation, consent and truthful
+Missions/Watches were verified. An adversarial review then corrected four authority defects
+(project-create object rule, bare `register`/`record` verbs, a question's lost terminator, and
+`create_document` ignoring Frozen/Closed lifecycle) and re-ran **62/62**. This is a builder
+acceptance with a deterministic model, not a live-model-quality claim. Remaining gaps and evidence:
+[`docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](docs/ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md),
+[`docs/ONE_ATLAS_CAPABILITY_MATRIX.md`](docs/ONE_ATLAS_CAPABILITY_MATRIX.md).

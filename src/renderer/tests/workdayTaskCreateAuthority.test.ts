@@ -57,11 +57,13 @@ describe('task creation on a project-page conversation', () => {
     expect(grants.map((g) => g.family)).toEqual(['task']);
   });
 
-  it('still classifies a genuine project creation as a project, not a task', () => {
+  it('still classifies a genuine project creation as a project, and authorises exactly it', () => {
     const { candidates, grants } = resolve('Búðu til verkefni sem heitir "Nýtt verkefni".');
 
     expect(candidates[0].register).toBe('project');
-    expect(grants).toHaveLength(0);
+    // The new-project workflow starts with one project CREATE grant (single-use);
+    // it must never be a task grant.
+    expect(grants.map((g) => `${g.operation}:${g.family}`)).toEqual(['create:project']);
   });
 
   it('does not turn an RFI creation into a task because a project is also mentioned', () => {

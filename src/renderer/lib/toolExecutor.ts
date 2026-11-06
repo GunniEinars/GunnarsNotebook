@@ -8413,9 +8413,17 @@ export class ToolExecutor {
             }
             const matchesText = renderedLines.join('\n\n');
 
-            const searchMethod = uniqueMatches.some((r: any) => r.source === 'semantic_chunk')
-              ? 'semantic chunk search'
-              : 'keyword search';
+            // Say what ACTUALLY ran. A semantic hit used to make this line say
+            // "semantic chunk search" while the result set also contained
+            // keyword hits from text documents that have no semantic index —
+            // the same false-description class the Rust `retrieval_info` fixed.
+            const sources = new Set(uniqueMatches.map((r: any) => r.source));
+            const searchMethod =
+              sources.has('semantic_chunk') && sources.has('legacy_document')
+                ? 'semantic chunk search plus keyword search over text documents'
+                : sources.has('semantic_chunk')
+                  ? 'semantic chunk search'
+                  : 'keyword search';
 
             return {
               content: `Found ${uniqueMatches.length} matching document(s) across ${kbIds.length} notebook(s) using ${searchMethod}:\n\n${matchesText}`,
@@ -9506,6 +9514,41 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const format = (allowed as readonly string[]).includes(String(rawFormat).toLowerCase())
             ? (String(rawFormat).toLowerCase() as (typeof allowed)[number])
             : 'pdf';
+
+          // A generated document is a project artifact (it shares the artifact
+          // authority family with `create_artifact`). Where a project is in
+          // scope, the notebook must BE that project's library — positive
+          // ownership proof, the same contract `update_document_classification`
+          // uses — and the project must be writable under the ONE lifecycle
+          // policy. Making `create_document` reachable from chat without this
+          // would have been the only artifact write that ignored Frozen/Closed.
+          const docProjectId = String(context?.projectId ?? '').trim();
+          if (docProjectId) {
+            const lifecycleBlock = await blockMutationForProjectId(docProjectId);
+            if (lifecycleBlock) return lifecycleBlock;
+            try {
+              const linked = await tauriAdapter.invoke<any[]>(
+                'project_get_linked_knowledge_bases',
+                { id: docProjectId }
+              );
+              const linkedIds = (Array.isArray(linked) ? linked : []).map((k: any) =>
+                String(k?.id ?? k?.knowledgeBaseId ?? k?.knowledge_base_id ?? '')
+              );
+              if (!linkedIds.includes(kbId)) {
+                return {
+                  content:
+                    'That notebook is not this project\u2019s document library. Nothing was changed.',
+                  metadata: { notApplied: true },
+                };
+              }
+            } catch {
+              return {
+                content:
+                  'The project\u2019s notebooks could not be read, so the document was not created. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+          }
 
           try {
             // Dynamic import: jsPDF + docx + xlsx are heavy, and most turns never

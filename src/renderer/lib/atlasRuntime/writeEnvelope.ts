@@ -534,7 +534,13 @@ export function checkWriteAuthority(
     };
   }
 
-  const groupKey = toolGroupKey(tool);
+  // `create_document` files a generated file into the notebook library. It is
+  // the document-producing WRITE half of the same request `create_artifact`
+  // serves, so it belongs to the artifact group for the envelope exactly as it
+  // does for the mutation grant (`mutationFamilyOf`). Without this a turn whose
+  // whole point was a report authorised `create_artifact` and refused
+  // `create_document` with "that register (artifact) was not named".
+  const groupKey = tool === 'create_document' ? 'artifact' : toolGroupKey(tool);
   const kind = envelopeKindOf(tool);
 
   // An explicit prohibition holds even when the rest of the request widened.
@@ -565,7 +571,13 @@ export function checkWriteAuthority(
   // A document turn: the document operations it asked for, and only those.
   if (envelope.documentOps) {
     const op =
-      tool === 'create_artifact' ? 'create' : tool === 'edit_artifact' ? 'edit' : tool === 'publish_artifact' ? 'publish' : null;
+      tool === 'create_artifact' || tool === 'create_document'
+        ? 'create'
+        : tool === 'edit_artifact'
+          ? 'edit'
+          : tool === 'publish_artifact'
+            ? 'publish'
+            : null;
     if (op && !envelope.documentOps.has(op)) {
       const asked = [...envelope.documentOps];
       return {

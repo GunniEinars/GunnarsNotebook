@@ -34,14 +34,18 @@ let generateResult: any = { success: true, path: '/tmp/out.md' };
 // A thrown write (Rust `std::fs::write` Err → rejected invoke) is an I/O FAILURE,
 // distinct from a user cancellation. Never null unless a test wants one.
 let generateError: Error | null = null;
+/** The lifecycle of the project the recording adapter reports. */
+let projectLifecycle = 'active';
 
 const invoke = vi.fn(async (command: string, args: any) => {
   calls.push({ command, args });
   switch (command) {
     case 'project:list':
-      return [{ id: P1, name: 'Alpha', lifecycle: 'active', status: 'active' }];
+      return [{ id: P1, name: 'Alpha', lifecycle: projectLifecycle, status: 'active' }];
     case 'project:get':
-      return { id: P1, name: 'Alpha', lifecycle: 'active', status: 'active', metadata: {} };
+      return { id: P1, name: 'Alpha', lifecycle: projectLifecycle, status: 'active', metadata: {} };
+    case 'project_get_linked_knowledge_bases':
+      return [{ id: 'kb-1' }];
     case 'task:list':
       return [];
     case 'project:export-doc':
@@ -90,7 +94,9 @@ const routing = vi.hoisted(() => ({
 const transportLowLevel = vi.fn(async (command: string, args: any) => {
   switch (command) {
     case 'project_get':
-      return { id: P1, name: 'Alpha', lifecycle: 'active', status: 'active', metadata: {} };
+      return { id: P1, name: 'Alpha', lifecycle: projectLifecycle, status: 'active', metadata: {} };
+    case 'project_get_linked_knowledge_bases':
+      return [{ id: 'kb-1' }];
     case 'task_list':
       return [];
     case 'project_export_doc':
@@ -176,6 +182,7 @@ beforeEach(() => {
   bridgeReplies.length = 0;
   generateResult = { success: true, path: '/tmp/out.md' };
   generateError = null;
+  projectLifecycle = 'active';
   invoke.mockClear();
   toastSuccess.mockReset();
   toastError.mockReset();
@@ -681,6 +688,45 @@ describe('2b-3B0 — a cancelled Save dialog is NOT an applied filesystem write'
     expect(outcomeFromToolResult('create_document', res).status).toBe('success');
     expect(calls.some((c) => c.command === 'knowledgebase:writeLibraryFile')).toBe(true);
     expect(calls.some((c) => c.command === 'knowledgebase:addDocument')).toBe(true);
+  });
+
+  it('17b — create_document is refused on a Frozen project, and writes nothing', async () => {
+    // `create_document` shares the artifact authority family with
+    // `create_artifact`, so it obeys the ONE lifecycle policy too. Making it
+    // reachable from chat without this would have been the only artifact write
+    // that ignored Frozen/Closed.
+    projectLifecycle = 'frozen';
+    const ex = await executor();
+    const res = await ex.execute(
+      { name: 'create_document', args: { title: 'Doc', content: 'Body', format: 'md', knowledgeBaseId: 'kb-1' } } as any,
+      {
+        ...EMPTY_CTX,
+        knowledgeBaseId: 'kb-1',
+        mutationAuthority: createSystemAuthority({ subsystem: 'scaffold', tools: ['create_document'] }),
+      } as any
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(wasApplied(res.content, res.metadata)).toBe(false);
+    expect(calls.some((c) => c.command === 'knowledgebase:writeLibraryFile')).toBe(false);
+    expect(calls.some((c) => c.command === 'knowledgebase:addDocument')).toBe(false);
+  });
+
+  it('17c — create_document refuses a notebook that is not the project library', async () => {
+    // The lifecycle gate cannot be aimed at the active project while the write
+    // lands in a different notebook: ownership is proved positively.
+    const ex = await executor();
+    const res = await ex.execute(
+      { name: 'create_document', args: { title: 'Doc', content: 'Body', format: 'md', knowledgeBaseId: 'kb-2' } } as any,
+      {
+        ...EMPTY_CTX,
+        knowledgeBaseId: 'kb-2',
+        mutationAuthority: createSystemAuthority({ subsystem: 'scaffold', tools: ['create_document'] }),
+      } as any
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(wasApplied(res.content, res.metadata)).toBe(false);
+    expect(calls.some((c) => c.command === 'knowledgebase:writeLibraryFile')).toBe(false);
+    expect(calls.some((c) => c.command === 'knowledgebase:addDocument')).toBe(false);
   });
 });
 

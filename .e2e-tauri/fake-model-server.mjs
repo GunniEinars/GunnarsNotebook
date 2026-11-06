@@ -411,7 +411,18 @@ const server = createServer(async (req, res) => {
         return nonStreamCompletion(res, noAction);
       }
 
-      const next = responseQueue.shift();
+      // A response may name the model it is for. A background call (the local
+      // memory summariser, a status probe) then cannot STEAL a scripted cloud
+      // response that a harness queued for the turn under test. Untyped strings
+      // keep matching any model, so existing harnesses are unchanged.
+      const matchIndex = responseQueue.findIndex(
+        (item) =>
+          typeof item === 'string' ||
+          !item ||
+          !item.model ||
+          item.model === (body.model ?? ''),
+      );
+      const next = matchIndex >= 0 ? responseQueue.splice(matchIndex, 1)[0] : undefined;
       const text = typeof next === 'string' ? next : next?.text;
       const chunkDelayMs = typeof next === 'object' && next ? next.chunkDelayMs : 0;
       // v3.79.33 — the autonomous planner uses the NON-streaming seam, so a
@@ -436,7 +447,11 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/__test__/queue') {
       const body = await readBody(req);
       const items = Array.isArray(body.responses) ? body.responses : [body.response];
-      responseQueue.push(...items.filter((s) => typeof s === 'string' || (s && typeof s.text === 'string')));
+      responseQueue.push(
+        ...items.filter(
+          (s) => typeof s === 'string' || (s && typeof s.text === 'string' && (s.model === undefined || typeof s.model === 'string')),
+        ),
+      );
       return sendJson(res, 200, { queued: responseQueue.length });
     }
     if (req.method === 'POST' && url.pathname === '/__test__/reset') {

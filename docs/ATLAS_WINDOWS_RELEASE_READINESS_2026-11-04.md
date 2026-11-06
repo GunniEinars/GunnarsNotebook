@@ -1,4 +1,4 @@
-﻿# ONE ATLAS — Windows release readiness assessment
+# ONE ATLAS — Windows release readiness assessment
 
 **Date:** 2026-11-04
 **Status:** assessment only. **No installer, tag, deployment or production mutation was performed.**
@@ -682,3 +682,22 @@ The "restore drill at HEAD" gap above is now closed in isolation. Contract:
 
 Verdict for this increment: `BACKUP/RESTORE RECOVERY ACCEPTED` in isolation, with the limitations
 above. It is builder verification, not independent certification and not a new release.
+
+## Addendum — 2026-11-05: ONE ATLAS new-project workflow
+
+The recovery increment is committed locally (`b270aba`, tree `fbf1e468`). A separate uncommitted
+layer now closes eight integration defects found by driving a brand-new project through the built
+application: project creation from chat, `create_document` authority, clause-level write family for
+"register the risk"/"record the decision", zero-padded Watch references, mixed-notebook retrieval,
+match-centred retrieval evidence and an honest retrieval-method label. Native acceptance is
+**62/62** on the review-corrected binary SHA-256 `0BC92897…AF1C` (unbundled, disposable data root): project, documents,
+tasks with owners/dates, risk, decision note, project profile, a real searchable report, refusal
+honesty, cross-project isolation, Watch/Mission saved with monitoring OFF, and restart recovery.
+See [`ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md`](ONE_ATLAS_NEW_PROJECT_WORKFLOW_ACCEPTANCE.md).
+
+The release baseline is unchanged: the source still declares **3.79.39-rc.1**, so a future
+installer containing this code must receive a NEW unique version identity. Remaining gaps:
+single-use grants mean one task per turn (a three-task plan used three turns), text documents have
+no semantic index, decisions are notes, Atlas cannot upload/attach an existing notebook, and
+formal publication is approval-gated and not exercised natively. Committed locally after adversarial review corrections; no installer,
+installation, push or production-data write.

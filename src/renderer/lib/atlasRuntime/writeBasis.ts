@@ -45,8 +45,10 @@ import {
   extractReferences,
   hasExplicitWriteRequest,
   isMissionCommand,
+  isPastActionQuestion,
   isReminderCommand,
   isWatchCommand,
+  leadingWriteFamily,
   type RegisterId,
   type TurnVerb,
   type WriteKind,
@@ -292,6 +294,16 @@ function explicitCandidate(
   // there is no candidate.
   const ownText = ownWordsWithin(source, clause.start, clause.end, quoted);
   if (!ownText) return null;
+  // The clause splitter CONSUMES the terminator, so a question reaches here
+  // without its "?". A question about the past is not a request
+  // (`isPastActionQuestion`), and without the terminator it read as a command:
+  // "Did you create the task?" / "Did you register the risk?" authorised the
+  // create tool. Re-attach the source's own terminator for this ONE verdict;
+  // a request phrased as a question ("Can you create a task?") is unaffected
+  // because its lead is not a past/state auxiliary.
+  if (source.slice(clause.end, clause.end + 1) === '?' && isPastActionQuestion(`${ownText}?`)) {
+    return null;
+  }
   const signal = NEWNESS_QUESTION.test(ownText)
     ? ownText.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ')
     : ownText;
@@ -320,8 +332,16 @@ function explicitCandidate(
   // and would authorise a register write the user never asked for. A Mission
   // command wins when both match (a stronger, existing commitment).
   const watchCommand = intent.writeKind === 'create' && !missionCommand && isWatchCommand(ownText);
+  // The clause's OWN leading verb decides its family. The whole-message
+  // `writeKind` becomes `unknown` whenever two families appear anywhere, which
+  // is right for narrowing tools and wrong for one clause's authority: the
+  // update word inside "mitigation: complete …" made a create request grant
+  // nothing. A clause with no recognised family keeps the previous answer.
+  const leadingFamily = leadingWriteFamily(ownText);
   const actionFamily: WriteBasisActionFamily =
-    reminderCommand || missionCommand || watchCommand ? 'create' : familyOf(intent.writeKind);
+    reminderCommand || missionCommand || watchCommand
+      ? 'create'
+      : leadingFamily ?? familyOf(intent.writeKind);
   const register: RegisterId | undefined = watchCommand
     ? 'watch'
     : missionCommand
