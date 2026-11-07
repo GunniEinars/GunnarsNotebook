@@ -251,7 +251,15 @@ export function decideContinuityTurn(input: {
   }
 
   // Read-only display (a show never writes) — "show me the second one".
-  if (showOnly) {
+  //
+  // A show must ALSO concern the proposal set. Found live 2026-11-07: after a
+  // task plan was applied, "Vistaðu kostnaðaráætlunina … úr list_cost_estimates"
+  // (save a cost estimate to the Notebook) was answered with "Proposal set P2 —
+  // 11 proposed task. No changes were made." because the generic `list` cue
+  // matched `list_cost_estimates` and the show branch never asked whether the
+  // user was talking about proposals. The unrelated write never reached the
+  // model, so the cost estimate was not saved.
+  if (showOnly && proposalCue) {
     return { mode: 'show', setId: set.setId, itemIds, indices, instruction: '', message: renderProposalList(set, indices) };
   }
 

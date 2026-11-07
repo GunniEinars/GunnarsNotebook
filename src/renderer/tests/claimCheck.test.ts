@@ -289,9 +289,10 @@ describe('the follow-up loop can actually act', () => {
   // call, so the window grew with the code. 3.79.27 added the two typed read
   // triggers (`read_communication`, `read_meeting_minutes`) to the same set,
   // and 3.79.32 adds the outstanding-document obligation beside them. B2 final
-  // closure adds the follow-up authorization check and its explanation. It is a
-  // window, not a position.
-  const LOOP_WINDOW = 12000;
+  // closure adds the follow-up authorization check and its explanation. 2026-11-07
+  // adds the proposal obligation and the proposal-only follow-up tool subset beside
+  // the document obligation. It is a window, not a position.
+  const LOOP_WINDOW = 14000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at

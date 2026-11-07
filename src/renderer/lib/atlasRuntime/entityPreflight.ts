@@ -293,6 +293,25 @@ const TITLE_ONLY_UPDATE_SOURCES: ReferenceSource[] = [
 ];
 
 /**
+ * Title-only source for a COST ESTIMATE the user named (2026-11-07).
+ *
+ * `save_cost_estimate_to_notebook` is a single-record chat write, so the app
+ * must resolve the estimate before inference to issue a bounded grant. The
+ * estimate carries no reference number a user would type; the title is its
+ * identity. Scanned only on a WRITE turn that names the cost-estimate register,
+ * project-scoped, and an ambiguous title still yields no entity (so no grant).
+ */
+const COST_ESTIMATE_TITLE_SOURCES: ReferenceSource[] = [
+  {
+    register: 'costEstimate',
+    channel: 'costEstimate:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+];
+
+/**
  * Title-only sources used ONLY on an EVENT-WATCH turn (Delivery 5).
  *
  * A watch is on ONE named row, and a PM names a task by its title ("Segðu mér
@@ -387,8 +406,21 @@ export async function preflightEntities(
   // by title or reference). This is still a WRITE-turn-only cost.
   const watchSources =
     intent.verb === 'write' && intent.registers.has('watch') ? WATCH_TITLE_SOURCES : [];
-  const allSources = [...REFERENCE_SOURCES, ...deleteSources, ...updateSources, ...watchSources];
-  const titleSources = [...deleteSources, ...updateSources, ...watchSources];
+  // Cost estimate -> Notebook: the save tool addresses ONE stored estimate by
+  // id, and the user names it by title. Resolve that row before inference so
+  // the chat authority can bind the exact estimate (or refuse).
+  const costSources =
+    intent.verb === 'write' && intent.registers.has('costEstimate')
+      ? COST_ESTIMATE_TITLE_SOURCES
+      : [];
+  const allSources = [
+    ...REFERENCE_SOURCES,
+    ...deleteSources,
+    ...updateSources,
+    ...watchSources,
+    ...costSources,
+  ];
+  const titleSources = [...deleteSources, ...updateSources, ...watchSources, ...costSources];
   const titleRegisters =
     intent.verb === 'write'
       ? [...intent.registers].filter((r) => allSources.some((s) => s.register === r))
@@ -398,11 +430,16 @@ export async function preflightEntities(
   // reachable by its own reference prefix, while this is the only source that
   // makes a title-only task update authorisable at all. A watch turn needs all
   // four of its title sources, so its cap is raised by exactly that many.
-  const registerCap = Math.max(maxLookups, watchSources.length > 0 ? watchSources.length : 0);
+  const registerCap = Math.max(
+    maxLookups,
+    watchSources.length > 0 ? watchSources.length : 0,
+    costSources.length > 0 ? costSources.length : 0,
+  );
   const registers = [
     ...new Set<RegisterId>([
       ...updateSources.map((s) => s.register),
       ...watchSources.map((s) => s.register),
+      ...costSources.map((s) => s.register),
       ...wanted.keys(),
       ...titleRegisters,
     ]),

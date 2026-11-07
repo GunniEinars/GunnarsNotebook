@@ -281,6 +281,15 @@ describe('continuityTurn — decisions', () => {
     expect(decide('Skráðu áhættu: seinkun á steypu vegna veðurs.', pending.state).mode).toBe('none');
     expect(decide('Uppfærðu verkefnasniðið: samningsgerð er föst verð.', pending.state).mode).toBe('none');
     expect(decide('Búðu til stöðuskýrslu fyrir verkefnið.', pending.state).mode).toBe('none');
+    // Found live 2026-11-07: `list_cost_estimates` supplied the generic "list"
+    // show cue, so an unrelated cost-estimate save was answered with the
+    // proposal list and never reached the model.
+    expect(
+      decide(
+        'Vistaðu kostnaðaráætlunina "Synthetic Cost Estimate - Fjord Community Centre" í verkefnasafnið (Notebook) fyrir þetta verkefni. Notaðu rétt auðkenni úr list_cost_estimates.',
+        pending.state,
+      ).mode,
+    ).toBe('none');
 
     let { state } = withRfis();
     for (const id of ['P1.1', 'P1.2', 'P1.3']) {

@@ -782,8 +782,14 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
       expect(
         m[1],
         `a cloudService call ignores the route capability gate:\n${m[0]}`,
-      ).toMatch(/tools:\s*cloudNativeTools/);
+      ).toMatch(/tools:\s*(?:cloudNativeTools|followUpNativeTools)/);
     }
+    // A proposal follow-up may narrow the authorized set to the ONE proposal
+    // schema (measured live: the model kept choosing searches), but it must be
+    // derived FROM `cloudNativeTools`, never a hand-written list.
+    expect(src).toMatch(
+      /const followUpNativeTools = toolsForProposalFollowUp\(\s*capability\.target,\s*cloudNativeTools,?\s*\)/,
+    );
   });
 
   it('routes the turn through routeTurn rather than the CatchUp document rule', () => {

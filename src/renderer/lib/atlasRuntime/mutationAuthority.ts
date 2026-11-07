@@ -763,6 +763,14 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // NO_MATCHING_GRANT. The resolver issues this grant ONLY when the project is
   // the object of an explicit create request, and the grant is single-use.
   'create_project',
+  // Cost estimate -> Notebook (2026-11-07). `save_cost_estimate_to_notebook`
+  // files ONE already-stored estimate version into its project's cost notebook.
+  // It changes no estimate row, but it creates exactly one Notebook document
+  // and the app resolves the estimate before inference. Without this membership
+  // the chat grant could never match, so the advertised tool was unreachable
+  // and Scenario 5 of the real-PM acceptance was refused with
+  // NO_MATCHING_GRANT.
+  'save_cost_estimate_to_notebook',
 ]);
 
 /**

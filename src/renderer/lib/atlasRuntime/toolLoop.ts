@@ -25,3 +25,52 @@ export const MAX_TOOL_ITERATIONS = 3;
  * not need this; it is kept here so the two production numbers have ONE home.
  */
 export const TOOL_LOOP_TIME_BUDGET_MS = 90_000;
+
+/**
+ * The PROPOSAL obligation for the tool follow-up loop (2026-11-07).
+ *
+ * The capability router can settle that a turn asks for a reviewable PLAN, but
+ * a grounding read is not the plan. Measured live on the real DeepSeek route:
+ * "Gerðu mér hagnýta verkefnaáætlun …" ran three document searches, then the
+ * follow-up returned the raw search blocks and never called
+ * `propose_canonical_records`. The user asked for tasks and got a document dump;
+ * "Búðu þau til" then had no proposal set to apply.
+ *
+ * This mirrors the document obligation beside it: the application's decision
+ * (the router settled a proposal turn) is restated at the only point where the
+ * model can still act on it. It grants nothing — the proposal tool is a read,
+ * and acceptance is still a separate explicit turn.
+ */
+export function proposalFollowUpObligation(
+  capabilityTarget: string | undefined,
+  executedToolNames: readonly string[],
+): string {
+  if (capabilityTarget !== 'propose_canonical_records') return '';
+  if (executedToolNames.includes('propose_canonical_records')) return '';
+  return (
+    '\n\nThe user asked for a PLAN of proposed records, and the plan has NOT been proposed yet. ' +
+    'Do NOT answer with a summary of the records you read. ' +
+    'Call `propose_canonical_records` NOW with the complete set of proposed items; ' +
+    'the user reviews and approves that set in a later turn.'
+  );
+}
+
+/**
+ * The follow-up tool subset for a PROPOSAL turn (2026-11-07).
+ *
+ * A prompt instruction is advisory; the provider's native schema is the set the
+ * model can actually choose from. After a plan turn has grounded itself, the
+ * only action the application still needs is the proposal, so the follow-up is
+ * offered that one schema. This is not a new authority: the proposal tool is a
+ * read, and the user's approval remains a separate turn. It is narrowed, never
+ * widened; a filtered result of zero falls back to the full set rather than
+ * starving the model.
+ */
+export function toolsForProposalFollowUp<T extends { function?: { name?: string } }>(
+  capabilityTarget: string | undefined,
+  tools: readonly T[],
+): T[] {
+  if (capabilityTarget !== 'propose_canonical_records') return [...tools];
+  const narrowed = tools.filter((t) => t.function?.name === 'propose_canonical_records');
+  return narrowed.length > 0 ? narrowed : [...tools];
+}

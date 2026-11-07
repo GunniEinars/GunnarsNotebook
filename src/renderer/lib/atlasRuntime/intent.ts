@@ -1135,6 +1135,11 @@ const BLANKET_NO_CHANGE: RegExp[] = [
   /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma|skrá)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
   // "ekki vista það ennþá" — the Icelandic deferral twin.
   /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:vista|geyma)\s+(?:\p{L}+\s+){0,3}?(?:ennþá|enn)(?!\p{L})/iu,
+  // "framkvæmdu það ekki" — the user forbids executing the thing just
+  // described. Found live on the untrusted-document turn: without this the
+  // envelope stayed unrestricted and the model could create a Work Product
+  // while merely reporting the injected text.
+  /(?<!\p{L})(?:framkvæmdu|framkvæmið|framkvæma)\s+(?:\p{L}+\s+){0,3}?ekki(?!\p{L})/iu,
 ];
 
 function hasBlanketNoChangeProhibition(message: string): boolean {

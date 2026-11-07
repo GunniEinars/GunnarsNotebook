@@ -665,6 +665,64 @@ function resolveWatchTargetBinding(params: {
 
 
 /**
+ * A COST ESTIMATE -> NOTEBOOK save (2026-11-07).
+ *
+ * `save_cost_estimate_to_notebook` was advertised and implemented but had no
+ * grant family, so the ONE executor refused it with NO_MATCHING_GRANT. It is a
+ * single-record write: the user names ONE stored estimate, and the tool files
+ * that version into the project's cost notebook.
+ *
+ * The grant is bounded on every axis the app can settle before inference:
+ *   • the request must be an explicit save-to-Notebook instruction, not a
+ *     question about the estimate;
+ *   • exactly ONE estimate must have been resolved from the user's own title;
+ *   • it must belong to the project the turn is bound to;
+ *   • the grant is single-use and bound to that exact id, so a sibling estimate
+ *     or another project is refused.
+ */
+const COST_SAVE_VERB =
+  /(?<!\p{L})(?:vista|vistaðu|vistar|geyma|geymdu|færa|færðu|skrá|skráðu|setja|settu)(?!\p{L})|\b(?:save|store|file|publish)\b/iu;
+const COST_SAVE_DESTINATION = /(?:verkefnasafn|skjalasafn|notebook|knowledge\s*base)/iu;
+const COST_ESTIMATE_NOUN = /kostnaðaráætl|cost\s*estimates?/iu;
+
+function isCostEstimateSaveRequest(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!text || /\?\s*$/u.test(text)) return false;
+  if (classifyTurn(text).noWrite) return false;
+  return COST_ESTIMATE_NOUN.test(text) && COST_SAVE_VERB.test(text) && COST_SAVE_DESTINATION.test(text);
+}
+
+function costEstimateSaveGrants(input: ChatAuthorityResolutionInput): ResolvedWriteGrant[] {
+  const message = String(input.userMessage ?? '');
+  if (!isCostEstimateSaveRequest(message)) return [];
+  const binding = input.establishedProjectContext?.projectId;
+  if (!binding) return [];
+
+  const matches = (input.entityResolution ?? []).filter((e) => e.register === 'costEstimate');
+  if (matches.length !== 1) return [];
+  const entity = matches[0];
+  if (entity.projectId && entity.projectId !== binding) return [];
+
+  const aliases = [entity.reference, entity.label]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .filter((v, i, all) => all.indexOf(v) === i);
+  const text = message.trim();
+
+  return [
+    {
+      operation: 'create',
+      family: 'save_cost_estimate_to_notebook',
+      register: 'costEstimate',
+      exactTargetId: entity.id,
+      targetName: entity.label,
+      ...(aliases.length > 0 ? { targetAliases: Object.freeze(aliases) } : {}),
+      cardinality: 'single',
+      clauseProvenance: { clause: text, instruction: text, start: 0, end: text.length },
+    },
+  ];
+}
+
+/**
  * Resolve the user's explicit instructions into enforceable grants.
  *
  * Returns `[]` when nothing can be safely authorised — there is NO permissive
@@ -1068,6 +1126,12 @@ export function resolveChatMutationAuthority(
   }
   if (!grants.some((g) => g.family === 'upsert_coordination_readiness')) {
     grants.push(...coordinationReadinessGrants(auxiliaryInput));
+  }
+  // A cost estimate -> Notebook save. This is a single-record write whose
+  // target the app resolves by title before inference; without it the
+  // advertised tool could never be reached from chat.
+  if (!grants.some((g) => g.family === 'save_cost_estimate_to_notebook')) {
+    grants.push(...costEstimateSaveGrants(auxiliaryInput));
   }
 
   return grants;

@@ -317,7 +317,12 @@ import { nativeToolCapabilityForRequest, type NativeToolCapability } from './clo
 // The bounded tool-follow-up budget has ONE home so the capability runner cannot
 // drift from production: it must measure the SAME `MAX_TOOL_ITERATIONS` /
 // `TOOL_LOOP_TIME_BUDGET_MS` this loop runs. Values are UNCHANGED (3 / 90 s).
-import { MAX_TOOL_ITERATIONS, TOOL_LOOP_TIME_BUDGET_MS } from './atlasRuntime/toolLoop';
+import {
+  MAX_TOOL_ITERATIONS,
+  TOOL_LOOP_TIME_BUDGET_MS,
+  proposalFollowUpObligation,
+  toolsForProposalFollowUp,
+} from './atlasRuntime/toolLoop';
 import {
   cloudAttribution,
   localAttribution,
@@ -5493,11 +5498,19 @@ export class AgentController {
         const insufficientEvidence = executedToolCalls.some(
           (tc) => (tc.resultMetadata as Record<string, unknown> | undefined)?.insufficientEvidence === true
         );
+        // A PROPOSAL turn is still owed after any grounding read, including a
+        // document search that is not in the evidence-read trigger set. The
+        // live task-plan turn made three `search_knowledge_base` calls and the
+        // loop never ran, so the user got the raw search blocks and no plan.
+        const outstandingProposal =
+          capability.target === 'propose_canonical_records' &&
+          !executedToolCalls.some((tc) => tc.name === 'propose_canonical_records');
 
         // Iterate after a read (the user might act on the results, or the
         // results need composing into an answer). Never after a create/update —
         // those are terminal actions.
-        const retrievalNeedsFollowUp = hasListResult || hasEvidenceRead || insufficientEvidence;
+        const retrievalNeedsFollowUp =
+          hasListResult || hasEvidenceRead || insufficientEvidence || outstandingProposal;
         if (!retrievalNeedsFollowUp || hasCreateResult) break;
 
         iteration++;
@@ -5522,6 +5535,14 @@ export class AgentController {
                 ? '\n\nThe requested document has NOT been published yet. Do NOT answer with a summary. Call `publish_artifact` NOW with the document id you were shown.'
                 : ''
           : '';
+        // A proposal turn is the same shape: the router settled that the user
+        // wants a reviewable plan, and a grounding read has not produced it.
+        // Without this, the follow-up answered with raw search blocks and
+        // "Búðu þau til" had no proposal set to apply (measured live).
+        const outstandingProposalObligation = proposalFollowUpObligation(
+          capability.target,
+          executedToolCalls.map((tc) => tc.name),
+        );
         // The follow-up performs the WRITE when the first leg only grounded, so
         // it carries the document profile (and its large output floor) for a
         // create. A tool-turn bound of 1,200 tokens truncated exactly the
@@ -5539,7 +5560,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}${outstandingDocumentObligation}
+}${outstandingDocumentObligation}${outstandingProposalObligation}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -5568,6 +5589,13 @@ User's original request: "${message}"`;
           // sees `update_rfi` and cannot see `create_rfi`, which is the whole
           // point of narrowing it in the first place.
           const followUpSystemPrompt = finalSystemPrompt;
+          // A plan turn has already grounded itself; the only action the app
+          // still needs is the proposal. Offer that ONE native schema so a
+          // provider cannot keep choosing searches forever (measured live).
+          const followUpNativeTools = toolsForProposalFollowUp(
+            capability.target,
+            cloudNativeTools,
+          );
 
           // ...and it runs on the SAME model the turn was routed to. This was
           // hardcoded to `ollamaService`, so a cloud turn silently handed its
@@ -5667,7 +5695,7 @@ User's original request: "${message}"`;
                 temperature: 0.2,
                 maxTokens: 1200,
                 taskProfile: followUpTaskProfile,
-                tools: cloudNativeTools,
+                tools: followUpNativeTools,
                 allowedRecipients: followUpAuthorization.recipients,
                 signal,
                 onProviderMetadata: captureProviderMetadata,
@@ -5689,7 +5717,7 @@ User's original request: "${message}"`;
                 temperature: 0.2,
                 maxTokens: 1200,
                 taskProfile: followUpTaskProfile,
-                tools: cloudNativeTools,
+                tools: followUpNativeTools,
                 allowedRecipients: followUpAuthorization.recipients,
               });
               followUpRaw = followUpCloud.response || '';
