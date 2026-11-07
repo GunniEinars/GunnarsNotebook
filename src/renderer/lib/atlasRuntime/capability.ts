@@ -1563,6 +1563,10 @@ export function renderCapabilityForPrompt(
         '(for an RFI: subject, question, sentTo; for a risk or task: title, description/priority as relevant).',
         'For a TASK include assignee, dueDate as YYYY-MM-DD, and priority when the evidence supports them — omit a',
         'field rather than inventing one. The application validates every item and shows the user the complete plan.',
+        reg === 'task'
+          ? 'When one proposed task must wait for another, set "dependsOn" on the DEPENDENT item to the other item NUMBER in this plan (1-based, e.g. [3]) or its exact title. ' +
+            'For a dependency on a task that already exists, put its id in "dependencies". Never invent an id or a predecessor.'
+          : '',
         'This is a PROPOSAL ONLY: do NOT call any create_* tool, do NOT claim anything was created, and do NOT say you saved anything. ' +
           'The application records the proposal set with its own ids; the user accepts it later with "create the first two" or "create them".',
         'These are DRAFTS the user reviews before anything is created: propose the records the request and the project context support, ' +

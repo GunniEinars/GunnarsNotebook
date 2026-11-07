@@ -74,3 +74,29 @@ export function toolsForProposalFollowUp<T extends { function?: { name?: string 
   const narrowed = tools.filter((t) => t.function?.name === 'propose_canonical_records');
   return narrowed.length > 0 ? narrowed : [...tools];
 }
+
+/**
+ * The `tool_choice` for a PROPOSAL follow-up (2026-11-07).
+ *
+ * A prompt obligation is advisory, and a provider that decides to answer a plan
+ * request with prose has ignored it — measured live on DeepSeek Direct: the
+ * proposal-only schema was offered, the obligation was stated, and the follow-up
+ * still returned raw search text. Naming the function in the request is the
+ * mechanism the provider actually honours. It is safe because the named tool is
+ * a READ that stores a PROPOSAL SET: creating rows is still a separate, explicit
+ * user approval. Returns `undefined` (⇒ `auto`) unless the proposal schema is
+ * actually offered, so a provider is never sent a choice it cannot satisfy.
+ */
+export function proposalToolChoiceForFollowUp<T extends { function?: { name?: string } }>(
+  capabilityTarget: string | undefined,
+  tools: readonly T[],
+): 'required' | undefined {
+  if (capabilityTarget !== 'propose_canonical_records') return undefined;
+  if (!tools.some((t) => t.function?.name === 'propose_canonical_records')) return undefined;
+  // `required` rather than a NAMED function: the follow-up offers ONLY the
+  // proposal schema, so requiring a call forces exactly that tool. Measured live
+  // 2026-11-07: DeepSeek Direct accepted a named `tool_choice` with thinking
+  // disabled and still answered in prose; `required` is the stronger form the
+  // OpenAI-compatible contract defines for "must call one of these tools".
+  return 'required';
+}

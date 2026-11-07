@@ -102,6 +102,14 @@ async function applyReasoning(
   model: string,
   options?: CloudChatOptions,
 ): Promise<string | null> {
+  // One explicit request may need reasoning OFF: a forced `tool_choice` is
+  // rejected by DeepSeek Direct in thinking mode. `mapReasoning(body, null)`
+  // is the provider's own non-thinking form (`thinking: {type:'disabled'}`).
+  if (options?.disableReasoning) {
+    if (profile.mapReasoning) profile.mapReasoning(body, null);
+    applyCompletionBudget(body, profile.provider, model, null);
+    return null;
+  }
   const resolution = await resolveReasoningForRequest({
     provider: profile.provider,
     model,
@@ -198,7 +206,9 @@ export async function openAiStyleChat(
   };
   if (options?.tools?.length) {
     body.tools = options.tools;
-    body.tool_choice = 'auto';
+    // `auto` unless the application has settled that ONE tool is the only
+    // remaining action (the proposal follow-up). Never widens authority.
+    body.tool_choice = options?.toolChoice ?? 'auto';
   }
   const reasoningEffort = await applyReasoning(body, profile, model, options);
 
@@ -328,7 +338,7 @@ export async function* openAiStyleStream(
   };
   if (options?.tools?.length) {
     requestBody.tools = options.tools;
-    requestBody.tool_choice = 'auto';
+    requestBody.tool_choice = options?.toolChoice ?? 'auto';
   }
   const reasoningEffort = await applyReasoning(requestBody, profile, model, options);
   // Report the effort the transport actually resolved. The compatibility

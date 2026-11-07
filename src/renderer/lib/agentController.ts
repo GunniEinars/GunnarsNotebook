@@ -321,8 +321,13 @@ import {
   MAX_TOOL_ITERATIONS,
   TOOL_LOOP_TIME_BUDGET_MS,
   proposalFollowUpObligation,
+  proposalToolChoiceForFollowUp,
   toolsForProposalFollowUp,
 } from './atlasRuntime/toolLoop';
+import {
+  parseStructuredProposal,
+  proposalStructuredIntakeInstruction,
+} from './atlasRuntime/proposalIntake';
 import {
   cloudAttribution,
   localAttribution,
@@ -5448,6 +5453,13 @@ export class AgentController {
       const LOOP_TIME_BUDGET_MS = TOOL_LOOP_TIME_BUDGET_MS;
       const loopStartedAt = Date.now();
       let iteration = 0;
+      // ONE bounded corrective attempt when a task-plan turn returns neither the
+      // tool call nor a valid structured plan. A provider may accept
+      // `tool_choice: 'required'` and still answer in text (measured live on
+      // DeepSeek Direct); the retry is inside the existing 3-iteration / 90 s
+      // budget, so it can never loop. After it, the app says truthfully that the
+      // plan was not produced.
+      let proposalFollowUpRetried = false;
       const toolResultsForLoop = confirmParts; // Results from the initial execution
 
       while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0 && !signal?.aborted) {
@@ -5543,12 +5555,28 @@ export class AgentController {
           capability.target,
           executedToolCalls.map((tc) => tc.name),
         );
+        // Provider-independent structured intake is enabled ONLY for the
+        // task-plan capability the router already settled. A different proposal
+        // register keeps the existing tool/obligation path; this is never a
+        // general "parse JSON from chat" mode.
+        const structuredTaskPlanEligible =
+          outstandingProposalObligation.length > 0 && capability.proposalRegister === 'task';
+        const structuredPlanInstruction = structuredTaskPlanEligible
+          ? proposalStructuredIntakeInstruction('task', {
+              corrective: proposalFollowUpRetried,
+            })
+          : '';
         // The follow-up performs the WRITE when the first leg only grounded, so
         // it carries the document profile (and its large output floor) for a
         // create. A tool-turn bound of 1,200 tokens truncated exactly the
         // document this loop exists to produce.
         const followUpTaskProfile: 'tool_use' | 'document_generation' =
           capability.target === 'create_artifact' ? 'document_generation' : 'tool_use';
+        // A structured plan is visible JSON, not reasoning: the whole task set
+        // (titles, owners, dates, dependencies) must fit, and 1,200 tokens
+        // truncated exactly the plan this loop exists to produce. Reasoning is
+        // disabled for the forced proposal request, so this is all visible.
+        const followUpMaxTokens = structuredTaskPlanEligible ? 2400 : 1200;
         // Build a follow-up prompt asking the model what to do with the results
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
@@ -5560,7 +5588,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}${outstandingDocumentObligation}${outstandingProposalObligation}
+}${outstandingDocumentObligation}${outstandingProposalObligation}${structuredPlanInstruction}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -5595,6 +5623,15 @@ User's original request: "${message}"`;
           const followUpNativeTools = toolsForProposalFollowUp(
             capability.target,
             cloudNativeTools,
+          );
+          // A prompt obligation is advisory; naming the proposal function is the
+          // mechanism a provider honours. Measured live: the proposal-only
+          // schema was offered and the model still answered a plan request with
+          // prose, so the plan needed a second turn. The named tool is a READ and
+          // applying its set is still a separate, explicit approval.
+          const followUpToolChoice = proposalToolChoiceForFollowUp(
+            capability.target,
+            followUpNativeTools,
           );
 
           // ...and it runs on the SAME model the turn was routed to. This was
@@ -5693,9 +5730,14 @@ User's original request: "${message}"`;
               let acc = '';
               for await (const chunk of dispatchCloudService(followUpAuthorization).streamChat(continuationMessages, {
                 temperature: 0.2,
-                maxTokens: 1200,
+                maxTokens: followUpMaxTokens,
                 taskProfile: followUpTaskProfile,
                 tools: followUpNativeTools,
+                toolChoice: followUpToolChoice,
+                // DeepSeek Direct rejects a forced tool_choice while thinking is
+                // enabled; this structured proposal call is extraction, so the
+                // ONE request runs with reasoning off (never the user's setting).
+                disableReasoning: followUpToolChoice !== undefined,
                 allowedRecipients: followUpAuthorization.recipients,
                 signal,
                 onProviderMetadata: captureProviderMetadata,
@@ -5715,9 +5757,11 @@ User's original request: "${message}"`;
               // old `tools: []` while keeping ONE tools expression in the file.
               const followUpCloud = await dispatchCloudService(followUpAuthorization).chat(followUpPrompt, followUpSystemPrompt, {
                 temperature: 0.2,
-                maxTokens: 1200,
+                maxTokens: followUpMaxTokens,
                 taskProfile: followUpTaskProfile,
                 tools: followUpNativeTools,
+                toolChoice: followUpToolChoice,
+                disableReasoning: followUpToolChoice !== undefined,
                 allowedRecipients: followUpAuthorization.recipients,
               });
               followUpRaw = followUpCloud.response || '';
@@ -5778,16 +5822,93 @@ User's original request: "${message}"`;
           }
 
           if (followUpToolCalls.length === 0) {
-            // No more tools — the model summarized the results
-            const summary = this.extractPrefixBeforeFirstAction(followUpContent);
-            if (summary && summary.length > 5) {
-              yield `\n\n${summary}`;
-              fullContent += '\n\n' + summary;
-              // MODEL-authored follow-up prose — the half of the visible
-              // response the claim check is entitled to judge.
-              modelOwnedParts.push(summary);
+            // ── Provider-independent structured task-plan intake ────────────
+            //
+            // A provider may ignore `tool_choice: 'required'` entirely. The SAME
+            // plan is then accepted from ONE explicitly delimited block, parsed
+            // strictly and normalised into the ONE canonical proposal tool. It
+            // creates nothing: the plan still goes through the review card and a
+            // later, explicit approval.
+            if (structuredTaskPlanEligible) {
+              const intake = parseStructuredProposal(followUpContent, 'task');
+              if (intake.ok && intake.args) {
+                appLog('[Atlas]', 'Structured task plan intake accepted', {
+                  iteration,
+                  target: useCloud ? 'cloud' : 'local',
+                  items: intake.args.items.length,
+                });
+                followUpToolCalls = [
+                  {
+                    id: `structured-plan-${Date.now()}-${iteration}`,
+                    name: 'propose_canonical_records',
+                    args: intake.args,
+                    source: 'structured',
+                  },
+                ];
+              } else if (!proposalFollowUpRetried) {
+                proposalFollowUpRetried = true;
+                appWarn(
+                  '[Atlas]',
+                  'Structured task plan was not accepted; making ONE corrective attempt',
+                  {
+                    iteration,
+                    target: useCloud ? 'cloud' : 'local',
+                    code: intake.code,
+                  }
+                );
+                continue;
+              } else {
+                const notProduced =
+                  `The task plan was NOT produced: ${intake.reason}. ` +
+                  'Nothing was changed and no tasks were invented. Ask me to prepare the plan again, ' +
+                  'or give me the tasks explicitly.';
+                appWarn('[Atlas]', 'Structured task plan refused after one corrective attempt', {
+                  iteration,
+                  target: useCloud ? 'cloud' : 'local',
+                  code: intake.code,
+                  chars: followUpContent.length,
+                });
+                yield `\n\n${notProduced}`;
+                fullContent += '\n\n' + notProduced;
+                noteAppOwned(notProduced);
+                break;
+              }
+            } else if (outstandingProposalObligation && !proposalFollowUpRetried) {
+              // A non-task proposal turn owed a set. The raw grounding text is
+              // NOT a plan: retry once, then say so plainly rather than letting
+              // search output read as the plan.
+              proposalFollowUpRetried = true;
+              appWarn('[Atlas]', 'Proposal follow-up returned prose; retrying once with the proposal forced', {
+                iteration,
+                target: useCloud ? 'cloud' : 'local',
+              });
+              continue;
+            } else if (outstandingProposalObligation) {
+              const notProduced =
+                'The plan was NOT produced on this turn. Nothing was changed and no records were invented. ' +
+                'Ask me to prepare the plan again, or give me the items explicitly.';
+              appWarn('[Atlas]', 'Proposal follow-up returned prose; no proposal set was created', {
+                iteration,
+                target: useCloud ? 'cloud' : 'local',
+                chars: followUpContent.length,
+              });
+              yield `\n\n${notProduced}`;
+              fullContent += '\n\n' + notProduced;
+              noteAppOwned(notProduced);
+              break;
             }
-            break;
+            if (followUpToolCalls.length === 0) {
+              // No more tools — the model summarized the results
+              const summary = this.extractPrefixBeforeFirstAction(followUpContent);
+              if (summary && summary.length > 5) {
+                yield `\n\n${summary}`;
+                fullContent += '\n\n' + summary;
+                // MODEL-authored follow-up prose — the half of the visible
+                // response the claim check is entitled to judge.
+                modelOwnedParts.push(summary);
+              }
+              break;
+            }
           }
 
           // Execute the follow-up tool calls

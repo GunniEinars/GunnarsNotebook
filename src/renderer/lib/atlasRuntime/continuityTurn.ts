@@ -164,6 +164,15 @@ export function decideContinuityTurn(input: {
   // is unaffected.
   if (parseTaskBatchRequest(message).isBatch) return NONE;
 
+  // A NEW PROPOSAL request is also a turn of its own. Found in native
+  // acceptance 2026-11-07: "Review these requirements and prepare a project task
+  // plan. Show me the plan first; do not create anything." was answered with an
+  // older, exhausted set ("Proposal set P1 — 8 proposed task … already created")
+  // because the generic `show` cue matched. The new plan never reached the model.
+  // An approval ("Create them.", "Create the first two.") is not a proposal
+  // request, so it is unaffected.
+  if (intent.proposal === true) return NONE;
+
   // Stage 1 wins: an explicit no-write fence is never turned into an apply.
   const noWrite = intent.noWrite === true;
 

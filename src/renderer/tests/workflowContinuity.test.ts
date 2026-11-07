@@ -260,6 +260,30 @@ describe('continuityTurn — decisions', () => {
     expect(d.itemIds).toEqual(['P1.1', 'P1.2']);
   });
 
+  it('a NEW plan request is never answered with an older proposal set', () => {
+    // Native acceptance 2026-11-07: "Show me the plan first" matched the generic
+    // show cue, so an exhausted set answered a brand-new plan request and the
+    // model never ran. A new proposal request is its own turn.
+    const { state } = withRfis();
+    const d = decide(
+      'Review these requirements and prepare a project task plan. Show me the plan first; do not create anything.',
+      state
+    );
+    expect(d.mode).toBe('none');
+    // The bare approval is still a continuation of the reviewed set.
+    expect(decide('Create them.', state).mode).toBe('apply');
+  });
+
+  it('a follow-up task-plan request with a hyphenated noun is still a NEW plan', () => {
+    const message =
+      'Prepare another two-task plan from the programme in the requirements: one task for planning approval, ' +
+      'and one for the tender issue which must depend on it. Show me the plan first; do not create anything.';
+    const intent = classifyTurn(message);
+    expect(intent.proposal).toBe(true);
+    const { state } = withRfis();
+    expect(decideContinuityTurn({ message, intent, state, activeProjectId: P1 }).mode).toBe('none');
+  });
+
   it('applies the whole open set on "create them"', () => {
     const { state } = withRfis();
     const d = decide('Create them.', state);

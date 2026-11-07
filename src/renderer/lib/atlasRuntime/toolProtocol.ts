@@ -29,7 +29,13 @@ import { decodeNativeToolCalls } from '../toolSchemas';
 import { isWriteOperationName } from '../writePredicate';
 import type { CloudChatMessage } from '../cloudMessages';
 
-export type ToolCallSource = 'native' | 'textual';
+/**
+ * `structured` is the provider-independent task-plan intake: ONE explicitly
+ * delimited JSON block normalised into the proposal tool. It is neither a
+ * provider-native call nor a ```action block, and keeping it distinct means the
+ * native tool-result continuation is never fed an id the provider never issued.
+ */
+export type ToolCallSource = 'native' | 'textual' | 'structured';
 
 /** The one shape both channels produce before authorization/execution. */
 export interface NormalizedAtlasToolCall {

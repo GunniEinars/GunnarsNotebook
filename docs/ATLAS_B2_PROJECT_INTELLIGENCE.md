@@ -635,3 +635,81 @@ report the user was looking at into the existing work-product library.
   project Work Products tab and the Notebook workspace → restart → revise → idempotent retry → no
   publication → decoy isolated → production byte-identical). Evidence:
   `docs/acceptance-evidence/2026-11-06-durable-weekly-report/REPORT.md`.
+
+---
+
+## 2026-11-07 — real DeepSeek project-manager acceptance (builder, uncommitted)
+
+The configured DeepSeek Direct route was exercised live on six synthetic engineering
+documents through the real app: **170 assertions / 0 application failures / 2 model-quality
+misses**. The weekly-report path passed end to end — the REAL Status Update dialog generated,
+the app-owned Recorded Decisions section carried the decision note, Save produced a draft
+Work Product with the decision in its source manifest, revision 2 appended after a task and a
+second decision changed, and **revision 1 remained byte-identical**. The project's Work
+Products tab reopened the artifact from its own project (no Notebook requirement).
+
+The run also proved a 9-task plan proposed with zero rows before approval, applied exactly
+once after approval; risk, decision-as-note and profile writes; and the cost estimate saved
+by Atlas to the project cost Notebook with the exact estimate id in the document metadata.
+Four application integration defects were fixed (cost-estimate chat authority, proposal
+follow-up obligation/tool narrowing, `framkvæmdu það ekki` no-write fence, and the continuity
+"show" hijack caused by `list_cost_estimates`). Remaining model-quality gap: the generated
+plan carried dates but no owners or stored task dependencies. Evidence:
+`docs/acceptance-evidence/2026-11-07-real-deepseek-project-manager/REPORT.md`.
+
+**Latest clean rerun (same source).** The authoritative DB after the run holds **9 tasks
+with 9 owners, 9 dates and 0 dependencies**, and a replay creates nothing (9→9). The model
+proposed on the **first approval turn** rather than the plan turn, so a second approval
+applied the set; the first approval did not apply. The earlier run (preserved as
+`real-deepseek-project-manager.pre-cleanup-run.json`) had 0 application failures but no
+owners. The workload is correct and exactly-once; the verdict remains **PARTIAL** for the
+two-approval flow and the dependency gap. Next: pin the proposal schema with `tool_choice`
+on a prose proposal follow-up, and resolve proposal dependencies by item title/index.
+
+### 2026-11-07 closeout (uncommitted; Part A committed at `f78ba2f`)
+
+The four integration corrections are committed. The three remaining gaps were investigated and
+addressed at the application layer:
+
+- **One-proposal/one-approval:** routing is correct; the live provider is the limit. A named
+  `tool_choice` is rejected by DeepSeek in thinking mode (HTTP 400), so the proposal follow-up
+  now disables reasoning for that ONE request, offers only the proposal schema, requires a tool
+  call and retries once. If the model still answers prose, the app says the plan was NOT
+  produced and changes nothing — search text is never accepted as a plan. Live, DeepSeek
+  proposed on the next turn and 7 tasks applied exactly once (0 → 7; replay 7 → 7).
+- **Dependencies:** `insert_task_row` hard-coded `"[]"` for `dependencies`/`tags`; it now
+  writes them. Batch create accepts same-project existing ids and batch-local
+  `dependencyIndexes` resolved inside the same transaction, refusing cycles, self, missing and
+  cross-project references. Live, the model wrote dependencies in prose but emitted no
+  `dependsOn` (0/7).
+- **Source grounding:** the provenance question now enters RAG, and retrieval renders the
+  owning document's name (`**Document: …**`). Live, retrieval results show the document name;
+  the fresh-conversation turn did not retrieve and was corrected.
+
+Verdicts remain **PARTIAL** for all three, with the application capability proven by tests and
+the limits attributed to the live model/harness rather than data corruption.
+
+### 2026-11-07 final increment — provider-independent structured planning (supersedes the verdicts)
+
+The application no longer depends on `tool_choice` compliance. `atlasRuntime/proposalIntake.ts`
+accepts ONE `atlas-plan-json` fenced block that is the WHOLE reply and normalises it into the
+existing `propose_canonical_records` handler (same review card, one approval, batch apply,
+idempotency, lifecycle, consent). A native call still wins; one bounded corrective request is
+allowed; after it the app says the plan was NOT produced and writes nothing.
+
+Reviewed dependencies bind to canonical proposal item ids once, against the full plan;
+`planProposalTaskApply` resolves subset approvals to a batch sibling, an already-created id, or
+blocks the dependent truthfully. `task_update` now persists `dependencies`/`tags`, and
+create/update/batch validate existence, same project and self at the persistence boundary. A NEW
+proposal request can no longer be answered with an older exhausted set, and `detectRAGQuery`
+recognises "this project's documents".
+
+Evidence: native fixture **90/90** on the final binary (`23FAC998…0430BD`); live DeepSeek Direct
+**25/25** (first-turn plan grounded in `requirements.md` REQ-01/02/03, zero pre-approval writes,
+one approval created exactly the reviewed 3, replay zero, explicit dependency
+proposed/reviewed/persisted, fresh-conversation citation, denial sent nothing), 7 requests /
+94,745 input / 2,684 output / $0.00857; two dependency-omitting live runs preserved as model
+variance. Full renderer 9,476 passed / 1 pre-existing U+000C evidence failure / 25 skipped; Rust
+833/0/13; tsc 0; changed-file ESLint 0 errors. Verdicts: **ONE-PROPOSAL / ONE-APPROVAL
+ACCEPTED**, **TASK DEPENDENCIES ACCEPTED**, **FRESH-CONVERSATION GROUNDING ACCEPTED**. Report:
+`docs/acceptance-evidence/2026-11-07-structured-planning-live/REPORT.md`.

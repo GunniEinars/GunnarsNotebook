@@ -172,6 +172,21 @@ export interface CloudService {
   ping(): Promise<boolean>;
 }
 
+/**
+ * How the provider should choose among the offered tools.
+ *
+ * `auto` is the normal contract. Naming ONE function is for the narrow case
+ * where the APPLICATION has already settled that this request's only remaining
+ * action is that tool — the proposal follow-up (2026-11-07). It is never used
+ * to widen authority: the named tool is a read, and applying its result is still
+ * a separate, explicit user approval.
+ */
+export type CloudToolChoice =
+  | 'auto'
+  | 'none'
+  | 'required'
+  | { type: 'function'; function: { name: string } };
+
 export interface CloudChatOptions {
   model?: string;
   systemPrompt?: string;
@@ -192,6 +207,25 @@ export interface CloudChatOptions {
   reasoning?: ReasoningRequestSignals;
   /** Native tool schemas (OpenAI format) for function calling */
   tools?: object[];
+  /**
+   * Provider tool choice. Omitted ⇒ `auto` exactly as before. The proposal
+   * follow-up names `propose_canonical_records` so a provider that ignores the
+   * obligation cannot answer a plan request with prose (measured live on
+   * DeepSeek Direct, 2026-11-07). Support is transport-specific: the
+   * OpenAI-compatible and OpenRouter transports honour it; a route that does
+   * not support it simply ignores the field.
+   */
+  toolChoice?: CloudToolChoice;
+  /**
+   * Force this ONE request to run without provider reasoning.
+   *
+   * DeepSeek Direct rejects a forced `tool_choice` while thinking is enabled
+   * ("Thinking mode does not support this tool_choice"), so the proposal
+   * follow-up — a structured extraction with a named function — must turn it off.
+   * Deliberately per-request and explicit; it never changes the user's reasoning
+   * setting and applies to no other call.
+   */
+  disableReasoning?: boolean;
   /**
    * Base64 data URLs (data:image/...;base64,...) to attach as multimodal content.
    * OpenRouter and Gemini support this; OllamaAdapter silently ignores it.

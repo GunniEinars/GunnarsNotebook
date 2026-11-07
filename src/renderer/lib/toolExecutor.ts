@@ -189,7 +189,11 @@ import { parseIsoDay } from './calendarSense';
 import { formatDate, formatTime, toIsoDate } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
-import { validateTaskBatch } from './taskBatch';
+import {
+  bindProposalDependencies,
+  planProposalTaskApply,
+  validateTaskBatch,
+} from './taskBatch';
 import {
   applyPriceIndex,
   diffEstimates,
@@ -8627,19 +8631,31 @@ export class ToolExecutor {
 
               const kbId = typeof r.__kbId === 'string' ? r.__kbId : '';
               let provenance = UNRESOLVED_RETRIEVAL_PROVENANCE;
+              // The OWNING document row, resolved from the result's trusted
+              // identity. Its NAME is what the user means by "which document":
+              // rendering only the chunk's section title left the model unable
+              // to name a source even when it had found the right text
+              // (measured live 2026-11-07).
+              let owningDocument: RetrievedDocument | null = null;
               if (kbId) {
                 const docs = await loadKbDocs(kbId);
-                const owning = resolveRetrievedDocument(docs, {
+                owningDocument = resolveRetrievedDocument(docs, {
                   documentId: r.source === 'legacy_document' ? r.id : undefined,
                   assetId: typeof r.assetId === 'string' ? r.assetId : undefined,
                 });
                 provenance = renderRetrievedDocumentProvenance(
-                  owning,
+                  owningDocument,
                   kbLineageCache.get(kbId) ?? null
                 );
               }
+              const documentLine =
+                owningDocument?.name && String(owningDocument.name).trim()
+                  ? `**Document: ${String(owningDocument.name).trim()}**\n`
+                  : '';
 
-              renderedLines.push(`**${r.name}**${metaLine}\n${provenance}\n${r.preview}`);
+              renderedLines.push(
+                `${documentLine}**${r.name}**${metaLine}\n${provenance}\n${r.preview}`
+              );
             }
             const matchesText = renderedLines.join('\n\n');
 
@@ -8656,7 +8672,12 @@ export class ToolExecutor {
                   : 'keyword search';
 
             return {
-              content: `Found ${uniqueMatches.length} matching document(s) across ${kbIds.length} notebook(s) using ${searchMethod}:\n\n${matchesText}`,
+              content:
+                `Found ${uniqueMatches.length} matching document(s) across ${kbIds.length} notebook(s) using ${searchMethod}:\n\n` +
+                `${matchesText}\n\n` +
+                'When you answer from these results, name the source document(s) shown above exactly as stored ' +
+                '(the "Document:" line). Never invent or guess a document name. A project register row is not ' +
+                'a source document; cite a document only from these results.',
             };
           }
 
@@ -9871,13 +9892,45 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const convId = context?.sessionId || 'default';
           const proposalProjectId = context?.projectId ?? context?.namedProjectId ?? context?.lastCreatedProjectId;
           const baseState = (await loadWorkflowState(convId)) ?? emptyWorkflowState();
-          const { state: nextState, set: proposalSet } = recordProposalSet(baseState, {
+          const recorded = recordProposalSet(baseState, {
             kind: regKey,
             objective: typeof toolCall.args?.objective === 'string' ? toolCall.args.objective : undefined,
             items: proposalItems,
             sourceTurnId: context?.turnId,
             projectId: proposalProjectId,
           });
+          let nextState = recorded.state;
+          let proposalSet = recorded.set;
+          // ── Bind reviewed dependencies ONCE, against the FULL plan ─────────
+          //
+          // The review card numbers the plan 1..N. Resolving `dependsOn` later,
+          // against whichever SUBSET the user approves ("create the first two"),
+          // silently re-aims the same token at a different task and can attach a
+          // predecessor nobody approved. The canonical binding is stored WITH the
+          // reviewed plan, so every later approval resolves against what the user
+          // saw. An unresolvable token is recorded as a problem, never dropped.
+          if (regKey === 'task') {
+            const binding = bindProposalDependencies(
+              proposalSet.items.map((item) => item.payload as Record<string, unknown>),
+              proposalSet.items.map((item) => item.itemId)
+            );
+            const boundItems = proposalSet.items.map((item, index) => {
+              const refs = binding.refs[index];
+              const problem = binding.problems[index];
+              if ((!refs || refs.length === 0) && !problem) return item;
+              const payload: Record<string, unknown> = { ...item.payload };
+              if (refs && refs.length > 0) payload.dependsOnItemIds = [...refs];
+              if (problem) payload.dependencyProblem = problem.message;
+              return { ...item, payload };
+            });
+            proposalSet = { ...proposalSet, items: boundItems };
+            nextState = {
+              ...nextState,
+              proposalSets: nextState.proposalSets.map((s) =>
+                s.setId === proposalSet.setId ? proposalSet : s
+              ),
+            };
+          }
           const persisted = await saveWorkflowState(convId, nextState);
           let lines = proposalSet.items.map((i, n) => `${n + 1}. ${i.title} [${i.itemId}]`);
           let planHeader = `Proposed ${proposalSet.items.length} ${regKey} — NOTHING was created yet.`;
@@ -9938,16 +9991,57 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (due) bits.push(`due ${due}`);
               const priority = String(payload.priority ?? '').trim();
               if (priority) bits.push(`priority ${priority}`);
+              // Part C: a predecessor the plan carries is shown BEFORE approval,
+              // so the plan the user reviews is the plan that will be written.
+              // The canonical binding (proposal item ids) is shown by the SAME
+              // 1-based number and title the user sees; the model's raw token is
+              // only a fallback for an older set.
+              const refDeps = Array.isArray(payload.dependsOnItemIds)
+                ? (payload.dependsOnItemIds as unknown[]).filter(
+                    (v): v is string => typeof v === 'string' && v.length > 0
+                  )
+                : [];
+              if (refDeps.length > 0) {
+                bits.push(
+                  `depends on ${refDeps
+                    .map((id) => {
+                      const targetIndex = proposalSet.items.findIndex((i) => i.itemId === id);
+                      return targetIndex >= 0
+                        ? `#${targetIndex + 1} "${proposalSet.items[targetIndex].title}"`
+                        : id;
+                    })
+                    .join(', ')}`
+                );
+              } else {
+                const siblingDeps = Array.isArray(payload.dependsOn) ? payload.dependsOn : [];
+                if (siblingDeps.length > 0) {
+                  bits.push(
+                    `depends on ${siblingDeps
+                      .map((v) => (typeof v === 'number' ? `#${v}` : String(v)))
+                      .join(', ')}`
+                  );
+                }
+              }
+              const existingDeps = Array.isArray(payload.dependencies) ? payload.dependencies : [];
+              if (existingDeps.length > 0) {
+                bits.push(`depends on ${existingDeps.length} existing task${existingDeps.length === 1 ? '' : 's'}`);
+              }
               if (Array.isArray(item.sourceIds) && item.sourceIds.length > 0) {
                 bits.push(`${item.sourceIds.length} source${item.sourceIds.length === 1 ? '' : 's'}`);
               }
               const blocked = planCheck.blocked.find((b) => b.index === index);
               const duplicate = planCheck.duplicates.find((d) => d.index === index);
-              const flag = blocked
-                ? `  ⚠ ${blocked.message}`
-                : duplicate
-                  ? '  ⚠ a task with this title, owner and due date already exists'
+              const dependencyProblem =
+                typeof payload.dependencyProblem === 'string' && payload.dependencyProblem.trim()
+                  ? payload.dependencyProblem.trim()
                   : '';
+              const flag = dependencyProblem
+                ? `  ⚠ ${dependencyProblem}`
+                : blocked
+                  ? `  ⚠ ${blocked.message}`
+                  : duplicate
+                    ? '  ⚠ a task with this title, owner and due date already exists'
+                    : '';
               return `${index + 1}. ${item.title}${bits.length ? ` — ${bits.join(' · ')}` : ''} [${item.itemId}]${flag}`;
             });
             planHeader =
@@ -9957,6 +10051,25 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             if (planCheck.blocked.length > 0 || planCheck.duplicates.length > 0) {
               planNotes =
                 '\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.';
+            }
+            // Absence of a dependency is not evidence of independence. Never let
+            // a multi-task plan read as a complete dependency graph when the
+            // model proposed none: sequencing stays unconfirmed unless the
+            // evidence actually states it.
+            const anyDependencies = proposalSet.items.some((entry) => {
+              const value = (entry.payload ?? {}) as Record<string, unknown>;
+              return (
+                (Array.isArray(value.dependsOn) && value.dependsOn.length > 0) ||
+                (Array.isArray(value.dependsOnItemIds) && value.dependsOnItemIds.length > 0) ||
+                (Array.isArray(value.dependencies) && value.dependencies.length > 0)
+              );
+            });
+            if (proposalSet.items.length > 1 && !anyDependencies) {
+              planNotes +=
+                '\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.';
+            } else if (anyDependencies) {
+              planNotes +=
+                '\nDependencies are shown above; nothing is linked until you approve the plan.';
             }
           }
           return {
@@ -10066,48 +10179,91 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 metadata: { notApplied: true },
               };
             }
-            const batch = await this.applyTaskBatch({
-              projectId: batchProjectId,
-              rawTasks: pending.map((item) => ({ ...item.payload })),
-              mode: 'approved',
-              context,
-              workingSet,
-            });
+            // Resolve the reviewed dependencies against the FULL proposal and
+            // this approval's selection. A predecessor already created in an
+            // earlier approval becomes an EXISTING id; a sibling approved now
+            // becomes a position in this batch; anything not approved blocks the
+            // dependent instead of creating an unlinked task (2026-11-07).
+            const applyPlan = planProposalTaskApply(
+              set.items.map((item) => ({
+                itemId: item.itemId,
+                title: item.title,
+                payload: (item.payload ?? {}) as Record<string, unknown>,
+                state: item.state,
+                ...(item.appliedRef ? { appliedRef: item.appliedRef } : {}),
+              })),
+              pending.map((item) => item.itemId)
+            );
             let taskState = state;
             const now = Date.now();
-            pending.forEach((item, position) => {
-              const outcome = batch.outcomes.find((o) => o.index === position);
-              if (!outcome) return;
-              if (outcome.status === 'created' || outcome.status === 'already_exists') {
-                const ref = outcome.task?.id
-                  ? {
-                      kind: 'task',
-                      id: String(outcome.task.id),
-                      label: String(outcome.task.title ?? item.title),
-                    }
-                  : outcome.existingId
-                    ? { kind: 'task', id: outcome.existingId, label: item.title }
-                    : undefined;
-                taskState = markProposalItemApplied(taskState, set.setId, item.itemId, ref, now);
-              } else {
-                taskState = markProposalItemFailed(
-                  taskState,
-                  set.setId,
-                  item.itemId,
-                  String(outcome.message ?? 'not created').slice(0, 200),
-                  now
-                );
-              }
-            });
+            for (const blocked of applyPlan.blocked) {
+              taskState = markProposalItemFailed(
+                taskState,
+                set.setId,
+                blocked.itemId,
+                String(blocked.message).slice(0, 200),
+                now
+              );
+            }
+            const batch =
+              applyPlan.rawTasks.length > 0
+                ? await this.applyTaskBatch({
+                    projectId: batchProjectId,
+                    rawTasks: applyPlan.rawTasks,
+                    mode: 'approved',
+                    context,
+                    workingSet,
+                  })
+                : null;
+            if (batch) {
+              applyPlan.itemIds.forEach((itemId, position) => {
+                const item = pending.find((entry) => entry.itemId === itemId);
+                if (!item) return;
+                const outcome = batch.outcomes.find((o) => o.index === position);
+                if (!outcome) return;
+                if (outcome.status === 'created' || outcome.status === 'already_exists') {
+                  const ref = outcome.task?.id
+                    ? {
+                        kind: 'task',
+                        id: String(outcome.task.id),
+                        label: String(outcome.task.title ?? item.title),
+                      }
+                    : outcome.existingId
+                      ? { kind: 'task', id: outcome.existingId, label: item.title }
+                      : undefined;
+                  taskState = markProposalItemApplied(taskState, set.setId, itemId, ref, now);
+                } else {
+                  taskState = markProposalItemFailed(
+                    taskState,
+                    set.setId,
+                    itemId,
+                    String(outcome.message ?? 'not created').slice(0, 200),
+                    now
+                  );
+                }
+              });
+            }
             const taskPersisted = await saveWorkflowState(convId, taskState);
+            const blockedLines = applyPlan.blocked.map((b) => `${b.title} — ${b.message}`);
+            const blockedNote =
+              blockedLines.length > 0
+                ? ` Not approved in this batch: ${blockedLines.join(' | ')}.`
+                : '';
             return {
-              content: batch.content,
+              content: batch
+                ? `${batch.content}${blockedNote}`
+                : `No tasks were created.${blockedNote} Nothing was changed.`,
               metadata: {
-                ...batch.metadata,
+                ...(batch?.metadata ?? { notApplied: true }),
                 workflowApply: {
                   setId: set.setId,
-                  batchId: batch.batchId,
+                  ...(batch?.batchId ? { batchId: batch.batchId } : {}),
                   persisted: taskPersisted,
+                  blockedDependencies: applyPlan.blocked.map((b) => ({
+                    itemId: b.itemId,
+                    code: b.code,
+                    message: b.message,
+                  })),
                 },
               },
             };
@@ -15378,7 +15534,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
     // presents the SAME id and the native transaction returns the rows it
     // already wrote instead of inserting them again.
     const identity = validation.items
-      .map((item) => `${item.title}|${item.assignee ?? ''}|${item.dueDate ?? ''}|${item.priority}`)
+      .map((item) => {
+        // Dependencies are part of what was approved. A dependency-free batch
+        // keeps its previous content id byte-for-byte (so an existing replay is
+        // unchanged); a batch that carries them binds them into its identity.
+        const depPart =
+          item.dependencies?.length || item.dependencyIndexes?.length
+            ? `|dep:${(item.dependencies ?? []).join(',')}|idx:${(item.dependencyIndexes ?? []).join(',')}`
+            : '';
+        return `${item.title}|${item.assignee ?? ''}|${item.dueDate ?? ''}|${item.priority}${depPart}`;
+      })
       .join('\u0001');
     let hash = 0xcbf29ce484222325n;
     const prime = 0x100000001b3n;
@@ -15402,6 +15567,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           priority: item.priority,
           status: item.status,
           ...(item.estimatedHours !== undefined ? { estimatedHours: item.estimatedHours } : {}),
+          // Part C (2026-11-07): a dependency the plan carried is part of what
+          // was approved. `dependencies` are existing ids (the transaction
+          // validates same-project); `dependencyIndexes` are resolved inside the
+          // SAME atomic batch, so a dependency write can never half-apply.
+          ...(item.dependencies?.length ? { dependencies: item.dependencies } : {}),
+          ...(item.dependencyIndexes?.length ? { dependencyIndexes: item.dependencyIndexes } : {}),
         })),
       });
     } catch (e) {

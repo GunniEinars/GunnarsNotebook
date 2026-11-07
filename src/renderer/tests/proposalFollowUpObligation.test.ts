@@ -13,7 +13,11 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { proposalFollowUpObligation, toolsForProposalFollowUp } from '../lib/atlasRuntime/toolLoop';
+import {
+  proposalFollowUpObligation,
+  proposalToolChoiceForFollowUp,
+  toolsForProposalFollowUp,
+} from '../lib/atlasRuntime/toolLoop';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 import { routeCapability } from '../lib/atlasRuntime/capability';
 
@@ -84,5 +88,45 @@ describe('proposal follow-up tool narrowing', () => {
 
   it('falls back rather than starving if the schema is absent', () => {
     expect(toolsForProposalFollowUp('propose_canonical_records', tools.slice(0, 1))).toEqual(tools.slice(0, 1));
+  });
+});
+
+describe('proposal follow-up forces the proposal function', () => {
+  const tools = [
+    { type: 'function', function: { name: 'search_knowledge_base' } },
+    { type: 'function', function: { name: 'propose_canonical_records' } },
+  ];
+
+  it('requires a tool call on a plan turn (only the proposal is offered)', () => {
+    expect(proposalToolChoiceForFollowUp('propose_canonical_records', tools)).toBe('required');
+  });
+
+  it('is undefined for every other turn (auto)', () => {
+    expect(proposalToolChoiceForFollowUp('answer_in_chat', tools)).toBeUndefined();
+    expect(proposalToolChoiceForFollowUp(undefined, tools)).toBeUndefined();
+  });
+
+  it('never names a function that was not offered', () => {
+    expect(proposalToolChoiceForFollowUp('propose_canonical_records', tools.slice(0, 1))).toBeUndefined();
+  });
+
+  it('is wired into BOTH production follow-up dispatches', () => {
+    const source = readFileSync(join(REPO, 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+    expect(source).toContain('proposalToolChoiceForFollowUp');
+    // stream path + non-stream path
+    expect(source.match(/toolChoice:\s*followUpToolChoice/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    // A forced tool_choice is rejected by DeepSeek in thinking mode (measured
+    // live: HTTP 400 "Thinking mode does not support this tool_choice"), so the
+    // SAME request must also disable reasoning — on both dispatches.
+    expect(source.match(/disableReasoning:\s*followUpToolChoice !== undefined/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    // and the no-proposal outcome is honest, not raw search text
+    expect(source).toContain('no proposal set was created');
+  });
+
+  it('the transports honour toolChoice rather than hard-coding auto', () => {
+    const core = readFileSync(join(REPO, 'src', 'renderer', 'lib', 'openAiStyleCore.ts'), 'utf8');
+    const or = readFileSync(join(REPO, 'src', 'renderer', 'lib', 'openRouterService.ts'), 'utf8');
+    expect(core.match(/tool_choice\s*=\s*options\?\.toolChoice\s*\?\?\s*'auto'/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(or.match(/tool_choice\s*=\s*options\?\.toolChoice\s*\?\?\s*'auto'/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 });

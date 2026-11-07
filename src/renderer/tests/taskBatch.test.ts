@@ -239,3 +239,68 @@ describe('validateTaskBatch — approved mode trusts the reviewed plan, not the 
     expect(ambiguous.blocked[0].code).toBe('OWNER_AMBIGUOUS');
   });
 });
+
+describe('validateTaskBatch - structured dependencies (Part C)', () => {
+  it('resolves a sibling by 1-based item number and by title', () => {
+    const result = validateTaskBatch(
+      [
+        { title: 'Survey the north quay' },
+        { title: 'Pile design', dependsOn: [1] },
+        { title: 'Tender issue', dependsOn: ['Pile design'] },
+      ],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    expect(result.blocked).toEqual([]);
+    expect(result.items).toHaveLength(3);
+    expect(result.items[1].dependencyIndexes).toEqual([0]);
+    expect(result.items[2].dependencyIndexes).toEqual([1]);
+  });
+
+  it('passes existing-task ids through untouched', () => {
+    const result = validateTaskBatch(
+      [{ title: 'Next', dependencies: ['existing-task-id'] }],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    expect(result.items[0].dependencies).toEqual(['existing-task-id']);
+  });
+
+  it('blocks a dependent when its predecessor was not accepted', () => {
+    const result = validateTaskBatch(
+      [
+        { title: 'Survey' },
+        { title: 'Survey' },
+        { title: 'Design', dependsOn: [2] },
+      ],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    // item 2 duplicates item 1, so Design's predecessor is unavailable.
+    expect(result.blocked.some((b) => b.code === 'DUPLICATE_IN_BATCH')).toBe(true);
+    expect(result.blocked.some((b) => b.code === 'DEPENDENCY_UNAVAILABLE')).toBe(true);
+  });
+
+  it('refuses an unknown predecessor and a self dependency', () => {
+    const unknown = validateTaskBatch(
+      [{ title: 'Design', dependsOn: [9] }],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    expect(unknown.items).toHaveLength(0);
+    expect(unknown.blocked[0].code).toBe('DEPENDENCY_UNKNOWN');
+    const self = validateTaskBatch(
+      [{ title: 'Design', dependsOn: [1] }],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    expect(self.blocked[0].code).toBe('DEPENDENCY_SELF');
+  });
+
+  it('refuses a dependency cycle rather than breaking it', () => {
+    const result = validateTaskBatch(
+      [
+        { title: 'A', dependsOn: [2] },
+        { title: 'B', dependsOn: [1] },
+      ],
+      { projectId: PROJECT, mode: 'approved' }
+    );
+    expect(result.items).toHaveLength(0);
+    expect(result.blocked.every((b) => b.code === 'DEPENDENCY_CYCLE')).toBe(true);
+  });
+});

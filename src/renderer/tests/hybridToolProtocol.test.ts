@@ -494,14 +494,25 @@ describe('the write channel is unambiguous on a native-capable route', () => {
     expect(renderCapabilityForPrompt(read, 'cloud', false)).toBe('');
   });
 
-  it('7. tool_choice is never forced — auto everywhere, never required or a named tool', () => {
+  it('7. tool_choice defaults to auto; only the PROPOSAL follow-up may require a call', () => {
     for (const f of ['openRouterService.ts', 'openAiStyleCore.ts']) {
       const src = read(f);
+      // The transports carry no hard-coded forced choice and no named tool:
+      // they take the caller's choice, defaulting to `auto`.
       expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]required/);
       expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]create_artifact/);
       expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]edit_artifact/);
+      expect(src).toContain("options?.toolChoice ?? 'auto'");
     }
-    expect(read('openAiStyleCore.ts')).toContain("body.tool_choice = 'auto';");
+    // The ONE place a non-auto choice is minted is the proposal follow-up, and
+    // it is `required` — never a hand-named tool — with only the proposal schema
+    // offered. Measured live: DeepSeek rejects a named choice in thinking mode,
+    // so the request also disables reasoning.
+    const loop = read('atlasRuntime/toolLoop.ts');
+    expect(loop).toMatch(/return 'required';/);
+    expect(loop).toContain("capabilityTarget !== 'propose_canonical_records'");
+    const controller = read('agentController.ts');
+    expect(controller).toContain('disableReasoning: followUpToolChoice !== undefined');
   });
 
   it('8/9. the textual parser/executor and the fallback remain wired', () => {

@@ -989,6 +989,49 @@ mod project_linked_kb_document_count_tests {
 // ============================================================================
 
 /// Next `sort_order` for a project, read on the caller's connection.
+/// A task dependency is a canonical cross-row reference, so it is validated at
+/// the PERSISTENCE boundary: the predecessor must exist, be in the SAME project,
+/// and not be the task itself. `task_create` used to discard dependencies
+/// entirely; now that one is stored, an unvalidated model-supplied id would be a
+/// writable cross-project link. Refuses the whole call rather than dropping it.
+fn validate_dependency_targets(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    dependencies: &[String],
+    own_id: Option<&str>,
+    label: &str,
+) -> Result<(), String> {
+    for dep_id in dependencies {
+        if let Some(own) = own_id {
+            if dep_id == own {
+                return Err(format!("{label} cannot depend on itself"));
+            }
+        }
+        let dep_project: Option<String> = conn
+            .query_row(
+                "SELECT project_id FROM tasks WHERE id = ?1",
+                params![dep_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match dep_project {
+            None => {
+                return Err(format!(
+                    "{label} depends on a task that does not exist ({dep_id}); nothing was created"
+                ))
+            }
+            Some(pid) if pid != project_id => {
+                return Err(format!(
+                    "{label} depends on a task in another project ({dep_id}); nothing was created"
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 fn next_task_sort_order(conn: &rusqlite::Connection, project_id: &str) -> i32 {
     let max_order: Option<i32> = conn
         .query_row(
@@ -1127,6 +1170,14 @@ fn insert_task_row(
     created_by_proposal_id: &str,
 ) -> Result<(), String> {
     let metadata_json = task.metadata.clone().unwrap_or(serde_json::json!({}));
+    // The builder reads `dependencies`/`tags` from the input (task_create has
+    // always accepted them), but this INSERT used to hard-code `"[]"` for both —
+    // so a dependency supplied at creation was silently discarded while
+    // `task_update` wrote one correctly. Part C (2026-11-07): persist what the
+    // row actually carries.
+    let dependencies_json =
+        serde_json::to_string(&task.dependencies).unwrap_or_else(|_| "[]".to_string());
+    let tags_json = serde_json::to_string(&task.tags).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
         "INSERT INTO tasks (id, project_id, title, description, status, priority, assignee, estimated_hours, actual_hours, dependencies, tags, due_date, start_date, kanban_column, sort_order, completed_at, created_at, updated_at, metadata, created_by_proposal_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
@@ -1139,8 +1190,8 @@ fn insert_task_row(
             &task.assignee,
             &task.estimated_hours,
             &task.actual_hours,
-            &"[]",
-            &"[]",
+            &dependencies_json,
+            &tags_json,
             &task.due_date,
             &task.start_date,
             &task.kanban_column,
@@ -1505,6 +1556,13 @@ pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     let sort_order = next_task_sort_order(conn, &project_id);
     let task = task_from_data(&data, project_id, sort_order)?;
+    validate_dependency_targets(
+        conn,
+        &task.project_id,
+        &task.dependencies,
+        Some(task.id.as_str()),
+        "the task",
+    )?;
     insert_task_row(conn, &task, "")?;
     Ok(task)
 }
@@ -1706,6 +1764,29 @@ pub fn task_create_batch(data: serde_json::Value) -> Result<serde_json::Value, S
                 }
             }
 
+            // Part C (2026-11-07): `dependencies` are EXISTING task ids and are
+            // validated at the persistence boundary by the ONE helper. A
+            // dependency on a missing task, or on a task in ANOTHER project, is
+            // refused before anything is written — the same "never guess the
+            // row" rule the rest of the app follows. Batch-local predecessors
+            // arrive separately as `dependencyIndexes` and are resolved below.
+            if let Some(deps) = object.get("dependencies") {
+                if !deps.is_null() {
+                    let arr = deps
+                        .as_array()
+                        .ok_or_else(|| format!("{} has invalid dependencies", label))?;
+                    let ids: Vec<String> = arr
+                        .iter()
+                        .map(|dep| {
+                            dep.as_str()
+                                .map(|s| s.to_string())
+                                .ok_or_else(|| format!("{} has a non-text dependency", label))
+                        })
+                        .collect::<Result<_, _>>()?;
+                    validate_dependency_targets(conn, &project_id, &ids, None, &label)?;
+                }
+            }
+
             // Provenance is the APP's, never the model's: overwrite any supplied
             // metadata with the stable batch identity.
             let mut row = item.clone();
@@ -1716,6 +1797,87 @@ pub fn task_create_batch(data: serde_json::Value) -> Result<serde_json::Value, S
             let task = task_from_data(&row, project_id.clone(), sort_order)?;
             sort_order += 1;
             built.push(task);
+        }
+
+        // ── 3b. Resolve batch-local predecessors (Part C, 2026-11-07) ────────
+        //
+        // The renderer resolves the user's "depends on item 3"/title tokens to
+        // 0-based positions in THIS batch. Ids do not exist until the tasks are
+        // built, so resolve them here and apply them inside the SAME
+        // transaction: a dependency can never be written by a second pass that
+        // might fail after the tasks already exist.
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); built.len()];
+        for (index, item) in items.iter().enumerate() {
+            let Some(raw) = item.get("dependencyIndexes") else {
+                continue;
+            };
+            if raw.is_null() {
+                continue;
+            }
+            let arr = raw.as_array().ok_or_else(|| {
+                format!("task {} has invalid dependency indexes", index + 1)
+            })?;
+            let mut targets: Vec<usize> = Vec::new();
+            for value in arr {
+                let target = value.as_u64().ok_or_else(|| {
+                    format!("task {} has a non-integer dependency reference", index + 1)
+                })? as usize;
+                if target >= built.len() {
+                    return Err(format!(
+                        "task {} depends on item {} which is not in this batch; nothing was created",
+                        index + 1,
+                        target + 1
+                    ));
+                }
+                if target == index {
+                    return Err(format!(
+                        "task {} cannot depend on itself; nothing was created",
+                        index + 1
+                    ));
+                }
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+            edges[index] = targets;
+        }
+
+        // A cycle is REFUSED, never broken to make the plan close.
+        fn visit_dependency(
+            node: usize,
+            edges: &[Vec<usize>],
+            state: &mut [u8],
+        ) -> Result<(), String> {
+            match state[node] {
+                1 => {
+                    return Err(
+                        "the proposed tasks contain a dependency cycle; nothing was created"
+                            .to_string(),
+                    )
+                }
+                2 => return Ok(()),
+                _ => {}
+            }
+            state[node] = 1;
+            for &next in &edges[node] {
+                visit_dependency(next, edges, state)?;
+            }
+            state[node] = 2;
+            Ok(())
+        }
+        {
+            let mut state = vec![0u8; built.len()];
+            for node in 0..built.len() {
+                visit_dependency(node, &edges, &mut state)?;
+            }
+        }
+        for (index, targets) in edges.iter().enumerate() {
+            for &target in targets {
+                let id = built[target].id.clone();
+                if !built[index].dependencies.contains(&id) {
+                    built[index].dependencies.push(id);
+                }
+            }
         }
 
         // ── 4. Insert the whole batch ────────────────────────────────────────
@@ -2024,8 +2186,31 @@ pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> 
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
+    // A dependency supplied on an update is a canonical cross-row reference too:
+    // validate it before writing, and persist BOTH columns. The builder above has
+    // always read them, but this UPDATE used to omit `dependencies` and `tags`,
+    // so the returned row claimed a link the database never stored — the
+    // Gantt/`update_tasks` dependency editor silently lost every edit.
+    //
+    // Validate only when the caller SUPPLIES the relation. An absent key keeps
+    // the stored value (see `updated.dependencies` above); re-validating that
+    // preserved value would refuse an unrelated title/date edit merely because a
+    // historical predecessor was deleted.
+    if data.get("dependencies").is_some() {
+        validate_dependency_targets(
+            conn,
+            &updated.project_id,
+            &updated.dependencies,
+            Some(updated.id.as_str()),
+            "the task",
+        )?;
+    }
+    let dependencies_str =
+        serde_json::to_string(&updated.dependencies).unwrap_or_else(|_| "[]".to_string());
+    let tags_str = serde_json::to_string(&updated.tags).unwrap_or_else(|_| "[]".to_string());
+
     let rows_affected = conn.execute(
-        "UPDATE tasks SET title=?1, description=?2, status=?3, priority=?4, assignee=?5, estimated_hours=?6, actual_hours=?7, due_date=?8, start_date=?9, kanban_column=?10, sort_order=?11, completed_at=?12, updated_at=?13, metadata=?14 WHERE id=?15",
+        "UPDATE tasks SET title=?1, description=?2, status=?3, priority=?4, assignee=?5, estimated_hours=?6, actual_hours=?7, due_date=?8, start_date=?9, kanban_column=?10, sort_order=?11, completed_at=?12, updated_at=?13, metadata=?14, dependencies=?15, tags=?16 WHERE id=?17",
         rusqlite::params![
             updated.title,
             updated.description,
@@ -2041,6 +2226,8 @@ pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> 
             updated.completed_at,
             updated.updated_at,
             metadata_str,
+            dependencies_str,
+            tags_str,
             id
         ]
     ).map_err(|e| e.to_string())?;
@@ -4472,6 +4659,235 @@ mod task_create_batch_tests {
         }
 
         assert_eq!(task_count(), before + 4);
+        cleanup(&path);
+    }
+
+    // ── Part C (2026-11-07): structured task dependencies ──────────────────
+
+    #[test]
+    fn task_create_persists_dependencies_and_tags() {
+        let path = init_test_db("create_dep");
+        let project = project_create(json!({ "name": "Dependency Project" })).unwrap();
+        let base = task_create(json!({ "projectId": project.id, "title": "Base task" })).unwrap();
+        let dependent = task_create(json!({
+            "projectId": project.id,
+            "title": "Dependent task",
+            "dependencies": [base.id.clone()],
+            "tags": ["alpha", "beta"],
+        }))
+        .expect("task_create must persist dependencies");
+
+        assert_eq!(dependent.dependencies, vec![base.id.clone()]);
+        assert_eq!(dependent.tags, vec!["alpha".to_string(), "beta".to_string()]);
+
+        // ...and the row read back agrees (not just the returned struct).
+        let rows = task_list(Some(project.id.clone())).unwrap();
+        let stored = rows
+            .iter()
+            .find(|t| t.title == "Dependent task")
+            .expect("the dependent task exists");
+        assert_eq!(stored.dependencies, vec![base.id]);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_batch_local_dependency_resolves_to_the_created_id() {
+        let path = init_test_db("dep_local");
+        let project = project_create(json!({ "name": "Batch Dep Local" })).unwrap();
+        let result = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-local",
+            "tasks": [
+                { "title": "Survey" },
+                { "title": "Design", "dependencyIndexes": [0] },
+            ],
+        }))
+        .expect("a batch-local dependency must resolve");
+
+        let created = result["created"].as_array().unwrap();
+        let first_id = created[0]["id"].as_str().unwrap().to_string();
+        let deps = created[1]["dependencies"].as_array().unwrap();
+        assert_eq!(deps.len(), 1, "the second task carries its predecessor");
+        assert_eq!(deps[0].as_str().unwrap(), first_id);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn multiple_predecessors_are_stored_once_each() {
+        let path = init_test_db("dep_multi");
+        let project = project_create(json!({ "name": "Batch Dep Multi" })).unwrap();
+        let result = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-multi",
+            "tasks": [
+                { "title": "One" },
+                { "title": "Two" },
+                { "title": "Three", "dependencyIndexes": [0, 1, 1] },
+            ],
+        }))
+        .unwrap();
+        let created = result["created"].as_array().unwrap();
+        let one = created[0]["id"].as_str().unwrap();
+        let two = created[1]["id"].as_str().unwrap();
+        let deps: Vec<&str> = created[2]["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(deps, vec![one, two], "a repeated predecessor is stored once");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_dependency_on_an_existing_task_is_stored() {
+        let path = init_test_db("dep_existing");
+        let project = project_create(json!({ "name": "Batch Dep Existing" })).unwrap();
+        let existing = task_create(json!({ "projectId": project.id, "title": "Existing" })).unwrap();
+        let result = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-existing",
+            "tasks": [{ "title": "Next", "dependencies": [existing.id.clone()] }],
+        }))
+        .unwrap();
+        let created = result["created"].as_array().unwrap();
+        assert_eq!(created[0]["dependencies"][0], json!(existing.id));
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_missing_predecessor_refuses_the_whole_batch() {
+        let path = init_test_db("dep_missing");
+        let project = project_create(json!({ "name": "Batch Dep Missing" })).unwrap();
+        let before = task_count();
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-missing",
+            "tasks": [{ "title": "Next", "dependencies": ["00000000-0000-0000-0000-000000000000"] }],
+        }))
+        .expect_err("a missing predecessor must refuse the batch");
+        assert!(err.contains("does not exist"), "the refusal names the cause: {err}");
+        assert_eq!(task_count(), before, "a refused batch writes nothing");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_cross_project_dependency_is_refused() {
+        let path = init_test_db("dep_cross");
+        let a = project_create(json!({ "name": "Dep Project A" })).unwrap();
+        let b = project_create(json!({ "name": "Dep Project B" })).unwrap();
+        let foreign = task_create(json!({ "projectId": b.id, "title": "Foreign task" })).unwrap();
+        let before = task_count();
+        let err = task_create_batch(json!({
+            "projectId": a.id,
+            "batchId": "task-batch:dep-cross",
+            "tasks": [{ "title": "Depends on another project", "dependencies": [foreign.id] }],
+        }))
+        .expect_err("a cross-project dependency must be refused");
+        assert!(err.contains("another project"), "the refusal names the cause: {err}");
+        assert_eq!(task_count(), before);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_dependency_cycle_is_refused() {
+        let path = init_test_db("dep_cycle");
+        let project = project_create(json!({ "name": "Batch Dep Cycle" })).unwrap();
+        let before = task_count();
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-cycle",
+            "tasks": [
+                { "title": "A", "dependencyIndexes": [1] },
+                { "title": "B", "dependencyIndexes": [0] },
+            ],
+        }))
+        .expect_err("a dependency cycle must be refused");
+        assert!(err.contains("cycle"), "the refusal names the cause: {err}");
+        assert_eq!(task_count(), before, "a refused cycle writes nothing");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_self_dependency_is_refused() {
+        let path = init_test_db("dep_self");
+        let project = project_create(json!({ "name": "Batch Dep Self" })).unwrap();
+        let err = task_create_batch(json!({
+            "projectId": project.id,
+            "batchId": "task-batch:dep-self",
+            "tasks": [{ "title": "Self", "dependencyIndexes": [0] }],
+        }))
+        .expect_err("a self dependency must be refused");
+        assert!(err.contains("itself"), "the refusal names the cause: {err}");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn task_update_persists_dependencies_and_tags() {
+        let path = init_test_db("update_dep");
+        let project = project_create(json!({ "name": "Update Dependency Project" })).unwrap();
+        let base = task_create(json!({ "projectId": project.id, "title": "Base" })).unwrap();
+        let next = task_create(json!({ "projectId": project.id, "title": "Next" })).unwrap();
+
+        let updated = task_update(
+            next.id.clone(),
+            json!({ "dependencies": [base.id.clone()], "tags": ["structural", "qa"] }),
+        )
+        .expect("task_update must accept a valid dependency");
+
+        assert_eq!(updated.dependencies, vec![base.id.clone()]);
+        assert_eq!(updated.tags, vec!["structural".to_string(), "qa".to_string()]);
+        // The RETURNED struct is not proof: read the row back from the database.
+        let stored = task_get(next.id).unwrap().expect("the task still exists");
+        assert_eq!(stored.dependencies, vec![base.id]);
+        assert_eq!(stored.tags, vec!["structural".to_string(), "qa".to_string()]);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn task_create_refuses_a_missing_or_cross_project_dependency() {
+        let path = init_test_db("create_dep_invalid");
+        let a = project_create(json!({ "name": "Dep Create A" })).unwrap();
+        let b = project_create(json!({ "name": "Dep Create B" })).unwrap();
+        let foreign = task_create(json!({ "projectId": b.id, "title": "Foreign" })).unwrap();
+        let before = task_count();
+
+        let missing = task_create(json!({
+            "projectId": a.id,
+            "title": "Depends on nothing",
+            "dependencies": ["00000000-0000-0000-0000-000000000000"],
+        }))
+        .expect_err("a missing predecessor must refuse the create");
+        assert!(missing.contains("does not exist"), "the refusal names the cause: {missing}");
+
+        let cross = task_create(json!({
+            "projectId": a.id,
+            "title": "Depends on another project",
+            "dependencies": [foreign.id.clone()],
+        }))
+        .expect_err("a cross-project predecessor must refuse the create");
+        assert!(cross.contains("another project"), "the refusal names the cause: {cross}");
+        assert_eq!(task_count(), before, "a refused create writes nothing");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn task_update_refuses_an_invalid_dependency_without_losing_the_row() {
+        let path = init_test_db("update_dep_invalid");
+        let project = project_create(json!({ "name": "Update Dep Invalid" })).unwrap();
+        let task = task_create(json!({ "projectId": project.id, "title": "Stable" })).unwrap();
+        let before = task_get(task.id.clone()).unwrap().unwrap();
+
+        let err = task_update(
+            task.id.clone(),
+            json!({ "title": "Changed", "dependencies": ["00000000-0000-0000-0000-000000000000"] }),
+        )
+        .expect_err("an invalid dependency must refuse the whole update");
+        assert!(err.contains("does not exist"), "the refusal names the cause: {err}");
+
+        let after = task_get(task.id).unwrap().unwrap();
+        assert_eq!(after.title, before.title, "a refused update changes nothing");
+        assert!(after.dependencies.is_empty());
         cleanup(&path);
     }
 }

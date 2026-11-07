@@ -202,6 +202,19 @@ export class RAGService {
       // which is why matching the bare indefinite form missed the real phrasing.
       /(?:í|úr|af)\s+gögnu(?:m|num)/iu,
       // ── English ──────────────────────────────────────────────────────────
+      // "Which source documents support …?" / "what documents say …" — the
+      // explicit provenance question. Measured 2026-11-07: the fresh-conversation
+      // request "Which source documents support the tender dates and unresolved
+      // piling issue?" matched NONE of these patterns, so retrieval never ran and
+      // the answer could not name a source.
+      /(?:which|what)\s+(?:source\s+|supporting\s+)?(?:documents?|files?|sources?)\b/i,
+      /\b(?:source|supporting)\s+(?:documents?|files?)\b/i,
+      // "Review the requirements in this project's documents" — the plan
+      // request measured live 2026-11-07. The previous pattern required a
+      // bare "the documents", so a possessive phrase never entered retrieval
+      // and the model proposed a plan without the requirements in front of it.
+      /(?:this|the|my|our)\s+(?:project['’]?s?\s+)?(?:documents?|files?|pdfs?|sources?)\b/i,
+      /\bproject['’]?s?\s+(?:documents?|files?|sources?)\b/i,
       /search\s+(?:my\s+)?(?:documents?|knowledge|notes|papers)/i,
       /find\s+(?:information|details?|content)\s+about/i,
       /what\s+(?:does|is|are)\s+(?:my|the|this)\s+\w+\s+(?:say|contain|show)/i,
@@ -536,9 +549,16 @@ export class RAGService {
       // Provenance: classify the OWNING document before its text is rendered.
       const backendResult = result as BackendSearchResult;
       let provenance = UNRESOLVED_RETRIEVAL_PROVENANCE;
+      // The owning document's NAME is the identity the user asks about; the
+      // section title alone is not a source. Measured live 2026-11-07: the
+      // answer could not name a document because nothing rendered one.
+      let owningDocumentName: string | null = null;
       if (backendResult.knowledgeBaseId) {
         const docs = await loadKbDocs(backendResult.knowledgeBaseId);
         const owning = resolveRetrievedDocument(docs, { assetId: backendResult.assetId });
+        if (owning?.name && String(owning.name).trim()) {
+          owningDocumentName = String(owning.name).trim();
+        }
         provenance = renderRetrievedDocumentProvenance(
           owning,
           lineageCache.get(backendResult.knowledgeBaseId) ?? null
@@ -549,6 +569,7 @@ export class RAGService {
       let segment = `[Source: ${source}`;
       if (title) segment += ` - ${title}`;
       else if (sectionTitle) segment += ` - ${sectionTitle}`;
+      if (owningDocumentName) segment += ` | document: ${owningDocumentName}`;
       if (page) segment += ` (Page ${page})`;
       segment += ']\n';
 
@@ -574,6 +595,16 @@ export class RAGService {
       }
 
       contextText += segment;
+    }
+
+    // When the answer is grounded in retrieved documents, the source must be
+    // nameable. App-authored, and it names only what the [Source: …] lines
+    // already carry — it can never create a citation the retrieval did not find.
+    if (contextText.trim() && sources.length > 0) {
+      contextText +=
+        '\nWhen you answer from these sources, name the document shown on each [Source: …] line ' +
+        'exactly as stored. Never invent a document. A project register row is not a source document: ' +
+        'cite a document only from these lines.\n';
     }
 
     return {

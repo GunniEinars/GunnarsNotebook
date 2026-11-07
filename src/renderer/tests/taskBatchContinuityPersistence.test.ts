@@ -181,6 +181,44 @@ beforeEach(() => {
 });
 
 describe('an approved task batch is remembered', () => {
+  it('binds reviewed dependencies ONCE and creates nothing before approval', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+    const result = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [
+            { title: 'Survey the north quay', priority: 'high' },
+            { title: 'Ground investigation', priority: 'medium', dependsOn: [1] },
+          ],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_bind',
+        rawUserMessage: 'prepare a task plan',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+
+    expect(state.tasks).toHaveLength(0);
+    expect(result.metadata?.workflowReferent?.persisted).toBe(true);
+    const raw = state.appState[`assistant_focus_v1:${CONV}`];
+    const workflow = JSON.parse(raw).workflow;
+    const items = workflow.proposalSets[0].items;
+    expect(items[0].itemId).toBe('P1.1');
+    expect(items[1].itemId).toBe('P1.2');
+    // The canonical binding lives WITH the reviewed plan, using the ids the
+    // review card shows — not a token re-resolved at apply time.
+    expect(items[0].payload.dependsOnItemIds).toBeUndefined();
+    expect(items[1].payload.dependsOnItemIds).toEqual(['P1.1']);
+    expect(String(result.content)).toContain('NOTHING was created');
+    expect(String(result.content)).toContain('depends on #1');
+  });
+
   it('persists the user approval and the verified result exactly once', async () => {
     await seedProposalSet();
     const response = await approvalTurn('Create them.');
@@ -231,5 +269,44 @@ describe('an approved task batch is remembered', () => {
     const answers = storedMessages().filter((m) => m.role === 'assistant');
     expect(answers).toHaveLength(1);
     expect(String(answers[0].content)).toMatch(/nothing was changed/i);
+  });
+
+  it('a SUBSET approval keeps reviewed dependencies aimed at the reviewed tasks', async () => {
+    await seedProposalSet([
+      { title: 'Survey the north quay', assignee: 'Anna Jónsdóttir', priority: 'high' },
+      {
+        title: 'Ground investigation',
+        assignee: 'Jón Jónsson',
+        priority: 'medium',
+        dependsOn: [1],
+      },
+      {
+        title: 'Pile design',
+        assignee: 'Anna Jónsdóttir',
+        priority: 'medium',
+        dependsOn: [2],
+      },
+    ]);
+
+    // First approval: ONLY the first task. That task gets a real id.
+    await approvalTurn('Create the first one.');
+    expect(state.tasks).toHaveLength(1);
+    const firstId = String(state.tasks[0].id);
+
+    // Second approval: the remaining two. Design's token #1 must become an
+    // EXISTING id; Tender's token #2 must become the sibling at position 0 —
+    // never a re-aimed position in the new subset.
+    await approvalTurn('Create them.');
+    const secondCall = invoke.mock.calls
+      .filter(([command]) => command === 'task:createBatch')
+      .pop();
+    const tasks = (secondCall?.[1] as any)?.tasks ?? [];
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0].title).toBe('Ground investigation');
+    expect(tasks[0].dependencies).toEqual([firstId]);
+    expect(tasks[0].dependencyIndexes).toBeUndefined();
+    expect(tasks[1].title).toBe('Pile design');
+    expect(tasks[1].dependencyIndexes).toEqual([0]);
+    expect(tasks[1].dependencies).toBeUndefined();
   });
 });

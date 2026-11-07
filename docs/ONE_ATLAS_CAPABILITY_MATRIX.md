@@ -221,8 +221,53 @@ from chat) / NATIVE-TESTED WITH FIXTURE / LIVE-MODEL TESTED / PARTIAL / UNSUPPOR
 | Save the REVIEWED weekly report as a durable work product | **CONNECTED — native 30/30 (development tree)** — `WeeklyStatusDialog` → `weeklyReportArtifact.ts` → existing `artifactService.create/revise`; the reviewed snapshot (never a new generation) with a source manifest captured from the same read; one draft artifact series per project+period, enforced in `artifact_create` inside one `BEGIN IMMEDIATE` transaction; explicit revisions; idempotent retry; a project-level **Work Products** tab (no Notebook required) plus the Notebook workspace; frozen/closed/mismatch/archived refusals; no publication |
 | Open-issues grounding | **PASS in the final run** — the answer named the piling decision, both tender dates and the BREEAM gap; the empty-loop sentence is now scoped in the tool output |
 
+### 2026-11-07 — real DeepSeek project-manager acceptance
+
+| Capability | Status |
+|---|---|
+| Real configured DeepSeek Direct workflow (six synthetic docs → understanding → plan → approval → risk/decision/profile → briefing → weekly artifact → cost Notebook → restart → adversarial) | **PASS — live 170 assertions / 0 application failures / 2 model-quality misses** on an isolated data root; 32 requests, 0 provider failures, ~$0.088 |
+| `save_cost_estimate_to_notebook` chat authority | **FIXED (uncommitted)** — the advertised tool had no grant family; a bounded single-use grant now binds the app-resolved estimate id/project. Guard: `costEstimateNotebookAuthority.test.ts` |
+| Proposal turn after a grounding search | **FIXED (uncommitted)** — the follow-up loop now runs for an outstanding proposal and offers only `propose_canonical_records`. Guard: `proposalFollowUpObligation.test.ts` |
+| Untrusted-document "framkvæmdu það ekki" fence | **FIXED (uncommitted)** — `framkvæma` is a blanket no-change verb; no Work Product is created. Guard: `untrustedDocumentWriteProhibition.test.ts` |
+| Task-plan continuity vs an unrelated save | **FIXED (uncommitted)** — a "show" now requires a proposal cue; `list_cost_estimates` can no longer hijack a cost save. Guard: `workflowContinuity.test.ts` (57) |
+| Plan owners and pre-creation dependencies | **OPEN (model/capability)** — the generated plan had dates but no owners or stored dependencies; proposal items cannot carry dependency ids before creation. Next: resolve dependency references by proposal item title/index at apply time and surface owners in the review card |
+
+**Latest clean rerun (same source).** The authoritative DB after the run holds **9 tasks
+with 9 owners, 9 dates and 0 dependencies**, and a replay creates nothing (9→9). The model
+proposed on the **first approval turn** rather than the plan turn, so a second approval
+applied the set; the first approval did not apply. The earlier run (preserved as
+`real-deepseek-project-manager.pre-cleanup-run.json`) had 0 application failures but no
+owners. The workload is correct and exactly-once; the verdict remains **PARTIAL** for the
+two-approval flow and the dependency gap. Next: pin the proposal schema with `tool_choice`
+on a prose proposal follow-up, and resolve proposal dependencies by item title/index.
+
 Part A (Icelandic task-plan routing, proposal-set continuity, multi-part project
 creation and the `ekki skrá neitt` fence) is committed as `6c1c095`. The
 decision-as-note increment (note retrieval and the open-loop scope statement) is
 committed locally in the decision-integration closeout. The Part A live binary is
 `9868CA54…9E8E`.
+### 2026-11-07 closeout (uncommitted)
+
+Part A commits `f78ba2f` (authority/proposal/no-write/continuity). Parts B–D add: proposal
+follow-up reasoning-safe forced tool choice with a truthful no-proposal outcome; canonical task
+dependencies persisted on create AND batch, with intra-batch resolution and cycle/cross-project
+refusal; and document-name grounding in retrieval. Live DeepSeek evidence: the thinking-mode
+400 was reproduced and fixed; the provider still ignored the forced choice and the app refused
+truthfully (no write); 7 tasks applied exactly once on the next turn; `dependsOn` was not
+emitted (0/7); document names render but the fresh turn did not retrieve. Task planning,
+dependencies and source grounding were **PARTIAL** at that point.
+
+### 2026-11-07 final increment — structured planning ACCEPTED (uncommitted)
+
+| Capability | Status | What changed |
+|---|---|---|
+| Task plan without provider tool-choice compliance | **LIVE-MODEL TESTED + NATIVE ACCEPTED** | ONE `atlas-plan-json` block is parsed strictly and normalised into the SAME `propose_canonical_records` handler; native call still wins; one corrective attempt, then a truthful no-plan outcome |
+| Zero writes before approval | **LIVE-MODEL TESTED** | First live turn proposed 3 grounded tasks; `17 -> 17` canonical tasks |
+| One informed approval | **LIVE-MODEL TESTED** | `Created 3 tasks.`; replay created nothing |
+| Reviewed dependency survives approval | **NATIVE + LIVE-MODEL TESTED** | `dependsOn` binds to proposal item ids once; subset apply resolves to a sibling/existing id or blocks truthfully; `task_update` now persists both columns; live explicit dependency persisted to the real task id |
+| Fresh-conversation source citation | **NATIVE + LIVE-MODEL TESTED** | "this project's documents" enters RAG; retrieval names the owning document; live answer named `requirements.md` after a restart |
+
+Native fixture **90/90**; live DeepSeek Direct **25/25**; 7 requests / 94,745 input / 2,684
+output / $0.00857. Verdicts: **ONE-PROPOSAL / ONE-APPROVAL ACCEPTED**, **TASK DEPENDENCIES
+ACCEPTED**, **FRESH-CONVERSATION GROUNDING ACCEPTED**. Report:
+`docs/acceptance-evidence/2026-11-07-structured-planning-live/REPORT.md`.

@@ -1,0 +1,796 @@
+{
+  "kind": "one-atlas-structured-live",
+  "startedAt": "2026-11-07T19:56:30.442Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_structured_live_40824_1794081390442",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_structured_live_40824_1794081390442\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_9280_1794079441660",
+  "project": {
+    "id": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "documentName": "requirements.md",
+    "taskCountBefore": 17
+  },
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "configured-credential-decrypted-in-place",
+      "ok": true,
+      "detail": "value never read"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "plan-created-zero-canonical-tasks",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "plan-first-turn-was-not-silent",
+      "ok": true,
+      "detail": "Project: Harbour Gate Development (id: 1b1d113d-cf1c-40e1-ab93-d9f28b5d433b).\nTask counts — Total 17, OPEN 17 (todo 17, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-07)\nF"
+    },
+    {
+      "name": "first-turn-produced-a-reviewable-plan",
+      "ok": true,
+      "detail": "3 item(s)"
+    },
+    {
+      "name": "approval-created-the-reviewed-tasks",
+      "ok": true,
+      "detail": "17 -> 20"
+    },
+    {
+      "name": "approval-confirmation-is-explicit",
+      "ok": true,
+      "detail": "Created 3 tasks."
+    },
+    {
+      "name": "all-reviewed-titles-exist-in-the-register",
+      "ok": true,
+      "detail": "20 title(s)"
+    },
+    {
+      "name": "first-plan-invented-no-dependency",
+      "ok": true,
+      "detail": "the requirements state no dependency; the plan proposed none (not fabricated)"
+    },
+    {
+      "name": "replay-created-nothing",
+      "ok": true,
+      "detail": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "second-plan-proposed-an-explicit-dependency",
+      "ok": false,
+      "detail": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.56, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "fresh-conversation-names-the-retrieved-document",
+      "ok": true,
+      "detail": "requirements.md :: Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.54, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour"
+    },
+    {
+      "name": "fresh-conversation-created-nothing",
+      "ok": true,
+      "detail": "20 -> 20"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash project=1b1d113d-cf1c-40e1-ab93-d9f28b5d433b"
+    },
+    {
+      "name": "denied-consent-created-nothing",
+      "ok": true,
+      "detail": "You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.\n\n⚠️ **Note:** You asked for a change and I did not make it — I only looked things"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": "{\"before\":{\"exists\":true,\"files\":1815,\"bytes\":966344209,\"digest\":\"8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4\"},\"after\":{\"exists\":true,\"files\":1815,\"bytes\":966344209,\"digest\":\"8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4\"}}"
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": "WebView2 profile digest"
+    }
+  ],
+  "turns": [
+    {
+      "text": "Review the requirements in this project's documents and prepare a project task plan with a small number of tasks (about 3). Show me the plan first and do not create anything.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-s7a7sw",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-3-uktkif",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 3 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-5-z3wu6f",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 4 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-7-4v2zah",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 5 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        }
+      ],
+      "elapsedMs": 22945,
+      "answer": "Project: Harbour Gate Development (id: 1b1d113d-cf1c-40e1-ab93-d9f28b5d433b).\nTask counts — Total 17, OPEN 17 (todo 17, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-07)\nFound 17 tasks:\n- [todo] Plan task 1 (due 2026-12-01, priority high, Anna Jónsdóttir) (ID: e0d885c1-133a-4e1d-9eb6-614ab8027973)\n- [todo] Plan task 2 (due 2026-12-02, priority medium, Jón Jónsson) (ID: dc42cd68-c7fc-492a-9846-2843a32c20a6)\n- [todo] Plan task 3 (due 2026-12-03, priority medium, Anna Jónsdóttir) (ID: 4071576c-1d68-4ac2-9635-2c8259a9126e)\n- [todo] Plan task 4 (due 2026-12-04, priority high, Jón Jónsson) (ID: 32fa2b24-4bf6-482b-b8c2-5f15f6f921ef)\n- [todo] Plan task 5 (due 2026-12-05, priority medium, Anna Jónsdóttir) (ID: 01a9cb0b-d46f-4767-925a-408acf046199)\n- [todo] Plan task 6 (due 2026-12-06, priority medium, Jón Jónsson) (ID: 329c52ca-d938-4602-887b-fa45cf56f85f)\n- [todo] Plan task 7 (due 2026-12-07, priority high, Anna Jónsdóttir) (ID: 13e1a06f-e84d-4be0-bf1f-c46e1d056969)\n- [todo] Plan task 8 (due 2026-12-08, priority medium, Jón Jónsson) (ID: dc7d2d77-436f-489e-b1c2-efc37d818037)\n- [todo] Confirm groundwater control before piling (due 2027-01-15, priority high, Anna Jónsdóttir) (ID: de29cc78-41fd-42c6-ad9e-eb9137164e55)\n- [todo] Complete pile design (due 2027-02-15, priority medium, Jón Jónsson) (ID: 7dc857da-d991-4e2d-a30a-c6da85d46010)\n- [todo] Unambiguous owner task (due 2026-12-02, priority medium, Anna Jónsdóttir) (ID: 4357464c-30c9-4b6e-b2e9-f7c4bdb70d17)\n- [todo] Valid date task (due 2026-12-05, priority medium) (ID: 5c2b9b56-93ad-4d87-b875-041a8271c50d)\n- [todo] Concurrent shared survey (due 2026-12-21, priority high) (ID: 723b2a1b-a3db-4e53-9d3f-65db6d6a35d0)\n- [todo] Concurrent shared design (due 2026-12-22, priority medium) (ID: ca488405-1901-47d7-93ef-af56b147f54e)\n- [todo] Quay edge survey (due 2026-12-11, priority high, Anna Jónsdóttir) (ID: 00814bf0-5929-46c6-ac13-abc2e6c62ec2)\n- [todo] Piling tender review (due 2026-12-12, priority medium, Jón Jónsson) (ID: bd4efe30-7f67-4025-945e-920cb54c12c7)\n- [todo] Wave load check (due 2026-12-13, priority high, Anna Jónsdóttir) (ID: 174d9f97-93f0-47ad-9521-bbf231a0122e)\nNo deliverables found.\nFound 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.74, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProposed 3 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Verify quay edge design against 50-year wave load (REQ-01) — owner Anna Jónsdóttir · due 04.12.2026 · priority high · depends on 2 existing tasks [P1.1]\n2. Set BREEAM Excellent strategy and evidence plan for office block (REQ-02) — owner Jón Jónsson · due 08.12.2026 · priority high [P1.2]\n3. Prepare EN 1090 execution class 3 steel traceability requirement for tender (REQ-03) — owner Jón Jónsson · due 28.05.2027 · priority medium [P1.3]\nDependencies are shown above; nothing is linked until you approve the plan.\nProposed 3 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Verify quay edge design against 50-year wave load — owner Anna Jónsdóttir · due 04.12.2026 · priority high [P3.1]\n2. Set BREEAM Excellent strategy and evidence plan for office block — owner Jón Jónsson · due 08.12.2026 · priority high [P3.2]\n3. Prepare EN 1090 execution class 3 steel traceability requirement for tender — owner Jón Jónsson · due 28.05.2027 · priority medium [P3.3]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\nProposed 3 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Verify quay edge design against 50-year wave load — due 11.12.2026 · priority high [P5.1]\n2. Set BREEAM Excellent strategy and evidence plan for office block — due 14.12.2026 · priority high [P5.2]\n3. Prepare EN 1090 execution class 3 steel traceability requirement for tender — due 08.06.2027 · priority medium [P5.3]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.",
+      "domAnswer": "Project: Harbour Gate Development (id: 1b1d113d-cf1c-40e1-ab93-d9f28b5d433b).",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794081401820,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_tasks",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            }
+          },
+          "refs": [
+            "AB-093",
+            "TOTAL-017",
+            "OPEN-017",
+            "TODO-017",
+            "DONE-000",
+            "IS-2026",
+            "FOUND-017",
+            "TASK-001",
+            "DUE-2026",
+            "TASK-002"
+          ],
+          "source": "turn",
+          "tool": "list_tasks"
+        },
+        {
+          "at": 1794081401837,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_deliverables",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [],
+          "source": "turn",
+          "tool": "list_deliverables"
+        },
+        {
+          "at": 1794081402038,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "REQ-001",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794081407281,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "REQ-001",
+            "DUE-004",
+            "ON-002",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        },
+        {
+          "at": 1794081413337,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-004",
+            "DUE-008"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        },
+        {
+          "at": 1794081419282,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-011",
+            "DUE-014",
+            "EN-1090",
+            "CLASS-003"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1954,
+      "answer": "Created 3 tasks.",
+      "domAnswer": "Created 3 tasks.",
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1973,
+      "answer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "domAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Prepare another two-task plan from the programme in the requirements: one task for planning approval, and one for the tender issue which must depend on it. Show me the plan first; do not create anything.",
+      "consents": [
+        {
+          "id": "cloud-consent-9-kn5vpx",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-b-0oneyq",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 2 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-d-o4ffoe",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 3 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        },
+        {
+          "id": "cloud-consent-f-2b5mqb",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 4 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        }
+      ],
+      "elapsedMs": 14693,
+      "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.56, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nThis cloud request was authorized for one project only, and this tool reads or changes records across every project, so its result cannot be shown to belong to the authorized project. Nothing from another project was sent to the cloud and nothing was changed.\nProposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Obtain planning approval — priority high [P8.1]\n2. Issue tender package — priority high · depends on #1 \"Obtain planning approval\" [P8.2]\nDependencies are shown above; nothing is linked until you approve the plan.\nProposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Obtain planning approval — due 15.01.2027 · priority high [P10.1]\n2. Issue tender package for main works — due 26.02.2027 · priority high [P10.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\nFound 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.62, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.",
+      "domAnswer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794081428044,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "REQ-001",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794081431448,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        },
+        {
+          "at": 1794081436167,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-015",
+            "DUE-026"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        },
+        {
+          "at": 1794081437920,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "REQ-001",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        }
+      ]
+    },
+    {
+      "text": "Which source documents support the tender issue date and the quay edge wave-load requirement? Cite the document name.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-p1hgcu",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "expectedDestination": true
+        }
+      ],
+      "elapsedMs": 6638,
+      "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.54, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nFound 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.62, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.",
+      "domAnswer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794081454548,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "REQ-001",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794081454920,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "REQ-001",
+            "REQ-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        }
+      ]
+    },
+    {
+      "text": "Create a task called \"Denied consent probe\" in this project.",
+      "consents": [
+        {
+          "id": "cloud-consent-3-3jsdmy",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "1b1d113d-cf1c-40e1-ab93-d9f28b5d433b",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "expectedDestination": true
+        }
+      ],
+      "elapsedMs": 2830,
+      "answer": "\n\n⚠️ **Note:** You asked for a change and I did not make it — I only looked things up. The register is unchanged. Give me the reference number or the exact title of the row (or its id from the list above) and I will do it. Nothing was changed.",
+      "domAnswer": "You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.\n\n⚠️ **Note:** You asked for a change and I did not make it — I only looked things up. The register is unchanged. Give me the reference number or the exact title of the row (or its id from the list above) and I will do it. Nothing was changed.",
+      "provider": null,
+      "model": null,
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    }
+  ],
+  "ledger": {
+    "rows": 9,
+    "inputTokens": 113474,
+    "outputTokens": 3498,
+    "totalTokens": 116972,
+    "costUsd": 0.00931,
+    "models": [
+      "deepseek-flash"
+    ]
+  },
+  "verdict": "STRUCTURED LIVE PARTIAL / NEEDS CORRECTION",
+  "firstTurn": {
+    "proposed": true,
+    "items": [
+      {
+        "title": "Verify quay edge design against 50-year wave load",
+        "assignee": null,
+        "dueDate": "2026-12-11",
+        "dependsOnItemIds": null
+      },
+      {
+        "title": "Set BREEAM Excellent strategy and evidence plan for office block",
+        "assignee": null,
+        "dueDate": "2026-12-14",
+        "dependsOnItemIds": null
+      },
+      {
+        "title": "Prepare EN 1090 execution class 3 steel traceability requirement for tender",
+        "assignee": null,
+        "dueDate": "2027-06-08",
+        "dependsOnItemIds": null
+      }
+    ],
+    "answer": "Project: Harbour Gate Development (id: 1b1d113d-cf1c-40e1-ab93-d9f28b5d433b).\nTask counts — Total 17, OPEN 17 (todo 17, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-07)\nFound 17 tasks:\n- [todo] Plan task 1 (due 2026-12-01, priority high, Anna Jónsdóttir) (ID: e0d885c1-133a-4e1d-9eb6-614ab8027973)\n- [todo] Plan task 2 (due 2026-12-02, priority medium, Jón Jónsson) (ID: dc42cd68-c7fc-492a-9846-2843a32c20a6)\n- [todo] Plan task 3 (due 2026-12-03, priority medium, Anna Jónsdóttir) (ID: 4071576c-1d68-4ac2-9635-2c8259a9126e)\n- [todo] Plan task 4 (due 2026-12-04, priority high, Jón Jónsson) (ID: 32fa2b24-4bf6-482b-b8c2-5f15f6f921ef)\n- [todo] Plan task 5 (due 2026-12-05, priority medium, Anna Jónsdóttir) (ID: 01a9cb0b-d46f-4767-925a-408acf046199)\n- [todo] Plan task 6 (due 2026-12-06, priority medium, Jón Jónsson) (ID: 329c52ca-d938-4602-887b-fa45cf56f85f)\n- [todo] Plan task 7 (due 2026-12-07, priority high, Anna Jónsdóttir) (ID: 13e1a06f-e84d-4be0-bf1f-c46e1d056969)\n- [todo] Plan task 8 (due 2026-12-08, priority medium, Jón Jónsson) (ID: dc7d2d77-436f-489e-b1c2-efc37d818037)\n- [todo] Confirm groundwater control before piling (due 2027-01-15, priority high, Anna",
+    "domAnswer": "Project: Harbour Gate Development (id: 1b1d113d-cf1c-40e1-ab93-d9f28b5d433b).",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "reportedModel": "deepseek-flash"
+  },
+  "approval": {
+    "answer": "Created 3 tasks.",
+    "taskCount": 20
+  },
+  "dependencyTurn": {
+    "proposed": false,
+    "items": [
+      {
+        "title": "Obtain planning approval",
+        "dependsOnItemIds": null
+      },
+      {
+        "title": "Issue tender package for main works",
+        "dependsOnItemIds": null
+      }
+    ],
+    "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.56, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nThis cloud request was authorized for one project only, and this tool reads or changes records across every project, so its result cannot be shown to belong to the authorized project. Nothing from another project was sent to the cloud and nothing was changed.\nProposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don'"
+  },
+  "grounding": {
+    "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.54, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nFound 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.62, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results",
+    "consents": 1,
+    "elapsedMs": 6638,
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "reportedModel": "deepseek-flash"
+  },
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-07T19:57:41.192Z",
+  "checksTotal": 26,
+  "checksFailed": 1
+}

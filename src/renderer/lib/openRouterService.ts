@@ -55,6 +55,10 @@ async function applyReasoning(
   model: string,
   options?: ChatOptions,
 ): Promise<string | null> {
+  if (options?.disableReasoning) {
+    applyCompletionBudget(requestBody, model, null);
+    return null;
+  }
   const resolution = await resolveReasoningForRequest({
     provider: 'openrouter',
     model,
@@ -127,6 +131,14 @@ export interface ChatOptions {
    */
   reasoning?: ReasoningRequestSignals;
   tools?: OpenRouterTool[];
+  /**
+   * Tool choice, as an OpenAI-compatible provider accepts it. Omitted ⇒ `auto`.
+   * The proposal follow-up names `propose_canonical_records`; see
+   * `CloudChatOptions.toolChoice`.
+   */
+  toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
+  /** Force this ONE request to run without reasoning (see CloudChatOptions). */
+  disableReasoning?: boolean;
   /**
    * The provider's OWN token usage, as soon as the transport reports it.
    *
@@ -263,7 +275,7 @@ class OpenRouterService {
     const tools = options?.tools ?? [];
     if (tools.length > 0) {
       requestBody.tools = tools;
-      requestBody.tool_choice = 'auto';
+      requestBody.tool_choice = options?.toolChoice ?? 'auto';
     }
     const reasoningEffort = await applyReasoning(requestBody, model, options);
 
@@ -424,7 +436,7 @@ class OpenRouterService {
     // For models that don't support tools, we fall back to action block parsing.
     if (options?.tools && options.tools.length > 0) {
       requestBody.tools = options.tools;
-      requestBody.tool_choice = 'auto';
+      requestBody.tool_choice = options?.toolChoice ?? 'auto';
     }
     await applyReasoning(requestBody, model, options);
 

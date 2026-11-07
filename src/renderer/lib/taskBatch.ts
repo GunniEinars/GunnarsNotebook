@@ -39,6 +39,20 @@ export interface TaskBatchRawItem {
   priority?: unknown;
   status?: unknown;
   estimatedHours?: unknown;
+  /**
+   * Predecessor references to tasks that ALREADY exist, by canonical id. These
+   * are validated against the project by the native batch transaction.
+   */
+  dependencies?: unknown;
+  /**
+   * Predecessor references WITHIN this batch: each token is a 1-based item
+   * number (the numbering the review card shows) or another item's title.
+   * The app resolves them to batch positions; the native transaction resolves
+   * those positions to the ids it mints (2026-11-07).
+   */
+  dependsOn?: unknown;
+  /** App-supplied 0-based positions, when the caller already resolved them. */
+  dependencyIndexes?: unknown;
 }
 
 export interface TaskBatchCanonicalItem {
@@ -52,6 +66,10 @@ export interface TaskBatchCanonicalItem {
   priority: string;
   status: string;
   estimatedHours?: number;
+  /** Existing-task predecessor ids, validated by the native transaction. */
+  dependencies?: string[];
+  /** Resolved predecessor POSITIONS inside `TaskBatchValidation.items`. */
+  dependencyIndexes?: number[];
 }
 
 export type TaskBatchBlockCode =
@@ -68,7 +86,12 @@ export type TaskBatchBlockCode =
   | 'OWNER_AMBIGUOUS'
   | 'OWNER_NOT_IN_REQUEST'
   | 'DUPLICATE_IN_BATCH'
-  | 'INVALID_HOURS';
+  | 'INVALID_HOURS'
+  | 'DEPENDENCY_UNKNOWN'
+  | 'DEPENDENCY_SELF'
+  | 'DEPENDENCY_UNAVAILABLE'
+  | 'DEPENDENCY_CYCLE'
+  | 'DEPENDENCY_INVALID';
 
 export interface TaskBatchBlockedItem {
   index: number;
@@ -253,6 +276,342 @@ function block(
   return { index, title, code, message };
 }
 
+export interface ResolvedDependencyTokens {
+  /** 0-based RAW indexes this item names, deduped, in the order given. */
+  targets: number[];
+  /** Present when a token cannot be turned into ONE in-batch item. */
+  problem?: { code: TaskBatchBlockCode; message: string };
+}
+
+/**
+ * Resolve one item's dependency TOKENS against the plan it belongs to.
+ *
+ * Deliberately the ONE implementation of the numbering rule the review card
+ * shows (`1.`, `2.`, …) and the title rule (`dependsOn: ["Pile design"]`). Both
+ * `validateTaskBatch` and the reviewed-proposal binding use it, so a dependency
+ * cannot mean one thing when the plan is displayed and another when it is
+ * applied.
+ *
+ * Returns RAW indexes, never positions: the caller decides whether the target
+ * was accepted, is still pending, or was already applied in an earlier approval.
+ */
+export function resolveDependencyTokenIndexes(
+  raw: readonly TaskBatchRawItem[],
+  index: number
+): ResolvedDependencyTokens {
+  const row = raw[index] ?? {};
+  let tokens: unknown[] | null = null;
+  if (row.dependsOn !== undefined && row.dependsOn !== null) {
+    tokens = Array.isArray(row.dependsOn) ? (row.dependsOn as unknown[]) : [row.dependsOn];
+  } else if (row.dependencyIndexes !== undefined && row.dependencyIndexes !== null) {
+    const indexes = Array.isArray(row.dependencyIndexes)
+      ? (row.dependencyIndexes as unknown[])
+      : [row.dependencyIndexes];
+    tokens = indexes.map((n) => Number(n) + 1);
+  }
+  if (tokens === null) return { targets: [] };
+
+  const titleToRawIndexes = new Map<string, number[]>();
+  raw.forEach((candidate, candidateIndex) => {
+    const title = cleanTitle((candidate ?? {}).title);
+    if (!title) return;
+    const key = fold(title);
+    const list = titleToRawIndexes.get(key) ?? [];
+    list.push(candidateIndex);
+    titleToRawIndexes.set(key, list);
+  });
+
+  const targets: number[] = [];
+  for (const token of tokens) {
+    let targetRaw: number | undefined;
+    if (typeof token === 'number' && Number.isFinite(token)) {
+      targetRaw = Math.trunc(token) - 1;
+    } else if (typeof token === 'string' && /^\d+$/.test(token.trim())) {
+      targetRaw = Number(token.trim()) - 1;
+    } else if (typeof token === 'string') {
+      const matches = titleToRawIndexes.get(fold(cleanTitle(token))) ?? [];
+      if (matches.length === 1) targetRaw = matches[0];
+      else if (matches.length > 1) {
+        return {
+          targets: [],
+          problem: {
+            code: 'DEPENDENCY_INVALID',
+            message: `the dependency "${token}" matches more than one item`,
+          },
+        };
+      }
+    }
+    if (
+      targetRaw === undefined ||
+      !Number.isSafeInteger(targetRaw) ||
+      targetRaw < 0 ||
+      targetRaw >= raw.length
+    ) {
+      return {
+        targets: [],
+        problem: {
+          code: 'DEPENDENCY_UNKNOWN',
+          message: `the dependency "${String(token)}" does not name another item in this plan`,
+        },
+      };
+    }
+    if (targetRaw === index) {
+      return {
+        targets: [],
+        problem: { code: 'DEPENDENCY_SELF', message: 'a task cannot depend on itself' },
+      };
+    }
+    if (!targets.includes(targetRaw)) targets.push(targetRaw);
+  }
+  return { targets };
+}
+
+/**
+ * Bind a REVIEWED proposal's `dependsOn` tokens to canonical proposal item ids.
+ *
+ * This is resolved once, when the plan is recorded, against the FULL plan the
+ * user is about to review — never later against whichever subset they happen to
+ * approve. A subset approval ("create the first two") therefore cannot silently
+ * re-aim `dependsOn: [1]` at a different task.
+ */
+export function bindProposalDependencies(
+  raw: readonly TaskBatchRawItem[],
+  itemIds: readonly string[]
+): {
+  refs: Array<string[] | undefined>;
+  problems: Array<{ code: TaskBatchBlockCode; message: string } | undefined>;
+} {
+  const refs: Array<string[] | undefined> = raw.map(() => undefined);
+  const problems: Array<{ code: TaskBatchBlockCode; message: string } | undefined> = raw.map(
+    () => undefined
+  );
+  raw.forEach((_row, index) => {
+    const resolved = resolveDependencyTokenIndexes(raw, index);
+    if (resolved.problem) {
+      problems[index] = resolved.problem;
+      return;
+    }
+    if (resolved.targets.length === 0) return;
+    const mapped = resolved.targets
+      .map((target) => itemIds[target])
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (mapped.length !== resolved.targets.length) {
+      problems[index] = {
+        code: 'DEPENDENCY_UNKNOWN',
+        message: 'a task it depends on is not part of this proposal',
+      };
+      return;
+    }
+    refs[index] = mapped;
+  });
+  return { refs, problems };
+}
+
+export interface ProposalApplyItem {
+  itemId: string;
+  title: string;
+  payload: Record<string, unknown>;
+  state?: string;
+  appliedRef?: { id?: string };
+}
+
+export interface ProposalApplyDependencyPlan {
+  /** The tasks to send to the ONE batch validator, in approval order. */
+  rawTasks: TaskBatchRawItem[];
+  /** Aligned with `rawTasks`: the proposal item each task came from. */
+  itemIds: string[];
+  /** Selected items that cannot be created yet, with the reason. */
+  blocked: Array<{ itemId: string; title: string; code: TaskBatchBlockCode; message: string }>;
+}
+
+/**
+ * Turn a reviewed proposal into the batch payload for exactly the selected
+ * items. Already-applied predecessors become EXISTING ids; siblings in this
+ * approval become positions in the batch; anything not approved blocks the
+ * dependent rather than creating a task whose predecessor does not exist.
+ */
+export function planProposalTaskApply(
+  items: readonly ProposalApplyItem[],
+  selectedItemIds: readonly string[]
+): ProposalApplyDependencyPlan {
+  const byId = new Map(items.map((item) => [item.itemId, item]));
+  const selected = new Set(selectedItemIds);
+
+  // Canonical refs, with a lazy fallback for a proposal recorded BEFORE the
+  // binding existed. The fallback resolves the raw tokens against the FULL
+  // reviewed plan (never the subset), so a legacy set keeps its reviewed
+  // meaning and is not silently stripped.
+  const rawPayloads = items.map((item) => item.payload as TaskBatchRawItem);
+  const canonicalRefs = new Map<
+    string,
+    { refs: string[]; problem?: { code: TaskBatchBlockCode; message: string } }
+  >();
+  items.forEach((item, position) => {
+    if (Array.isArray(item.payload.dependsOnItemIds)) {
+      canonicalRefs.set(item.itemId, {
+        refs: (item.payload.dependsOnItemIds as unknown[]).filter(
+          (v): v is string => typeof v === 'string' && v.length > 0
+        ),
+      });
+      return;
+    }
+    if (item.payload.dependsOn === undefined && item.payload.dependencyIndexes === undefined) return;
+    const resolved = resolveDependencyTokenIndexes(rawPayloads, position);
+    if (resolved.problem) {
+      canonicalRefs.set(item.itemId, { refs: [], problem: resolved.problem });
+      return;
+    }
+    canonicalRefs.set(item.itemId, {
+      refs: resolved.targets
+        .map((target) => items[target]?.itemId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    });
+  });
+
+  const edges = new Map<string, string[]>();
+  const existingDeps = new Map<string, string[]>();
+  const problems = new Map<string, { code: TaskBatchBlockCode; message: string }>();
+
+  selectedItemIds.forEach((itemId) => {
+    const item = byId.get(itemId);
+    if (!item) {
+      problems.set(itemId, {
+        code: 'DEPENDENCY_UNKNOWN',
+        message: 'that proposal item is not part of this proposal',
+      });
+      return;
+    }
+    const canonical = canonicalRefs.get(itemId);
+    const refs = canonical?.refs ?? [];
+    if (canonical?.problem) {
+      problems.set(itemId, canonical.problem);
+      return;
+    }
+    const storedProblem =
+      typeof item.payload.dependencyProblem === 'string' && item.payload.dependencyProblem.trim()
+        ? item.payload.dependencyProblem.trim()
+        : '';
+    if (storedProblem) {
+      problems.set(itemId, { code: 'DEPENDENCY_INVALID', message: storedProblem });
+      return;
+    }
+    for (const ref of refs) {
+      const target = byId.get(ref);
+      if (!target) {
+        problems.set(itemId, {
+          code: 'DEPENDENCY_UNKNOWN',
+          message: 'a task it depends on is not part of this proposal',
+        });
+        return;
+      }
+      if (target.state === 'applied') {
+        const id = String(target.appliedRef?.id ?? '').trim();
+        if (!id) {
+          problems.set(itemId, {
+            code: 'DEPENDENCY_UNAVAILABLE',
+            message: `the task it depends on ("${target.title}") has no confirmed id`,
+          });
+          return;
+        }
+        const list = existingDeps.get(itemId) ?? [];
+        if (!list.includes(id)) list.push(id);
+        existingDeps.set(itemId, list);
+        continue;
+      }
+      if (selected.has(ref)) {
+        const list = edges.get(itemId) ?? [];
+        if (!list.includes(ref)) list.push(ref);
+        edges.set(itemId, list);
+        continue;
+      }
+      problems.set(itemId, {
+        code: 'DEPENDENCY_UNAVAILABLE',
+        message: `the task it depends on ("${target.title}") was not approved in this batch`,
+      });
+      return;
+    }
+  });
+
+  // A dependency on a refused item is itself unavailable; repeat until stable.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [itemId, targets] of edges) {
+      if (problems.has(itemId)) continue;
+      if (targets.some((target) => problems.has(target))) {
+        const target = items.find((i) => targets.some((t) => t === i.itemId));
+        problems.set(itemId, {
+          code: 'DEPENDENCY_UNAVAILABLE',
+          message: target
+            ? `the task it depends on ("${target.title}") cannot be created in this batch`
+            : 'a task it depends on cannot be created in this batch',
+        });
+        changed = true;
+      }
+    }
+  }
+
+  // A cycle is REFUSED, never broken. The record-time validation already
+  // refuses one, so this is a defensive check on stored state.
+  {
+    const nodes = selectedItemIds.filter((id) => !problems.has(id));
+    for (const start of nodes) {
+      const stack = [...(edges.get(start) ?? [])];
+      const seen = new Set<string>();
+      while (stack.length > 0) {
+        const node = stack.pop() as string;
+        if (node === start) {
+          problems.set(start, {
+            code: 'DEPENDENCY_CYCLE',
+            message: 'the plan contains a dependency cycle, so it was refused',
+          });
+          break;
+        }
+        if (seen.has(node)) continue;
+        seen.add(node);
+        stack.push(...(edges.get(node) ?? []));
+      }
+    }
+  }
+
+  const sendable = selectedItemIds.filter((id) => !problems.has(id) && byId.has(id));
+  const positionById = new Map(sendable.map((id, position) => [id, position]));
+  const rawTasks = sendable.map((itemId) => {
+    const item = byId.get(itemId) as ProposalApplyItem;
+    const payload: Record<string, unknown> = { ...item.payload };
+    // `dependsOn`/`dependencyIndexes` are the MODEL's tokens. The canonical
+    // binding above is the authority now; re-reading the tokens here would
+    // resolve them against this subset and re-introduce the re-aim this helper
+    // exists to prevent.
+    delete payload.dependsOn;
+    delete payload.dependencyIndexes;
+    delete payload.dependsOnItemIds;
+    delete payload.dependencyProblem;
+    const targetPositions = (edges.get(itemId) ?? [])
+      .map((target) => positionById.get(target))
+      .filter((position): position is number => position !== undefined);
+    const existing = existingDeps.get(itemId) ?? [];
+    if (targetPositions.length > 0) payload.dependencyIndexes = targetPositions;
+    if (existing.length > 0) payload.dependencies = existing;
+    return payload as TaskBatchRawItem;
+  });
+
+  const blocked = selectedItemIds
+    .filter((id) => problems.has(id))
+    .map((itemId) => {
+      const item = byId.get(itemId);
+      const problem = problems.get(itemId) as { code: TaskBatchBlockCode; message: string };
+      return {
+        itemId,
+        title: item?.title ?? 'task',
+        code: problem.code,
+        message: problem.message,
+      };
+    });
+
+  return { rawTasks, itemIds: sendable, blocked };
+}
+
 /**
  * Validate a proposed task batch. Never throws; every refusal is returned with
  * the item it concerns so the caller can report per-task truth.
@@ -414,7 +773,129 @@ export function validateTaskBatch(
     });
   });
 
-  return { ok: items.length > 0, items, blocked, duplicates, errors: [] };
+  // ── Dependency resolution (Part C, 2026-11-07) ────────────────────────────
+  //
+  // `dependencies` are EXISTING task ids and pass through for the native batch
+  // transaction to validate against the project. `dependsOn` names SIBLINGS by
+  // the 1-based number the review card shows (or by title); it is resolved to a
+  // position in `items` and then, in the native transaction, to the id that
+  // transaction mints. An unresolved, unavailable or self predecessor BLOCKS the
+  // dependent item — the relationship is never silently dropped.
+  const rawList = raw as TaskBatchRawItem[];
+  const acceptedByRawIndex = new Map<number, number>();
+  items.forEach((item, position) => acceptedByRawIndex.set(item.index, position));
+
+  const edges = new Map<number, number[]>();
+  const dependencyProblems = new Map<number, TaskBatchBlockedItem>();
+
+  items.forEach((item, position) => {
+    const row = rawList[item.index] ?? {};
+    const existingDeps = Array.isArray(row.dependencies)
+      ? (row.dependencies as unknown[]).map((v) => String(v).trim()).filter(Boolean)
+      : [];
+    if (existingDeps.length > 0) item.dependencies = [...new Set(existingDeps)];
+
+    const resolved = resolveDependencyTokenIndexes(rawList, item.index);
+    if (resolved.problem) {
+      dependencyProblems.set(
+        position,
+        block(item.index, item.title, resolved.problem.code, resolved.problem.message)
+      );
+      return;
+    }
+    const targets: number[] = [];
+    for (const targetRaw of resolved.targets) {
+      const targetPosition = acceptedByRawIndex.get(targetRaw);
+      if (targetPosition === undefined) {
+        dependencyProblems.set(
+          position,
+          block(
+            item.index,
+            item.title,
+            'DEPENDENCY_UNAVAILABLE',
+            `the task it depends on ("${cleanTitle(rawList[targetRaw]?.title)}") was not accepted`
+          )
+        );
+        break;
+      }
+      if (!targets.includes(targetPosition)) targets.push(targetPosition);
+    }
+    if (!dependencyProblems.has(position) && targets.length > 0) edges.set(position, targets);
+  });
+
+  // A cycle is REFUSED, never broken to make the plan close.
+  //
+  // Iterative reachability: a node is IN a cycle exactly when it can reach
+  // itself along the dependency edges. Deliberately NOT a recursive DFS —
+  // `noSelfRecursiveHelpers.test.ts` fails on any helper that calls itself, and
+  // the guard is right to be blunt. n ≤ 25, so the bounded walk is cheap.
+  const cyclic = new Set<number>();
+  {
+    const nodes = items.map((_item, position) => position);
+    for (const start of nodes) {
+      const stack = [...(edges.get(start) ?? [])];
+      const seen = new Set<number>();
+      while (stack.length > 0) {
+        const node = stack.pop() as number;
+        if (node === start) {
+          cyclic.add(start);
+          break;
+        }
+        if (seen.has(node)) continue;
+        seen.add(node);
+        stack.push(...(edges.get(node) ?? []));
+      }
+    }
+  }
+  for (const position of cyclic) {
+    const item = items[position];
+    if (item) {
+      dependencyProblems.set(
+        position,
+        block(item.index, item.title, 'DEPENDENCY_CYCLE', 'the plan contains a dependency cycle, so it was refused')
+      );
+    }
+  }
+  // A dependency on a refused predecessor is itself unavailable.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [position, targets] of edges) {
+      if (dependencyProblems.has(position)) continue;
+      if (targets.some((t) => dependencyProblems.has(t))) {
+        const item = items[position];
+        if (item) {
+          dependencyProblems.set(
+            position,
+            block(item.index, item.title, 'DEPENDENCY_UNAVAILABLE', 'a task it depends on was refused')
+          );
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const survivors: number[] = [];
+  const remap = new Map<number, number>();
+  items.forEach((_item, position) => {
+    const problem = dependencyProblems.get(position);
+    if (problem) {
+      blocked.push(problem);
+      return;
+    }
+    remap.set(position, survivors.length);
+    survivors.push(position);
+  });
+  const finalItems: TaskBatchCanonicalItem[] = survivors.map((position) => {
+    const item = items[position];
+    const targets = edges.get(position) ?? [];
+    const mapped = targets
+      .map((t) => remap.get(t))
+      .filter((t): t is number => t !== undefined);
+    return mapped.length > 0 ? { ...item, dependencyIndexes: mapped } : item;
+  });
+
+  return { ok: finalItems.length > 0, items: finalItems, blocked, duplicates, errors: [] };
 }
 
 /** Human, truthful one-liner for a blocked item. */

@@ -1288,6 +1288,11 @@ const TASK_PLAN_PATTERNS: RegExp[] = [
   // fully-specified batch ("create these eight tasks"), which is a direct
   // authorised write. The user approves the concrete plan with "create them".
   /\b(?:prepare|prepares|preparing|build|builds|building|make|makes|making|create|creates|creating|draft|drafts|drafting|develop|develops|developing|put\s+together)\s+(?:a\s+|an\s+|the\s+|this\s+|our\s+|me\s+)?(?:\p{L}+\s+){0,2}?task[\s-]*plans?\b/iu,
+  // "prepare another two-task plan" — a HYPHENATED qualifier ("two-task")
+  // sits between the verb and the plan noun, which the pattern above cannot
+  // consume (`\p{L}+\s+` stops at the hyphen). Measured live 2026-11-07: the
+  // follow-up dependency-plan request was answered from an older proposal set.
+  /\b(?:prepare|prepares|preparing|build|builds|building|make|makes|making|create|creates|creating|draft|drafts|drafting|develop|develops|developing|put\s+together)\s+(?:a\s+|an\s+|the\s+|this\s+|our\s+|me\s+)?(?:[\p{L}\d-]+\s+){0,2}?(?:[\p{L}\d]+-)?task[\s-]*plans?\b/iu,
   /\bplan\s+(?:out\s+)?(?:the\s+|these\s+|our\s+|all\s+)?(?:\p{L}+\s+){0,2}?tasks?\b/iu,
   /(?<!\p{L})(?:búðu|biddu|gerðu|undirbúðu|semdu|settu\s+saman|útbúðu)\s+(?:\p{L}+\s+){0,3}?verkþáttaáætlun\p{L}*/iu,
   /(?<!\p{L})(?:búa|búðu|gera|geraðu|setja)\s+til\s+(?:\p{L}+\s+){0,2}?áætlun\s+um\s+verkþætti/iu,

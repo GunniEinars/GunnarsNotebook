@@ -368,5 +368,90 @@ Product with an immutable first revision, saved a cost estimate to the Notebook 
 target provenance, survived a process restart, and refused the adversarial cases. The
 application contract passed. The verdict is **PARTIAL** because the latest clean run required
 a second approval for the task plan (the model proposed on the first approval turn) and the
-plan carried no stored dependencies; the model-quality items in §13 are preserved rather than
+plan carried no stored dependencies; the model-quality items in Â§13 are preserved rather than
 hidden.
+
+---
+
+## 2026-11-07 closeout — Part A commit, and three live runs of the bounded fixes
+
+**Baseline:** branch `feat/atlas-b2-project-intelligence`, HEAD
+`18b0345fc897e5632b4ec703f02d1bc1ba5e569e`, tree `89c03b57bdbc0f3383d254150d660f477e819587`
+(verified). Part A is committed locally at `f78ba2f1ba69663cfdac192220975fff750421e9`, tree
+`920bb4abe723123797366e28f45957c7d634bb3b`. No push/tag/installer/installation; both stashes,
+unrelated dirty/untracked files, production `3.79.40-rc.1` (schema 45), credentials and
+project documents were preserved.
+
+### Part A — the four integration corrections (committed)
+
+- `save_cost_estimate_to_notebook` chat authority: a bounded, single-use grant bound to the
+  app-resolved estimate id and project, with title-only preflight; a different estimate or
+  another project is refused. `costEstimateNotebookAuthority.test.ts`.
+- Proposal follow-up obligation: a plan turn that only grounds now owes the proposal;
+  `proposalFollowUpObligation.test.ts`.
+- `framkvæmdu það ekki` no-write fence: `framkvæma` is a blanket no-change verb.
+  `untrustedDocumentWriteProhibition.test.ts`.
+- Continuity: a "show" now requires a proposal cue, so `list_cost_estimates` cannot hijack an
+  unrelated cost save. `workflowContinuity.test.ts` (57).
+- Adversarial review added: the tool is project-scoped (lifecycle gate applies), the grant
+  authorises no other write, a no-write fence suppresses it, and quoted/untrusted negative text
+  does not become a write refusal because the controller classifies the INSTRUCTION half.
+
+### Parts B–D — implementation and live evidence (uncommitted for review)
+
+**B. One-proposal / one-approval.** Routing is correct: the measured plan request classifies as
+a proposal in both languages and routes to `propose_canonical_records` (probed with the real
+instruction boundary and router flags). The remaining failure is provider tool-choice. Three
+live runs on the built app (`real-deepseek-project-manager.thinking-mode-conflict.json`,
+`.tool-choice-prose.json`, and the final JSON):
+
+1. A named `tool_choice` produced HTTP 400 — DeepSeek Direct rejects a forced choice in
+   thinking mode. Fixed by running the proposal follow-up with reasoning disabled (an explicit
+   per-request `disableReasoning`, never the user's setting).
+2. With thinking disabled, DeepSeek **ignored** the named choice and returned prose. The app
+   now (a) offers ONLY the proposal schema, (b) requires a tool call (`tool_choice:
+   'required'`), (c) retries ONCE inside the existing 3-iteration/90 s budget, and (d) if the
+   model still returns prose, says plainly **"The task plan was NOT produced on this turn.
+   Nothing was changed and no tasks were invented."** It never treats search text as a plan and
+   never writes without a proposal. Live, the model proposed on the next turn and 7 tasks were
+   created exactly once (0 → 7 across the two approval turns; replay `7 → 7`).
+3. Root cause found in the process: the old code accepted the prose as the answer and then
+   "Búðu þau til" became a model turn that proposed, so a second approval was needed. That is
+   no longer possible as a silent success.
+
+**C. Structured task dependencies.** Inventory found a real gap: `tasks.dependencies` existed
+and `task_update` wrote it, but `insert_task_row` hard-coded `"[]"` for `dependencies` and
+`tags`, so `task_create` and `task_create_batch` discarded them. Fixed at the INSERT. The batch
+now accepts `dependencies` (existing task ids, validated same-project in the native
+transaction) and `dependencyIndexes` (batch-local predecessors, resolved to the ids the same
+`BEGIN IMMEDIATE` transaction mints); cycles, unknown/self references and cross-project
+dependencies refuse the whole batch. The review card shows "depends on …" before approval, and
+the proposal instruction advertises the `dependsOn` contract. Live, DeepSeek described
+dependencies in prose but did not emit `dependsOn` (0/7) — an application capability that is
+implemented and tested, and a model that did not use it.
+
+**D. Fresh-conversation source grounding.** Two confirmed causes: (1) "Which source documents
+support …?" matched no RAG pattern, so retrieval never ran; (2) retrieval rendered the chunk's
+section title, never the owning document's name. Fixed by recognising the provenance question
+and rendering the owning document name (`**Document: 02-client-requirements.md**`) in both the
+`search_knowledge_base` result and the automatic RAG context, with an app-authored instruction
+to name the stored document and never invent one. Live, the plan-turn tool result now shows the
+document name; the fresh-conversation turn did not perform retrieval and its answer was a claim
+correction, so a live document citation was not demonstrated.
+
+### Gates
+
+`tsc` 0; full renderer **9,450 passed / 4 failed / 25 skipped** — the 4 are the documented
+parallel-load flake in `localRequestOutcome` (passes 10/10 alone) and the pre-existing U+000C
+in the 2026-11-04 audit evidence; changed-file ESLint **0 errors**; Rust **830 passed / 0
+failed / 13 ignored**; native real-model acceptance on an unbundled debug build of this source
+(3 runs), production untouched on every run.
+
+### Verdicts
+
+- **Task planning:** `TASK PLANNING PARTIAL` — application correct and truthful; DeepSeek still
+  needs a second turn to propose.
+- **Dependencies:** `STRUCTURED TASK DEPENDENCIES PARTIAL` — implemented, persisted and tested
+  at the application layer; the live model did not emit them.
+- **Source grounding:** `FRESH-CONVERSATION SOURCE GROUNDING PARTIAL` — detection and document
+  names implemented and verified; the live fresh turn did not retrieve.

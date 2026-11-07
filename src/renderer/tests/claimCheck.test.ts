@@ -291,8 +291,9 @@ describe('the follow-up loop can actually act', () => {
   // and 3.79.32 adds the outstanding-document obligation beside them. B2 final
   // closure adds the follow-up authorization check and its explanation. 2026-11-07
   // adds the proposal obligation and the proposal-only follow-up tool subset beside
-  // the document obligation. It is a window, not a position.
-  const LOOP_WINDOW = 14000;
+  // the document obligation, then the provider-independent structured plan intake.
+  // It is a window, not a position.
+  const LOOP_WINDOW = 18000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at

@@ -340,6 +340,15 @@ function actionBlock(name, args) {
   return '```action\n' + JSON.stringify({ name, args }) + '\n```';
 }
 
+/**
+ * A provider-independent plan: NO tool call, ONE explicitly delimited block.
+ * This is the reply shape a provider that ignores `tool_choice: 'required'`
+ * actually produces; the app must accept it through the ONE proposal handler.
+ */
+function structuredPlanReply(objective, items) {
+  return '```atlas-plan-json\n' + JSON.stringify({ register: 'task', objective, items }) + '\n```';
+}
+
 async function tasksOf(driver, projectId) {
   return (await invoke(driver, 'task_list', { projectId })) || [];
 }
@@ -394,7 +403,9 @@ async function applyTurn(driver, text = 'Create them.') {
 
 function newestSet(workflow) {
   const sets = Array.isArray(workflow?.proposalSets) ? workflow.proposalSets : [];
-  return sets.length ? sets[sets.length - 1] : null;
+  // `recordProposalSet` PREPENDS, so sets[0] is the newest. Reading the last
+  // element was a latent harness bug that only showed once a second set existed.
+  return sets.length ? sets[0] : null;
 }
 
 async function main() {
@@ -489,7 +500,9 @@ async function main() {
       knowledgeBaseId: kb.id,
     });
     const docId = upload?.document?.id;
+    const documentName = String(upload?.document?.name ?? 'requirements.md');
     check('setup-requirements-document', !!docId, docId);
+    check('setup-requirements-document-name', !!documentName, documentName);
     await navigateToProject(driver, project.id, PROJECT_NAME);
 
     // ── Phase A: a generated plan is REVIEWED, never created ────────────────
@@ -642,6 +655,106 @@ async function main() {
         `${earlyReplay.answer} ${earlyReplay.domAnswer}`,
       ),
       earlyReplay.answer.slice(0, 160),
+    );
+
+    // ── Phase B3: provider-independent structured plan + dependency ─────────
+    //
+    // The fake provider answers the follow-up with PROSE containing the one
+    // delimited plan block and NO tool call, which is exactly the live DeepSeek
+    // failure. The app must normalise it into the SAME proposal, show the
+    // dependency before approval, and persist the dependency once approved.
+    phase('B3: structured plan (no tool call) + dependency');
+    const structuredStart = (await tasksOf(driver, project.id)).length;
+    const structuredItems = [
+      {
+        title: 'Confirm groundwater control before piling',
+        description: 'Close the unresolved groundwater issue recorded in the requirements.',
+        assignee: 'Anna Jónsdóttir',
+        dueDate: '2027-01-15',
+        priority: 'high',
+      },
+      {
+        title: 'Complete pile design',
+        description: 'Pile design may only start after the groundwater issue is confirmed.',
+        assignee: 'Jón Jónsson',
+        dueDate: '2027-02-15',
+        priority: 'medium',
+        dependsOn: [1],
+      },
+    ];
+    await fakeReset();
+    await fakeQueue(
+      'Grounding the plan in the requirements.\n' +
+        actionBlock('search_knowledge_base', { query: 'tender issue groundwater piling' }),
+      structuredPlanReply('Structured plan from the requirements', structuredItems),
+    );
+    const structuredTurn = await sendTurn(
+      driver,
+      'Review these requirements and prepare a project task plan. Show me the plan first; do not create anything.',
+    );
+    report.turns.push({ id: 'structured-plan', answer: structuredTurn.answer });
+    const structuredAfterPlan = (await tasksOf(driver, project.id)).length;
+    check(
+      'structured-plan-creates-nothing',
+      structuredAfterPlan === structuredStart,
+      `${structuredStart} -> ${structuredAfterPlan}`,
+    );
+    check(
+      'structured-plan-shown-for-review',
+      /Proposed 2 tasks/i.test(structuredTurn.answer) &&
+        /NOTHING was created yet/i.test(structuredTurn.answer),
+      structuredTurn.answer.slice(0, 180),
+    );
+    const structuredSet = newestSet(await workflowState(driver));
+    check(
+      'structured-plan-is-the-canonical-set',
+      structuredSet?.kind === 'task' && (structuredSet?.items || []).length === 2,
+      `${(structuredSet?.items || []).length} item(s)`,
+    );
+    const structuredItemIds = (structuredSet?.items || []).map((i) => i.itemId);
+    check(
+      'structured-plan-dependency-is-visible',
+      /depends on #1/i.test(structuredTurn.answer),
+      structuredTurn.answer.slice(0, 220),
+    );
+    check(
+      'structured-plan-binds-dependency-to-reviewed-item',
+      JSON.stringify(structuredSet?.items?.[1]?.payload?.dependsOnItemIds ?? []) ===
+        JSON.stringify([structuredItemIds[0]]),
+      JSON.stringify(structuredSet?.items?.[1]?.payload?.dependsOnItemIds ?? []),
+    );
+    check(
+      'structured-plan-request-carried-the-app-contract',
+      promptTexts(await requestsFor('atlas-plan-json')).includes('atlas-plan-json'),
+      'the structured contract reached the provider',
+    );
+
+    const structuredApply = await applyTurn(driver, 'Create them.');
+    const structuredTasks = await tasksOf(driver, project.id);
+    check(
+      'structured-approval-creates-two',
+      structuredTasks.length === structuredStart + 2,
+      `${structuredStart} -> ${structuredTasks.length}`,
+    );
+    check(
+      'structured-approval-confirmation',
+      /Created 2 tasks/i.test(structuredApply.domAnswer),
+      structuredApply.domAnswer.slice(0, 160),
+    );
+    const confirmTask = structuredTasks.find((t) => t.title === structuredItems[0].title);
+    const pileTask = structuredTasks.find((t) => t.title === structuredItems[1].title);
+    check(
+      'structured-dependency-persisted',
+      !!confirmTask?.id &&
+        Array.isArray(pileTask?.dependencies) &&
+        pileTask.dependencies.includes(confirmTask.id),
+      `${JSON.stringify(pileTask?.dependencies ?? [])} vs ${confirmTask?.id}`,
+    );
+    const structuredReplay = await applyTurn(driver, 'Create them.');
+    check(
+      'structured-replay-no-duplicate',
+      (await tasksOf(driver, project.id)).length === structuredStart + 2,
+      structuredReplay.domAnswer.slice(0, 160),
     );
 
     // ── Phase D: a dismissed plan creates zero tasks ────────────────────────
@@ -973,6 +1086,53 @@ async function main() {
       'the task register did not show the created task after restart',
     );
     check('restart-register-shows-tasks', true, 'task visible after restart');
+
+    // ── Phase M: fresh-conversation source grounding ────────────────────────
+    //
+    // Clear the durable conversation, reload, and ask an explicit provenance
+    // question. The app must retrieve the project's documents, name the OWNING
+    // document in the evidence handed to the model, and create nothing. The
+    // scripted answer echoes the name so the visible claim can be checked
+    // against what the app actually supplied.
+    phase('M: fresh-conversation source grounding');
+    const tasksBeforeGrounding = (await tasksOf(driver, project.id)).length;
+    await invoke(driver, 'conversation_delete', {
+      id: `${MAIN_CONVERSATION}::${project.id}`,
+    }).catch(() => undefined);
+    await driver.navigate().refresh();
+    await waitForMount(driver);
+    await applyCloudFixture(driver);
+    await openAtlas(driver);
+    await navigateToProject(driver, project.id, PROJECT_NAME);
+
+    const groundingQuestion =
+      'Which source documents support the tender issue date and the unresolved groundwater issue?';
+    await fakeReset();
+    await fakeQueue(
+      'Checking the project documents.\n' +
+        actionBlock('search_knowledge_base', {
+          query: 'tender issue date groundwater unresolved',
+        }),
+      `The source document "${documentName}" supports the tender issue date and the unresolved groundwater issue. ` +
+        'Both statements come from that retrieved document; nothing was changed.',
+    );
+    const groundingTurn = await sendTurn(driver, groundingQuestion);
+    report.turns.push({ id: 'fresh-conversation-grounding', answer: groundingTurn.answer });
+    check(
+      'grounding-answer-names-the-retrieved-document',
+      groundingTurn.answer.includes(documentName),
+      groundingTurn.answer.slice(0, 220),
+    );
+    check(
+      'grounding-app-supplied-the-document-name',
+      promptTexts(groundingTurn.turnRequests).includes(documentName),
+      `${groundingTurn.turnRequests.length} provider request(s)`,
+    );
+    check(
+      'grounding-created-nothing',
+      (await tasksOf(driver, project.id)).length === tasksBeforeGrounding,
+      `${tasksBeforeGrounding} task row(s) before and after`,
+    );
 
     // ── Phase L: counts, truthfulness and provider isolation ────────────────
     phase('L: final counts and provider isolation');

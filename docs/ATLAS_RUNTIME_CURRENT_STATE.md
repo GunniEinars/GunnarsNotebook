@@ -4191,8 +4191,163 @@ report is not regenerated; the save path makes no model call and never publishes
 
 The durable-report closeout, the project Work Products tab and the schema-45 text-semantic index
 are packaged as `3.79.40-rc.1`. Installer: `release-archive/v3.79.40-rc.1/`, 9,951,687 bytes,
-SHA-256 `C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579`, NotSigned. Bundled exe
-SHA-256 `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`. Schema 45, proven by a
+SHA-256 `C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579`, NotSigned. Standalone
+build exe SHA-256 `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE`; packaged/
+installed exe SHA-256 `333A7B2C1092434BB47A555A586B703C0784E032D6D8D708562A8FE9F752E8AE` (the two
+differ by exactly the 3-byte NSIS bundle marker `UNK` -> `NSS`). Schema 45, proven by a
 real-copy 44 → 45 drill. The installer was **not executed**; production remains `3.79.39-rc.1`,
 schema 44, unchanged. Verdict: `ONE ATLAS RELEASE CANDIDATE READY — installer execution gate NOT
 RUN`. Evidence: `docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/REPORT.md`.
+
+**Installation-readiness revalidation (2026-11-06).** The installer was inspected without being
+executed: it is NSIS-3 Unicode and contains `gunnars-notebook.exe` (28,693,836 bytes, version
+`3.79.40-rc.1`, NotSigned) with SHA-256 `333A7B2C…F752E8AE`. The standalone build output is
+`D9ED7385…`; the only difference is three bytes in the Tauri bundle-type string. A fresh
+`VACUUM INTO` copy of the production schema-44 database migrated to 45 with every checked count
+unchanged, `integrity_check = ok`, 0 foreign-key violations, the three asset indexes intact and a
+no-op second boot. Native gates on the packaged payload: cloud fixture 34/34, batch 76/76, durable
+weekly 30/30, briefing 39/39; smoke and lifecycle passed on the standalone build; focused cloud
+routing/consent 119/119. The new-project harness remains fixture-nondeterministic (54/62 then 60/62
+on payload, 60/62 control) with no write falsely reported; direct retrieval passed. No disposable
+Windows environment exists, so **installer execution is NOT VERIFIED**. Production remains
+`3.79.39-rc.1`, schema 44, DB SHA-256 `6633671A…2848CA`, unchanged. Verdict:
+**`3.79.40-rc.1 READY FOR OWNER-CONTROLLED INSTALLATION TEST`**. Full evidence:
+`docs/acceptance-evidence/2026-11-06-one-atlas-3.79.40-rc.1/INSTALLATION_READINESS.md`; owner
+procedure: `release-archive/v3.79.40-rc.1/OWNER_UPGRADE_RUNBOOK.md`.
+
+---
+
+## §35 — 2026-11-07 real DeepSeek project-manager acceptance (builder, uncommitted)
+
+The configured route was **DeepSeek Direct** (`ai_provider=openrouter`,
+`cloud_provider=deepseek`, `deepseek_model=deepseek-flash`, endpoint
+`https://api.deepseek.com`), not OpenRouter 1017. It was tested explicitly on an isolated
+data root/profile; production settings and data were untouched. The run produced **170
+assertions / 0 application failures / 2 model-quality misses**; 32 DeepSeek requests, 0
+provider failures, ~842k tokens, ~$0.088.
+
+Proven end to end through the real app, real ingest/RAG and the ONE executor: six synthetic
+engineering documents (PDF/MD/DOCX/XLSX) indexed; understanding + both tender-date
+contradictions; a **9-task proposal with ZERO rows before approval**, applied exactly once
+after "Búðu þau til" (9 `create_tasks` operations logged with args/results, replay adds
+nothing); documented risk (owner, likelihood 4, impact 4); decision-as-note (`Ákvörðun:
+BREEAM Excellent…`, decider Elín); project profile; status briefing; weekly report through
+the real Status Update dialog saved as a draft Work Product with revision 2 appended and
+revision 1 byte-identical; cost estimate saved by Atlas to the project cost Notebook with
+exact target metadata; fresh-conversation + process-restart continuity; consent denial
+dispatched zero DeepSeek requests; frozen lifecycle blocked the write; decoy project and
+ambiguous twin untouched; untrusted document text created no row.
+
+Four integration defects were corrected (uncommitted):
+`save_cost_estimate_to_notebook` had no chat authority grant; a proposal turn made only of
+`search_knowledge_base` calls never entered the follow-up loop; "framkvæmdu það ekki" did not
+set `noWrite`; and after a plan was applied, `list_cost_estimates` supplied a false "show"
+continuity cue that hijacked an unrelated cost save. Guards:
+`costEstimateNotebookAuthority.test.ts`, `proposalFollowUpObligation.test.ts`,
+`untrustedDocumentWriteProhibition.test.ts`, `workflowContinuity.test.ts` (57).
+
+**Gates:** tsc 0; full renderer 9,438 passed / 1 pre-existing U+000C evidence failure / 25
+skipped; changed-file ESLint 0 errors; native smoke passed after installing WebDriver 157.
+**Remaining gap:** a proposal cannot carry pre-creation task dependency ids, and the
+generated plan omitted owners in this run; next increment is dependency references by
+proposal item title/index at apply time plus owner surfacing in the review card.
+Evidence: `docs/acceptance-evidence/2026-11-07-real-deepseek-project-manager/`.
+
+**Latest clean rerun (same source).** The authoritative DB after the run holds **9 tasks with
+9 owners, 9 dates and 0 dependencies**, and a replay creates nothing (9→9). The model
+proposed on the **first approval turn** rather than the plan turn, so a second approval
+applied the set; the first approval did not apply. The earlier run (preserved as
+`real-deepseek-project-manager.pre-cleanup-run.json`) had 0 application failures but no
+owners. The workload is correct and exactly-once; the verdict remains **PARTIAL** for the
+two-approval flow and the dependency gap. Next: pin the proposal schema with `tool_choice`
+on a prose proposal follow-up, and resolve proposal dependencies by item title/index.
+
+---
+
+## §36 — 2026-11-07 closeout: live tool authority, first-approval planning, dependencies and source grounding
+
+**Part A is committed** at `f78ba2f1ba69663cfdac192220975fff750421e9` (tree
+`920bb4abe723123797366e28f45957c7d634bb3b`); Parts B–D remain uncommitted for architectural
+review. No push, tag, installer or installation. Production `3.79.40-rc.1` / schema 45 and
+both stashes were preserved.
+
+- **Cost estimate → Notebook** now has a bounded, single-use chat grant bound to the
+  app-resolved estimate id and project (`costEstimateNotebookAuthority.test.ts`).
+- **Proposal follow-up** restates the proposal obligation, offers ONLY
+  `propose_canonical_records`, requires a tool call (`tool_choice: 'required'`) and retries
+  once; a prose answer is never presented as a plan
+  (`proposalFollowUpObligation.test.ts`).
+- **The DeepSeek thinking-mode constraint is now handled.** A forced `tool_choice` in thinking
+  mode returns HTTP 400 ("Thinking mode does not support this tool_choice"); the proposal
+  follow-up runs with an explicit per-request `disableReasoning` (never the user's setting).
+- **Continuity** requires a proposal cue for a "show", so `list_cost_estimates` cannot hijack
+  an unrelated save (`workflowContinuity.test.ts`).
+- **Structured task dependencies.** `insert_task_row` used to hard-code `"[]"` for
+  `dependencies`/`tags`, so create and batch discarded them. It now writes both. The batch
+  accepts existing-task `dependencies` (validated same-project) and batch-local
+  `dependencyIndexes` (resolved in the SAME `BEGIN IMMEDIATE` transaction); cycles, unknown,
+  self and cross-project references refuse the whole batch. The review card shows dependencies
+  before approval (`taskBatch.test.ts`, Rust `task_create_batch_tests` 20/20).
+- **Source grounding.** `detectRAGQuery` now recognises "which source documents support …";
+  retrieval renders the owning document's name (`**Document: …**`) in both
+  `search_knowledge_base` and the automatic RAG context, and asks the model to name it
+  (`freshConversationSourceGrounding.test.ts`).
+
+**Live evidence (unbundled build of this source, isolated data root, real DeepSeek Direct,
+3 runs):** the thinking-mode 400 was reproduced and fixed; with thinking disabled DeepSeek
+still ignored the forced choice and answered prose, so the application now refuses truthfully
+("The task plan was NOT produced … Nothing was changed.") instead of accepting search text as
+a plan. On the next turn the model proposed and 7 tasks were applied exactly once (0 → 7;
+replay 7 → 7). The model described dependencies in prose but emitted `dependsOn` for 0/7;
+document names are visible in retrieval results, but the fresh-conversation turn did not
+retrieve. Verdicts: task planning **PARTIAL**, dependencies **PARTIAL**, source grounding
+**PARTIAL**. Evidence: `docs/acceptance-evidence/2026-11-07-real-deepseek-project-manager/`
+(including the preserved `thinking-mode-conflict` and `tool-choice-prose` runs).
+
+---
+
+## §37 — 2026-11-07 provider-independent structured task planning (uncommitted)
+
+§36 is historical: its PARTIAL verdicts are superseded here. The provider may ignore
+`tool_choice: 'required'`; the application no longer depends on it.
+
+**ONE second route, into the SAME proposal system.** `atlasRuntime/proposalIntake.ts` accepts
+exactly ONE `atlas-plan-json` fenced block that is the WHOLE reply. Prose, a quoted document, a
+Markdown example, an echoed template, an unknown field, a tool/command name, an id, a project
+id, a bad date and an empty plan are REFUSED. The parsed args enter the existing
+`propose_canonical_records` case — same review card, same one approval, same batch apply,
+idempotency, lifecycle and cloud-consent contract. The route is enabled only for the task-plan
+capability. A native tool call still wins; after ONE bounded corrective request the app says the
+plan was NOT produced and writes nothing.
+
+**Reviewed dependencies cannot re-aim.** `taskBatch.bindProposalDependencies` binds `dependsOn`
+to canonical proposal item ids once, against the FULL reviewed plan;
+`planProposalTaskApply` resolves a subset approval to a sibling in this batch, an EXISTING id
+already created, or blocks the dependent truthfully. A legacy raw-token plan is resolved lazily
+against the full plan. `task_update` now persists `dependencies`/`tags` (it omitted both
+columns), and create/update/batch validate existence, same project and self at the persistence
+boundary.
+
+**A new plan is not an old proposal.** `decideContinuityTurn` returns `none` for a NEW proposal
+request, so "Show me the plan first" can no longer return an exhausted older set. A hyphenated
+"two-task plan" is classified as a plan request. `detectRAGQuery` recognises "this project's
+documents", and retrieval names the owning document while distinguishing a register row from a
+source document.
+
+**Acceptance.**
+- Native fixture **90/90** on the final binary (`23FAC998…0430BD`): structured plan with NO tool
+  call → zero writes → review → one approval → 2 tasks and the persisted dependency → restart →
+  fresh-conversation `requirements.md`, zero writes.
+- Live DeepSeek Direct **25/25**: first-turn plan grounded in `requirements.md` (REQ-01/02/03),
+  zero pre-approval writes, one approval created exactly the reviewed 3, replay zero, an
+  explicit dependency proposed/reviewed/persisted, fresh-conversation citation, consent denial
+  sent nothing, production untouched. 7 requests / 94,745 input / 2,684 output / **$0.00857**.
+- Two live runs that omitted the explicit dependency are preserved; model variance, not an app
+  defect.
+- Full renderer **9,476 passed / 1 pre-existing U+000C evidence failure / 25 skipped**; Rust
+  **833 passed / 0 failed / 13 ignored**; tsc 0; changed-file ESLint 0 errors; `lint:ps1` 19
+  clean; native smoke PASS.
+
+**Verdicts: ONE-PROPOSAL / ONE-APPROVAL ACCEPTED · TASK DEPENDENCIES ACCEPTED ·
+FRESH-CONVERSATION GROUNDING ACCEPTED.** Report:
+`docs/acceptance-evidence/2026-11-07-structured-planning-live/REPORT.md`.
