@@ -1,0 +1,201 @@
+{
+  "startedAt": "2026-11-07T02:03:09.115Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedDataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_cost_estimate_notebook_11332_1794016989115",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_cost_estimate_notebook_11332_1794016989115\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_cost_estimate_notebook_11332_1794016989115\\webview2",
+  "fixture": {
+    "PROJECT_A": "Cost Estimate Project Alpha",
+    "PROJECT_B": "Cost Estimate Project Beta",
+    "TITLE_A": "Útboðsáætlun M-Hús",
+    "TITLE_B": "Beta áætlun",
+    "NOTEBOOK_A": "Cost Estimate Project Alpha - Cost Estimates",
+    "NOTEBOOK_B": "Cost Estimate Project Beta - Cost Estimates",
+    "GRAND_TOTAL": 486500000
+  },
+  "checks": [
+    {
+      "name": "seed-projects",
+      "ok": true,
+      "detail": "two canonical projects"
+    },
+    {
+      "name": "seed-estimates",
+      "ok": true,
+      "detail": "two valid synthetic cost estimates"
+    },
+    {
+      "name": "legacy-data-arg-rejected",
+      "ok": true,
+      "detail": "invalid args `costEstimateId` for command `cost_estimate_save_to_notebook`: command cost_estimate_save_to_notebook missing required key costEstimateId"
+    },
+    {
+      "name": "save-a-message",
+      "ok": true,
+      "detail": "Cost estimate 'Útboðsáætlun M-Hús' saved to knowledge base 'Cost Estimate Project Alpha - Cost Estimates'"
+    },
+    {
+      "name": "a-exactly-one-notebook",
+      "ok": true,
+      "detail": "1 notebook(s) named \"Cost Estimate Project Alpha - Cost Estimates\""
+    },
+    {
+      "name": "a-derived-count-1",
+      "ok": true,
+      "detail": "documentCount=1"
+    },
+    {
+      "name": "a-linked-to-project",
+      "ok": true,
+      "detail": "[[\"ee765b50-1326-4fd6-a6fa-8a67fcfb827b\",1],[\"0b6933d9-de6f-4d73-92ad-36c7b1b39ab2\",0]]"
+    },
+    {
+      "name": "a-exactly-one-document",
+      "ok": true,
+      "detail": "1 document(s)"
+    },
+    {
+      "name": "a-document-type",
+      "ok": true,
+      "detail": "cost_estimate"
+    },
+    {
+      "name": "a-document-name-version",
+      "ok": true,
+      "detail": "Útboðsáætlun M-Hús (v3)"
+    },
+    {
+      "name": "a-content-preserved",
+      "ok": true,
+      "detail": "grand total and estimate data present in the stored content"
+    },
+    {
+      "name": "a-metadata-provenance",
+      "ok": true,
+      "detail": "{\"cost_estimate_id\":\"881456a1-aa2a-4422-b34f-af9376994918\",\"created_at\":1794016997065,\"currency\":\"ISK\",\"grand_total\":486500000,\"project_id\":\"e7d01935-3afd-4589-a4e6-cc423894d66b\",\"updated_at\":1794016997065,\"version\":3}"
+    },
+    {
+      "name": "a-repeat-still-one-notebook",
+      "ok": true,
+      "detail": "1 notebook(s)"
+    },
+    {
+      "name": "a-repeat-count-2",
+      "ok": true,
+      "detail": "documentCount=2"
+    },
+    {
+      "name": "a-repeat-exactly-one-new-document",
+      "ok": true,
+      "detail": "2 document(s) after two saves"
+    },
+    {
+      "name": "save-b-message",
+      "ok": true,
+      "detail": "Cost estimate 'Beta áætlun' saved to knowledge base 'Cost Estimate Project Beta - Cost Estimates'"
+    },
+    {
+      "name": "b-own-notebook-linked",
+      "ok": true,
+      "detail": "614fd14e-0ac1-47d9-81b6-ab7eed462812 (foreign 0b6933d9-de6f-4d73-92ad-36c7b1b39ab2)"
+    },
+    {
+      "name": "b-count-1",
+      "ok": true,
+      "detail": "documentCount=1"
+    },
+    {
+      "name": "b-no-cross-project-write",
+      "ok": true,
+      "detail": "0 document(s) in Alpha's notebook"
+    },
+    {
+      "name": "a-foreign-notebook-still-empty",
+      "ok": true,
+      "detail": "[[\"ee765b50-1326-4fd6-a6fa-8a67fcfb827b\",2],[\"0b6933d9-de6f-4d73-92ad-36c7b1b39ab2\",0]]"
+    },
+    {
+      "name": "invalid-target-refused",
+      "ok": true,
+      "detail": "Failed to find cost estimate: Query returned no rows"
+    },
+    {
+      "name": "invalid-target-writes-nothing",
+      "ok": true,
+      "detail": "3 -> 3 notebook(s), A documents unchanged"
+    },
+    {
+      "name": "ui-alpha-count-2",
+      "ok": true,
+      "detail": "Project Knowledge shows \"2 documents\""
+    },
+    {
+      "name": "ui-alpha-foreign-notebook-empty",
+      "ok": true,
+      "detail": "Alpha's same-named notebook shows \"0 documents\""
+    },
+    {
+      "name": "ui-beta-count-1",
+      "ok": true,
+      "detail": "Beta's Knowledge shows \"1 document\""
+    },
+    {
+      "name": "ui-notebook-lists-document",
+      "ok": true,
+      "detail": "Notebook lists \"Útboðsáætlun M-Hús\""
+    },
+    {
+      "name": "ui-notebook-two-sources",
+      "ok": true,
+      "detail": "2 source(s)"
+    },
+    {
+      "name": "ui-notebook-content-readable",
+      "ok": true,
+      "detail": "Cost Estimate header, grand total and sheet name rendered"
+    },
+    {
+      "name": "restart-a-notebook-and-documents",
+      "ok": true,
+      "detail": "documentCount=2, rows=2"
+    },
+    {
+      "name": "restart-b-own-notebook",
+      "ok": true,
+      "detail": "[[\"614fd14e-0ac1-47d9-81b6-ab7eed462812\",1]]"
+    },
+    {
+      "name": "delete-drops-canonical-count",
+      "ok": true,
+      "detail": "documentCount=1"
+    },
+    {
+      "name": "ui-alpha-count-1-after-delete",
+      "ok": true,
+      "detail": "Project Knowledge shows \"1 document\""
+    },
+    {
+      "name": "restart-deletion-persisted",
+      "ok": true,
+      "detail": "documentCount=1"
+    }
+  ],
+  "ids": {
+    "alpha": "e7d01935-3afd-4589-a4e6-cc423894d66b",
+    "beta": "d98fbcea-058e-48b5-b15b-ed08f057b63a",
+    "foreignNotebook": "0b6933d9-de6f-4d73-92ad-36c7b1b39ab2",
+    "estimateA": "881456a1-aa2a-4422-b34f-af9376994918",
+    "estimateB": "f21a9e10-d315-4389-b538-aeb903597414",
+    "notebookA": "ee765b50-1326-4fd6-a6fa-8a67fcfb827b",
+    "documentA": "944d6920-1729-4fb0-a413-80b43d26fb27"
+  },
+  "counts": {
+    "alphaKnowledge": "2 documents",
+    "alphaForeignNotebook": "0 documents",
+    "betaKnowledge": "1 document",
+    "alphaAfterDelete": "1 document"
+  },
+  "finishedAt": "2026-11-07T02:03:36.750Z",
+  "assertions": 33,
+  "failures": 0
+}

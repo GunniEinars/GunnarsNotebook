@@ -8268,7 +8268,12 @@ export class ToolExecutor {
           const ceId = toolCall.args.id as string;
           if (!ceId) return { content: 'Error: Cost estimate ID is required.' };
           try {
-            const result = await tauriAdapter.invoke<any>('costEstimate:saveToNotebook', ceId);
+            // The Rust command declares `cost_estimate_id`, which Tauri exposes
+            // as `costEstimateId`. A bare string argued the adapter into
+            // `{ data: ceId }`, so the command never received its parameter.
+            const result = await tauriAdapter.invoke<any>('costEstimate:saveToNotebook', {
+              costEstimateId: ceId,
+            });
             emitDataChanged({ type: 'all', action: 'update', id: ceId });
             return { content: result || `Cost estimate ${ceId} saved to notebook.` };
           } catch (error) {

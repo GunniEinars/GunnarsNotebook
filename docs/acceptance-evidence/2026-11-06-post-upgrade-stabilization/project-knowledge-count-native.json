@@ -1,0 +1,93 @@
+{
+  "startedAt": "2026-11-07T02:03:43.002Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedDataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_project_knowledge_count_25592_1794017023002",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_project_knowledge_count_25592_1794017023002\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_project_knowledge_count_25592_1794017023002\\webview2",
+  "fixture": {
+    "PROJECT_A": "PK Count Project Alpha",
+    "PROJECT_B": "PK Count Project Beta",
+    "KB_POPULATED": "PK Alpha populated",
+    "KB_EMPTY": "PK Alpha empty",
+    "KB_BETA": "PK Beta populated",
+    "KB_UNLINKED": "PK Unlinked"
+  },
+  "checks": [
+    {
+      "name": "seed-projects",
+      "ok": true,
+      "detail": "two canonical projects"
+    },
+    {
+      "name": "ipc-populated",
+      "ok": true,
+      "detail": "populated linked notebook documentCount=2 (expected 2)"
+    },
+    {
+      "name": "ipc-empty",
+      "ok": true,
+      "detail": "empty linked notebook documentCount=0 (expected 0)"
+    },
+    {
+      "name": "ipc-isolation",
+      "ok": true,
+      "detail": "Alpha does not return Beta-only or unlinked notebooks"
+    },
+    {
+      "name": "ipc-beta",
+      "ok": true,
+      "detail": "Beta's linked notebook documentCount=1 (expected 1)"
+    },
+    {
+      "name": "ui-populated",
+      "ok": true,
+      "detail": "Knowledge tab shows \"2 documents\" for the populated notebook"
+    },
+    {
+      "name": "ui-empty",
+      "ok": true,
+      "detail": "Knowledge tab shows \"0 documents\" for the empty notebook"
+    },
+    {
+      "name": "ui-linked-section-has-alpha",
+      "ok": true,
+      "detail": "Linked Libraries names the populated notebook"
+    },
+    {
+      "name": "ui-linked-section-isolated",
+      "ok": true,
+      "detail": "Alpha's Linked Libraries never lists a Beta-only or unlinked notebook"
+    },
+    {
+      "name": "ui-re-read",
+      "ok": true,
+      "detail": "count survives navigation: \"2 documents\""
+    },
+    {
+      "name": "ui-beta",
+      "ok": true,
+      "detail": "Beta's Knowledge tab shows \"1 document\" for its one-document notebook"
+    },
+    {
+      "name": "ui-beta-isolation",
+      "ok": true,
+      "detail": "Beta's Linked Libraries never lists Alpha's notebook"
+    }
+  ],
+  "counts": {
+    "alphaLinked": {
+      "346561ae-78ee-4fe8-89eb-31563afbdbf7": 0,
+      "0e0aa736-eab1-4871-98c9-825874dcf301": 2
+    },
+    "betaLinked": {
+      "9304c6ce-2689-4c82-bf47-e14c86a519a7": 1
+    },
+    "uiPopulated": "2 documents",
+    "uiEmpty": "0 documents",
+    "uiPopulatedAfterNavigation": "2 documents",
+    "uiBeta": "1 document"
+  },
+  "finishedAt": "2026-11-07T02:03:50.819Z",
+  "assertions": 12,
+  "failures": 0
+}

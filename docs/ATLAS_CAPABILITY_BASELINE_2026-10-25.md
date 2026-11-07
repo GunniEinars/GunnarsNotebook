@@ -501,9 +501,12 @@ B0 is a deployment gate, not a feature. B1 and B2 are the highest utility per un
    accounting. These are accepted on isolated data, not on the production profile.
 9. **The production database has WAL/SHM sidecars** (disclosed from read-only inspection). Any
    backup/restore procedure must copy or checkpoint them consistently.
-10. **The app is a single-user install with a machine-local encryption salt and DPAPI-protected
-    material.** Do not copy, restore or migrate credentials casually; no DPAPI operation is
-    authorised here.
+10. **The app is a single-user install with a machine-local PBKDF2 salt and AES-256-GCM-encrypted
+    provider credentials.** The encryption key is derived from `COMPUTERNAME:USERNAME:USERPROFILE`
+    plus the user-readable `.encryption_salt` file beside the database. This is **not Windows
+    DPAPI**, and no DPAPI operation is involved. Do not copy, restore or migrate credentials
+    casually: the salt is not portable, so a restored encrypted key cannot be decrypted on another
+    machine.
 
 ---
 

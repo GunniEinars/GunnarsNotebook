@@ -727,8 +727,22 @@ pub fn project_get_linked_knowledge_bases(id: String) -> Result<Vec<KnowledgeBas
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
-    let mut stmt = conn.prepare("SELECT kb.* FROM knowledge_bases kb JOIN project_knowledge_bases pkb ON kb.id = pkb.knowledge_base_id WHERE pkb.project_id = ?1")
-        .map_err(|e| e.to_string())?;
+    // The count is derived from `knowledge_base_documents` — exactly the same
+    // authoritative source `knowledgebase_list` reads. There is no
+    // `knowledge_bases.document_count` column, so a stored counter cannot be
+    // trusted (and the previous hardcoded `0` was wrong for every populated
+    // notebook). The project filter stays on the link table, so a notebook
+    // linked only to another project is never counted here.
+    let mut stmt = conn.prepare(
+        "SELECT kb.id, kb.name, kb.description, kb.created_at, kb.updated_at, COUNT(kbd.id)
+         FROM knowledge_bases kb
+         JOIN project_knowledge_bases pkb ON kb.id = pkb.knowledge_base_id
+         LEFT JOIN knowledge_base_documents kbd ON kb.id = kbd.knowledge_base_id
+         WHERE pkb.project_id = ?1
+         GROUP BY kb.id
+         ORDER BY kb.updated_at DESC",
+    )
+    .map_err(|e| e.to_string())?;
 
     let rows = stmt
         .query_map([&id], |row| {
@@ -738,13 +752,235 @@ pub fn project_get_linked_knowledge_bases(id: String) -> Result<Vec<KnowledgeBas
                 description: row.get(2)?,
                 created_at: row.get(3)?,
                 updated_at: row.get(4)?,
-                document_count: 0, // Will be calculated if needed, or join
+                document_count: row.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?;
 
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod project_linked_kb_document_count_tests {
+    //! Project Knowledge must report the AUTHORITATIVE document count.
+    //!
+    //! `project_get_linked_knowledge_bases` returned `document_count: 0` for
+    //! every linked notebook while the Notebook page showed its documents.
+    //! `knowledgebase_list` already derives the count from
+    //! `knowledge_base_documents`; this command must read the same source
+    //! rather than a hardcoded zero.
+    //!
+    //! Real on-disk SQLite per test, serial (`--test-threads=1`) because
+    //! `database` holds one global connection.
+    use super::*;
+    use crate::database;
+
+    const PROJECT_A: &str = "kbc-project-a";
+    const PROJECT_B: &str = "kbc-project-b";
+
+    fn init_db(label: &str) -> String {
+        let path_buf = std::env::temp_dir()
+            .join(format!("gn_kb_count_{}_{}.db", label, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_project(conn: &rusqlite::Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1, ?2, 'active', 0, 0)",
+            params![id, name],
+        )
+        .unwrap();
+    }
+
+    fn insert_kb(conn: &rusqlite::Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES (?1, ?2, '', 0, 0)",
+            params![id, name],
+        )
+        .unwrap();
+    }
+
+    fn insert_document(conn: &rusqlite::Connection, id: &str, kb_id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'body', 'text', 0, 0)",
+            params![id, kb_id, name],
+        )
+        .unwrap();
+    }
+
+    fn link(conn: &rusqlite::Connection, id: &str, project_id: &str, kb_id: &str) {
+        conn.execute(
+            "INSERT INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at) VALUES (?1, ?2, ?3, 0)",
+            params![id, project_id, kb_id],
+        )
+        .unwrap();
+    }
+
+    /// A holds two populated/empty notebooks plus a shared one. B holds its own
+    /// populated notebook and the SAME shared notebook. One notebook is linked
+    /// to no project at all.
+    fn seed(conn: &rusqlite::Connection) {
+        insert_project(conn, PROJECT_A, "Project A");
+        insert_project(conn, PROJECT_B, "Project B");
+
+        insert_kb(conn, "kb-a", "A populated");
+        insert_document(conn, "doc-a1", "kb-a", "a1.pdf");
+        insert_document(conn, "doc-a2", "kb-a", "a2.pdf");
+        link(conn, "link-a", PROJECT_A, "kb-a");
+
+        insert_kb(conn, "kb-empty", "A empty");
+        link(conn, "link-empty", PROJECT_A, "kb-empty");
+
+        insert_kb(conn, "kb-b", "B populated");
+        insert_document(conn, "doc-b1", "kb-b", "b1.pdf");
+        insert_document(conn, "doc-b2", "kb-b", "b2.pdf");
+        insert_document(conn, "doc-b3", "kb-b", "b3.pdf");
+        link(conn, "link-b", PROJECT_B, "kb-b");
+
+        insert_kb(conn, "kb-shared", "Shared");
+        insert_document(conn, "doc-s1", "kb-shared", "shared.pdf");
+        link(conn, "link-sa", PROJECT_A, "kb-shared");
+        link(conn, "link-sb", PROJECT_B, "kb-shared");
+
+        insert_kb(conn, "kb-unlinked", "Nobody's");
+        insert_document(conn, "doc-u1", "kb-unlinked", "orphan.pdf");
+    }
+
+    fn counts(project_id: &str) -> Vec<(String, i32)> {
+        project_get_linked_knowledge_bases(project_id.to_string())
+            .expect("linked knowledge bases")
+            .into_iter()
+            .map(|kb| (kb.id, kb.document_count))
+            .collect()
+    }
+
+    #[test]
+    fn populated_linked_notebook_reports_its_document_count() {
+        let _path = init_db("populated");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+        }
+
+        let a = counts(PROJECT_A);
+        assert!(
+            a.contains(&("kb-a".to_string(), 2)),
+            "a linked notebook with two documents must report 2, got {:?}",
+            a
+        );
+    }
+
+    #[test]
+    fn empty_linked_notebook_reports_zero() {
+        let _path = init_db("empty");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+        }
+
+        let a = counts(PROJECT_A);
+        assert!(
+            a.contains(&("kb-empty".to_string(), 0)),
+            "a linked notebook with no documents must report 0, got {:?}",
+            a
+        );
+    }
+
+    #[test]
+    fn unlinked_notebook_is_not_returned() {
+        let _path = init_db("unlinked");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+        }
+
+        let a = counts(PROJECT_A);
+        assert!(
+            !a.iter().any(|(id, _)| id == "kb-unlinked"),
+            "a notebook linked to no project must never appear in a project's knowledge tab: {:?}",
+            a
+        );
+    }
+
+    #[test]
+    fn another_projects_notebook_and_documents_are_isolated() {
+        let _path = init_db("isolation");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+        }
+
+        let a = counts(PROJECT_A);
+        let b = counts(PROJECT_B);
+
+        assert!(
+            !a.iter().any(|(id, _)| id == "kb-b"),
+            "Project A must not see Project B's notebook: {:?}",
+            a
+        );
+        assert!(
+            !b.iter().any(|(id, _)| id == "kb-a"),
+            "Project B must not see Project A's notebook: {:?}",
+            b
+        );
+        // B's own notebook count is its own, not the sum of every notebook.
+        assert!(b.contains(&("kb-b".to_string(), 3)));
+        assert!(a.contains(&("kb-a".to_string(), 2)));
+    }
+
+    #[test]
+    fn a_shared_notebook_reports_the_same_canonical_count_to_both_projects() {
+        let _path = init_db("shared");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+        }
+
+        let a = counts(PROJECT_A);
+        let b = counts(PROJECT_B);
+        assert_eq!(
+            a.iter().find(|(id, _)| id == "kb-shared").map(|(_, n)| *n),
+            Some(1),
+            "shared notebook count for A: {:?}",
+            a
+        );
+        assert_eq!(
+            b.iter().find(|(id, _)| id == "kb-shared").map(|(_, n)| *n),
+            Some(1),
+            "the SAME notebook must report the same authoritative count for B: {:?}",
+            b
+        );
+    }
+
+    #[test]
+    fn deleting_a_document_reduces_the_count() {
+        let path = init_db("deleted");
+        {
+            let guard = database::get_connection();
+            seed(guard.as_ref().unwrap());
+            // This is what `knowledgebase_delete_document` removes (the row is
+            // the document's identity — there is no soft-delete flag).
+            guard
+                .as_ref()
+                .unwrap()
+                .execute("DELETE FROM knowledge_base_documents WHERE id = 'doc-a1'", [])
+                .unwrap();
+        }
+
+        let a = counts(PROJECT_A);
+        assert!(
+            a.contains(&("kb-a".to_string(), 1)),
+            "a deleted document must not be counted, got {:?}",
+            a
+        );
+
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 

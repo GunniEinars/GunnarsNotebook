@@ -4,6 +4,7 @@ use crate::database;
 use chrono::{Datelike, Timelike};
 use rusqlite::types::Null;
 use rusqlite::params;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tauri::{command, Manager};
@@ -4345,44 +4346,178 @@ mod tests {
     }
 }
 
+/// Resolve the project-scoped notebook a cost estimate belongs to, creating it
+/// (and its project link) in ONE transaction when it does not exist.
+///
+/// Ownership is scoped by the estimate's project. A same-named notebook linked
+/// to a DIFFERENT project is never reused — two projects can legitimately hold
+/// the same notebook name. An unlinked same-name notebook is adopted (linked)
+/// rather than duplicated, so a legacy manual notebook is not orphaned. With no
+/// project, only an unlinked notebook is eligible.
+fn resolve_or_create_cost_estimate_notebook(
+    kb_name: &str,
+    project_id: Option<&str>,
+    project_name: &str,
+) -> Result<(String, bool), String> {
+    database::with_transaction(|conn| {
+        let now = chrono::Utc::now().timestamp_millis();
+
+        let existing: Option<String> = match project_id {
+            Some(pid) => {
+                let linked = conn
+                    .query_row(
+                        "SELECT kb.id FROM knowledge_bases kb
+                         JOIN project_knowledge_bases pkb ON pkb.knowledge_base_id = kb.id
+                         WHERE kb.name = ?1 AND pkb.project_id = ?2
+                         ORDER BY kb.updated_at DESC LIMIT 1",
+                        params![kb_name, pid],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                match linked {
+                    Some(id) => Some(id),
+                    None => conn
+                        .query_row(
+                            "SELECT kb.id FROM knowledge_bases kb
+                             WHERE kb.name = ?1
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM project_knowledge_bases p
+                                   WHERE p.knowledge_base_id = kb.id
+                               )
+                             ORDER BY kb.updated_at DESC LIMIT 1",
+                            params![kb_name],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?,
+                }
+            }
+            None => conn
+                .query_row(
+                    "SELECT kb.id FROM knowledge_bases kb
+                     WHERE kb.name = ?1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM project_knowledge_bases p
+                           WHERE p.knowledge_base_id = kb.id
+                       )
+                     ORDER BY kb.updated_at DESC LIMIT 1",
+                    params![kb_name],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?,
+        };
+
+        if let Some(id) = existing {
+            if let Some(pid) = project_id {
+                conn.execute(
+                    "INSERT OR IGNORE INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![Uuid::new_v4().to_string(), pid, &id, now],
+                )
+                .map_err(|e| format!("Failed to link the knowledge base to the project: {}", e))?;
+            }
+            return Ok((id, false));
+        }
+
+        let new_kb_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                &new_kb_id,
+                kb_name,
+                format!("Cost estimates for project {}", project_name),
+                now,
+                now
+            ],
+        )
+        .map_err(|e| format!("Failed to create knowledge base: {}", e))?;
+
+        if let Some(pid) = project_id {
+            conn.execute(
+                "INSERT OR IGNORE INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![Uuid::new_v4().to_string(), pid, &new_kb_id, now],
+            )
+            .map_err(|e| format!("Failed to link the knowledge base to the project: {}", e))?;
+        }
+
+        Ok((new_kb_id, true))
+    })
+}
+
+/// Remove a document this command created when the read-back cannot prove it.
+/// Failure cleanup only — never used as a normal deletion path.
+fn discard_cost_estimate_document(doc_id: &str) {
+    let _ = database::execute(
+        "DELETE FROM knowledge_base_documents WHERE id = ?1",
+        &[&doc_id],
+    );
+}
+
+/// Remove a notebook this command created when the save could not be completed.
+/// Only when it is still empty; a notebook with any document is left alone.
+fn discard_empty_cost_estimate_notebook(kb_id: &str) {
+    let _ = database::execute(
+        "DELETE FROM knowledge_bases
+         WHERE id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM knowledge_base_documents WHERE knowledge_base_id = ?1
+           )",
+        &[&kb_id],
+    );
+}
+
 #[command]
 pub fn cost_estimate_save_to_notebook(cost_estimate_id: String) -> Result<String, String> {
-    let guard = database::get_connection();
-    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    // Read everything FIRST and release the shared connection. `database` holds
+    // one non-reentrant mutex, so calling `knowledgebase_add_document` (which
+    // opens its own connection) while this guard is live would deadlock the
+    // whole app. The previous version held it across exactly that call.
+    let (estimate, project_name) = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
 
-    // Get the cost estimate
-    let estimate: CostEstimate = conn.query_row(
-        "SELECT id, project_id, title, version, status, currency, grand_total, sheet_count, row_count, item_count, data_json, notes, created_at, updated_at
-         FROM cost_estimates WHERE id = ?1",
-        [&cost_estimate_id],
-        |row| Ok(CostEstimate {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            title: row.get(2)?,
-            version: row.get(3)?,
-            status: row.get(4)?,
-            currency: row.get(5)?,
-            grand_total: row.get(6)?,
-            sheet_count: row.get(7)?,
-            row_count: row.get(8)?,
-            item_count: row.get(9)?,
-            data_json: row.get(10)?,
-            notes: row.get(11)?,
-            created_at: row.get(12)?,
-            updated_at: row.get(13)?,
-        }),
-    ).map_err(|e| format!("Failed to find cost estimate: {}", e))?;
+        let estimate: CostEstimate = conn
+            .query_row(
+                "SELECT id, project_id, title, version, status, currency, grand_total, sheet_count, row_count, item_count, data_json, notes, created_at, updated_at
+                 FROM cost_estimates WHERE id = ?1",
+                [&cost_estimate_id],
+                |row| {
+                    Ok(CostEstimate {
+                        id: row.get(0)?,
+                        project_id: row.get(1)?,
+                        title: row.get(2)?,
+                        version: row.get(3)?,
+                        status: row.get(4)?,
+                        currency: row.get(5)?,
+                        grand_total: row.get(6)?,
+                        sheet_count: row.get(7)?,
+                        row_count: row.get(8)?,
+                        item_count: row.get(9)?,
+                        data_json: row.get(10)?,
+                        notes: row.get(11)?,
+                        created_at: row.get(12)?,
+                        updated_at: row.get(13)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("Failed to find cost estimate: {}", e))?;
 
-    // Get project info if available
-    let project_name = if let Some(ref project_id) = estimate.project_id {
-        conn.query_row(
-            "SELECT name FROM projects WHERE id = ?1",
-            [project_id],
-            |row| row.get::<_, String>(0),
-        )
-        .unwrap_or_else(|_| "Unknown Project".to_string())
-    } else {
-        "No Project".to_string()
+        let project_name = if let Some(ref project_id) = estimate.project_id {
+            conn.query_row(
+                "SELECT name FROM projects WHERE id = ?1",
+                [project_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| "Unknown Project".to_string())
+        } else {
+            "No Project".to_string()
+        };
+
+        (estimate, project_name)
     };
 
     // Format the cost estimate as a readable document
@@ -4401,39 +4536,18 @@ pub fn cost_estimate_save_to_notebook(cost_estimate_id: String) -> Result<String
         estimate.data_json
     );
 
-    // Find or create knowledge base for cost estimates
+    // Find or create the project-scoped notebook for cost estimates.
     let kb_name = format!("{} - Cost Estimates", project_name);
-    let kb_id = match conn.query_row(
-        "SELECT id FROM knowledge_bases WHERE name = ?1",
-        [&kb_name],
-        |row| row.get::<_, String>(0),
-    ) {
-        Ok(id) => id,
-        Err(_) => {
-            // Create new knowledge base
-            let new_kb_id = Uuid::new_v4().to_string();
-            let now = chrono::Utc::now().timestamp_millis();
+    let (kb_id, created_notebook) = resolve_or_create_cost_estimate_notebook(
+        &kb_name,
+        estimate.project_id.as_deref(),
+        &project_name,
+    )?;
 
-            conn.execute(
-                "INSERT INTO knowledge_bases (id, name, description, document_count, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                &[&new_kb_id, &kb_name, &format!("Cost estimates for project {}", project_name), &0.to_string(), &now.to_string(), &now.to_string()]
-            ).map_err(|e| format!("Failed to create knowledge base: {}", e))?;
-
-            // Link to project if project exists
-            if let Some(ref project_id) = estimate.project_id {
-                project_link_knowledge_base(project_id.clone(), new_kb_id.clone())?;
-            }
-
-            new_kb_id
-        }
-    };
-
-    // Create the document
-    let _doc_id = Uuid::new_v4().to_string();
+    // Create the document through the ONE canonical notebook-document writer.
+    // There is no stored document counter to maintain: every read path derives
+    // the count from `knowledge_base_documents`.
     let doc_name = format!("{} (v{})", estimate.title, estimate.version);
-    let _now = chrono::Utc::now().timestamp_millis();
-
     let metadata = serde_json::json!({
         "cost_estimate_id": estimate.id,
         "project_id": estimate.project_id,
@@ -4444,25 +4558,393 @@ pub fn cost_estimate_save_to_notebook(cost_estimate_id: String) -> Result<String
         "updated_at": estimate.updated_at
     });
 
-    knowledgebase_add_document(serde_json::json!({
-        "knowledgeBaseId": kb_id,
+    let doc = match knowledgebase_add_document(serde_json::json!({
+        "knowledgeBaseId": &kb_id,
         "name": doc_name,
         "content": document_content,
         "type": "cost_estimate",
         "metadata": metadata
-    }))?;
+    })) {
+        Ok(doc) => doc,
+        Err(e) => {
+            if created_notebook {
+                discard_empty_cost_estimate_notebook(&kb_id);
+            }
+            return Err(e);
+        }
+    };
 
-    // Update document count
-    conn.execute(
-        "UPDATE knowledge_bases SET document_count = document_count + 1 WHERE id = ?1",
-        [&kb_id],
+    // Read the row back from the database before claiming success.
+    let verified = database::query(
+        "SELECT kbd.id FROM knowledge_base_documents kbd
+         WHERE kbd.id = ?1 AND kbd.knowledge_base_id = ?2",
+        &[&doc.id, &kb_id],
+        |row| row.get::<_, String>(0),
     )
-    .map_err(|e| format!("Failed to update document count: {}", e))?;
+    .map_err(|e| format!("Failed to verify the saved document: {}", e))?
+    .into_iter()
+    .next();
+
+    if verified.as_deref() != Some(doc.id.as_str()) {
+        discard_cost_estimate_document(&doc.id);
+        if created_notebook {
+            discard_empty_cost_estimate_notebook(&kb_id);
+        }
+        return Err("Failed to verify the saved document; nothing was kept.".to_string());
+    }
 
     Ok(format!(
         "Cost estimate '{}' saved to knowledge base '{}'",
         estimate.title, kb_name
     ))
+}
+
+#[cfg(test)]
+mod cost_estimate_notebook_tests {
+    //! Cost-estimate → Notebook persistence uses the canonical document table,
+    //! the canonical writer, and the DERIVED document count.
+    //!
+    //! The shipped command INSERTed and UPDATEed `knowledge_bases.document_count`,
+    //! a column that has never existed in the schema: creating a new cost
+    //! notebook failed outright, and an existing notebook deadlocked because the
+    //! shared database mutex was held across `knowledgebase_add_document`'s own
+    //! connection.
+    //!
+    //! Real on-disk SQLite per test; run serially (`--test-threads=1`) because
+    //! `database` holds one global connection.
+    use super::*;
+    use crate::database;
+
+    fn init_db(label: &str) -> String {
+        let path_buf = std::env::temp_dir()
+            .join(format!("gn_ce_notebook_{}_{}.db", label, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn new_project(name: &str) -> String {
+        project_create(serde_json::json!({ "name": name, "status": "active" }))
+            .expect("project")
+            .id
+    }
+
+    fn new_estimate(project_id: Option<&str>, title: &str, version: i64, total: f64) -> String {
+        cost_estimate_create(serde_json::json!({
+            "projectId": project_id,
+            "title": title,
+            "version": version,
+            "status": "imported",
+            "currency": "ISK",
+            "grandTotal": total,
+            "sheetCount": 2,
+            "rowCount": 5,
+            "itemCount": 7,
+            "dataJson": "{\"sheets\":[{\"name\":\"Safnblað\"}]}",
+            "notes": "Synthetic estimate for the notebook contract"
+        }))
+        .expect("estimate")
+        .id
+    }
+
+    fn notebooks_named(name: &str) -> Vec<KnowledgeBase> {
+        knowledgebase_list()
+            .expect("knowledge base list")
+            .into_iter()
+            .filter(|kb| kb.name == name)
+            .collect()
+    }
+
+    fn linked_notebooks(project_id: &str) -> Vec<KnowledgeBase> {
+        project_get_linked_knowledge_bases(project_id.to_string()).expect("linked notebooks")
+    }
+
+    fn derived_count(kb_id: &str) -> i32 {
+        knowledgebase_list()
+            .expect("knowledge base list")
+            .into_iter()
+            .find(|kb| kb.id == kb_id)
+            .map(|kb| kb.document_count)
+            .expect("notebook must exist")
+    }
+
+    fn documents(kb_id: &str) -> Vec<KnowledgeBaseDocument> {
+        knowledgebase_list_documents(kb_id.to_string()).expect("documents")
+    }
+
+    #[test]
+    fn the_old_document_count_sql_is_rejected_by_the_schema() {
+        let _path = init_db("old-sql");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at)
+             VALUES ('kb-sql', 'K', '', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        let old_insert = conn.execute(
+            "INSERT INTO knowledge_bases (id, name, description, document_count, created_at, updated_at)
+             VALUES ('kb-old', 'K2', '', 0, 1, 1)",
+            [],
+        );
+        assert!(
+            old_insert.is_err(),
+            "schema 45 has no knowledge_bases.document_count, so the old INSERT cannot run"
+        );
+
+        let old_update = conn.execute(
+            "UPDATE knowledge_bases SET document_count = document_count + 1 WHERE id = 'kb-sql'",
+            [],
+        );
+        assert!(
+            old_update.is_err(),
+            "schema 45 has no knowledge_bases.document_count, so the old UPDATE cannot run"
+        );
+    }
+
+    #[test]
+    fn schema_has_no_stored_document_count_column() {
+        let _path = init_db("schema");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        let has_column = conn
+            .prepare("PRAGMA table_info(knowledge_bases)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .any(|name| name.map(|n| n == "document_count").unwrap_or(false));
+        assert!(
+            !has_column,
+            "the count is derived from knowledge_base_documents; a stored counter must not exist"
+        );
+    }
+
+    #[test]
+    fn a_new_project_notebook_is_created_linked_and_counted() {
+        let _path = init_db("new");
+        let project = new_project("Alpha");
+        let estimate = new_estimate(Some(&project), "Útboðsáætlun", 3, 486_500_000.0);
+
+        let message =
+            cost_estimate_save_to_notebook(estimate.clone()).expect("save to notebook");
+        assert!(
+            message.contains("Alpha - Cost Estimates"),
+            "message: {}",
+            message
+        );
+
+        let notebooks = notebooks_named("Alpha - Cost Estimates");
+        assert_eq!(notebooks.len(), 1, "exactly one cost-estimate notebook");
+        let kb = &notebooks[0];
+        assert_eq!(kb.document_count, 1);
+
+        let linked = linked_notebooks(&project);
+        assert!(
+            linked.iter().any(|l| l.id == kb.id && l.document_count == 1),
+            "the new notebook is linked to the estimate's project with the derived count: {:?}",
+            linked.iter().map(|l| (&l.id, l.document_count)).collect::<Vec<_>>()
+        );
+
+        let docs = documents(&kb.id);
+        assert_eq!(docs.len(), 1, "one save creates exactly one document");
+        let doc = &docs[0];
+        assert_eq!(doc.doc_type, "cost_estimate");
+        assert_eq!(doc.name, "Útboðsáætlun (v3)");
+        assert!(
+            doc.content.contains("486500000.00"),
+            "grand total preserved: {}",
+            doc.content
+        );
+        assert!(
+            doc.content.contains("\"Safnblað\""),
+            "estimate data preserved: {}",
+            doc.content
+        );
+        let metadata = doc.metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["cost_estimate_id"].as_str(), Some(estimate.as_str()));
+        assert_eq!(metadata["project_id"].as_str(), Some(project.as_str()));
+        assert_eq!(metadata["version"].as_i64(), Some(3));
+        assert_eq!(metadata["grand_total"].as_f64(), Some(486_500_000.0));
+    }
+
+    #[test]
+    fn an_existing_project_notebook_is_reused_without_a_second_notebook() {
+        let _path = init_db("existing");
+        let project = new_project("Alpha");
+        let kb = knowledgebase_create(serde_json::json!({
+            "name": "Alpha - Cost Estimates"
+        }))
+        .expect("notebook");
+        project_link_knowledge_base(project.clone(), kb.id.clone()).expect("link");
+        let estimate = new_estimate(Some(&project), "Endurskoðuð áætlun", 2, 10.0);
+
+        cost_estimate_save_to_notebook(estimate)
+            .expect("save into an existing notebook must not deadlock or fail");
+
+        let notebooks = notebooks_named("Alpha - Cost Estimates");
+        assert_eq!(notebooks.len(), 1, "the existing notebook is reused");
+        assert_eq!(notebooks[0].id, kb.id);
+        assert_eq!(notebooks[0].document_count, 1);
+    }
+
+    #[test]
+    fn a_same_named_notebook_linked_to_another_project_is_never_reused() {
+        let _path = init_db("cross");
+        let alpha = new_project("Alpha");
+        let beta = new_project("Beta");
+        // A notebook with Beta's derived name, but linked to Alpha.
+        let foreign = knowledgebase_create(serde_json::json!({
+            "name": "Beta - Cost Estimates"
+        }))
+        .expect("notebook");
+        project_link_knowledge_base(alpha.clone(), foreign.id.clone()).expect("link");
+        let estimate = new_estimate(Some(&beta), "B áætlun", 1, 20.0);
+
+        cost_estimate_save_to_notebook(estimate).expect("save Beta's estimate");
+
+        assert_eq!(
+            documents(&foreign.id).len(),
+            0,
+            "no document may be written into another project's notebook"
+        );
+        let notebooks = notebooks_named("Beta - Cost Estimates");
+        assert_eq!(
+            notebooks.len(),
+            2,
+            "Beta gets its own notebook; the Alpha-linked one is untouched"
+        );
+        let beta_kb = linked_notebooks(&beta)
+            .into_iter()
+            .find(|kb| kb.name == "Beta - Cost Estimates")
+            .expect("Beta's notebook is linked");
+        assert_ne!(beta_kb.id, foreign.id);
+        assert_eq!(beta_kb.document_count, 1);
+        let alpha_linked = linked_notebooks(&alpha);
+        assert!(
+            alpha_linked
+                .iter()
+                .any(|kb| kb.id == foreign.id && kb.document_count == 0),
+            "Alpha's empty notebook stays empty: {:?}",
+            alpha_linked.iter().map(|k| (&k.id, k.document_count)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn an_unlinked_legacy_notebook_is_adopted_rather_than_duplicated() {
+        let _path = init_db("adopt");
+        let project = new_project("Alpha");
+        let legacy = knowledgebase_create(serde_json::json!({
+            "name": "Alpha - Cost Estimates"
+        }))
+        .expect("legacy notebook");
+        let estimate = new_estimate(Some(&project), "Áætlun", 1, 1.0);
+
+        cost_estimate_save_to_notebook(estimate).expect("save");
+
+        let notebooks = notebooks_named("Alpha - Cost Estimates");
+        assert_eq!(notebooks.len(), 1, "the unlinked notebook is adopted");
+        assert_eq!(notebooks[0].id, legacy.id);
+        assert!(
+            linked_notebooks(&project)
+                .iter()
+                .any(|kb| kb.id == legacy.id && kb.document_count == 1),
+            "adoption links it to the estimate's project"
+        );
+    }
+
+    #[test]
+    fn each_successful_save_adds_exactly_one_versioned_document() {
+        let _path = init_db("repeat");
+        let project = new_project("Alpha");
+        let estimate = new_estimate(Some(&project), "Áætlun", 4, 100.0);
+
+        cost_estimate_save_to_notebook(estimate.clone()).expect("first save");
+        cost_estimate_save_to_notebook(estimate).expect("second save");
+
+        let notebooks = notebooks_named("Alpha - Cost Estimates");
+        assert_eq!(notebooks.len(), 1);
+        assert_eq!(derived_count(&notebooks[0].id), 2);
+        let docs = documents(&notebooks[0].id);
+        assert_eq!(docs.len(), 2, "one document per save, no hidden duplicates");
+        assert!(
+            docs.iter().all(|d| d.name == "Áætlun (v4)"),
+            "documents keep their version stamp: {:?}",
+            docs.iter().map(|d| &d.name).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn an_unknown_estimate_is_refused_and_writes_nothing() {
+        let _path = init_db("unknown");
+        let err = cost_estimate_save_to_notebook("no-such-estimate".to_string())
+            .expect_err("an unknown estimate must be refused");
+        assert!(
+            err.contains("Failed to find cost estimate"),
+            "error must name the cause: {}",
+            err
+        );
+        assert!(
+            knowledgebase_list().expect("list").is_empty(),
+            "a refused save creates no notebook"
+        );
+    }
+
+    #[test]
+    fn an_estimate_without_a_project_uses_one_unlinked_notebook() {
+        let _path = init_db("no-project");
+        let estimate = new_estimate(None, "Portfolio áætlun", 1, 5.0);
+
+        cost_estimate_save_to_notebook(estimate.clone()).expect("first save");
+        cost_estimate_save_to_notebook(estimate).expect("second save");
+
+        let notebooks = notebooks_named("No Project - Cost Estimates");
+        assert_eq!(notebooks.len(), 1);
+        assert_eq!(notebooks[0].document_count, 2);
+        let guard = database::get_connection();
+        let links: i64 = guard
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM project_knowledge_bases WHERE knowledge_base_id = ?1",
+                [&notebooks[0].id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(links, 0, "a portfolio estimate must not link a project");
+    }
+
+    #[test]
+    fn deleting_the_saved_document_reduces_the_derived_count() {
+        let _path = init_db("delete");
+        let project = new_project("Alpha");
+        let estimate = new_estimate(Some(&project), "Áætlun", 1, 1.0);
+        cost_estimate_save_to_notebook(estimate).expect("save");
+
+        let kb = notebooks_named("Alpha - Cost Estimates")
+            .into_iter()
+            .next()
+            .expect("notebook");
+        assert_eq!(kb.document_count, 1);
+        let doc = documents(&kb.id).into_iter().next().expect("document");
+
+        // This is what `knowledgebase_delete_document` removes; the count is
+        // derived, so no counter can go stale.
+        database::execute(
+            "DELETE FROM knowledge_base_documents WHERE id = ?1",
+            &[&doc.id],
+        )
+        .expect("delete");
+
+        assert_eq!(derived_count(&kb.id), 0);
+        let linked = linked_notebooks(&project);
+        assert!(
+            linked.iter().any(|l| l.id == kb.id && l.document_count == 0),
+            "the project's Knowledge count drops with the row"
+        );
+    }
 }
 
 

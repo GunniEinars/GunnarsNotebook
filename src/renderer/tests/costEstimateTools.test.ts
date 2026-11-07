@@ -75,6 +75,7 @@ let estimates: any[] = [];
 let changeOrders: any[] = [];
 let projects: any[] = [];
 const created: any[] = [];
+const savedToNotebook: any[] = [];
 
 const invoke = vi.fn(async (command: string, args: any) => {
   switch (command) {
@@ -92,6 +93,9 @@ const invoke = vi.fn(async (command: string, args: any) => {
       return changeOrders;
     case 'project:list':
       return projects;
+    case 'costEstimate:saveToNotebook':
+      savedToNotebook.push(args);
+      return `Cost estimate 'M-Hús kostnaðaráætlun verkfræðifaga' saved to knowledge base 'Menningarhúsið í Skagafirði - Cost Estimates'`;
     default:
       return null;
   }
@@ -114,6 +118,7 @@ beforeEach(() => {
   changeOrders = [];
   projects = [{ id: PROJECT, name: 'Menningarhúsið í Skagafirði', budget: 1_200_000_000 }];
   created.length = 0;
+  savedToNotebook.length = 0;
   invoke.mockClear();
 });
 
@@ -322,5 +327,22 @@ describe('the stored-row shape', () => {
     expect(hydrateStoredEstimate(null)).toBeNull();
     expect(hydrateStoredEstimate({ dataJson: 'not json' })).toBeNull();
     expect(hydrateStoredEstimate({ dataJson: '' })).toBeNull();
+  });
+});
+
+describe('save_cost_estimate_to_notebook', () => {
+  it('addresses the estimate by the parameter the native command declares', async () => {
+    // The command is `cost_estimate_save_to_notebook(cost_estimate_id)`, which
+    // Tauri exposes as `costEstimateId`. The handler used to pass a bare string,
+    // which the adapter turned into `{ data: id }` — so the command never
+    // received its argument and the save could not run at all.
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+    const res = await toolExecutor.execute(
+      { name: 'save_cost_estimate_to_notebook', args: { id: MARS_ID } } as any,
+      { mutationAuthority: testAuthority(['save_cost_estimate_to_notebook'], PROJECT) }
+    );
+    expect(savedToNotebook).toEqual([{ costEstimateId: MARS_ID }]);
+    expect(res.content).toContain('saved to knowledge base');
   });
 });
