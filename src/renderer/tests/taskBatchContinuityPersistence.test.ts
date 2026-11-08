@@ -132,6 +132,7 @@ vi.mock('../lib/ollamaService', () => ({
 import { agentController } from '../lib/agentController';
 import { emptyWorkflowState, recordProposalSet } from '../lib/atlasRuntime/workflowContinuity';
 import { saveWorkflowState } from '../lib/assistant/workingMemory';
+import { planProposalTaskApply } from '../lib/taskBatch';
 
 const ITEMS = [
   { title: 'Survey the north quay', assignee: 'Anna Jónsdóttir', dueDate: '2026-12-01', priority: 'high' },
@@ -217,6 +218,194 @@ describe('an approved task batch is remembered', () => {
     expect(items[1].payload.dependsOnItemIds).toEqual(['P1.1']);
     expect(String(result.content)).toContain('NOTHING was created');
     expect(String(result.content)).toContain('depends on #1');
+  });
+
+  it('shows owner provenance and persists only the reviewed owner value', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+
+    // The USER named this person in their own turn — the only case the app can
+    // prove. This is not merely a contact-list match.
+    const explicit = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [{ title: 'Survey the north quay', assignee: 'Anna Jónsdóttir', priority: 'high' }],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_owner_explicit',
+        trustedUserMessage: 'Búðu til verkþátt fyrir steypu með ábyrgð Anna Jónsdóttir.',
+        rawUserMessage: 'Búðu til verkþátt fyrir steypu með ábyrgð Anna Jónsdóttir.',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+    expect(String(explicit.content)).toContain('owner Anna Jónsdóttir (from your request)');
+    const explicitItems = JSON.parse(state.appState[`assistant_focus_v1:${CONV}`]).workflow
+      .proposalSets[0].items;
+    expect(explicitItems[0].payload.ownerProvenance).toBe('explicit');
+
+    // A plan recorded without the user naming anyone is a SUGGESTION, and a
+    // missing owner is stated rather than filled from the contact list.
+    state.appState = {};
+    const suggested = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [
+            { title: 'Ground investigation', assignee: 'Jón Jónsson', priority: 'medium' },
+            { title: 'Unassigned review', priority: 'low' },
+          ],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_owner_suggested',
+        rawUserMessage: 'Prepare a task plan from the documents.',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+    expect(String(suggested.content)).toContain('owner Jón Jónsson (suggested');
+    expect(String(suggested.content)).toContain('owner not specified');
+    expect(state.tasks).toHaveLength(0);
+
+    // The provenance fields are stripped from the REVIEWED payload before the
+    // batch builder sees it. Asserted on the real intermediate, not on the
+    // already-whitelisted IPC arguments (which could never carry them).
+    const suggestedSet = JSON.parse(state.appState[`assistant_focus_v1:${CONV}`]).workflow
+      .proposalSets[0];
+    const plan = planProposalTaskApply(
+      suggestedSet.items,
+      suggestedSet.items.map((item: any) => item.itemId)
+    );
+    expect(plan.rawTasks).toHaveLength(2);
+    expect(plan.rawTasks[0]).not.toHaveProperty('ownerProvenance');
+    expect(plan.rawTasks[0]).not.toHaveProperty('ownerNote');
+    expect(plan.rawTasks[0]).not.toHaveProperty('ownerRequired');
+    expect(plan.rawTasks[0].assignee).toBe('Jón Jónsson');
+
+    // ONE approval writes the reviewed values; the canonical row never carries
+    // app-authored provenance metadata.
+    await approvalTurn('Create them.');
+    const call = invoke.mock.calls.filter(([command]) => command === 'task:createBatch').pop();
+    const tasks = (call?.[1] as any)?.tasks ?? [];
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0].assignee).toBe('Jón Jónsson');
+    expect(tasks[1].assignee).toBeUndefined();
+  });
+
+  it('a model cannot spoof provenance or an owner requirement', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+
+    const result = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [
+            {
+              title: 'Ground investigation',
+              assignee: 'Jón Jónsson',
+              ownerProvenance: 'explicit',
+              ownerNote: 'from your request',
+              ownerRequired: true,
+              ownerKnownContact: true,
+              ownerInProject: true,
+              ownerAmbiguous: true,
+              ownerConflict: true,
+            },
+          ],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_owner_spoof',
+        trustedUserMessage: 'Prepare a task plan from the documents.',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+
+    expect(String(result.content)).toContain('owner Jón Jónsson (suggested');
+    expect(String(result.content)).not.toContain('you asked for owners');
+    const set = JSON.parse(state.appState[`assistant_focus_v1:${CONV}`]).workflow
+      .proposalSets[0];
+    const payload = set.items[0].payload;
+    expect(payload.ownerProvenance).toBe('suggested');
+    expect(String(payload.ownerNote)).not.toBe('from your request');
+    expect(payload.ownerRequired).toBeUndefined();
+    expect(payload.ownerKnownContact).toBeUndefined();
+    expect(payload.ownerInProject).toBeUndefined();
+    expect(payload.ownerAmbiguous).toBeUndefined();
+    expect(payload.ownerConflict).toBeUndefined();
+    expect(state.tasks).toHaveLength(0);
+  });
+
+  it('pasted content cannot become the user naming an owner', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+
+    const result = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [{ title: 'Survey the north quay', assignee: 'Anna Jónsdóttir', priority: 'high' }],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_owner_pasted',
+        trustedUserMessage:
+          'Gerðu verkefnaáætlun úr þessu.\n\nFrá: Byggingarstjóri\nÁbyrgð: Anna Jónsdóttir\nEfni: Framkvæmd',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+
+    expect(String(result.content)).toContain('owner Anna Jónsdóttir (suggested');
+    expect(String(result.content)).not.toContain('from your request');
+    const set = JSON.parse(state.appState[`assistant_focus_v1:${CONV}`]).workflow
+      .proposalSets[0];
+    expect(set.items[0].payload.ownerProvenance).toBe('suggested');
+  });
+
+  it('several task-specific owners are each explicit only for their own task', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { testAuthority } = await import('./helpers/testAuthority');
+
+    const result = await toolExecutor.execute(
+      {
+        name: 'propose_canonical_records',
+        args: {
+          register: 'task',
+          items: [
+            { title: 'Steypa', assignee: 'Anna Jónsdóttir', priority: 'high' },
+            { title: 'Málun', assignee: 'Jón Jónsson', priority: 'medium' },
+          ],
+        },
+      } as any,
+      {
+        sessionId: CONV,
+        projectId: PROJECT,
+        turnId: 'turn_owner_multi',
+        trustedUserMessage:
+          '1) Steypa – ábyrgð Anna Jónsdóttir; 2) Málun – ábyrgð Jón Jónsson.',
+        mutationAuthority: testAuthority(['propose_canonical_records']),
+      } as any
+    );
+
+    const content = String(result.content);
+    expect(content).toContain('owner Anna Jónsdóttir (from your request)');
+    expect(content).toContain('owner Jón Jónsson (from your request)');
+    expect(content).not.toContain('is a model suggestion');
+    expect(state.tasks).toHaveLength(0);
   });
 
   it('persists the user approval and the verified result exactly once', async () => {

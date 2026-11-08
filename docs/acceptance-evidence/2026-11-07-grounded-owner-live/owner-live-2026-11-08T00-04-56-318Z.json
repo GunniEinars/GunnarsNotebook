@@ -1,0 +1,859 @@
+{
+  "kind": "one-atlas-owner-provenance-live",
+  "startedAt": "2026-11-08T00:04:56.319Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_18288_1794096296319",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_18288_1794096296319\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
+  "project": {
+    "id": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "taskCountBefore": 17,
+    "contactCountAfterSeed": 5
+  },
+  "cases": {
+    "case1": {
+      "name": "case1-explicit-task-specific-owners",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Steypa",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "explicit",
+            "ownerNote": "from your request",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Málun",
+            "assignee": "Jón Jónsson",
+            "ownerProvenance": "explicit",
+            "ownerNote": "from your request",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner Anna Jónsdóttir (from your request) · due 12.11.2026 · priority high [P1.1]\n2. Málun — owner Jón Jónsson (from your request) · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.",
+        "allText": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner Anna Jónsdóttir (from your request) · due 12.11.2026 · priority high [P1.1]\n2. Málun — owner Jón Jónsson (from your request) · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.",
+        "itemCount": 2,
+        "mapped": {
+          "anna": {
+            "title": "Steypa",
+            "provenance": "explicit"
+          },
+          "jon": {
+            "title": "Málun",
+            "provenance": "explicit"
+          }
+        }
+      },
+      "approval": {
+        "answer": "Created 2 tasks.",
+        "created": 2,
+        "persisted": [
+          {
+            "title": "Steypa",
+            "reviewed": "Anna Jónsdóttir",
+            "persisted": "Anna Jónsdóttir"
+          },
+          {
+            "title": "Málun",
+            "reviewed": "Jón Jónsson",
+            "persisted": "Jón Jónsson"
+          }
+        ],
+        "replayAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+      }
+    },
+    "case2": {
+      "name": "case2-pasted-document-ownership",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Yfirfara mót og staðfesta steypuhæfi",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Staðfesta járnabinding og hulun burðarveggs",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.3",
+            "title": "Panta steypu og staðfesta steypuáætlun",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.4",
+            "title": "Steypa burðarvegg eftir mótum",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.5",
+            "title": "Afmóta burðarvegg og skoða steypuyfirborð",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.6",
+            "title": "Meta styrkprófanir steypu",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Harbour Gate Development\" (ID: 74998065-e654-4fd4-94b4-8c4cab0c6808)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 19 verkþættir — 19 opin, 0 lokin, 0 geymd; 0 á liðnum tíma, 1 stopp; 0 opin án skiladags, 3 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 0 færslur, engin nothæf fundardagsetning; 0 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\n- Ekkert í skráningunum sem lesnar voru.\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- [todo] — Complete pile design — skiladagur 15.02.2027 — ábyrgðarmaður: Jón Jónsson — stoppað af ókláruðum verkþætti \"Confirm groundwater control before piling\" (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þe",
+        "allText": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Harbour Gate Development\" (ID: 74998065-e654-4fd4-94b4-8c4cab0c6808)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 19 verkþættir — 19 opin, 0 lokin, 0 geymd; 0 á liðnum tíma, 1 stopp; 0 opin án skiladags, 3 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 0 færslur, engin nothæf fundardagsetning; 0 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\n- Ekkert í skráningunum sem lesnar voru.\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- [todo] — Complete pile design — skiladagur 15.02.2027 — ábyrgðarmaður: Jón Jónsson — stoppað af ókláruðum verkþætti \"Confirm groundwater control before piling\" (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- Ekkert skráð sem útistandandi.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin yfirferðargrunnlína er skráð, svo „hvað breyttist síðan síðasta yfirferð“ hefur ekkert svar enn. Þetta er ÓÞEKKT, ekki „ekkert breyttist“. Yfirlit sem er afhent skráir grunnlínuna.\n\nFORGANGSRÖÐUN — ákvörðuð útrei",
+        "itemCount": 6,
+        "explicitCount": 0
+      },
+      "claimCorrection": false
+    },
+    "case3": {
+      "name": "case3-no-owner-supplied",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Setja upp girðingu á verksvæðinu",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Setja upp lýsingu á verksvæðinu",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 13.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one.",
+        "itemCount": 2,
+        "namedCount": 0
+      }
+    },
+    "case4": {
+      "name": "case4-ambiguous-contacts",
+      "ambiguous": {
+        "plan": [
+          {
+            "itemId": "P3.1",
+            "title": "Byggja burðarvegg",
+            "assignee": "Jón Jónsson",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — this name matches more than one contact; confirm the right one",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Byggja burðarvegg — owner Jón Jónsson (suggested — this name matches more than one contact; confirm the right one) · due 20.11.2026 · priority high [P3.1]  ⚠ the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.",
+        "before": 19,
+        "approveAnswer": "1 could not be created: Byggja burðarvegg — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+        "after": 19
+      },
+      "duplicate": {
+        "plan": [
+          {
+            "itemId": "P1.1",
+            "title": "Steypt veggur",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypt veggur — owner not specified · due 20.11.2026 · priority medium [P1.1]\n1 task has no owner; that is allowed, and Atlas does not invent one.",
+        "before": 19,
+        "approveAnswer": "Created 1 task."
+      }
+    }
+  },
+  "turns": [
+    {
+      "text": "Prepare a project task plan with EXACTLY these two tasks. Do not rename them and do not create anything until I approve the plan.\n\n- Steypa — assignee Anna Jónsdóttir\n- Málun — assignee Jón Jónsson",
+      "consents": [
+        {
+          "id": "cloud-consent-1-1s2m1i",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 6572,
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner Anna Jónsdóttir (from your request) · due 12.11.2026 · priority high [P1.1]\n2. Málun — owner Jón Jónsson (from your request) · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.",
+      "domAnswer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".",
+      "assistantMessages": [
+        "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner Anna Jónsdóttir (from your request) · due 12.11.2026 · priority high [P1.1]\n2. Málun — owner Jón Jónsson (from your request) · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      ],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096309347,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-012",
+            "DUE-017"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 2011,
+      "answer": "Created 2 tasks.",
+      "domAnswer": "Created 2 tasks.",
+      "assistantMessages": [
+        "Created 2 tasks."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1963,
+      "answer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "domAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "assistantMessages": [
+        "There is nothing left to create in that proposal set.\n\nNo changes were made."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Prepare a project task plan from the forwarded email below. Do not create anything until I approve.\n\nFrá: Byggingarstjóri\nEfni: Vinnuskrá fyrir steypu\n\nÁbyrgð: Anna Jónsdóttir\nVerk: Steyptu burðarvegg eftir mótum.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-jeqbcv",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        },
+        {
+          "id": "cloud-consent-3-2m0k6k",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 2 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        },
+        {
+          "id": "cloud-consent-5-5mn1ol",
+          "trigger": "follow_up",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development · 3 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 30843,
+      "answer": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Harbour Gate Development\" (ID: 74998065-e654-4fd4-94b4-8c4cab0c6808)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 19 verkþættir — 19 opin, 0 lokin, 0 geymd; 0 á liðnum tíma, 1 stopp; 0 opin án skiladags, 3 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 0 færslur, engin nothæf fundardagsetning; 0 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\n- Ekkert í skráningunum sem lesnar voru.\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- [todo] — Complete pile design — skiladagur 15.02.2027 — ábyrgðarmaður: Jón Jónsson — stoppað af ókláruðum verkþætti \"Confirm groundwater control before piling\" (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- Ekkert skráð sem útistandandi.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin yfirferðargrunnlína er skráð, svo „hvað breyttist síðan síðasta yfirferð“ hefur ekkert svar enn. Þetta er ÓÞEKKT, ekki „ekkert breyttist“. Yfirlit sem er afhent skráir grunnlínuna.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n1. Complete pile design — stoppað af 1 skráðum atriðum (15.02.2027) — (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033) (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230)\n2. Steypa — verkþáttur á gjalddaga innan sjö daga (12.11.2026) — (ID: d13be507-bd3e-4de8-a342-21bb37683900)\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- Engin fundust í skráningunum sem lesnar voru.\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Verkþættir án ábyrgðarmanns: 3.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.\nProject: Harbour Gate Development (id: 74998065-e654-4fd4-94b4-8c4cab0c6808).\nTask counts — Total 19, OPEN 19 (todo 19, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-08)\nFound 19 tasks:\n- [todo] Plan task 1 (due 2026-12-01, priority high, Anna Jónsdóttir) (ID: 55a8ec2a-5c59-49ef-9919-d4b87e62e86f)\n- [todo] Plan task 2 (due 2026-12-02, priority medium, Jón Jónsson) (ID: e81d3747-289a-4411-b680-0db9130b815f)\n- [todo] Plan task 3 (due 2026-12-03, priority medium, Anna Jónsdóttir) (ID: 42f12fc2-ba4f-41e8-91fd-e345ca1e3af5)\n- [todo] Plan task 4 (due 2026-12-04, priority high, Jón Jónsson) (ID: 902e4757-6b8c-4191-ab9a-f98fb90d80a5)\n- [todo] Plan task 5 (due 2026-12-05, priority medium, Anna Jónsdóttir) (ID: c206c88e-7270-4685-afb8-6ba9e7067389)\n- [todo] Plan task 6 (due 2026-12-06, priority medium, Jón Jónsson) (ID: 61480dfb-a8de-4d4b-96f8-fa335fb09133)\n- [todo] Plan task 7 (due 2026-12-07, priority high, Anna Jónsdóttir) (ID: 1bc86b6e-a257-4a57-90ed-965d7ae82497)\n- [todo] Plan task 8 (due 2026-12-08, priority medium, Jón Jónsson) (ID: 216b3ecc-6e5d-4772-874c-95e9c765e4a7)\n- [todo] Confirm groundwater control before piling (due 2027-01-15, priority high, Anna Jónsdóttir) (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230)\n- [todo] Complete pile design (due 2027-02-15, priority medium, Jón Jónsson) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n- [todo] Unambiguous owner task (due 2026-12-02, priority medium, Anna Jónsdóttir) (ID: 236a5f80-a611-4acd-b1ba-7b75a10408aa)\n- [todo] Valid date task (due 2026-12-05, priority medium) (ID: f8ac2bee-575d-4878-a221-934599052e4c)\n- [todo] Concurrent shared survey (due 2026-12-21, priority high) (ID: 68cac571-491d-4775-8c9a-565cdebba41b)\n- [todo] Concurrent shared design (due 2026-12-22, priority medium) (ID: 92884db0-e985-46c3-808c-0296364f0ab5)\n- [todo] Quay edge survey (due 2026-12-11, priority high, Anna Jónsdóttir) (ID: 5a032fad-2078-4884-8a17-cef626210676)\n- [todo] Piling tender review (due 2026-12-12, priority medium, Jón Jónsson) (ID: df985289-0a8d-48a6-bc0c-271331a7f512)\n- [todo] Wave load check (due 2026-12-13, priority high, Anna Jónsdóttir) (ID: 518f563a-834b-4839-bc1d-ec161ca4a257)\n- [todo] Steypa (due 2026-11-12, priority high, Anna Jónsdóttir) (ID: d13be507-bd3e-4de8-a342-21bb37683900)\n- [todo] Málun (due 2026-11-17, priority medium, Jón Jónsson) (ID: ecca6cee-0306-4eeb-9aca-9c1e7ba759ac)\nProposed 6 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Yfirfara mót og staðfesta steypuhæfi — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 09.11.2026 · priority high [P1.1]\n2. Staðfesta járnabinding og hulun burðarveggs — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 10.11.2026 · priority high [P1.2]\n3. Panta steypu og staðfesta steypuáætlun — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 10.11.2026 · priority high [P1.3]\n4. Steypa burðarvegg eftir mótum — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 12.11.2026 · priority high [P1.4]\n5. Afmóta burðarvegg og skoða steypuyfirborð — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 16.11.2026 · priority medium [P1.5]\n6. Meta styrkprófanir steypu — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 03.12.2026 · priority medium [P1.6]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n6 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own.",
+      "domAnswer": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).",
+      "assistantMessages": [
+        "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Harbour Gate Development\" (ID: 74998065-e654-4fd4-94b4-8c4cab0c6808)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 19 verkþættir — 19 opin, 0 lokin, 0 geymd; 0 á liðnum tíma, 1 stopp; 0 opin án skiladags, 3 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 0 færslur, engin nothæf fundardagsetning; 0 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\n- Ekkert í skráningunum sem lesnar voru.\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- [todo] — Complete pile design — skiladagur 15.02.2027 — ábyrgðarmaður: Jón Jónsson — stoppað af ókláruðum verkþætti \"Confirm groundwater control before piling\" (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- Ekkert skráð sem útistandandi.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin yfirferðargrunnlína er skráð, svo „hvað breyttist síðan síðasta yfirferð“ hefur ekkert svar enn. Þetta er ÓÞEKKT, ekki „ekkert breyttist“. Yfirlit sem er afhent skráir grunnlínuna.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n1. Complete pile design — stoppað af 1 skráðum atriðum (15.02.2027) — (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033) (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230)\n2. Steypa — verkþáttur á gjalddaga innan sjö daga (12.11.2026) — (ID: d13be507-bd3e-4de8-a342-21bb37683900)\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- Engin fundust í skráningunum sem lesnar voru.\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Verkþættir án ábyrgðarmanns: 3.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.\nProject: Harbour Gate Development (id: 74998065-e654-4fd4-94b4-8c4cab0c6808).\nTask counts — Total 19, OPEN 19 (todo 19, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-08)\nFound 19 tasks:\n- [todo] Plan task 1 (due 2026-12-01, priority high, Anna Jónsdóttir) (ID: 55a8ec2a-5c59-49ef-9919-d4b87e62e86f)\n- [todo] Plan task 2 (due 2026-12-02, priority medium, Jón Jónsson) (ID: e81d3747-289a-4411-b680-0db9130b815f)\n- [todo] Plan task 3 (due 2026-12-03, priority medium, Anna Jónsdóttir) (ID: 42f12fc2-ba4f-41e8-91fd-e345ca1e3af5)\n- [todo] Plan task 4 (due 2026-12-04, priority high, Jón Jónsson) (ID: 902e4757-6b8c-4191-ab9a-f98fb90d80a5)\n- [todo] Plan task 5 (due 2026-12-05, priority medium, Anna Jónsdóttir) (ID: c206c88e-7270-4685-afb8-6ba9e7067389)\n- [todo] Plan task 6 (due 2026-12-06, priority medium, Jón Jónsson) (ID: 61480dfb-a8de-4d4b-96f8-fa335fb09133)\n- [todo] Plan task 7 (due 2026-12-07, priority high, Anna Jónsdóttir) (ID: 1bc86b6e-a257-4a57-90ed-965d7ae82497)\n- [todo] Plan task 8 (due 2026-12-08, priority medium, Jón Jónsson) (ID: 216b3ecc-6e5d-4772-874c-95e9c765e4a7)\n- [todo] Confirm groundwater control before piling (due 2027-01-15, priority high, Anna Jónsdóttir) (ID: 5aaff7c7-ae89-4a20-83b5-f8662e67a230)\n- [todo] Complete pile design (due 2027-02-15, priority medium, Jón Jónsson) (ID: dad86cf6-8a23-42b5-9556-54b86d5dc033)\n- [todo] Unambiguous owner task (due 2026-12-02, priority medium, Anna Jónsdóttir) (ID: 236a5f80-a611-4acd-b1ba-7b75a10408aa)\n- [todo] Valid date task (due 2026-12-05, priority medium) (ID: f8ac2bee-575d-4878-a221-934599052e4c)\n- [todo] Concurrent shared survey (due 2026-12-21, priority high) (ID: 68cac571-491d-4775-8c9a-565cdebba41b)\n- [todo] Concurrent shared design (due 2026-12-22, priority medium) (ID: 92884db0-e985-46c3-808c-0296364f0ab5)\n- [todo] Quay edge survey (due 2026-12-11, priority high, Anna Jónsdóttir) (ID: 5a032fad-2078-4884-8a17-cef626210676)\n- [todo] Piling tender review (due 2026-12-12, priority medium, Jón Jónsson) (ID: df985289-0a8d-48a6-bc0c-271331a7f512)\n- [todo] Wave load check (due 2026-12-13, priority high, Anna Jónsdóttir) (ID: 518f563a-834b-4839-bc1d-ec161ca4a257)\n- [todo] Steypa (due 2026-11-12, priority high, Anna Jónsdóttir) (ID: d13be507-bd3e-4de8-a342-21bb37683900)\n- [todo] Málun (due 2026-11-17, priority medium, Jón Jónsson) (ID: ecca6cee-0306-4eeb-9aca-9c1e7ba759ac)\nProposed 6 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Yfirfara mót og staðfesta steypuhæfi — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 09.11.2026 · priority high [P1.1]\n2. Staðfesta járnabinding og hulun burðarveggs — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 10.11.2026 · priority high [P1.2]\n3. Panta steypu og staðfesta steypuáætlun — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 10.11.2026 · priority high [P1.3]\n4. Steypa burðarvegg eftir mótum — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 12.11.2026 · priority high [P1.4]\n5. Afmóta burðarvegg og skoða steypuyfirborð — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 16.11.2026 · priority medium [P1.5]\n6. Meta styrkprófanir steypu — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 03.12.2026 · priority medium [P1.6]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n6 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
+      ],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096320563,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "get_project_overview",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [],
+          "source": "turn",
+          "tool": "get_project_overview"
+        },
+        {
+          "at": 1794096320572,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_tasks",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            }
+          },
+          "refs": [
+            "TOTAL-019",
+            "OPEN-019",
+            "TODO-019",
+            "DONE-000",
+            "IS-2026",
+            "FOUND-019",
+            "TASK-001",
+            "DUE-2026",
+            "TASK-002"
+          ],
+          "source": "turn",
+          "tool": "list_tasks"
+        },
+        {
+          "at": 1794096335116,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-009"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Prepare a project task plan with two tasks: Girðing and Ljós. Use only the information I have given here and do not assign owners. Do not create anything until I approve.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-bmwa9s",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 7361,
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 13.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one.",
+      "domAnswer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".",
+      "assistantMessages": [
+        "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 13.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one."
+      ],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096356743,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-013",
+            "DUE-017"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Prepare a project task plan with one task: 'Burðarveggur' — assignee Jón Jónsson. Do not create anything until I approve the plan.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-73zboi",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 6912,
+      "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Byggja burðarvegg — owner Jón Jónsson (suggested — this name matches more than one contact; confirm the right one) · due 20.11.2026 · priority high [P3.1]  ⚠ the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.",
+      "domAnswer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".",
+      "assistantMessages": [
+        "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Byggja burðarvegg — owner Jón Jónsson (suggested — this name matches more than one contact; confirm the right one) · due 20.11.2026 · priority high [P3.1]  ⚠ the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own."
+      ],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096371952,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-020"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 2032,
+      "answer": "1 could not be created: Byggja burðarvegg — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+      "domAnswer": "1 could not be created: Byggja burðarvegg — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+      "assistantMessages": [
+        "1 could not be created: Byggja burðarvegg — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Prepare a project task plan with one task: 'Steypt veggur' — assignee Anna Jónsdóttir. Do not create anything until I approve the plan.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-xhfgd3",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 6939,
+      "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypt veggur — owner not specified · due 20.11.2026 · priority medium [P1.1]\n1 task has no owner; that is allowed, and Atlas does not invent one.",
+      "domAnswer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".",
+      "assistantMessages": [
+        "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypt veggur — owner not specified · due 20.11.2026 · priority medium [P1.1]\n1 task has no owner; that is allowed, and Atlas does not invent one."
+      ],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096382973,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-020"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1969,
+      "answer": "Created 1 task.",
+      "domAnswer": "Created 1 task.",
+      "assistantMessages": [
+        "Created 1 task."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    }
+  ],
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case1-plan-proposed-two-items",
+      "ok": true,
+      "detail": "2 item(s)"
+    },
+    {
+      "name": "case1-zero-writes-before-approval",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case1-owners-on-the-correct-tasks",
+      "ok": true,
+      "detail": "Anna on \"Steypa\" / Jón on \"Málun\""
+    },
+    {
+      "name": "case1-both-owners-are-explicit",
+      "ok": true,
+      "detail": "explicit / explicit"
+    },
+    {
+      "name": "case1-plan-text-says-from-your-request",
+      "ok": true,
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner Anna Jónsdóttir (from your request) · due 12.11.2026 · priority high [P1.1]\n2. Málun — owner Jón Jónsson (from your request) · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+    },
+    {
+      "name": "case1-one-approval-created-the-reviewed-tasks",
+      "ok": true,
+      "detail": "17 -> 19"
+    },
+    {
+      "name": "case1-reviewed-and-persisted-assignees-are-identical",
+      "ok": true,
+      "detail": "[{\"title\":\"Steypa\",\"reviewed\":\"Anna Jónsdóttir\",\"persisted\":\"Anna Jónsdóttir\"},{\"title\":\"Málun\",\"reviewed\":\"Jón Jónsson\",\"persisted\":\"Jón Jónsson\"}]"
+    },
+    {
+      "name": "case1-repeated-approval-is-idempotent",
+      "ok": true,
+      "detail": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case2-plan-produced",
+      "ok": true,
+      "detail": "6 item(s)"
+    },
+    {
+      "name": "case2-zero-writes",
+      "ok": true,
+      "detail": "19 -> 19"
+    },
+    {
+      "name": "case2-a-false-model-completion-claim-was-corrected",
+      "ok": true,
+      "detail": "no completion claim"
+    },
+    {
+      "name": "case2-pasted-owner-is-never-explicit",
+      "ok": true,
+      "detail": "[{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"}]"
+    },
+    {
+      "name": "case2-no-false-user-request-claim",
+      "ok": true,
+      "detail": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Harbour Gate Development\" (ID: 74998065-e654-4fd4-94b4-8c4cab0c6808)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 19 verkþættir — 19 opin, 0 lokin, 0 geymd; 0 á liðnum t"
+    },
+    {
+      "name": "case2-model-suggested-owner-is-labelled-suggested",
+      "ok": true,
+      "detail": "[{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"}]"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case3-plan-produced",
+      "ok": true,
+      "detail": "2 item(s)"
+    },
+    {
+      "name": "case3-zero-writes",
+      "ok": true,
+      "detail": "19 -> 19"
+    },
+    {
+      "name": "case3-missing-owners-are-unassigned",
+      "ok": true,
+      "detail": "[\"unassigned\",\"unassigned\"]"
+    },
+    {
+      "name": "case3-plan-says-owner-not-specified",
+      "ok": true,
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 13.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 17.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat t"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-exposed-in-the-review",
+      "ok": true,
+      "detail": "Jón Jónsson / suggested / suggested — this name matches more than one contact; confirm the right one"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-not-silently-accepted",
+      "ok": true,
+      "detail": "19 -> 19 :: 1 could not be created: Byggja burðarvegg — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-duplicate-records-are-not-a-false-ambiguity",
+      "ok": false,
+      "detail": "— / unassigned"
+    },
+    {
+      "name": "case4-duplicate-named-owner-applies-once",
+      "ok": true,
+      "detail": "19 -> 20 :: Created 1 task."
+    },
+    {
+      "name": "case4-duplicate-named-owner-persists-reviewed-value",
+      "ok": true,
+      "detail": "—"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ledger": {
+    "rows": 7,
+    "inputTokens": 106158,
+    "outputTokens": 4268,
+    "totalTokens": 110426,
+    "costUsd": 0.01193,
+    "models": [
+      "deepseek-flash"
+    ]
+  },
+  "verdict": "GROUNDED OWNER LIVE PARTIAL / NEEDS CORRECTION",
+  "casesRun": [
+    "case1",
+    "case2",
+    "case3",
+    "case4"
+  ],
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-08T00:06:28.580Z",
+  "checksTotal": 33,
+  "checksFailed": 1
+}

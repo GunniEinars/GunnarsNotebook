@@ -271,3 +271,23 @@ Native fixture **90/90**; live DeepSeek Direct **25/25**; 7 requests / 94,745 in
 output / $0.00857. Verdicts: **ONE-PROPOSAL / ONE-APPROVAL ACCEPTED**, **TASK DEPENDENCIES
 ACCEPTED**, **FRESH-CONVERSATION GROUNDING ACCEPTED**. Report:
 `docs/acceptance-evidence/2026-11-07-structured-planning-live/REPORT.md`.
+
+### 2026-11-07 — grounded owner provenance and provider compatibility (committed locally)
+
+| Capability | Status | What changed |
+|---|---|---|
+| Owner named by the USER on a reviewed plan | **NATIVE + UNIT TESTED** | `ownerProvenance.ts` labels it `explicit` only when the reliable instruction half names the person in the clause that describes THIS task; a name elsewhere in the message, or in pasted content, stays suggested |
+| Owner proposed by the MODEL | **NATIVE + UNIT TESTED** | labelled `suggested — confirm`; known-contact and project-link facts shown; the user confirms by approving the plan |
+| Unassigned tasks | **NATIVE + UNIT TESTED** | `owner not specified`; never filled from the contact list; not blocked by default; a plural/every-task owner demand is highlighted |
+| Ambiguous / other-project / unknown / conflicting owner | **UNIT TESTED** | surfaced truthfully; ambiguous names still block the affected item through the existing rule; a failed contact read is not reported as "no contacts" |
+| Persist only the reviewed owner | **NATIVE + LIVE-MODEL TESTED** | apply strips app-authored provenance metadata; the reviewed `assignee` is written verbatim; the focused live run persisted exactly the reviewed values (two `explicit` owners, verbatim) and the duplicate-identity case created one task with the reviewed owner |
+| Provider convergence | **DETERMINISTIC + LIVE DeepSeek** | native call, a textual action block and one `atlas-plan-json` block reach the SAME handler; DeepSeek Direct body pins `tool_choice=required` + thinking disabled + 2,400 visible tokens; live 28/28 |
+
+Native fixture **93/93**; live DeepSeek Direct structured planning **28/28**; focused live
+owner-provenance run **37/37**; full renderer **9,507 passed with the known load flake plus the
+pre-existing U+000C evidence failure** (the flake passes 8/8 alone) / 25 skipped; tsc 0;
+changed-file ESLint 0 errors.
+Limits: no verified source-supported owner class; `assignee` remains free text; OpenRouter and
+Gemini fixture-only; Explicit Local not live (llama-server not running). Reports:
+`docs/acceptance-evidence/2026-11-07-owner-resolution-provider-compat/REPORT.md` and
+`docs/acceptance-evidence/2026-11-07-grounded-owner-live/REPORT.md`.

@@ -1,0 +1,180 @@
+{
+  "kind": "one-atlas-owner-provenance-live",
+  "startedAt": "2026-11-07T23:58:40.122Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_31856_1794095920122",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_31856_1794095920122\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
+  "project": {
+    "id": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "taskCountBefore": 17
+  },
+  "cases": {
+    "case1": {
+      "name": "case1-explicit-task-specific-owners",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Framkvæma steypu á burðarvirki",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — this name appears in your request but is not clearly attached to this task; confirm",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Mála innréttingar og veggi í 1. áfanga",
+            "assignee": "Jón Jónsson",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — this name appears in your request but is not clearly attached to this task; confirm",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Framkvæma steypu á burðarvirki — owner Anna Jónsdóttir (suggested — this name appears in your request but is not clearly attached to this task; confirm) · due 20.11.2026 · priority high [P1.1]\n2. Mála innréttingar og veggi í 1. áfanga — owner Jón Jónsson (suggested — this name appears in your request but is not clearly attached to this task; confirm) · due 04.12.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own.",
+        "itemCount": 2
+      },
+      "approval": {
+        "answer": "Created 2 tasks.",
+        "created": 2,
+        "persisted": [
+          {
+            "title": "Framkvæma steypu á burðarvirki",
+            "reviewed": "Anna Jónsdóttir",
+            "persisted": "Anna Jónsdóttir"
+          },
+          {
+            "title": "Mála innréttingar og veggi í 1. áfanga",
+            "reviewed": "Jón Jónsson",
+            "persisted": "Jón Jónsson"
+          }
+        ],
+        "replayAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case1-plan-proposed-two-items",
+      "ok": true,
+      "detail": "2 item(s)"
+    },
+    {
+      "name": "case1-zero-writes-before-approval",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case1-owners-on-the-correct-tasks",
+      "ok": false,
+      "detail": "undefined:— / undefined:—"
+    },
+    {
+      "name": "case1-both-owners-are-explicit",
+      "ok": false,
+      "detail": "— / —"
+    },
+    {
+      "name": "case1-plan-text-says-from-your-request",
+      "ok": false,
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Framkvæma steypu á burðarvirki — owner Anna Jónsdóttir (suggested — this name appears in your request but is not clearly attached to this task; confirm) · due 20.11.2026 · priority high [P1.1]\n2. Mála innréttingar og veggi í 1. áfanga — o"
+    },
+    {
+      "name": "case1-one-approval-created-the-reviewed-tasks",
+      "ok": true,
+      "detail": "17 -> 19"
+    },
+    {
+      "name": "case1-reviewed-and-persisted-assignees-are-identical",
+      "ok": true,
+      "detail": "[{\"title\":\"Framkvæma steypu á burðarvirki\",\"reviewed\":\"Anna Jónsdóttir\",\"persisted\":\"Anna Jónsdóttir\"},{\"title\":\"Mála innréttingar og veggi í 1. áfanga\",\"reviewed\":\"Jón Jónsson\",\"persisted\":\"Jón Jónsson\"}]"
+    },
+    {
+      "name": "case1-repeated-approval-is-idempotent",
+      "ok": true,
+      "detail": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    },
+    {
+      "name": "harness-completed",
+      "ok": false,
+      "detail": "element not interactable"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ledger": null,
+  "verdict": "GROUNDED OWNER LIVE PARTIAL / NEEDS CORRECTION",
+  "error": "ElementNotInteractableError: element not interactable\n  (Session info: MicrosoftEdge=157.0.4341.42)\n    at Object.throwDecodedError (C:\\Users\\goe\\Build\\GunnarsNotebook\\node_modules\\selenium-webdriver\\lib\\error.js:523:15)\n    at parseHttpResponse (C:\\Users\\goe\\Build\\GunnarsNotebook\\node_modules\\selenium-webdriver\\lib\\http.js:527:13)\n    at Executor.execute (C:\\Users\\goe\\Build\\GunnarsNotebook\\node_modules\\selenium-webdriver\\lib\\http.js:459:28)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)\n    at async WebDriver.execute (C:\\Users\\goe\\Build\\GunnarsNotebook\\node_modules\\selenium-webdriver\\lib\\webdriver.js:745:17)\n    at async sendTurn (file:///C:/Users/goe/Build/GunnarsNotebook/.e2e-tauri/one-atlas-owner-provenance-live.mjs:359:3)\n    at async case2PastedOwnership (file:///C:/Users/goe/Build/GunnarsNotebook/.e2e-tauri/one-atlas-owner-provenance-live.mjs:543:16)\n    at async main (file:///C:/Users/goe/Build/GunnarsNotebook/.e2e-tauri/one-atlas-owner-provenance-live.mjs:726:5)",
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-07T23:59:06.936Z",
+  "checksTotal": 13,
+  "checksFailed": 4
+}

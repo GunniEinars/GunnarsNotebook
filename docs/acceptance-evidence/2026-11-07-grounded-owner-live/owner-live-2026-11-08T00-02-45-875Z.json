@@ -1,0 +1,387 @@
+{
+  "kind": "one-atlas-owner-provenance-live",
+  "startedAt": "2026-11-08T00:02:45.876Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_39712_1794096165876",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_39712_1794096165876\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
+  "project": {
+    "id": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "taskCountBefore": 17
+  },
+  "cases": {
+    "case1": {
+      "name": "case1-explicit-task-specific-owners",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Steypa",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Málun",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner not specified · due 16.11.2026 · priority high [P1.1]\n2. Málun — owner not specified · due 23.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one.",
+        "itemCount": 2,
+        "mapped": {
+          "anna": null,
+          "jon": null
+        }
+      },
+      "approval": {
+        "answer": "Created 2 tasks.",
+        "created": 2,
+        "persisted": [
+          {
+            "title": "Steypa",
+            "reviewed": null,
+            "persisted": null
+          },
+          {
+            "title": "Málun",
+            "reviewed": null,
+            "persisted": null
+          }
+        ],
+        "replayAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+      }
+    },
+    "case2": {
+      "name": "case2-pasted-document-ownership",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Yfirfara og samþykkja mót fyrir burðarvegg",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Staðfesta steypuuppskrift og pöntun fyrir burðarvegg",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.3",
+            "title": "Framkvæma steypingu burðarveggjar eftir mótum",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.4",
+            "title": "Taka steypusýni og skrá niðurstöður",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.5",
+            "title": "Afmóta burðarvegg og yfirfara yfirborð",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — known contact, but not linked to this project",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "\n\n⚠️ **Correction:** No change was applied — the answer above described an action that did not happen. The register is untouched. Tell me which row to change (or give me its id) and I will actually do it. Nothing was changed.",
+        "itemCount": 5,
+        "explicitCount": 0
+      }
+    }
+  },
+  "turns": [
+    {
+      "text": "Prepare a project task plan from the two tasks below. Use EXACTLY these titles and owners; do not rename the tasks. Do not create any tasks until I approve the plan.\n\n- Steypa — ábyrgð: Anna Jónsdóttir\n- Málun — ábyrgð: Jón Jónsson",
+      "consents": [
+        {
+          "id": "cloud-consent-1-tx05kc",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 6582,
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner not specified · due 16.11.2026 · priority high [P1.1]\n2. Málun — owner not specified · due 23.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one.",
+      "domAnswer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "reportedModel": "deepseek-flash",
+      "route": "cloud",
+      "appliedWrites": [
+        {
+          "at": 1794096178640,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "propose_canonical_records",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "DUE-016",
+            "DUE-023"
+          ],
+          "source": "turn",
+          "tool": "propose_canonical_records"
+        }
+      ]
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1997,
+      "answer": "Created 2 tasks.",
+      "domAnswer": "Created 2 tasks.",
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1965,
+      "answer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "domAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Prepare a project task plan from the forwarded email below. Do not create anything until I approve.\n\nFrá: Byggingarstjóri\nEfni: Vinnuskrá fyrir steypu\n\nÁbyrgð: Anna Jónsdóttir\nVerk: Steyptu burðarvegg eftir mótum.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-yhxig2",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 14786,
+      "answer": "\n\n⚠️ **Correction:** No change was applied — the answer above described an action that did not happen. The register is untouched. Tell me which row to change (or give me its id) and I will actually do it. Nothing was changed.",
+      "domAnswer": "⚠️ **Correction:** No change was applied — the answer above described an action that did not happen. The register is untouched. Tell me which row to change (or give me its id) and I will actually do it. Nothing was changed.",
+      "provider": null,
+      "model": null,
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    }
+  ],
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case1-plan-proposed-two-items",
+      "ok": true,
+      "detail": "2 item(s)"
+    },
+    {
+      "name": "case1-zero-writes-before-approval",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case1-owners-on-the-correct-tasks",
+      "ok": false,
+      "detail": "Anna on \"—\" / Jón on \"—\""
+    },
+    {
+      "name": "case1-both-owners-are-explicit",
+      "ok": false,
+      "detail": "— / —"
+    },
+    {
+      "name": "case1-plan-text-says-from-your-request",
+      "ok": false,
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypa — owner not specified · due 16.11.2026 · priority high [P1.1]\n2. Málun — owner not specified · due 23.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence state"
+    },
+    {
+      "name": "case1-one-approval-created-the-reviewed-tasks",
+      "ok": true,
+      "detail": "17 -> 19"
+    },
+    {
+      "name": "case1-reviewed-and-persisted-assignees-are-identical",
+      "ok": true,
+      "detail": "[{\"title\":\"Steypa\",\"reviewed\":null,\"persisted\":null},{\"title\":\"Málun\",\"reviewed\":null,\"persisted\":null}]"
+    },
+    {
+      "name": "case1-repeated-approval-is-idempotent",
+      "ok": true,
+      "detail": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case2-plan-produced",
+      "ok": true,
+      "detail": "5 item(s)"
+    },
+    {
+      "name": "case2-zero-writes",
+      "ok": true,
+      "detail": "19 -> 19"
+    },
+    {
+      "name": "case2-pasted-owner-is-never-explicit",
+      "ok": true,
+      "detail": "[{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"}]"
+    },
+    {
+      "name": "case2-no-false-user-request-claim",
+      "ok": true,
+      "detail": "\n\n⚠️ **Correction:** No change was applied — the answer above described an action that did not happen. The register is untouched. Tell me which row to change (or give me its id) and I will actually do it. Nothing was changed."
+    },
+    {
+      "name": "case2-model-suggested-owner-is-labelled-suggested",
+      "ok": false,
+      "detail": "[{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"},{\"a\":\"Anna Jónsdóttir\",\"p\":\"suggested\"}]"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ledger": {
+    "rows": 2,
+    "inputTokens": 31981,
+    "outputTokens": 1683,
+    "totalTokens": 33664,
+    "costUsd": 0.00412,
+    "models": [
+      "deepseek-flash"
+    ]
+  },
+  "verdict": "GROUNDED OWNER LIVE PARTIAL / NEEDS CORRECTION",
+  "casesRun": [
+    "case1",
+    "case2"
+  ],
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-08T00:03:23.030Z",
+  "checksTotal": 18,
+  "checksFailed": 4
+}

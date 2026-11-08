@@ -471,11 +471,28 @@ async function main() {
       firstTurnProposed,
       firstTurnProposed ? `${planSet.items.length} item(s)` : 'NO PROPOSAL SET ON THE FIRST TURN'
     );
+    const ownerProvenances = (planSet?.items || []).map((i) =>
+      String(i.payload?.ownerProvenance ?? '')
+    );
+    check(
+      'plan-owner-provenance-is-app-authored',
+      ownerProvenances.every((p) => ['explicit', 'suggested', 'unassigned'].includes(p)),
+      JSON.stringify(ownerProvenances)
+    );
+    const namedOwners = (planSet?.items || []).filter((i) =>
+      String(i.payload?.assignee ?? '').trim()
+    );
+    check(
+      'plan-owner-labels-are-truthful',
+      namedOwners.length === 0 || /\((?:suggested|from your request)/.test(planTurn.answer),
+      planTurn.answer.slice(0, 400)
+    );
     report.firstTurn = {
       proposed: firstTurnProposed,
       items: (planSet?.items || []).map((i) => ({
         title: i.title,
         assignee: i.payload?.assignee ?? null,
+        ownerProvenance: i.payload?.ownerProvenance ?? null,
         dueDate: i.payload?.dueDate ?? null,
         dependsOnItemIds: i.payload?.dependsOnItemIds ?? null,
       })),
@@ -503,6 +520,20 @@ async function main() {
       const createdTitles = new Set(afterApprove.map((t) => t.title));
       const allReviewedPresent = planSet.items.every((i) => createdTitles.has(i.title));
       check('all-reviewed-titles-exist-in-the-register', allReviewedPresent, `${createdTitles.size} title(s)`);
+      // The app never invents or promotes an owner: whatever was reviewed is
+      // what the register carries, verbatim. A model-suggested name that the
+      // user approved is stored; an unassigned review stays unassigned.
+      const ownerChecks = planSet.items
+        .filter((i) => String(i.payload?.assignee ?? '').trim())
+        .map((i) => {
+          const row = afterApprove.find((t) => t.title === i.title);
+          return { expected: String(i.payload.assignee), actual: String(row?.assignee ?? '') };
+        });
+      check(
+        'approval-persisted-the-reviewed-owners-verbatim',
+        ownerChecks.every((c) => c.expected === c.actual),
+        JSON.stringify(ownerChecks)
+      );
       const depsRequested = planSet.items.filter(
         (i) => Array.isArray(i.payload?.dependsOnItemIds) && i.payload.dependsOnItemIds.length > 0
       );

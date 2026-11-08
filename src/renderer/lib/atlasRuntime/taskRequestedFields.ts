@@ -159,6 +159,56 @@ function readOwner(text: string): RequestedOwner {
   return { requested: false, candidates: [] };
 }
 
+/**
+ * One CLAUSE of the user's instruction that names at least one owner.
+ *
+ * A responsibility label in a numbered/bulleted task list belongs to the task
+ * described in the SAME clause — "1) Steypa – ábyrgð Anna Jónsdóttir; 2) Málun
+ * – ábyrgð Jón Jónsson." This is what lets the app support several explicit
+ * owners in one request WITHOUT treating a name mentioned anywhere in the
+ * message as if it were assigned to every task.
+ */
+export interface RequestedOwnerAssignment {
+  /** The clause the owner label appeared in, for task association. */
+  text: string;
+  /** Distinct names written in this clause. */
+  names: string[];
+  /** True when ONE label yielded several names ("Anna eða Jón"). */
+  ambiguous: boolean;
+}
+
+/**
+ * Read EVERY responsibility span, one clause at a time.
+ *
+ * Deliberately separate from `readRequestedTaskFields`: that function answers
+ * "what single owner did the user state for create_task" and must keep its
+ * first-span behaviour. This one answers "which people did the user name, and
+ * beside which task text", for the reviewed-plan provenance.
+ */
+export function readOwnerAssignments(message: string | undefined): RequestedOwnerAssignment[] {
+  const text = String(message ?? '');
+  if (!text.trim()) return [];
+  const clauses = text
+    .split(/\r?\n|;/)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+  const out: RequestedOwnerAssignment[] = [];
+  for (const clause of clauses) {
+    const names = new Set<string>();
+    let ambiguous = false;
+    for (const match of clause.matchAll(OWNER_LABEL)) {
+      const read = readOwnerSpan(clause, (match.index ?? 0) + match[0].length);
+      if (!read.requested) continue;
+      if (read.problem === 'ambiguous') ambiguous = true;
+      for (const name of read.candidates) names.add(name);
+    }
+    if (names.size > 0 || ambiguous) {
+      out.push({ text: clause, names: [...names], ambiguous });
+    }
+  }
+  return out;
+}
+
 function readDueDate(text: string, now: number): RequestedDueDate {
   if (!DUE_LABEL.test(text)) return { requested: false };
   if (!userSuppliedDate(text)) return { requested: false };

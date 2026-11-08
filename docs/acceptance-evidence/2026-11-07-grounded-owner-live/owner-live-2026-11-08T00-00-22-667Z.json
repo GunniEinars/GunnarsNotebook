@@ -1,0 +1,290 @@
+{
+  "kind": "one-atlas-owner-provenance-live",
+  "startedAt": "2026-11-08T00:00:22.668Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_36368_1794096022668",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_36368_1794096022668\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
+  "project": {
+    "id": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "taskCountBefore": 17,
+    "contactCountAfterSeed": 5
+  },
+  "cases": {
+    "case1": {
+      "name": "case1-explicit-task-specific-owners",
+      "plan": {
+        "proposed": [],
+        "answer": "",
+        "itemCount": 0,
+        "mapped": {
+          "anna": null,
+          "jon": null
+        }
+      }
+    },
+    "case2": {
+      "name": "case2-pasted-document-ownership",
+      "plan": {
+        "proposed": [],
+        "answer": "",
+        "itemCount": 0,
+        "explicitCount": 0
+      }
+    },
+    "case3": {
+      "name": "case3-no-owner-supplied",
+      "plan": {
+        "proposed": [
+          {
+            "itemId": "P1.1",
+            "title": "Setja upp girðingu á verksvæðinu",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          },
+          {
+            "itemId": "P1.2",
+            "title": "Setja upp lýsingu á verksvæðinu",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 20.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 24.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one.",
+        "itemCount": 2,
+        "namedCount": 0
+      }
+    },
+    "case4": {
+      "name": "case4-ambiguous-contacts",
+      "ambiguous": {
+        "plan": [
+          {
+            "itemId": "P3.1",
+            "title": "Reisa burðarvegg",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Reisa burðarvegg — owner not specified · due 20.11.2026 · priority high [P3.1]\n1 task has no owner; that is allowed, and Atlas does not invent one.",
+        "before": 17,
+        "approveAnswer": "Created 1 task.",
+        "after": 18
+      },
+      "duplicate": {
+        "plan": [
+          {
+            "itemId": "P1.1",
+            "title": "Steypt veggur",
+            "assignee": null,
+            "ownerProvenance": "unassigned",
+            "ownerNote": "not specified",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypt veggur — owner not specified · due 12.11.2026 · priority medium [P1.1]\n1 task has no owner; that is allowed, and Atlas does not invent one.",
+        "before": 18,
+        "approveAnswer": "Created 1 task."
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "case1-plan-proposed-two-items",
+      "ok": false,
+      "detail": "0 item(s)"
+    },
+    {
+      "name": "case1-zero-writes-before-approval",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case1-owners-on-the-correct-tasks",
+      "ok": false,
+      "detail": "Anna on \"—\" / Jón on \"—\""
+    },
+    {
+      "name": "case1-both-owners-are-explicit",
+      "ok": false,
+      "detail": "— / —"
+    },
+    {
+      "name": "case1-plan-text-says-from-your-request",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "name": "case2-plan-produced",
+      "ok": false,
+      "detail": "0 item(s)"
+    },
+    {
+      "name": "case2-zero-writes",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case2-pasted-owner-is-never-explicit",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "case2-no-false-user-request-claim",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "case2-model-proposed-no-owner-and-app-invented-none",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case3-plan-produced",
+      "ok": true,
+      "detail": "2 item(s)"
+    },
+    {
+      "name": "case3-zero-writes",
+      "ok": true,
+      "detail": "17 -> 17"
+    },
+    {
+      "name": "case3-missing-owners-are-unassigned",
+      "ok": true,
+      "detail": "[\"unassigned\",\"unassigned\"]"
+    },
+    {
+      "name": "case3-plan-says-owner-not-specified",
+      "ok": true,
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Setja upp girðingu á verksvæðinu — owner not specified · due 20.11.2026 · priority high [P1.1]\n2. Setja upp lýsingu á verksvæðinu — owner not specified · due 24.11.2026 · priority medium [P1.2]\nNo task dependencies were proposed — treat t"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-exposed-in-the-review",
+      "ok": false,
+      "detail": "— / unassigned / not specified"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-not-silently-accepted",
+      "ok": false,
+      "detail": "17 -> 18 :: Created 1 task."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-duplicate-records-are-not-a-false-ambiguity",
+      "ok": false,
+      "detail": "— / unassigned"
+    },
+    {
+      "name": "case4-duplicate-named-owner-applies-once",
+      "ok": true,
+      "detail": "18 -> 19 :: Created 1 task."
+    },
+    {
+      "name": "case4-duplicate-named-owner-persists-reviewed-value",
+      "ok": true,
+      "detail": "—"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ledger": {
+    "rows": 3,
+    "inputTokens": 48295,
+    "outputTokens": 1052,
+    "totalTokens": 49347,
+    "costUsd": 0.00534,
+    "models": [
+      "deepseek-flash"
+    ]
+  },
+  "verdict": "GROUNDED OWNER LIVE PARTIAL / NEEDS CORRECTION",
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-08T00:01:24.151Z",
+  "checksTotal": 25,
+  "checksFailed": 8
+}

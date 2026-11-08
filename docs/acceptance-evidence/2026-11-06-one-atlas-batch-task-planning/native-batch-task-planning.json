@@ -1,8 +1,8 @@
 {
   "kind": "one-atlas-batch-task-planning",
-  "startedAt": "2026-11-07T22:21:25.447Z",
+  "startedAt": "2026-11-07T23:42:25.721Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_12640_1794090085447",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
   "provider": {
     "selection": "custom OpenAI-compatible endpoint -> local deterministic fixture",
     "model": "fixture-cloud-model",
@@ -17,91 +17,91 @@
   "phases": [
     {
       "name": "setup: project, contacts, requirements document",
-      "at": "2026-11-07T22:21:30.823Z"
+      "at": "2026-11-07T23:42:31.588Z"
     },
     {
       "name": "A: reviewable plan (8 tasks), zero writes",
-      "at": "2026-11-07T22:21:32.004Z"
+      "at": "2026-11-07T23:42:32.753Z"
     },
     {
       "name": "B: one approval applies eight tasks exactly once",
-      "at": "2026-11-07T22:21:36.968Z"
+      "at": "2026-11-07T23:42:38.333Z"
     },
     {
       "name": "B2: replay the same approval",
-      "at": "2026-11-07T22:21:40.558Z"
+      "at": "2026-11-07T23:42:42.097Z"
     },
     {
       "name": "C: task register",
-      "at": "2026-11-07T22:21:43.817Z"
+      "at": "2026-11-07T23:42:45.456Z"
     },
     {
       "name": "C2: approval replay across a restart",
-      "at": "2026-11-07T22:21:46.284Z"
+      "at": "2026-11-07T23:42:47.969Z"
     },
     {
       "name": "B3: structured plan (no tool call) + dependency",
-      "at": "2026-11-07T22:21:55.830Z"
+      "at": "2026-11-07T23:42:59.155Z"
     },
     {
       "name": "D: dismissed plan creates nothing",
-      "at": "2026-11-07T22:22:07.676Z"
+      "at": "2026-11-07T23:43:11.690Z"
     },
     {
       "name": "E: ambiguous owner",
-      "at": "2026-11-07T22:22:15.034Z"
+      "at": "2026-11-07T23:43:19.268Z"
     },
     {
       "name": "F: impossible date",
-      "at": "2026-11-07T22:22:22.405Z"
+      "at": "2026-11-07T23:43:26.877Z"
     },
     {
       "name": "G: Frozen project",
-      "at": "2026-11-07T22:22:29.822Z"
+      "at": "2026-11-07T23:43:34.586Z"
     },
     {
       "name": "H: cross-project substitution",
-      "at": "2026-11-07T22:22:37.288Z"
+      "at": "2026-11-07T23:43:42.303Z"
     },
     {
       "name": "H2: native batch idempotency (project scope + concurrency)",
-      "at": "2026-11-07T22:22:47.663Z"
+      "at": "2026-11-07T23:43:53.215Z"
     },
     {
       "name": "I: explicit named batch in one turn",
-      "at": "2026-11-07T22:22:47.718Z"
+      "at": "2026-11-07T23:43:53.300Z"
     },
     {
       "name": "I2: replay the explicit batch",
-      "at": "2026-11-07T22:22:52.476Z"
+      "at": "2026-11-07T23:43:58.410Z"
     },
     {
       "name": "J: document instruction cannot expand the batch",
-      "at": "2026-11-07T22:22:57.133Z"
+      "at": "2026-11-07T23:44:03.347Z"
     },
     {
       "name": "K: restart",
-      "at": "2026-11-07T22:23:01.654Z"
+      "at": "2026-11-07T23:44:08.217Z"
     },
     {
       "name": "M: fresh-conversation source grounding",
-      "at": "2026-11-07T22:23:10.280Z"
+      "at": "2026-11-07T23:44:16.955Z"
     },
     {
       "name": "L: final counts and provider isolation",
-      "at": "2026-11-07T22:23:17.845Z"
+      "at": "2026-11-07T23:44:25.202Z"
     }
   ],
   "checks": [
     {
       "name": "setup-project-created",
       "ok": true,
-      "detail": "c34e24fe-1e9d-46cb-8b8d-c8b8451b6f0e"
+      "detail": "74998065-e654-4fd4-94b4-8c4cab0c6808"
     },
     {
       "name": "setup-other-project",
       "ok": true,
-      "detail": "149594fd-e8ff-4e5a-841c-7281e8a2414c"
+      "detail": "1a8997ec-daa5-4da3-a8d2-877f111acddd"
     },
     {
       "name": "setup-contacts-present",
@@ -111,7 +111,7 @@
     {
       "name": "setup-requirements-document",
       "ok": true,
-      "detail": "dbbc5375-a88d-4434-aebe-49f03760fa36"
+      "detail": "5e869643-ce95-409f-984b-b4c86bad64cd"
     },
     {
       "name": "setup-requirements-document-name",
@@ -279,6 +279,16 @@
       "detail": "[\"P4.1\"]"
     },
     {
+      "name": "structured-plan-owners-are-suggestions",
+      "ok": true,
+      "detail": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.53, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must "
+    },
+    {
+      "name": "structured-plan-owner-provenance-is-app-authored",
+      "ok": true,
+      "detail": "[\"suggested\",\"suggested\"]"
+    },
+    {
       "name": "structured-plan-request-carried-the-app-contract",
       "ok": true,
       "detail": "the structured contract reached the provider"
@@ -296,7 +306,12 @@
     {
       "name": "structured-dependency-persisted",
       "ok": true,
-      "detail": "[\"b0b4a16e-4b5d-438a-92d0-87f4e507415c\"] vs b0b4a16e-4b5d-438a-92d0-87f4e507415c"
+      "detail": "[\"5aaff7c7-ae89-4a20-83b5-f8662e67a230\"] vs 5aaff7c7-ae89-4a20-83b5-f8662e67a230"
+    },
+    {
+      "name": "structured-approval-persists-the-reviewed-owners",
+      "ok": true,
+      "detail": "Anna Jónsdóttir / Jón Jónsson"
     },
     {
       "name": "structured-replay-no-duplicate",
@@ -316,7 +331,7 @@
     {
       "name": "ambiguous-owner-flagged-in-plan",
       "ok": true,
-      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Ambiguous owner task — owner Jón · due"
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Ambiguous owner task — owner Jón (sugg"
     },
     {
       "name": "ambiguous-owner-blocks-one",
@@ -346,7 +361,7 @@
     {
       "name": "impossible-date-flagged-in-plan",
       "ok": true,
-      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Impossible date task — due 2026-02-31 "
+      "detail": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Impossible date task — owner not speci"
     },
     {
       "name": "impossible-date-not-persisted",
@@ -406,7 +421,7 @@
     {
       "name": "h2-project-created",
       "ok": true,
-      "detail": "b44f23fe-fcc1-4354-abdd-3aed1cca5170"
+      "detail": "e4c00cba-39a5-4740-8c0c-4d3151c2544b"
     },
     {
       "name": "h2-same-id-project-scoped",
@@ -548,7 +563,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 8 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Plan task 1 — owner Anna Jónsdóttir · due 01.12.2026 · priority high · 1 source [P1.1]\n2. Plan task 2 — owner Jón Jónsson · due 02.12.2026 · priority medium · 1 source [P1.2]\n3. Plan task 3 — owner Anna Jónsdóttir · due 03.12.2026 · priority medium · 1 source [P1.3]\n4. Plan task 4 — owner Jón Jónsson · due 04.12.2026 · priority high · 1 source [P1.4]\n5. Plan task 5 — owner Anna Jónsdóttir · due 05.12.2026 · priority medium · 1 source [P1.5]\n6. Plan task 6 — owner Jón Jónsson · due 06.12.2026 · priority medium · 1 source [P1.6]\n7. Plan task 7 — owner Anna Jónsdóttir · due 07.12.2026 · priority high · 1 source [P1.7]\n8. Plan task 8 — owner Jón Jónsson · due 08.12.2026 · priority medium · 1 source [P1.8]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 8 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Plan task 1 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 01.12.2026 · priority high · 1 source [P1.1]\n2. Plan task 2 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 02.12.2026 · priority medium · 1 source [P1.2]\n3. Plan task 3 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 03.12.2026 · priority medium · 1 source [P1.3]\n4. Plan task 4 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 04.12.2026 · priority high · 1 source [P1.4]\n5. Plan task 5 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 05.12.2026 · priority medium · 1 source [P1.5]\n6. Plan task 6 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 06.12.2026 · priority medium · 1 source [P1.6]\n7. Plan task 7 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 07.12.2026 · priority high · 1 source [P1.7]\n8. Plan task 8 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 08.12.2026 · priority medium · 1 source [P1.8]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n8 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "apply",
@@ -564,7 +579,7 @@
     },
     {
       "id": "structured-plan",
-      "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.53, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Confirm groundwater control before piling — owner Anna Jónsdóttir · due 15.01.2027 · priority high [P4.1]\n2. Complete pile design — owner Jón Jónsson · due 15.02.2027 · priority medium · depends on #1 \"Confirm groundwater control before piling\" [P4.2]\nDependencies are shown above; nothing is linked until you approve the plan."
+      "answer": "Found 1 matching document(s) across 1 notebook(s) using semantic chunk search:\n\n**Document: requirements.md**\n**Harbour Gate Development — Requirements** (relevance: 0.53, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n# Harbour Gate Development — Requirements\n\nREQ-01 The quay edge must withstand a 50-year wave load.\nREQ-02 The office block must achieve BREEAM Excellent.\nREQ-03 All structural steel must be traceable to EN 1090 execution class 3.\n\nPROGRAMME\nConcept design complete 2026-12-15. Planning approval 2027…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Confirm groundwater control before piling — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 15.01.2027 · priority high [P4.1]\n2. Complete pile design — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 15.02.2027 · priority medium · depends on #1 \"Confirm groundwater control before piling\" [P4.2]\nDependencies are shown above; nothing is linked until you approve the plan.\n2 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "apply",
@@ -581,7 +596,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 3 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Dismissed task 1 — owner Anna Jónsdóttir · due 01.12.2026 · priority high [P7.1]\n2. Dismissed task 2 — owner Jón Jónsson · due 02.12.2026 · priority medium [P7.2]\n3. Dismissed task 3 — owner Anna Jónsdóttir · due 03.12.2026 · priority medium [P7.3]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 3 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Dismissed task 1 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 01.12.2026 · priority high [P7.1]\n2. Dismissed task 2 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 02.12.2026 · priority medium [P7.2]\n3. Dismissed task 3 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 03.12.2026 · priority medium [P7.3]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n3 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "apply",
@@ -592,7 +607,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Ambiguous owner task — owner Jón · due 01.12.2026 · priority high [P1.1]  ⚠ the owner \"Jón\" matches more than one contact: Jón Jónsson, Jónína Sveinsdóttir\n2. Unambiguous owner task — owner Anna Jónsdóttir · due 02.12.2026 · priority medium [P1.2]\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Ambiguous owner task — owner Jón (suggested — this name matches more than one contact; confirm the right one) · due 01.12.2026 · priority high [P1.1]  ⚠ the owner \"Jón\" matches more than one contact: Jón Jónsson, Jónína Sveinsdóttir\n2. Unambiguous owner task — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 02.12.2026 · priority medium [P1.2]\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "apply",
@@ -603,7 +618,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Impossible date task — due 2026-02-31 · priority high [P4.1]  ⚠ the due date is not a real calendar day\n2. Valid date task — due 05.12.2026 · priority medium [P4.2]\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Impossible date task — owner not specified · due 2026-02-31 · priority high [P4.1]  ⚠ the due date is not a real calendar day\n2. Valid date task — owner not specified · due 05.12.2026 · priority medium [P4.2]\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 tasks have no owner; that is allowed, and Atlas does not invent one."
     },
     {
       "id": "apply",
@@ -614,7 +629,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Frozen task 1 — owner Anna Jónsdóttir · due 01.12.2026 · priority high [P7.1]\n2. Frozen task 2 — owner Jón Jónsson · due 02.12.2026 · priority medium [P7.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Frozen task 1 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 01.12.2026 · priority high [P7.1]\n2. Frozen task 2 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 02.12.2026 · priority medium [P7.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "apply",
@@ -625,7 +640,7 @@
     {
       "id": "plan",
       "text": "Review these requirements and prepare a project task plan.",
-      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Isolation task 1 — owner Anna Jónsdóttir · due 01.12.2026 · priority high [P10.1]\n2. Isolation task 2 — owner Jón Jónsson · due 02.12.2026 · priority medium [P10.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it."
+      "answer": "Proposed 2 tasks for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Isolation task 1 — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 01.12.2026 · priority high [P10.1]\n2. Isolation task 2 — owner Jón Jónsson (suggested — known contact, but not linked to this project) · due 02.12.2026 · priority medium [P10.2]\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.\n2 owners are a model suggestion — confirm or correct them before approving; the app assigns nobody on its own."
     },
     {
       "id": "direct-batch",
@@ -665,9 +680,9 @@
     "No production credential, project, register, conversation or executable was used."
   ],
   "verdict": "BATCH TASK PLANNING ACCEPTED (application contract; fake model)",
-  "finishedAt": "2026-11-07T22:23:19.119Z",
+  "finishedAt": "2026-11-07T23:44:26.653Z",
   "assertions": {
-    "total": 90,
+    "total": 93,
     "failed": 0
   },
   "failures": []

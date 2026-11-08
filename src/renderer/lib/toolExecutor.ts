@@ -190,10 +190,18 @@ import { formatDate, formatTime, toIsoDate } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
 import {
+  ambiguousOwner,
   bindProposalDependencies,
   planProposalTaskApply,
   validateTaskBatch,
 } from './taskBatch';
+import {
+  OWNER_PROVENANCE_PAYLOAD_KEYS,
+  assessProposedOwner,
+  contactFactsFromRows,
+  detectOwnerRequirement,
+} from './atlasRuntime/ownerProvenance';
+import { splitInstructionAndContent } from './jarvis/instructionBoundary';
 import {
   applyPriceIndex,
   diffEstimates,
@@ -9901,15 +9909,73 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           let nextState = recorded.state;
           let proposalSet = recorded.set;
-          // ── Bind reviewed dependencies ONCE, against the FULL plan ─────────
-          //
-          // The review card numbers the plan 1..N. Resolving `dependsOn` later,
-          // against whichever SUBSET the user approves ("create the first two"),
-          // silently re-aims the same token at a different task and can attach a
-          // predecessor nobody approved. The canonical binding is stored WITH the
-          // reviewed plan, so every later approval resolves against what the user
-          // saw. An unresolvable token is recorded as a problem, never dropped.
+          // Contacts are read once for a task plan: they are evidence for the
+          // owner PROVENANCE shown below, never a source of responsibility.
+          // A failed read is remembered as unavailable, not as "no contacts".
+          let planContacts: any[] = [];
+          let planContactsKnown = true;
           if (regKey === 'task') {
+            try {
+              planContacts = await tauriAdapter.invoke<any[]>('contact:list');
+            } catch {
+              planContacts = [];
+              planContactsKnown = false;
+            }
+          }
+          // ── Owner provenance and reviewed dependencies, ONCE ──────────────
+          //
+          // Owner: the app can prove only one thing deterministically — that the
+          // USER named this person in their own turn. Everything else is a
+          // model SUGGESTION the user confirms by approving the plan; contact
+          // membership is reported as a fact, never promoted to an assignment.
+          // The value itself is unchanged and is what later gets created.
+          //
+          // Dependency: the review card numbers the plan 1..N. Resolving
+          // `dependsOn` later, against whichever SUBSET the user approves
+          // ("create the first two"), silently re-aims the same token at a
+          // different task and can attach a predecessor nobody approved. The
+          // canonical binding is stored WITH the reviewed plan, so every later
+          // approval resolves against what the user saw. An unresolvable token
+          // is recorded as a problem, never dropped.
+          if (regKey === 'task') {
+            // Only the AUTHORITATIVE instruction half may support an "explicit"
+            // owner or an "you asked for owners" claim. The typed message may
+            // contain a pasted email or document; a name or demand inside that
+            // material is DATA, not the user's instruction.
+            const rawOperatorMessage = String(
+              context?.trustedUserMessage ?? context?.rawUserMessage ?? ''
+            );
+            const operatorBoundary = splitInstructionAndContent(rawOperatorMessage);
+            const ownerUserMessage = operatorBoundary.reliable
+              ? operatorBoundary.instruction
+              : '';
+            const ownerRequired = detectOwnerRequirement(ownerUserMessage);
+            const contactFacts = contactFactsFromRows(planContacts);
+            const planItemCount = proposalSet.items.length;
+            const ownerAnnotated = proposalSet.items.map((item) => {
+              const payload: Record<string, unknown> = { ...item.payload };
+              // Recompute the WHOLE ownership state from trusted inputs. The
+              // payload arrived from the model, so a supplied ownerProvenance,
+              // ownerNote, ownerRequired or similar flag must never survive.
+              for (const key of OWNER_PROVENANCE_PAYLOAD_KEYS) delete payload[key];
+              const assignee = String(payload.assignee ?? payload.owner ?? '').trim();
+              if (assignee) payload.assignee = assignee;
+              const assessment = assessProposedOwner({
+                assignee,
+                userMessage: ownerUserMessage,
+                contacts: contactFacts,
+                contactsKnown: planContactsKnown,
+                projectId: proposalProjectId,
+                taskTitle: String(item.title ?? payload.title ?? ''),
+                planItemCount,
+                ownerIsAmbiguous: ambiguousOwner(assignee, planContacts).length > 1,
+              });
+              payload.ownerProvenance = assessment.provenance;
+              payload.ownerNote = assessment.note;
+              if (ownerRequired) payload.ownerRequired = true;
+              return { ...item, payload };
+            });
+            proposalSet = { ...proposalSet, items: ownerAnnotated };
             const binding = bindProposalDependencies(
               proposalSet.items.map((item) => item.payload as Record<string, unknown>),
               proposalSet.items.map((item) => item.itemId)
@@ -9942,18 +10008,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             // approve.
             const planProjectId = String(proposalProjectId ?? '').trim();
             let planTasks: any[] = [];
-            let planContacts: any[] = [];
             let planProjectName = '';
             if (planProjectId) {
               try {
                 planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
               } catch {
                 planTasks = [];
-              }
-              try {
-                planContacts = await tauriAdapter.invoke<any[]>('contact:list');
-              } catch {
-                planContacts = [];
               }
               try {
                 const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
@@ -9976,7 +10036,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               const payload = (item.payload ?? {}) as Record<string, unknown>;
               const bits: string[] = [];
               const owner = String(payload.assignee ?? payload.owner ?? '').trim();
-              if (owner) bits.push(`owner ${owner}`);
+              const ownerNote = String(payload.ownerNote ?? '').trim();
+              if (owner) {
+                // The provenance is APP-authored: explicit only when the user's
+                // own turn named the person; otherwise a suggestion the user is
+                // confirming by approving this plan.
+                bits.push(ownerNote ? `owner ${owner} (${ownerNote})` : `owner ${owner} (suggested — confirm)`);
+              } else {
+                bits.push(
+                  payload.ownerRequired === true
+                    ? 'owner not specified — you asked for owners'
+                    : 'owner not specified'
+                );
+              }
               const rawDue = payload.dueDate;
               const rawDueText = String(rawDue ?? '').trim();
               const parsedIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDueText)
@@ -10070,6 +10142,32 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             } else if (anyDependencies) {
               planNotes +=
                 '\nDependencies are shown above; nothing is linked until you approve the plan.';
+            }
+            // Owner provenance is a DISPLAY contract, not an assignment. A
+            // suggestion is confirmed by approving this plan; a missing owner is
+            // pointed out and never invented (and not blocked by default).
+            const ownerValues = proposalSet.items.map((entry) => {
+              const value = (entry.payload ?? {}) as Record<string, unknown>;
+              return {
+                assignee: String(value.assignee ?? value.owner ?? '').trim(),
+                provenance: String(value.ownerProvenance ?? ''),
+                required: value.ownerRequired === true,
+              };
+            });
+            const suggestedOwners = ownerValues.filter((o) => o.assignee && o.provenance === 'suggested').length;
+            const unassignedOwners = ownerValues.filter((o) => !o.assignee).length;
+            const ownersRequired = ownerValues.some((o) => o.required);
+            if (suggestedOwners > 0) {
+              planNotes +=
+                `\n${suggestedOwners} owner${suggestedOwners === 1 ? ' is a' : 's are a'} model suggestion — ` +
+                `confirm or correct ${suggestedOwners === 1 ? 'it' : 'them'} before approving; the app assigns nobody on its own.`;
+            }
+            if (unassignedOwners > 0) {
+              planNotes +=
+                `\n${unassignedOwners} task${unassignedOwners === 1 ? ' has' : 's have'} no owner` +
+                (ownersRequired
+                  ? ' and you asked for owners — name them (or correct the plan) before approving.'
+                  : '; that is allowed, and Atlas does not invent one.');
             }
           }
           return {

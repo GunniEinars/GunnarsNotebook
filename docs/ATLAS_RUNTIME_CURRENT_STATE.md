@@ -4351,3 +4351,78 @@ source document.
 **Verdicts: ONE-PROPOSAL / ONE-APPROVAL ACCEPTED · TASK DEPENDENCIES ACCEPTED ·
 FRESH-CONVERSATION GROUNDING ACCEPTED.** Report:
 `docs/acceptance-evidence/2026-11-07-structured-planning-live/REPORT.md`.
+
+---
+
+## §36 — 2026-11-07 grounded task-owner provenance and provider compatibility (committed locally)
+
+**Status: Stage B/C builder verification, committed locally in the grounded-owner closeout.
+Installed production remains `3.79.40-rc.1`; no installer, installation, push or production
+data/settings change.** Baseline is the Stage A commit `be4f33e` (tree `2180345`). Evidence:
+`docs/acceptance-evidence/2026-11-07-owner-resolution-provider-compat/REPORT.md` and
+`docs/acceptance-evidence/2026-11-07-grounded-owner-live/REPORT.md`.
+
+### The canonical owner has not changed
+
+A task's owner is still the free-text `tasks.assignee`. There is no owner foreign key and no
+personnel subsystem, and none was added. `src/renderer/lib/atlasRuntime/ownerProvenance.ts`
+classifies each owner on a REVIEWED task plan:
+
+| Class | Meaning | Display |
+|---|---|---|
+| `explicit` | the USER named this person, in the RELIABLE instruction half, in the clause that describes THIS task | `owner Anna Jónsdóttir (from your request)` |
+| `suggested` | the MODEL proposed them; approving the plan confirms them | `owner Jón Jónsson (suggested — confirm)` plus known-contact / project-link facts |
+| `unassigned` | no owner was proposed | `owner not specified` (never filled from contacts) |
+
+Contact membership is a FACT, never proof of responsibility. A project manager, client
+representative, reviewer or document author in `project_contacts` must not silently become the
+owner of work. A name mentioned elsewhere in the message is not an assignment: a multi-task request
+associates an owner only through the clause that carries the task text, and a title the model
+paraphrased rather than the user wrote stays `suggested`. Pasted/quoted material is excluded with
+`splitInstructionAndContent`; every model-supplied provenance key is cleared before the app
+recomputes it. Ambiguity is the SAME `ambiguousOwner` decision the write gate enforces. A failed
+contact read is reported as "could not check contacts", not as "not a contact"; an unknown name is
+still a suggestion; a different person named by the user is shown as a conflict. A plural/every-task
+owner demand is highlighted; a missing owner is not invented and is not blocked by default. Apply
+persists ONLY the reviewed `assignee`; provenance fields are app-authored metadata stripped before
+the batch.
+
+### Provider compatibility (deterministic fixtures + the configured live route)
+
+One requirement, four transports — the plan must yield the SAME reviewable proposal:
+
+| Route | Transport behaviour | Evidence |
+|---|---|---|
+| DeepSeek Direct (`deepseek-flash`) | `tool_choice: 'required'`, `thinking: {type:'disabled'}`, 2,400 visible tokens, no reasoning reserve | body test + LIVE 28/28 |
+| OpenRouter | same `tool_choice`; no `reasoning` field when disabled | body test; not configured live |
+| Gemini Direct | textual (`nativeToolCapabilityForRequest` = `unknown`); same `atlas-plan-json` parser | fixture; live key not used |
+| Explicit Local | same textual follow-up and parser; no cloud reroute | source-pinned; llama-server not running |
+
+Live DeepSeek Direct on the rebuilt binary (28,720,007 bytes, SHA-256
+`487AE3D71DA91CB37DCD3A354323785F74EAA39F7494EF6589E069BE814F37BF`): a focused four-case run
+proved owner provenance end to end (**37/37**). Two exact-title tasks kept their named owners as
+`explicit` and persisted them verbatim after one approval; an owner pasted inside a forwarded email
+stayed `suggested`; a plan with no owner stayed `unassigned`; an ambiguous contact (`Jón Jónsson` +
+`Jón Jónsson eldri`) was refused at apply; and two identical `Anna Jónsdóttir` records were treated
+as one identity (`explicit`, one task created). Zero writes before approval, a replay created
+nothing, production data/profile byte-identical. 11 provider requests, 161,099 input / 6,102 output
+tokens, ~$0.01499 (ledger). Earlier live structured planning: 3 grounded tasks, one approval
+created exactly 3, an explicit `dependsOn: [1]` persisted, a fresh conversation named
+`requirements.md`, consent denial sent nothing. The provider remains variable: an earlier run
+omitted owners it was given, and one over-generated a plan; the app classified them truthfully.
+
+Native fixture **93/93** (owner provenance checks added); full renderer **9,508 passed / 1
+pre-existing U+000C evidence failure / 25 skipped**; tsc 0; changed-file ESLint 0 errors; native
+smoke PASS.
+
+### Limits
+
+- **No verified "source-supported" owner class.** The app has no structured responsibility record,
+  and contact membership is not proof, so a non-explicit owner is a suggestion the user confirms.
+  There is no automatic assignment from a contact list.
+- `assignee` remains free text. Name matching never strips accents, so "Jón" and "jon" are
+  different people until proven otherwise; an ambiguous name blocks the affected item.
+- OpenRouter and Gemini were not contacted live in this increment. Explicit Local could not be run
+  because llama-server was not running; its textual follow-up is the same code path and is
+  source-pinned, not live-verified.
+- Deterministic fixtures prove the request/response contract, not model quality.

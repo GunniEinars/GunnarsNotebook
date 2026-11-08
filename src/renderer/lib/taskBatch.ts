@@ -29,6 +29,7 @@ import {
   endOfLocalDay,
   isRealIsoCalendarDate,
 } from './atlasRuntime/taskRequestedFields';
+import { OWNER_PROVENANCE_PAYLOAD_KEYS } from './atlasRuntime/ownerProvenance';
 
 export interface TaskBatchRawItem {
   title?: unknown;
@@ -587,6 +588,9 @@ export function planProposalTaskApply(
     delete payload.dependencyIndexes;
     delete payload.dependsOnItemIds;
     delete payload.dependencyProblem;
+    // Owner PROVENANCE is app-authored display metadata, not part of the
+    // canonical row. The reviewed `assignee` is the only thing that persists.
+    for (const key of OWNER_PROVENANCE_PAYLOAD_KEYS) delete payload[key];
     const targetPositions = (edges.get(itemId) ?? [])
       .map((target) => positionById.get(target))
       .filter((position): position is number => position !== undefined);

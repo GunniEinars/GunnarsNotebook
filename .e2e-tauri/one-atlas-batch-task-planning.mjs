@@ -724,6 +724,19 @@ async function main() {
       JSON.stringify(structuredSet?.items?.[1]?.payload?.dependsOnItemIds ?? []),
     );
     check(
+      'structured-plan-owners-are-suggestions',
+      /owner Anna Jónsdóttir \(suggested/.test(structuredTurn.answer) &&
+        /owner Jón Jónsson \(suggested/.test(structuredTurn.answer),
+      structuredTurn.answer.slice(0, 320),
+    );
+    check(
+      'structured-plan-owner-provenance-is-app-authored',
+      (structuredSet?.items || []).every((i) =>
+        ['explicit', 'suggested', 'unassigned'].includes(String(i?.payload?.ownerProvenance ?? '')),
+      ),
+      JSON.stringify((structuredSet?.items || []).map((i) => i?.payload?.ownerProvenance)),
+    );
+    check(
       'structured-plan-request-carried-the-app-contract',
       promptTexts(await requestsFor('atlas-plan-json')).includes('atlas-plan-json'),
       'the structured contract reached the provider',
@@ -749,6 +762,12 @@ async function main() {
         Array.isArray(pileTask?.dependencies) &&
         pileTask.dependencies.includes(confirmTask.id),
       `${JSON.stringify(pileTask?.dependencies ?? [])} vs ${confirmTask?.id}`,
+    );
+    check(
+      'structured-approval-persists-the-reviewed-owners',
+      String(confirmTask?.assignee ?? '') === 'Anna Jónsdóttir' &&
+        String(pileTask?.assignee ?? '') === 'Jón Jónsson',
+      `${confirmTask?.assignee ?? '—'} / ${pileTask?.assignee ?? '—'}`,
     );
     const structuredReplay = await applyTurn(driver, 'Create them.');
     check(

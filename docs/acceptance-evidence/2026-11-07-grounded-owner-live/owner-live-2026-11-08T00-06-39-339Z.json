@@ -1,0 +1,273 @@
+{
+  "kind": "one-atlas-owner-provenance-live",
+  "startedAt": "2026-11-08T00:06:39.340Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "route": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_6740_1794096399340",
+  "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_owner_live_6740_1794096399340\\database\\gunnars.db",
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966344209,
+      "digest": "8be68a92479723586ee863e84daff4657419b74dad9ef20db0d13ff019c940d4"
+    },
+    "local": {
+      "exists": true,
+      "files": 5696,
+      "bytes": 280242623,
+      "digest": "08abe3efb81437bc862cac73b3bec1fb97ad2059824081375bf93cc58322081a"
+    }
+  },
+  "fixtureRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_batch_tasks_28152_1794094945721",
+  "project": {
+    "id": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+    "name": "Harbour Gate Development"
+  },
+  "seeded": {
+    "taskCountBefore": 17,
+    "contactCountAfterSeed": 5
+  },
+  "cases": {
+    "case4": {
+      "name": "case4-ambiguous-contacts",
+      "ambiguous": {
+        "plan": [
+          {
+            "itemId": "P1.1",
+            "title": "Staðfesta burðarvegg — úttekt og samþykki burðarvirkis",
+            "assignee": "Jón Jónsson",
+            "ownerProvenance": "suggested",
+            "ownerNote": "suggested — this name matches more than one contact; confirm the right one",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+        "before": 17,
+        "approveAnswer": "1 could not be created: Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+        "after": 17
+      },
+      "duplicate": {
+        "plan": [
+          {
+            "itemId": "P1.1",
+            "title": "Steypt veggur",
+            "assignee": "Anna Jónsdóttir",
+            "ownerProvenance": "explicit",
+            "ownerNote": "from your request",
+            "ownerRequired": null,
+            "state": "proposed"
+          }
+        ],
+        "answer": "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+        "before": 17,
+        "approveAnswer": "Created 1 task."
+      }
+    }
+  },
+  "turns": [
+    {
+      "text": "Prepare a project task plan with one task: 'Burðarveggur' — assignee Jón Jónsson. Do not create anything until I approve the plan.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-namxe9",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 7590,
+      "answer": "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+      "domAnswer": "⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+      "assistantMessages": [
+        "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — owner Jón Jónsson (suggested — this name matches more than one contact; confirm the right one) · due 11.11.2026 · priority high [P1.1]  ⚠ the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.",
+        "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed."
+      ],
+      "provider": null,
+      "model": null,
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1966,
+      "answer": "1 could not be created: Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+      "domAnswer": "1 could not be created: Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed.",
+      "assistantMessages": [
+        "1 could not be created: Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Prepare a project task plan with one task: 'Steypt veggur' — assignee Anna Jónsdóttir. Do not create anything until I approve the plan.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-cwdm7o",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "",
+          "project": "74998065-e654-4fd4-94b4-8c4cab0c6808",
+          "scope": "project",
+          "project-name": "Harbour Gate Development",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: Harbour Gate Development\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request"
+        }
+      ],
+      "elapsedMs": 6568,
+      "answer": "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+      "domAnswer": "⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed.",
+      "assistantMessages": [
+        "Proposed 1 task for \"Harbour Gate Development\" — NOTHING was created yet. The user can say \"create the first two\", \"create them\", or \"don't create them yet\".\n1. Steypt veggur — owner Anna Jónsdóttir (from your request) · due 20.11.2026 · priority medium [P1.1]",
+        "\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. Nothing was changed."
+      ],
+      "provider": null,
+      "model": null,
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    },
+    {
+      "text": "Create them.",
+      "consents": [],
+      "elapsedMs": 1974,
+      "answer": "Created 1 task.",
+      "domAnswer": "Created 1 task.",
+      "assistantMessages": [
+        "Created 1 task."
+      ],
+      "provider": null,
+      "model": "System",
+      "reportedModel": null,
+      "route": null,
+      "appliedWrites": []
+    }
+  ],
+  "checks": [
+    {
+      "name": "route-is-the-configured-deepseek-direct",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-exposed-in-the-review",
+      "ok": false,
+      "detail": "Jón Jónsson / suggested / suggested — this name matches more than one contact; confirm the right one"
+    },
+    {
+      "name": "case4-ambiguous-owner-is-not-silently-accepted",
+      "ok": true,
+      "detail": "17 -> 17 :: 1 could not be created: Staðfesta burðarvegg — úttekt og samþykki burðarvirkis — the owner \"Jón Jónsson\" matches more than one contact: Jón Jónsson, Jón Jónsson eldri Nothing was changed."
+    },
+    {
+      "name": "consent-bound-to-the-configured-route",
+      "ok": true,
+      "detail": "deepseek/deepseek-flash"
+    },
+    {
+      "name": "case4-duplicate-records-are-not-a-false-ambiguity",
+      "ok": true,
+      "detail": "Anna Jónsdóttir / explicit"
+    },
+    {
+      "name": "case4-duplicate-named-owner-applies-once",
+      "ok": true,
+      "detail": "17 -> 18 :: Created 1 task."
+    },
+    {
+      "name": "case4-duplicate-named-owner-persists-reviewed-value",
+      "ok": true,
+      "detail": "Anna Jónsdóttir"
+    },
+    {
+      "name": "production-data-untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production-profile-untouched",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ledger": {
+    "rows": 2,
+    "inputTokens": 31934,
+    "outputTokens": 712,
+    "totalTokens": 32646,
+    "costUsd": 0.0035199999999999997,
+    "models": [
+      "deepseek-flash"
+    ]
+  },
+  "verdict": "GROUNDED OWNER LIVE PARTIAL / NEEDS CORRECTION",
+  "casesRun": [
+    "case4"
+  ],
+  "production": {
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "finishedAt": "2026-11-08T00:07:16.523Z",
+  "checksTotal": 10,
+  "checksFailed": 1
+}
