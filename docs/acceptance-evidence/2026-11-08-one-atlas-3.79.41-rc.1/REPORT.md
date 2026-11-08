@@ -88,6 +88,29 @@ Reported separately, not fixed (pre-existing; not caused by this increment):
 | `one-atlas-cloud-fixture-acceptance.mjs` | **34/34** | cloud selection, consent bar, denial sends nothing, tool call/execution/continuation, explicit local makes no cloud request |
 | `schema45-boot-drill` (new, temp) | **23/23** | see section 5 |
 
+### 4a. Part B coverage matrix
+
+| # | Integrated item | Evidence |
+|---|---|---|
+| 1 | Project creation and reopening | new-project workflow (create, restart-project-recovered, counts unchanged); schema drill `project_list` twice |
+| 2 | Document ingestion and RAG | new-project workflow (5 sources; PDF/MD text; both tender dates retrieved; status report searchable); schema drill 124 documents / 371 embeddings preserved |
+| 3 | First-turn structured proposal | batch planning 93/93 (plan before any write) |
+| 4 | Zero writes before approval | batch planning (17 -> 17) |
+| 5 | One approval creates reviewed tasks | batch planning; live owner run (one approval, exact rows) |
+| 6 | Dependency persistence and read-back | batch planning; `taskBatchContinuityPersistence` 9/9; Rust `task_create_batch`/dependency validation in the Rust suite |
+| 7 | Explicit vs missing owner | batch planning; `groundedOwnerResolution`; live owner run 37/37 (explicit / suggested / unassigned) |
+| 8 | Ambiguous owner refusal | batch planning; live owner run 37/37 (ambiguous contact refused at apply) |
+| 9 | Duplicate approval idempotency | batch planning (replay 0 rows); live run (9 -> 9) |
+| 10 | Risk and decision-note persistence | new-project workflow (`risk-created-once`, `decision-note-created`); briefing 39/39 |
+| 11 | Fresh-conversation document attribution | batch planning M (answer names the retrieved document; app supplies the name); live structured-planning 25/25. The earlier live project-manager turn did not name the source (model-quality miss, app supplied it) - recorded, not hidden. |
+| 12 | Cost Estimate -> Notebook | focused `costEstimate` tests **72/72**; accepted live project-manager run recorded **PASS** (app-resolved estimate, linked cost Notebook document, amount/index preserved, survived restart); source unchanged since that run |
+| 13 | Project Knowledge document counts | new-project workflow (`document-count` 5, status report searchable); schema drill 124 documents unchanged |
+| 14 | Weekly report and Work Products | durable weekly report 30/30 (draft, revision 2, idempotent, no-notebook project); accepted live run PASS |
+| 15 | Restart persistence | batch planning restart (8 assertions), new-project restart, briefing restart; schema drill two boots |
+| 16 | Cloud consent denial | cloud fixture 34/34; durable weekly denied-consent 0 requests; full renderer consent suites |
+| 17 | Frozen/Closed lifecycle refusal | smoke (freeze/close/reopen; injected unrecognised lifecycle fails closed); batch planning frozen + cross-project; lifecycle renderer suites |
+| 18 | Cross-project isolation | batch planning (0 decoy rows); new-project workflow (`isolation-decoy-absent`); live project A/B untouched |
+
 ## 5. Migration and installation safety (schema 45)
 
 A consistent `VACUUM INTO` copy of the production database was booted twice with the candidate,
