@@ -1,0 +1,330 @@
+{
+  "kind": "schema45-noop-migration-boot-drill",
+  "candidate": "3.79.41-rc.1",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "startedAt": "2026-11-08T02:26:17.599Z",
+  "productionDb": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": {
+      "exists": true,
+      "bytes": 57794560,
+      "sha256": "47AE683C9F7891928C5C75B6B7065E8FF01866D2BDB3A17791CECE3778A859AD"
+    },
+    "after": {
+      "exists": true,
+      "bytes": 57794560,
+      "sha256": "47AE683C9F7891928C5C75B6B7065E8FF01866D2BDB3A17791CECE3778A859AD"
+    }
+  },
+  "productionSalt": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook\\.encryption_salt",
+    "before": {
+      "exists": true,
+      "bytes": 32,
+      "sha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+    },
+    "after": {
+      "exists": true,
+      "bytes": 32,
+      "sha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+    }
+  },
+  "copy": {
+    "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_schema45_8640_1794104777798",
+    "dbPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_schema45_8640_1794104777798\\database\\gunnars.db",
+    "before": {
+      "user_version": 45,
+      "integrity": "ok",
+      "foreign_key_violations": 0,
+      "counts": {
+        "projects": 2,
+        "tasks": 100,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 15,
+        "project_submittals": 0,
+        "transmittals": 4,
+        "meeting_minutes": 8,
+        "knowledge_bases": 6,
+        "knowledge_base_documents": 124,
+        "assets": 110,
+        "chunks": 371,
+        "chunk_embeddings": 371,
+        "chunk_questions": 1839,
+        "ingest_jobs": 110,
+        "artifacts": 0,
+        "artifact_revisions": 0,
+        "artifact_publications": 0,
+        "communications": 137,
+        "scheduled_intents": 0,
+        "entity_links": 5,
+        "app_state": 9,
+        "settings": 1
+      },
+      "settings": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "open_router_api_key": "len=143",
+        "anthropic_api_key": "len=0",
+        "gemini_api_key": "len=115",
+        "openai_api_key": "len=0",
+        "deepseek_api_key": "len=91",
+        "deepseek_model": "deepseek-flash"
+      }
+    },
+    "after": {
+      "user_version": 45,
+      "integrity": "ok",
+      "foreign_key_violations": 0,
+      "counts": {
+        "projects": 2,
+        "tasks": 100,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 15,
+        "project_submittals": 0,
+        "transmittals": 4,
+        "meeting_minutes": 8,
+        "knowledge_bases": 6,
+        "knowledge_base_documents": 124,
+        "assets": 110,
+        "chunks": 371,
+        "chunk_embeddings": 371,
+        "chunk_questions": 1839,
+        "ingest_jobs": 110,
+        "artifacts": 0,
+        "artifact_revisions": 0,
+        "artifact_publications": 0,
+        "communications": 137,
+        "scheduled_intents": 0,
+        "entity_links": 5,
+        "app_state": 9,
+        "settings": 1
+      },
+      "settings": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "open_router_api_key": "len=143",
+        "anthropic_api_key": "len=0",
+        "gemini_api_key": "len=115",
+        "openai_api_key": "len=0",
+        "deepseek_api_key": "len=91",
+        "deepseek_model": "deepseek-flash"
+      }
+    }
+  },
+  "boots": [
+    {
+      "boot": 1,
+      "metrics": {
+        "user_version": 45,
+        "integrity": "ok",
+        "foreign_key_violations": 0,
+        "counts": {
+          "projects": 2,
+          "tasks": 100,
+          "notes": 39,
+          "rfis": 36,
+          "change_orders": 12,
+          "project_risks": 15,
+          "project_submittals": 0,
+          "transmittals": 4,
+          "meeting_minutes": 8,
+          "knowledge_bases": 6,
+          "knowledge_base_documents": 124,
+          "assets": 110,
+          "chunks": 371,
+          "chunk_embeddings": 371,
+          "chunk_questions": 1839,
+          "ingest_jobs": 110,
+          "artifacts": 0,
+          "artifact_revisions": 0,
+          "artifact_publications": 0,
+          "communications": 137,
+          "scheduled_intents": 0,
+          "entity_links": 5,
+          "app_state": 9,
+          "settings": 1
+        },
+        "settings": {
+          "ai_provider": "openrouter",
+          "cloud_provider": "deepseek",
+          "open_router_api_key": "len=143",
+          "anthropic_api_key": "len=0",
+          "gemini_api_key": "len=115",
+          "openai_api_key": "len=0",
+          "deepseek_api_key": "len=91",
+          "deepseek_model": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "boot": 2,
+      "metrics": {
+        "user_version": 45,
+        "integrity": "ok",
+        "foreign_key_violations": 0,
+        "counts": {
+          "projects": 2,
+          "tasks": 100,
+          "notes": 39,
+          "rfis": 36,
+          "change_orders": 12,
+          "project_risks": 15,
+          "project_submittals": 0,
+          "transmittals": 4,
+          "meeting_minutes": 8,
+          "knowledge_bases": 6,
+          "knowledge_base_documents": 124,
+          "assets": 110,
+          "chunks": 371,
+          "chunk_embeddings": 371,
+          "chunk_questions": 1839,
+          "ingest_jobs": 110,
+          "artifacts": 0,
+          "artifact_revisions": 0,
+          "artifact_publications": 0,
+          "communications": 137,
+          "scheduled_intents": 0,
+          "entity_links": 5,
+          "app_state": 9,
+          "settings": 1
+        },
+        "settings": {
+          "ai_provider": "openrouter",
+          "cloud_provider": "deepseek",
+          "open_router_api_key": "len=143",
+          "anthropic_api_key": "len=0",
+          "gemini_api_key": "len=115",
+          "openai_api_key": "len=0",
+          "deepseek_api_key": "len=91",
+          "deepseek_model": "deepseek-flash"
+        }
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "copy-is-schema-45",
+      "ok": true,
+      "detail": "45"
+    },
+    {
+      "name": "copy-integrity-ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "copy-fk-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "boot1-ipc-project-list",
+      "ok": true,
+      "detail": "2"
+    },
+    {
+      "name": "boot1-schema-still-45",
+      "ok": true,
+      "detail": "45"
+    },
+    {
+      "name": "boot1-integrity-ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "boot1-fk-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "boot1-counts-unchanged",
+      "ok": true,
+      "detail": "identical"
+    },
+    {
+      "name": "boot1-settings-unchanged",
+      "ok": true,
+      "detail": "identical"
+    },
+    {
+      "name": "boot2-ipc-project-list",
+      "ok": true,
+      "detail": "2"
+    },
+    {
+      "name": "boot2-schema-still-45",
+      "ok": true,
+      "detail": "45"
+    },
+    {
+      "name": "boot2-integrity-ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "boot2-fk-clean",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "boot2-counts-unchanged",
+      "ok": true,
+      "detail": "identical"
+    },
+    {
+      "name": "boot2-settings-unchanged",
+      "ok": true,
+      "detail": "identical"
+    },
+    {
+      "name": "artifacts-survived",
+      "ok": true,
+      "detail": "0 -> 0"
+    },
+    {
+      "name": "artifact-revisions-survived",
+      "ok": true,
+      "detail": "0 -> 0"
+    },
+    {
+      "name": "documents-survived",
+      "ok": true,
+      "detail": "124 -> 124"
+    },
+    {
+      "name": "embeddings-survived",
+      "ok": true,
+      "detail": "371 -> 371"
+    },
+    {
+      "name": "settings-provider-preserved",
+      "ok": true,
+      "detail": "openrouter/deepseek/deepseek-flash"
+    },
+    {
+      "name": "encrypted-credential-present",
+      "ok": true,
+      "detail": "[[\"open_router_api_key\",\"len=143\"],[\"anthropic_api_key\",\"len=0\"],[\"gemini_api_key\",\"len=115\"],[\"openai_api_key\",\"len=0\"],[\"deepseek_api_key\",\"len=91\"]]"
+    },
+    {
+      "name": "production-db-unchanged",
+      "ok": true,
+      "detail": "47AE683C9F7891928C5C75B6B7065E8FF01866D2BDB3A17791CECE3778A859AD"
+    },
+    {
+      "name": "production-salt-continuity",
+      "ok": true,
+      "detail": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+    }
+  ],
+  "failures": [],
+  "finishedAt": "2026-11-08T02:26:34.463Z",
+  "passed": 23,
+  "failed": 0,
+  "verdict": "SCHEMA45 NO-OP MIGRATION PASS"
+}

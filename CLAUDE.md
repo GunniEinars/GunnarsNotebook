@@ -7631,3 +7631,31 @@ an ambiguous name blocks the item through the existing rule). OpenRouter and Gem
 contacted live in this increment; Explicit Local could not be run because llama-server was not
 running. The provider remains variable: one earlier run omitted owners it was given, and one
 over-generated a plan; the app classified them truthfully.
+
+---
+
+## 2026-11-08 - 3.79.41-rc.1 release candidate (consolidation)
+
+The accepted structured-planning work is consolidated into one Windows release candidate.
+**No feature cycle and no behaviour change**: the only source delta from the accepted closeout
+(`f9295bc`) is the five-owner version bump. Installed production remains `3.79.40-rc.1` (schema 45)
+and was not installed, launched or modified; no push, no tag.
+
+- Candidate: `3.79.41-rc.1`. Installer 9,960,021 bytes SHA-256 `6997817CEAB72057BAE494B4C450C324679F1F96E6A9DEC4072AD1BEEAFC39DA`;
+  standalone executable 28,719,063 bytes SHA-256 `A1CC7B539AE87F083D70B74FBC122A9914BD4901196B342581709E75BA120562`;
+  derived NSIS payload `92F144EC30E748FAACCBCCC14A38C152FB722B5A88A00168AC7EB91B8547B186`;
+  NotSigned; NSIS currentUser; schema 45 (no migration).
+- Gates: tsc 0; focused structured-planning 154/154; full renderer 9,508 passed / 25 skipped / 1
+  known U+000C evidence failure; Rust 833/0/13; `lint:ps1` 19 clean; one known pre-existing
+  test-only ESLint `prefer-const`.
+- Native on the built binary: smoke PASS; batch task planning 93/93; new-project workflow 61/62
+  (documented fixture-queue document-review rendering limitation); durable weekly report 30/30;
+  briefing 39/39; cloud fixture 34/34; schema-45 no-op boot drill 23/23 on a consistent production
+  copy (integrity ok, 0 FK violations, counts/settings identical, production DB and salt unchanged).
+- Live DeepSeek was NOT re-run: the source is not materially changed since the accepted
+  owner-provenance live run (same commit). OpenRouter/Gemini routes are unchanged.
+- Installer execution remains NOT RUN (no disposable Windows environment); the packaged payload
+  hash is derived from the deterministic Tauri 3-byte bundle marker, not extracted (no 7-Zip).
+- Evidence: `docs/acceptance-evidence/2026-11-08-one-atlas-3.79.41-rc.1/REPORT.md`; archive:
+  `release-archive/v3.79.41-rc.1/` (provenance, packaged-payload verification, rollback, owner
+  upgrade runbook).
