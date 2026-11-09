@@ -1214,6 +1214,24 @@ fn docx_lines(xml: &str) -> Vec<(String, bool)> {
     lines
 }
 
+/// The ONE DOCX text walker, shared with the Notebook upload/ingest path
+/// (`commands::knowledge::extract_docx_text`).
+///
+/// `docx_lines` is the parser that knows a table row is one line, that
+/// `<w:tab/>` is whitespace and that only a REAL `<w:t>` run is text. The
+/// Notebook path used to re-implement a naive `find("<w:t")` scan, which also
+/// matched `<w:tblPr>`, `<w:tblStyle>`, `<w:tcPr>` and `<w:rPr>` and stored raw
+/// OOXML as extracted document text. Those fragments were then returned to
+/// Atlas by `search_knowledge_base` as if they were evidence.
+pub(crate) fn docx_plain_text(xml: &str) -> String {
+    docx_lines(xml)
+        .into_iter()
+        .map(|(text, _heading)| text)
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn docx_paragraph_text(segment: &str) -> (String, bool) {
     // Heading detection from the paragraph style, never from guesswork.
     let heading = if let Some(ps) = segment.find("<w:pStyle") {

@@ -103,7 +103,6 @@ describe('B2 tool-scope classification is complete and internally consistent', (
       'review_communications',
       'global_search',
       'get_dashboard_insights',
-      'list_knowledge_bases',
       'autonomous_list_goals',
     ]) {
       expect(toolScopeFor(name).kind, name).toBe('portfolio');
@@ -111,6 +110,10 @@ describe('B2 tool-scope classification is complete and internally consistent', (
     for (const name of ['list_tasks', 'list_rfis', 'list_risks', 'list_events', 'list_notes']) {
       expect(toolScopeFor(name).kind, name).toBe('project');
     }
+    // Project-scoped form: it lists only the notebooks linked to the authorized
+    // project. The global catalogue remains reachable only on a non-project
+    // (portfolio/local) turn, where the egress gate does not bind it.
+    expect(toolScopeFor('list_knowledge_bases').kind).toBe('project');
     expect(toolScopeFor('read_communication').kind).toBe('target');
     expect(toolScopeFor('web_search').kind).toBe('global');
   });

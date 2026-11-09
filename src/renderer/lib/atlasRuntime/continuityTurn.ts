@@ -88,6 +88,21 @@ export function isClearCue(message: string): boolean {
   return false;
 }
 
+/**
+ * "Ekki framkvæma neitt ennþá" / "do not apply the changes" / "wait".
+ *
+ * This MUST be checked before an apply. The approval cue accepts a verb
+ * (`framkvæma`, apply, execute…) plus a change noun (`breytingarnar`, changes…),
+ * and a denial contains BOTH — observed live 2026-11-09: the denial turn applied
+ * the reviewed update. A negated or deferred instruction is never an approval.
+ */
+export function isDenialCue(message: string): boolean {
+  const t = message ?? '';
+  const negated = /(?<!\p{L})(ekki|do\s+not|don['’]t|dont|never|engu\s+sinni|ekki\s+ennþá|biddu|bíð|wait)(?!\p{L})/iu.test(t);
+  if (!negated) return false;
+  return /(?<!\p{L})(framkvæm\p{L}*|framkvaem\p{L}*|apply\p{L}*|execute\p{L}*|samþykk\p{L}*|stadfest\p{L}*|staðfest\p{L}*|breyt\p{L}*|change\p{L}*|update\p{L}*|tillög\p{L}*|breyting\p{L}*)(?!\p{L})/iu.test(t);
+}
+
 /** "forget the second item" — only when it clearly refers to proposal/draft state. */
 export function isDismissCue(message: string): boolean {
   const t = message ?? '';
@@ -123,6 +138,16 @@ export function referencesProposalSet(message: string, intent: TurnIntent, hasSp
   }
   // A write verb plus a proposal noun is enough even without a pronoun.
   if ((intent.verb === 'write' || intent.verb === 'analyze') && safeWord(t, ['tillögur', 'proposals', 'suggestions'])) return true;
+  // A natural approval of the pending CHANGES: "Já, framkvæmdu breytingarnar
+  // sem eru staðfestar." Reported live 2026-11-09 — the message named neither
+  // "tillögur" nor a pronoun, so the apply resolved to nothing and the model
+  // re-read the documents instead of applying the reviewed plan.
+  if (
+    /(?<!\p{L})(framkvæm\p{L}*|framkvaem\p{L}*|samþykk\p{L}*|stadfest\p{L}*|staðfest\p{L}*|apply|execute|approve|confirm)(?!\p{L})/iu.test(t) &&
+    /(?<!\p{L})(breyting\p{L}*|tillög\p{L}*|uppfærsl\p{L}*|changes?|updates?|proposals?)(?!\p{L})/iu.test(t)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -190,6 +215,18 @@ export function decideContinuityTurn(input: {
     return { mode: 'resume', instruction: '' };
   }
 
+  // A denial/deferral is checked BEFORE apply. It contains both an apply verb
+  // and a change noun ("ekki framkvæma breytingarnar"), so the approval cue
+  // would otherwise apply the very change the user refused.
+  if (isDenialCue(message)) {
+    return {
+      mode: 'none',
+      instruction:
+        'The user declined or deferred the pending work. Do NOT write, create, update or apply anything this turn. ' +
+        'Acknowledge briefly that nothing was changed and that the review remains available.',
+    };
+  }
+
   // ── referent reference ("that analysis") ───────────────────────────────────
   const referentKind = detectReferentKind(message);
   const referentResolution = referentKind
@@ -199,7 +236,24 @@ export function decideContinuityTurn(input: {
   const proposalCue = referencesProposalSet(message, intent, !!spec);
   const applyVerb =
     intent.verb === 'write' ||
-    safeWord(message, ['create', 'apply', 'stofna', 'búa til', 'buid til', 'skráðu', 'skradu']) ||
+    safeWord(message, [
+      'create',
+      'apply',
+      'execute',
+      'stofna',
+      'búa til',
+      'buid til',
+      'skráðu',
+      'skradu',
+      'framkvæmdu',
+      'framkvæma',
+      'framkvaemdu',
+      'framkvaema',
+      'samþykktu',
+      'samþykkja',
+      'staðfestu',
+      'staðfesta',
+    ]) ||
     /(?<!\p{L})búðu\s+(?:\p{L}+\s+){0,2}?til(?!\p{L})/iu.test(message);
   const showOnly =
     safeWord(message, ['show', 'list', 'display', 'again', 'sýndu', 'sýna', 'listaðu']) ||

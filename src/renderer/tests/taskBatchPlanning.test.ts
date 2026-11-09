@@ -282,8 +282,8 @@ describe('the reviewable plan and its approved batch', () => {
     const res = await proposePlan(TASK_ROWS);
     expect(tasks).toHaveLength(0);
     expect(batchCalls).toHaveLength(0);
-    expect(res.content).toMatch(/Proposed 8 tasks for "North Harbor"/);
-    expect(res.content).toMatch(/NOTHING was created yet/);
+    expect(res.content).toMatch(/Proposed 8 new tasks for "North Harbor"/);
+    expect(res.content).toMatch(/NOTHING was created or changed yet/);
     expect(res.content).toMatch(/owner Anna Jónsdóttir/);
     expect(res.content).toMatch(/due 01\.12\.2026/);
     expect(res.content).toMatch(/priority high/);
@@ -312,7 +312,7 @@ describe('the reviewable plan and its approved batch', () => {
     );
     expect(tasks).toHaveLength(8);
     expect(replay.metadata?.notApplied).toBe(true);
-    expect(replay.content).toMatch(/already been created/i);
+    expect(replay.content).toMatch(/already been applied|already been created/i);
   });
 
   it('a dismissed proposal creates ZERO tasks', async () => {

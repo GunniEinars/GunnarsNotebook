@@ -168,7 +168,7 @@ describe('Stage 3 — apply_workflow_proposals', () => {
     await run('apply_workflow_proposals', { setId: 'P1', itemIds: ['P1.1', 'P1.2'] }, ctx({ workflowSelection: { setId: 'P1', itemIds: ['P1.1', 'P1.2'] } }));
     const second = await run('apply_workflow_proposals', { setId: 'P1', itemIds: ['P1.1', 'P1.2'] }, ctx({ workflowSelection: { setId: 'P1', itemIds: ['P1.1', 'P1.2'] } }));
     expect(rfis).toHaveLength(2);
-    expect(second.content).toMatch(/already been created/i);
+    expect(second.content).toMatch(/already been applied|already been created/i);
   });
 
   it('refuses a model-invented item id', async () => {

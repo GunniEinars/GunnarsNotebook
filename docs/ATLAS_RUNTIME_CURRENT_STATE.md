@@ -4426,3 +4426,40 @@ smoke PASS.
   because llama-server was not running; its textual follow-up is the same code path and is
   source-pinned, not live-verified.
 - Deterministic fixtures prove the request/response contract, not model quality.
+
+---
+
+## 2026-11-09 — Notebook-to-project reconciliation + existing-task updates
+
+**Development tree, uncommitted. Installed production remains 3.79.41-rc.1.** Contract:
+[`ONE_ATLAS_NOTEBOOK_TO_PROJECT_RECONCILIATION.md`](ONE_ATLAS_NOTEBOOK_TO_PROJECT_RECONCILIATION.md).
+
+The owner request `Uppfærðu G9-Ölgerðin verkefnið með þeim nýju upplýsingum sem hafa verið
+uppfærðar með nýjum skjölum þar inni` now routes to the EXISTING proposal capability with a
+project-wide reconciliation classifier. The correction adds the half that was missing: changes to
+EXISTING tasks are carried in the same reviewed proposal (`updates[]`), with the canonical id, the
+original value, the proposed value, the source document + verbatim excerpt, a source class, a
+staleness stamp and a bounded single-record grant. Applying is a separate explicit turn through the
+ONE `update_task` handler, followed by a per-field read-back verification. A document that says work
+is done never sets `done`; conflicting sources are shown, never chosen; an ambiguous target/owner is
+refused; other registers are named with their own update tool rather than silently handled.
+
+The same pass corrected three defects found in the pending DOCX/document-scope work: a bare single
+digit was admitted as a keyword (false positives) while `006`/`G9` are kept; a chunked document
+could still be returned twice (chunk + legacy row) and one long document could fill the result
+budget, now bounded by `retrievalRanking.ts`; and repaired legacy OOXML is reported
+(`legacyMarkupRepaired`) rather than made to look like a clean extraction. Project-scoped
+`list_knowledge_bases` now uses the Rust link-table read and fails closed on an unresolved project.
+
+The Meeting Minutes / Calendar source-linkage gap is real and is recorded, not implemented:
+[`ONE_ATLAS_NOTEBOOK_MEETING_MINUTES_LINKAGE.md`](ONE_ATLAS_NOTEBOOK_MEETING_MINUTES_LINKAGE.md).
+Product consolidation order: [`ONE_ATLAS_PRODUCT_CONSOLIDATION_MAP.md`](ONE_ATLAS_PRODUCT_CONSOLIDATION_MAP.md).
+
+**Live acceptance (2026-11-09, unbundled binary SHA-256 `9C5A035B…B097`, real DeepSeek Direct
+`deepseek-flash`, synthetic data): 34/34 application checks, `PASS WITH MODEL-QUALITY GAPS`.** Both
+linked Notebook folders were discovered and cited; `Steypa í kjallara` was updated from the documents
+with a durable `update_task` audit and read-back; a genuinely new task was created exactly once; the
+pre-existing task was not duplicated; a denial wrote nothing; a replay wrote nothing. The model turn
+did not propose the conflicting/ambiguous change, so the app's deterministic conflict/ambiguity
+refusal was unit-proven rather than exercised live. Evidence:
+[`acceptance-evidence/2026-11-09-notebook-reconciliation/REPORT.md`](acceptance-evidence/2026-11-09-notebook-reconciliation/REPORT.md).

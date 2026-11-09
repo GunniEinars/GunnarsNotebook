@@ -147,7 +147,8 @@ import {
 // owner is `assistant/workingMemory` (app_state); the pure model/resolver is
 // `atlasRuntime/workflowContinuity`; the turn decision is
 // `atlasRuntime/continuityTurn`. CONTEXT, never authority.
-import { decideContinuityTurn } from './atlasRuntime/continuityTurn';
+import { decideContinuityTurn, isDenialCue } from './atlasRuntime/continuityTurn';
+import { buildProposalApplyGrants } from './atlasRuntime/proposalApplyAuthority';
 import {
   renderWorkflowForPrompt,
   renderResumeSummary,
@@ -1720,6 +1721,12 @@ export class AgentController {
     // write or a workflow. A legacy concatenated prompt still uses its
     // read-only extracted text for routing, but has no authority message.
     const turnIntent = classifyTurn(hasTrustedUserMessage ? authorityMessage : cleanMessage);
+    // A denial/deferral is a no-write instruction even when it contains an
+    // apply verb ("ekki framkvæma breytingarnar"). This is the authority
+    // envelope's input, so it blocks every write path, not only continuity.
+    if (isDenialCue(authorityMessage)) {
+      turnIntent.noWrite = true;
+    }
 
     // Stage 2 — assemble the turn's current-object context ONCE, from
     // application state (open/selected rows the pages published, the open Work
@@ -2257,26 +2264,19 @@ export class AgentController {
               turnId,
               projectBinding: authorityProjectBinding,
               projectBindingName: authorityProjectName,
-              grants: [
+              // ONE coordinator grant plus one bounded update grant per
+              // reviewed existing-row change. Built from the APP-recorded set,
+              // never from this turn's model output.
+              grants: buildProposalApplyGrants(
+                applySet,
+                applyItemIds,
                 {
-                  operation: 'create' as const,
-                  family: 'task',
-                  register: 'task',
-                  cardinality: 'batch' as const,
-                  batch: {
-                    tool: 'apply_workflow_proposals',
-                    maxItems: applyItemIds.length,
-                    setId: continuityDecision.setId,
-                    itemIds: applyItemIds,
-                  },
-                  clauseProvenance: {
-                    clause: authorityMessage,
-                    instruction: authorityMessage,
-                    start: 0,
-                    end: authorityMessage.length,
-                  },
-                },
-              ],
+                  clause: authorityMessage,
+                  instruction: authorityMessage,
+                  start: 0,
+                  end: authorityMessage.length,
+                }
+              ),
             })
           : chatMutationAuthority;
       const result = await toolExecutor.execute(
@@ -2305,6 +2305,41 @@ export class AgentController {
           workflowSelection: { setId: continuityDecision.setId, itemIds: applyItemIds },
         } as any
       );
+      // Durable AUDIT + UNDO for the existing-row updates this apply made.
+      // Created tasks are logged by `task_create_batch`; the nested
+      // `update_task` call is invisible to the top-level tool logger, so the
+      // coordinator records each applied update here with its reviewed
+      // original values. This is what makes an update inspectable and
+      // undoable like every other Atlas write.
+      const appliedUpdates = Array.isArray((result.metadata as any)?.workflowApply?.updateResults)
+        ? ((result.metadata as any).workflowApply.updateResults as Array<Record<string, any>>).filter(
+            (u) => u?.status === 'updated' && u?.id
+          )
+        : [];
+      for (const update of appliedUpdates) {
+        try {
+          await toolExecutor.logOperation({
+            sessionId: continuityConversationId,
+            toolName: 'update_task',
+            entityType: 'task',
+            entityId: String(update.id),
+            action: 'update',
+            args: { id: String(update.id), source: 'notebook_reconciliation' },
+            result: `Updated "${String(update.label ?? 'task')}" from the reviewed project reconciliation`,
+            undoData: {
+              undoAction: 'update',
+              entityType: 'task',
+              previousState: update.previousState ?? { id: String(update.id) },
+            },
+            metadata: { source: 'reconciliation', itemId: update.itemId },
+          });
+        } catch (e) {
+          appWarn('[Atlas]', 'Reconciliation update audit write failed', {
+            taskId: update.id,
+            error: String(e),
+          });
+        }
+      }
       const response: AgentResponse = {
         content: result.content,
         agentName: 'Atlas',
@@ -2387,7 +2422,22 @@ export class AgentController {
       const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
-      const crudUserEntry: AgentContext['history'][number] = { role: 'user', kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId };
+      // PROVENANCE (2026-11-09): a durable USER turn carries the time it was
+      // submitted and the ONE origin that may create it. Before this, a stored
+      // user message had no timestamp at all, so an incident report ("this
+      // appeared at 13:39") could not be correlated with the row, and no field
+      // distinguished an operator turn from anything else. Stamp both at the
+      // only place an operator turn is built; an automated writer that does not
+      // set `origin: 'operator'` is then visible rather than implicit.
+      const crudUserEntry: AgentContext['history'][number] = {
+        role: 'user',
+        kind: 'user',
+        content: crudCleanMsg,
+        messageId: crudMessageId,
+        projectId: effectiveProjectId,
+        timestamp: Date.now(),
+        origin: 'operator',
+      };
       crudContext.history.push(crudUserEntry);
       // A1 — the persisted identity exists NOW. Publish it before the save so
       // the live surface is never behind the durable row.
@@ -2494,7 +2544,17 @@ export class AgentController {
     //    never by its position in a mutable array.
     const currentUserMessageId = newConversationMessageId();
     context.activeUserMessageId = currentUserMessageId;
-    const currentUserEntry: AgentContext['history'][number] = { role: 'user', kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId };
+    // PROVENANCE — see the `crudUserEntry` note: the durable operator turn
+    // carries its submission time and the one origin allowed to create it.
+    const currentUserEntry: AgentContext['history'][number] = {
+      role: 'user',
+      kind: 'user',
+      content: cleanMessage,
+      messageId: currentUserMessageId,
+      projectId: effectiveProjectId,
+      timestamp: Date.now(),
+      origin: 'operator',
+    };
     context.history.push(currentUserEntry);
     // A1 — publish the operator turn's durable identity at the earliest safe
     // point: right after it exists and BEFORE the save below. The live bubble
@@ -5555,6 +5615,20 @@ export class AgentController {
           capability.target,
           executedToolCalls.map((tc) => tc.name),
         );
+        // A reconciliation turn is owed the same proposal, plus the
+        // classification the user needs in order to approve anything: new
+        // record vs change to an EXISTING row vs conflict/unapproved decision.
+        const reconciliationObligation =
+          capability.reconciliation && capability.target === 'propose_canonical_records'
+            ? '\n\nThis is a RECONCILIATION turn: the user uploaded new documents and asked for the project to be brought up to date. ' +
+              'Classify every finding. (a) A genuinely NEW record goes in `items`. ' +
+              '(b) A change to an EXISTING task goes in `updates`: the exact target (targetId or exact targetName), ONLY the fields to change, ' +
+              'the original value, and the source document plus the verbatim supporting excerpt. Copy the "Document:" name from the search result into ' +
+              '`evidence.documentName`; never invent a name and never use a chunk id as the document. ' +
+              '(c) A CONFLICT or an unapproved technical decision: show both sources and do not pick one; do not put a conflicting value in `updates`. ' +
+              'This workflow updates existing TASKS only — name another register\'s needed change in the answer and say its own update tool is required. ' +
+              'Never mark a task done because a document describes work as done, and never create a second task the existing list already represents.'
+            : '';
         // Provider-independent structured intake is enabled ONLY for the
         // task-plan capability the router already settled. A different proposal
         // register keeps the existing tool/obligation path; this is never a
@@ -5588,7 +5662,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}${outstandingDocumentObligation}${outstandingProposalObligation}${structuredPlanInstruction}
+}${outstandingDocumentObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -6268,6 +6342,15 @@ User's original request: "${message}"`;
       effectiveProjectId,
       { scopeUnverified: projectScopeUnverified }
     ).catch(() => []);
+    // A reconciliation / suggestion turn may LEGITIMATELY end in a reviewed
+    // proposal rather than a write. The app recorded the set; the user's next
+    // turn is the approval. That is not "an unattempted write" (live 2026-11-09:
+    // a correct plan was replaced by the generic "I only fetched information"
+    // correction). Only that one verdict is suppressed.
+    const proposalRecordedThisTurn = executedToolCalls.some((t) => {
+      const meta = (t.resultMetadata ?? {}) as Record<string, any>;
+      return t.name === 'propose_canonical_records' && !!meta?.workflowReferent?.setId;
+    });
     const claim = checkTurnClaim({
       intent: turnIntent,
       stateQuestions,
@@ -6275,6 +6358,7 @@ User's original request: "${message}"`;
       trustedText: appOwnedText,
       appliedTools,
       executedTools: executedToolCalls.map((t) => t.name),
+      proposalRecorded: proposalRecordedThisTurn,
       appliedWrites,
       executedEvidence,
       // Stage 4 cross-project remediation — the CLAIM side of the identity
@@ -7928,7 +8012,15 @@ User's original request: "${message}"`;
       const userMessageId = newConversationMessageId();
       userMessageIdForResponse = userMessageId;
       context.activeUserMessageId = userMessageId;
-      pushedUserEntry = { role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId };
+      pushedUserEntry = {
+        role: 'user',
+        kind: 'user',
+        content: finalUserMsg,
+        messageId: userMessageId,
+        projectId: context.projectId,
+        timestamp: Date.now(),
+        origin: 'operator',
+      };
       context.history.push(pushedUserEntry);
     }
 

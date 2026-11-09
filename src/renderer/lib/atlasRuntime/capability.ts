@@ -171,6 +171,13 @@ export interface CapabilityDecision {
    */
   proposalRegister?: string;
   /**
+   * A PROJECT-WIDE reconciliation against newly uploaded documents, settled
+   * onto the EXISTING proposal capability. The plan contains genuinely new
+   * records; changes to existing rows are reported separately for explicit
+   * approval. There is no reconciliation engine and no implicit write.
+   */
+  reconciliation?: boolean;
+  /**
    * The turn names a project DECISION. The application has no separate decision
    * register: the supported record is a project note. The model is told that
    * explicitly so it records the user's words instead of refusing, and it is
@@ -1126,6 +1133,47 @@ function routeCapabilityCore(
     });
   }
 
+  // ── Reconcile the PROJECT against newly uploaded documents ──────────────
+  //
+  // "Uppfærðu G9-Ölgerðin verkefnið með þeim nýju upplýsingum … nýjum skjölum"
+  // is a project-wide update whose facts live in documents, not in a named row.
+  // It used to settle as `update_canonical_records`; the model — correctly —
+  // would not guess a row, so the turn ended as a read-only tool dump. The
+  // nearest safe capability is the EXISTING proposal: prepare a reviewable plan
+  // of genuinely new records, and report existing-record changes separately for
+  // explicit approval. No new engine, no implicit write.
+  const reconciliationProject =
+    /(?<!\p{L})(?:verkefnið|verkefninu|verkefnis|verkefni|project)(?!\p{L})/iu.test(authorityText);
+  const reconciliationDocNoun =
+    /(?<!\p{L})(?:skjöl|skjölum|skjals|skjali|skjal|gögn|gögnum|fundarger[ðd]ir|fundarger[ðd]um|notebook|documents?|files?|notes?)(?!\p{L})/iu.test(
+      authorityText
+    );
+  const reconciliationNew =
+    /(?<!\p{L})(?:n[ýy]\p{L}*|uppfær\p{L}*|new|updated|latest)(?!\p{L})/iu.test(
+      authorityText
+    );
+  // Deliberately NOT blocked by a register noun: "update the project AND ITS
+  // TASKS with the new documents" is still a project-wide reconciliation. What
+  // makes it safe is that it names no specific row (`intent.references`) and
+  // asks for no new document (`createVerb`); a named id/title is a normal update.
+  if (
+    intent.verb === 'write' &&
+    (intent.writeKind === 'update' || intent.writeKind === 'unknown') &&
+    reconciliationProject &&
+    reconciliationDocNoun &&
+    reconciliationNew &&
+    !createVerb &&
+    !hasOpenArtifact &&
+    !(intent.references && intent.references.length > 0)
+  ) {
+    return decision(
+      'propose_canonical_records',
+      'medium',
+      'the request reconciles the project against newly uploaded documents, so the application prepares a reviewable plan instead of writing',
+      { proposalRegister: 'task', reconciliation: true }
+    );
+  }
+
   // ── Publish: the most consequential route, so it must be earned ─────────
   if (publish) {
     return decision('publish_artifact', 'high', 'the user asked for a published, formal document', {
@@ -1572,6 +1620,18 @@ export function renderCapabilityForPrompt(
         'These are DRAFTS the user reviews before anything is created: propose the records the request and the project context support, ' +
           'keep each item short, and mark any uncertainty in the wording rather than presenting a guess as established fact.'
       );
+      if (decision.reconciliation) {
+        lines.push(
+          'This is a RECONCILIATION turn: the user uploaded new documents and asked for the project to be brought up to date.',
+          'Read the project-linked notebooks and the existing records first, then classify every finding:',
+          '(a) a genuinely NEW record — put it in `items`;',
+          '(b) a change to an EXISTING task — put it in `updates`, naming the exact task (targetId/targetName), ONLY the fields that must change, the ORIGINAL value, and the source document plus the verbatim supporting excerpt. Copy the "Document:" name from the search result into `evidence.documentName`; never invent a document name or use a chunk id as the document;',
+          '(c) a CONFLICT or an unapproved technical decision — show both sources and do not pick one. Do not put a conflicting value in `updates`.',
+          'This workflow can update existing TASKS only; for other registers, name the existing row and its needed change in the answer and say the register\'s own update tool is required. Never pretend a task update covers another register.',
+          'NEVER set a task to done/archived because a document says the work is finished: completion needs a separate, explicit instruction naming the task. Never treat technical guidance as an approved project decision.',
+          'Do not create a second task that the existing task list already represents, and do not put an existing row in `items`.'
+        );
+      }
       break;
     }
     case 'create_artifact': {

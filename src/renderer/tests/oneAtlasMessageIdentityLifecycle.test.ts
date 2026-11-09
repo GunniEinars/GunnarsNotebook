@@ -260,6 +260,13 @@ describe('A1 — in-flight operator user-message identity', () => {
     );
     const durableUser = durableMessages().find((message) => message.role === 'user');
     expect(durableUser.messageId).toMatch(/^msg_/);
+    // PROVENANCE (2026-11-09) — a durable operator turn carries the ONLY origin
+    // allowed to create it and the time it was submitted. Before this, a stored
+    // user message had no timestamp, so "this turn appeared at 13:39" could not
+    // be correlated with any row and an automated writer left no trace.
+    expect(durableUser.origin).toBe('operator');
+    expect(typeof durableUser.timestamp).toBe('number');
+    expect(Math.abs(durableUser.timestamp - Date.now())).toBeLessThan(120_000);
 
     // Every live copy of that one logical message must already carry the SAME
     // durable identity — before navigation can reconcile it.

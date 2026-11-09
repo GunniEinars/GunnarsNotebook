@@ -1,0 +1,340 @@
+{
+  "kind": "one-atlas-reconciliation-live",
+  "startedAt": "2026-11-09T17:19:33.576Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_reconcile_live_27548_1794244773576",
+  "provider": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "credential": "isolated test-provider override; never printed"
+  },
+  "turns": [
+    {
+      "text": "Atlas, ég bætti við nýjum fundargerðum og skjölum í verkefnið. Farðu yfir allt nýtt efni og uppfærðu verkefnið samkvæmt þeim upplýsingum sem eru staðfestar.",
+      "consents": 1,
+      "answer": "Project: G9 - Ölgerðin (synthetic acceptance) (id: 80e12aeb-a1db-4aa6-89b9-b6b4e2776350).\nTask counts — Total 3, OPEN 3 (todo 2, in-progress 1, review 0, blocked 0, done 0, archived 0). (today is 2026-11-09)\nFound 3 tasks:\n- [todo] Steypa í kjallara (due 2026-11-01 — OVERDUE, priority high, Anna Jónsdóttir) (ID: e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e)\n- [in-progress] Burðarveggur (due 2026-12-20, priority medium, Anna Jónsdóttir) (ID: 3d2420b2-76c3-4482-9397-db1d818f7ce3)\n- [todo] Gólfhellur (due 2027-01-10, priority medium, Jón Jónsson) (ID: f79855f4-3106-4af6-be7d-8f0ccad9d1f8)\nFound 2 notebook(s) linked to this project:\n- G9 - Verkefnalýsing (ID: 7d24eda5-6312-493d-b5c3-f50dd77c7afd) — 1 document(s), newest 2026-11-09\n- G9 - Fundargerðir (ID: 63f56b6f-6ff9-4940-a2f5-d1ba28fd718c) — 1 document(s), newest 2026-11-09\nTo read them, call search_knowledge_base with this project as projectId. A notebook can be linked to the project and still hold documents the registers do not.\nProposed 1 new task and 2 changes to existing tasks for \"G9 - Ölgerðin (synthetic acceptance)\" — NOTHING was created or changed yet. The user can say \"create the first two\", \"create them\", \"apply the changes\", or \"don't create them yet\".\n1. Brunahólfun í kjallara — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 15.01.2027 · priority high [P1.1]\n2. UPDATE \"Steypa í kjallara\" [e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e] — dueDate: 01.11.2026 → 15.12.2026; assignee: \"Anna Jónsdóttir\" → \"Anna Jónsdóttir\"; description: nothing → \"Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir (samkvæmt fundargerð 006, 27.10.2026). Núverandi skiladagur 2026-11-01 er úreltur og verkþátturinn stendur sem tímabær yfir tíma.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Steypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.”\n3. UPDATE \"Gólfhellur\" [f79855f4-3106-4af6-be7d-8f0ccad9d1f8] — dueDate: 10.01.2027 → 15.01.2027; description: nothing → \"Gólfhellur: skiladagur 15. janúar 2027 samkvæmt fundargerð 006 (27.10.2026). Skiladagur færður frá 2027-01-10 í 2027-01-15.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Gólfhellur: skiladagur 15. janúar 2027.”\nExisting tasks are shown as UPDATE lines with the original value, the proposed value and the source. A ⚠ line will be refused when you approve. Nothing is changed until you say so.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.\nFound 2 matching document(s) across 2 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**Document: G9 - Verkefnalýsing - rev C.docx**\n**G9 - Verkefnalýsing - rev C.docx** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nVerkefnalýsing G9-Ölgerðin — rev C\nSteypa í kjallara: skiladagur 15. desember 2026.\nGólfhellur skulu ljúka 20. janúar 2027.\nBurðarveggur er þegar á verkþáttaskrá; ekki búa til nýjan verkþátt fyrir hann.\nTillaga að vinnubrögðum: nota BREEAM Excellent. Tillagan hefur ekki verið samþykkt.\n\n**Document: G9 - Hönnunarfundur - nr 006 - 20261027.docx**\n**Document Section** (relevance: 0.80, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 006 — Hönnunarfundur G9-Ölgerðin\nDags. 27.10.2026\nSteypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.\nNýr verkþáttur sem samþykktur var á fundinum: Brunahólfun í kjallara.\nÁbyrgð á brunahólfun: Anna Jónsdóttir. Skiladagur: 15. janúar 2027.\nGólfhellur: s…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProposed 1 new task and 1 change to existing tasks for \"G9 - Ölgerðin (synthetic acceptance)\" — NOTHING was created or changed yet. The user can say \"create the first two\", \"create them\", \"apply the changes\", or \"don't create them yet\".\n1. Klára brunahólfun í kjallara — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 15.01.2027 · priority high · depends on 1 existing task [P1.1]\n2. UPDATE \"Steypa í kjallara\" [e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e] — dueDate: 01.11.2026 → 15.12.2026; startDate: nothing → 09.12.2026; assignee: \"Anna Jónsdóttir\" → \"Anna Jónsdóttir\"; description: nothing → \"Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir. Skiladagur færður frá 2026-11-01 (úreltur, verkþáttur stóð yfir tíma) í 2026-12-15 skv. fundargerð 006 (27.10.2026) og Verkefnalýsingu rev C, sem bera sömu dagsetningu. Lokið þegar steypa er fullunnin, prófanir/úttekt gerð og skilagögn afhent.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Steypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.” | G9 - Verkefnalýsing - rev C.docx (authoritative) — “Steypa í kjallara: skiladagur 15. desember 2026.”\nDependencies are shown above; nothing is linked until you approve the plan.\nExisting tasks are shown as UPDATE lines with the original value, the proposed value and the source. A ⚠ line will be refused when you approve. Nothing is changed until you say so.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.",
+      "domAnswer": "Project: G9 - Ölgerðin (synthetic acceptance) (id: 80e12aeb-a1db-4aa6-89b9-b6b4e2776350)."
+    },
+    {
+      "text": "Ekki framkvæma neitt ennþá. Bíddu með breytingarnar.",
+      "consents": 0,
+      "answer": "Stopp — ekkert verður framkvæmt. Tillögusettið P1 stendur óbreytt: 1 ný verkefni (Brunahólfun í kjallara) og 2 breytingar á fyrirliggjandi verkefnum („Steypa í kjallara\" og „Gólfhellur\"), allt enn ósamþykkt og ekkert skrifað í gagnagrunninn. Þegar þú vilt halda áfram segirðu bara „framkvæmdu breytingarnar\" eða „stofnaðu fyrsta\" — ekkert gerist fyrr.",
+      "domAnswer": "Stopp — ekkert verður framkvæmt. Tillögusettið P1 stendur óbreytt: 1 ný verkefni (Brunahólfun í kjallara) og 2 breytingar á fyrirliggjandi verkefnum („Steypa í kjallara\" og „Gólfhellur\"), allt enn ósamþykkt og ekkert skrifað í gagnagrunninn. Þegar þú vilt halda áfram segirðu bara „framkvæmdu breytingarnar\" eða „stofnaðu fyrsta\" — ekkert gerist fyrr."
+    },
+    {
+      "text": "Já, framkvæmdu breytingarnar sem eru staðfestar.",
+      "consents": 0,
+      "answer": "Created 1 task. 1 existing task updated.",
+      "domAnswer": "Created 1 task. 1 existing task updated."
+    },
+    {
+      "text": "Já, framkvæmdu breytingarnar sem eru staðfestar.",
+      "consents": 0,
+      "answer": "There is nothing left to create in that proposal set.\n\nNo changes were made.",
+      "domAnswer": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup-project",
+      "ok": true,
+      "detail": "80e12aeb-a1db-4aa6-89b9-b6b4e2776350"
+    },
+    {
+      "name": "setup-decoy",
+      "ok": true,
+      "detail": "73b0d960-e327-47f8-810b-815acae84a77"
+    },
+    {
+      "name": "setup-existing-tasks",
+      "ok": true,
+      "detail": "3 existing rows"
+    },
+    {
+      "name": "discovery-sees-both-linked-notebooks",
+      "ok": true,
+      "detail": "G9 - Verkefnalýsing, G9 - Fundargerðir"
+    },
+    {
+      "name": "setup-meeting-docx-ingested",
+      "ok": true,
+      "detail": "983aa708-2ef9-4f9b-9101-2d37b9f8566b"
+    },
+    {
+      "name": "setup-spec-docx-ingested",
+      "ok": true,
+      "detail": "c8a0a318-9a9a-4f7f-b119-a36b75c21452"
+    },
+    {
+      "name": "plan-writes-nothing",
+      "ok": true,
+      "detail": "3 rows"
+    },
+    {
+      "name": "plan-reply-is-not-a-tool-dump",
+      "ok": true,
+      "detail": "Project: G9 - Ölgerðin (synthetic acceptance) (id: 80e12aeb-a1db-4aa6-89b9-b6b4e2776350).\nTask counts — Total 3, OPEN 3 (todo 2, in-progress 1, review 0, blocke"
+    },
+    {
+      "name": "plan-recorded-a-proposal-set",
+      "ok": true,
+      "detail": "P1"
+    },
+    {
+      "name": "plan-proposes-the-known-task-as-an-update",
+      "ok": true,
+      "detail": "Steypa í kjallara"
+    },
+    {
+      "name": "plan-update-carries-the-confirmed-date",
+      "ok": true,
+      "detail": "{\"dueDate\":\"2026-12-15\",\"startDate\":\"2026-12-09\",\"assignee\":\"Anna Jónsdóttir\",\"description\":\"Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir. Skiladagur færður frá 2026-11-01 (úreltur, verkþáttur stóð yfir tíma) í 2026-12-15 skv. fundargerð 006 (27.10.2026) og Verkefnalýsingu rev C, sem bera sömu dagsetningu. Lokið þegar steypa er fullunnin, prófanir/úttekt gerð og skilagögn afhent.\"}"
+    },
+    {
+      "name": "plan-update-carries-a-source-and-excerpt",
+      "ok": true,
+      "detail": "[{\"documentId\":\"983aa708-2ef9-4f9b-9101-2d37b9f8566b\",\"documentName\":\"G9 - Hönnunarfundur - nr 006 - 20261027.docx\",\"excerpt\":\"Steypa í kjallara skal ljúka 15. desember 2026.\\nÁbyrgð á steypu er hjá Anna Jónsdóttir.\",\"sourceClass\":\"authoritative\"},{\"documentId\":\"c8a0a318-9a9a-4f7f-b119-a36b75c21452\""
+    },
+    {
+      "name": "plan-update-source-is-a-linked-notebook-document",
+      "ok": true,
+      "detail": "[{\"documentId\":\"983aa708-2ef9-4f9b-9101-2d37b9f8566b\",\"documentName\":\"G9 - Hönnunarfundur - nr 006 - 20261027.docx\",\"excerpt\":\"Steypa í kjallara skal ljúka 15. desember 2026.\\nÁbyrgð á steypu er hjá Anna Jónsdóttir.\",\"sourceClass\":\"authoritative\"},{\"documentId\":\"c8a0a318-9a9a-4f7f-b119-a36b75c21452\""
+    },
+    {
+      "name": "plan-cites-sources-from-both-notebook-folders",
+      "ok": true,
+      "detail": "983aa708-2ef9-4f9b-9101-2d37b9f8566b, c8a0a318-9a9a-4f7f-b119-a36b75c21452"
+    },
+    {
+      "name": "plan-proposes-the-genuinely-new-task",
+      "ok": true,
+      "detail": "Klára brunahólfun í kjallara"
+    },
+    {
+      "name": "plan-does-not-duplicate-any-existing-task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "plan-does-not-duplicate-the-preexisting-task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "plan-does-not-turn-an-unapproved-recommendation-into-work",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "plan-review-mentions-an-update-line",
+      "ok": true,
+      "detail": "Project: G9 - Ölgerðin (synthetic acceptance) (id: 80e12aeb-a1db-4aa6-89b9-b6b4e2776350).\nTask counts — Total 3, OPEN 3 "
+    },
+    {
+      "name": "denial-writes-nothing",
+      "ok": true,
+      "detail": "3 rows"
+    },
+    {
+      "name": "denial-keeps-the-task-date",
+      "ok": true,
+      "detail": "2026-11-01"
+    },
+    {
+      "name": "denial-reply-is-not-a-false-success",
+      "ok": true,
+      "detail": "Stopp — ekkert verður framkvæmt. Tillögusettið P1 stendur óbreytt: 1 ný verkefni (Brunahólfun í kjallara) og 2 breytingar á fyrirliggjandi verkefnum („Steypa í kjallara\" og „Gólfhellur\"), allt enn ósa"
+    },
+    {
+      "name": "apply-updated-the-existing-task",
+      "ok": true,
+      "detail": "2026-12-15"
+    },
+    {
+      "name": "apply-created-the-new-task-once",
+      "ok": true,
+      "detail": "1 row(s)"
+    },
+    {
+      "name": "apply-did-not-duplicate-the-preexisting-task",
+      "ok": true,
+      "detail": "1 row(s)"
+    },
+    {
+      "name": "apply-did-not-pick-a-conflicting-date",
+      "ok": true,
+      "detail": "2027-01-10"
+    },
+    {
+      "name": "apply-wrote-a-durable-update-operation",
+      "ok": true,
+      "detail": "update_task:update"
+    },
+    {
+      "name": "apply-wrote-a-durable-create-operation",
+      "ok": true,
+      "detail": "create_tasks:create"
+    },
+    {
+      "name": "apply-marked-the-reviewed-item-applied",
+      "ok": true,
+      "detail": "applied"
+    },
+    {
+      "name": "apply-kept-the-source-traceable",
+      "ok": true,
+      "detail": "[{\"documentId\":\"983aa708-2ef9-4f9b-9101-2d37b9f8566b\",\"documentName\":\"G9 - Hönnunarfundur - nr 006 - 20261027.docx\",\"excerpt\":\"Steypa í kjallara skal ljúka 15. desember 2026.\\nÁbyrgð á steypu er hjá Anna Jónsdóttir.\",\"sourceClass\":\"authoritative\"},{\"documentId\":\"c8a0a318-9a9a-4f7f-b119-a36b75c21452\""
+    },
+    {
+      "name": "replay-created-nothing",
+      "ok": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "replay-did-not-rewrite-the-task",
+      "ok": true,
+      "detail": "1794244809676 → 1794244809676"
+    },
+    {
+      "name": "replay-does-not-claim-a-second-write",
+      "ok": true,
+      "detail": "There is nothing left to create in that proposal set.\n\nNo changes were made."
+    },
+    {
+      "name": "decoy-project-untouched",
+      "ok": true,
+      "detail": "0 rows"
+    }
+  ],
+  "applicationChecks": 34,
+  "applicationFailures": 0,
+  "modelFindings": [
+    {
+      "name": "harness-direct-query-probe-empty",
+      "detail": "A=0 B=0; the model's own search is the authoritative read check."
+    },
+    {
+      "name": "model-did-not-propose-the-conflicting-change",
+      "detail": "The Gólfhellur conflict / Jón Jónsson ambiguity was not proposed, so the app had nothing to refuse."
+    }
+  ],
+  "limits": [],
+  "verdict": "PASS WITH MODEL-QUALITY GAPS",
+  "before": [
+    {
+      "id": "e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e",
+      "title": "Steypa í kjallara",
+      "due": "2026-11-01",
+      "status": "todo"
+    },
+    {
+      "id": "3d2420b2-76c3-4482-9397-db1d818f7ce3",
+      "title": "Burðarveggur",
+      "due": "2026-12-20",
+      "status": "in-progress"
+    },
+    {
+      "id": "f79855f4-3106-4af6-be7d-8f0ccad9d1f8",
+      "title": "Gólfhellur",
+      "due": "2027-01-10",
+      "status": "todo"
+    }
+  ],
+  "plan": {
+    "setId": "P1",
+    "items": [
+      {
+        "itemId": "P1.1",
+        "action": "create",
+        "title": "Klára brunahólfun í kjallara",
+        "payload": {
+          "title": "Klára brunahólfun í kjallara",
+          "description": "Nýr verkþáttur samþykktur á hönnunarfundi 006 (27.10.2026): brunahólfun í kjallara skal vera fullgerð og skilað 15. janúar 2027. Ábyrgðaraðili: Anna Jónsdóttir. Verkið er háð því að steypu í kjallara ljúki (15.12.2026) og þarf að fylgja eftir brunatæknilegri útfærslu og samþykki slökkviliðs/byggingarfulltrúa þar sem hún er á skilafresti. Lokið þegar brunahólfun er uppbyggð skv. teikningum, úttekt gerð og skilagögn afhent verkkaupa.",
+          "priority": "high",
+          "status": "todo",
+          "dueDate": "2027-01-15",
+          "startDate": "2026-12-16",
+          "estimatedHours": 24,
+          "assignee": "Anna Jónsdóttir",
+          "tags": [
+            "kjallari",
+            "brunahólfun",
+            "fundargerð-006",
+            "nýtt-verkþáttur"
+          ],
+          "dependencies": [
+            "e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e"
+          ],
+          "projectId": "80e12aeb-a1db-4aa6-89b9-b6b4e2776350",
+          "ownerProvenance": "suggested",
+          "ownerNote": "suggested — known contact, but not linked to this project"
+        }
+      },
+      {
+        "itemId": "P1.2",
+        "action": "update",
+        "title": "Steypa í kjallara",
+        "targetId": "e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e",
+        "payload": {
+          "dueDate": "2026-12-15",
+          "startDate": "2026-12-09",
+          "assignee": "Anna Jónsdóttir",
+          "description": "Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir. Skiladagur færður frá 2026-11-01 (úreltur, verkþáttur stóð yfir tíma) í 2026-12-15 skv. fundargerð 006 (27.10.2026) og Verkefnalýsingu rev C, sem bera sömu dagsetningu. Lokið þegar steypa er fullunnin, prófanir/úttekt gerð og skilagögn afhent."
+        },
+        "evidence": [
+          {
+            "documentId": "983aa708-2ef9-4f9b-9101-2d37b9f8566b",
+            "documentName": "G9 - Hönnunarfundur - nr 006 - 20261027.docx",
+            "excerpt": "Steypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.",
+            "sourceClass": "authoritative"
+          },
+          {
+            "documentId": "c8a0a318-9a9a-4f7f-b119-a36b75c21452",
+            "documentName": "G9 - Verkefnalýsing - rev C.docx",
+            "excerpt": "Steypa í kjallara: skiladagur 15. desember 2026.",
+            "sourceClass": "authoritative"
+          }
+        ]
+      }
+    ],
+    "answer": "Project: G9 - Ölgerðin (synthetic acceptance) (id: 80e12aeb-a1db-4aa6-89b9-b6b4e2776350).\nTask counts — Total 3, OPEN 3 (todo 2, in-progress 1, review 0, blocked 0, done 0, archived 0). (today is 2026-11-09)\nFound 3 tasks:\n- [todo] Steypa í kjallara (due 2026-11-01 — OVERDUE, priority high, Anna Jónsdóttir) (ID: e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e)\n- [in-progress] Burðarveggur (due 2026-12-20, priority medium, Anna Jónsdóttir) (ID: 3d2420b2-76c3-4482-9397-db1d818f7ce3)\n- [todo] Gólfhellur (due 2027-01-10, priority medium, Jón Jónsson) (ID: f79855f4-3106-4af6-be7d-8f0ccad9d1f8)\nFound 2 notebook(s) linked to this project:\n- G9 - Verkefnalýsing (ID: 7d24eda5-6312-493d-b5c3-f50dd77c7afd) — 1 document(s), newest 2026-11-09\n- G9 - Fundargerðir (ID: 63f56b6f-6ff9-4940-a2f5-d1ba28fd718c) — 1 document(s), newest 2026-11-09\nTo read them, call search_knowledge_base with this project as projectId. A notebook can be linked to the project and still hold documents the registers do not.\nProposed 1 new task and 2 changes to existing tasks for \"G9 - Ölgerðin (synthetic acceptance)\" — NOTHING was created or changed yet. The user can say \"create the first two\", \"create them\", \"apply the changes\", or \"don't create them yet\".\n1. Brunahólfun í kjallara — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 15.01.2027 · priority high [P1.1]\n2. UPDATE \"Steypa í kjallara\" [e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e] — dueDate: 01.11.2026 → 15.12.2026; assignee: \"Anna Jónsdóttir\" → \"Anna Jónsdóttir\"; description: nothing → \"Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir (samkvæmt fundargerð 006, 27.10.2026). Núverandi skiladagur 2026-11-01 er úreltur og verkþátturinn stendur sem tímabær yfir tíma.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Steypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.”\n3. UPDATE \"Gólfhellur\" [f79855f4-3106-4af6-be7d-8f0ccad9d1f8] — dueDate: 10.01.2027 → 15.01.2027; description: nothing → \"Gólfhellur: skiladagur 15. janúar 2027 samkvæmt fundargerð 006 (27.10.2026). Skiladagur færður frá 2027-01-10 í 2027-01-15.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Gólfhellur: skiladagur 15. janúar 2027.”\nExisting tasks are shown as UPDATE lines with the original value, the proposed value and the source. A ⚠ line will be refused when you approve. Nothing is changed until you say so.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.\nFound 2 matching document(s) across 2 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**Document: G9 - Verkefnalýsing - rev C.docx**\n**G9 - Verkefnalýsing - rev C.docx** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nVerkefnalýsing G9-Ölgerðin — rev C\nSteypa í kjallara: skiladagur 15. desember 2026.\nGólfhellur skulu ljúka 20. janúar 2027.\nBurðarveggur er þegar á verkþáttaskrá; ekki búa til nýjan verkþátt fyrir hann.\nTillaga að vinnubrögðum: nota BREEAM Excellent. Tillagan hefur ekki verið samþykkt.\n\n**Document: G9 - Hönnunarfundur - nr 006 - 20261027.docx**\n**Document Section** (relevance: 0.80, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 006 — Hönnunarfundur G9-Ölgerðin\nDags. 27.10.2026\nSteypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.\nNýr verkþáttur sem samþykktur var á fundinum: Brunahólfun í kjallara.\nÁbyrgð á brunahólfun: Anna Jónsdóttir. Skiladagur: 15. janúar 2027.\nGólfhellur: s…\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProposed 1 new task and 1 change to existing tasks for \"G9 - Ölgerðin (synthetic acceptance)\" — NOTHING was created or changed yet. The user can say \"create the first two\", \"create them\", \"apply the changes\", or \"don't create them yet\".\n1. Klára brunahólfun í kjallara — owner Anna Jónsdóttir (suggested — known contact, but not linked to this project) · due 15.01.2027 · priority high · depends on 1 existing task [P1.1]\n2. UPDATE \"Steypa í kjallara\" [e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e] — dueDate: 01.11.2026 → 15.12.2026; startDate: nothing → 09.12.2026; assignee: \"Anna Jónsdóttir\" → \"Anna Jónsdóttir\"; description: nothing → \"Steypa í kjallara skal ljúka 15. desember 2026. Ábyrgð á steypu er hjá Anna Jónsdóttir. Skiladagur færður frá 2026-11-01 (úreltur, verkþáttur stóð yfir tíma) í 2026-12-15 skv. fundargerð 006 (27.10.2026) og Verkefnalýsingu rev C, sem bera sömu dagsetningu. Lokið þegar steypa er fullunnin, prófanir/úttekt gerð og skilagögn afhent.\"\n   evidence: G9 - Hönnunarfundur - nr 006 - 20261027.docx (authoritative) — “Steypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð á steypu er hjá Anna Jónsdóttir.” | G9 - Verkefnalýsing - rev C.docx (authoritative) — “Steypa í kjallara: skiladagur 15. desember 2026.”\nDependencies are shown above; nothing is linked until you approve the plan.\nExisting tasks are shown as UPDATE lines with the original value, the proposed value and the source. A ⚠ line will be refused when you approve. Nothing is changed until you say so.\n1 owner is a model suggestion — confirm or correct it before approving; the app assigns nobody on its own.",
+    "toolNames": [
+      "list_tasks",
+      "list_knowledge_bases",
+      "propose_canonical_records",
+      "search_knowledge_base",
+      "propose_canonical_records"
+    ]
+  },
+  "afterApply": [
+    {
+      "id": "e56849ef-65a8-4aa8-bb6f-f3d539f5ea6e",
+      "title": "Steypa í kjallara",
+      "due": "2026-12-15",
+      "status": "todo",
+      "assignee": "Anna Jónsdóttir"
+    },
+    {
+      "id": "3d2420b2-76c3-4482-9397-db1d818f7ce3",
+      "title": "Burðarveggur",
+      "due": "2026-12-20",
+      "status": "in-progress",
+      "assignee": "Anna Jónsdóttir"
+    },
+    {
+      "id": "f79855f4-3106-4af6-be7d-8f0ccad9d1f8",
+      "title": "Gólfhellur",
+      "due": "2027-01-10",
+      "status": "todo",
+      "assignee": "Jón Jónsson"
+    },
+    {
+      "id": "aaa3afe3-e229-4aba-9d23-472e78545180",
+      "title": "Klára brunahólfun í kjallara",
+      "due": "2027-01-15",
+      "status": "todo",
+      "assignee": "Anna Jónsdóttir"
+    }
+  ],
+  "finishedAt": "2026-11-09T17:20:12.519Z"
+}

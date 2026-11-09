@@ -434,38 +434,14 @@ pub fn extract_docx_text(path: &std::path::Path) -> Result<String, String> {
         .read_to_string(&mut xml)
         .map_err(|e| format!("Failed to read document.xml: {}", e))?;
 
-    // Walk paragraph by paragraph: collect <w:t> text nodes, newline at </w:p>
-    let mut result = String::new();
-    let mut pos = 0;
-    while pos < xml.len() {
-        match xml[pos..].find("</w:p>") {
-            None => break,
-            Some(p_end) => {
-                let para = &xml[pos..pos + p_end];
-                let mut para_text = String::new();
-                let mut tp = 0;
-                while let Some(rel) = para[tp..].find("<w:t") {
-                    let t_start = tp + rel;
-                    if let Some(gt) = para[t_start..].find('>') {
-                        let content_start = t_start + gt + 1;
-                        if let Some(te) = para[content_start..].find("</w:t>") {
-                            para_text.push_str(&para[content_start..content_start + te]);
-                            tp = content_start + te + 6;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                if !para_text.trim().is_empty() {
-                    result.push_str(&para_text);
-                    result.push('\n');
-                }
-                pos += p_end + 6; // skip past </w:p>
-            }
-        }
-    }
+    // ONE DOCX walker for the whole application. This used to scan for
+    // `"<w:t"`, which also matches `<w:tblPr>`, `<w:tblStyle>`, `<w:tcPr>` and
+    // `<w:rPr>`; on a table-bearing document it swallowed raw OOXML between the
+    // tag and the next real `</w:t>` and stored it as the document's text. The
+    // attachment extractor already had the correct walker (`docx_lines`), which
+    // knows a table row is one line, that `<w:tab/>` is whitespace and that only
+    // a REAL `<w:t>` run is text. Reuse it rather than keeping two parsers.
+    let result = super::attachment::docx_plain_text(&xml);
 
     let trimmed = result.trim().to_string();
     if trimmed.is_empty() {
@@ -1886,6 +1862,105 @@ fn keyword_excerpt(content: &str, keywords: &[String], window_chars: usize) -> S
     out
 }
 
+/// Strip markup tags from legacy document text before keyword scoring or
+/// excerpting.
+///
+/// Documents imported before the DOCX extractor was fixed (`<w:t` matched
+/// `<w:tblPr>`, `<w:tcPr>`, `<w:rPr>`) still hold raw OOXML in
+/// `knowledge_base_documents.content`. Two live consequences on G9: a query for
+/// "Hönnunarfundur 006" scored old table-heavy `.docx` files because their rsid
+/// attributes contain "006", and the excerpt shown to Atlas was markup instead
+/// of the passage. Re-extraction repairs future uploads; this keeps the existing
+/// rows usable and honest now.
+///
+/// Deliberately conservative: only `<` followed by `/` or an ASCII letter starts
+/// a tag, so ordinary prose (`a < b`) is untouched. Text inside a tag is
+/// discarded and the tag boundary becomes a space.
+pub(crate) fn retrieval_text(content: &str) -> String {
+    retrieval_text_with_flag(content).0
+}
+
+/// The legacy-markup decision, together with the readable text.
+///
+/// `retrieval_text` repairs a polluted row so its passage can still be used as
+/// evidence. That repair must never CONCEAL the fact that the stored text was
+/// raw OOXML: the caller reports `legacyMarkupRepaired`, so a reader knows the
+/// row still needs re-extraction rather than believing the extractor produced
+/// that text. This returns `(text, had_markup)` from one scan, so the flag can
+/// never disagree with what was actually stripped.
+pub(crate) fn retrieval_text_with_flag(content: &str) -> (String, bool) {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    let mut had_markup = false;
+    loop {
+        let Some(at) = rest.find('<') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let starts_tag = after
+            .chars()
+            .next()
+            .map(|c| c == '/' || c.is_ascii_alphabetic())
+            .unwrap_or(false);
+        if !starts_tag {
+            out.push('<');
+            rest = after;
+            continue;
+        }
+        match after.find('>') {
+            Some(end) => {
+                // A tag boundary is whitespace, never a joined word.
+                had_markup = true;
+                out.push(' ');
+                rest = &after[end + 1..];
+            }
+            None => {
+                // An unclosed tag fragment: keep no markup.
+                had_markup = true;
+                break;
+            }
+        }
+    }
+    (out, had_markup)
+}
+
+/// Whether the legacy keyword branch may skip a document.
+///
+/// Two independent reasons, both required to avoid the two live defects:
+///
+///   1. DEDUPE — this very document is already in the result set through one of
+///      its chunks. Returning its whole-document row as well would show the same
+///      source twice and spend the caller's result budget on a duplicate.
+///      `already_represented` is computed per document, not from "any chunk hit
+///      exists", so naming a chunked document still reaches it when its own
+///      chunks did not match.
+///   2. RELEVANCE — the document has chunks, another branch already returned
+///      hits, and the query does not name it. It cannot be shown to be relevant.
+pub(crate) fn keyword_branch_may_skip(
+    already_represented: bool,
+    has_prior_results: bool,
+    has_chunks: bool,
+    name_matches_query: bool,
+) -> bool {
+    already_represented || (has_prior_results && has_chunks && !name_matches_query)
+}
+
+/// Is this query token useful for legacy keyword scoring?
+///
+/// The original `len() > 3` dropped every short meeting/document number ("006",
+/// "G9"), so a PM naming a document could not boost it. A digit-bearing token of
+/// at least TWO characters is therefore kept. A bare single digit is NOT: it
+/// would match nearly every document (a date, a measurement, an id fragment)
+/// and is the false-positive behaviour the length rule existed to prevent.
+pub(crate) fn is_keyword_token(token: &str) -> bool {
+    if token.len() > 3 {
+        return true;
+    }
+    token.len() >= 2 && token.chars().any(|c| c.is_ascii_digit())
+}
+
 #[command]
 pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json::Value, String> {
     println!("[KnowledgeBase] Query KB {} with: {}", id, query);
@@ -1912,6 +1987,10 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                 results.push(serde_json::json!({
                     "id": result.chunk_id,
                     "assetId": result.asset_id,
+                    // The ONE source identity this hit belongs to. The renderer
+                    // uses it to show one document once when a chunk hit and a
+                    // legacy whole-document row describe the same source.
+                    "documentKey": result.asset_id,
                     "name": result.section_title.unwrap_or_else(|| "Document Section".to_string()),
                     // `as i64` TRUNCATED a cosine similarity to an integer. Scores
                     // here are f64 in ~0.30..1.0 (the semantic search discards
@@ -1952,7 +2031,20 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
     let keywords: Vec<String> = query
         .to_lowercase()
         .split_whitespace()
-        .filter(|w| w.len() > 3)
+        // `is_keyword_token` keeps a short meeting/document number ("006", "G9")
+        // but not a bare single digit, which would match almost everything.
+        .filter(|w| is_keyword_token(w))
+        .map(|s| s.to_string())
+        .collect();
+
+    // The asset ids already represented by a chunk hit THIS query returned. A
+    // document appearing here must not also be emitted by the legacy whole-doc
+    // branch: one source, one result. Per document, because "some other
+    // document had a chunk hit" is not evidence that THIS one did.
+    let represented_assets: std::collections::HashSet<String> = results
+        .iter()
+        .filter_map(|r| r["assetId"].as_str())
+        .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
         .collect();
 
@@ -1963,12 +2055,15 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
         // and NO chunks, so it has never been searched semantically and must
         // stay in this branch. Checking for the asset rather than its chunks
         // hid every markdown brief in a notebook that also held one PDF.
-        let has_chunks = doc
+        let asset_id = doc
             .metadata
             .as_ref()
             .and_then(|m| m.get("assetId"))
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string());
+        let has_chunks = asset_id
+            .as_deref()
             .map(|asset_id| {
                 database::query(
                     "SELECT COUNT(*) FROM chunks WHERE asset_id = ?1",
@@ -1979,17 +2074,39 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                 .unwrap_or(false)
             })
             .unwrap_or(false);
-        if has_prior_results && has_chunks {
+        // This document is already in the result set through one of its chunks.
+        let already_represented = asset_id
+            .as_deref()
+            .map(|asset_id| represented_assets.contains(asset_id))
+            .unwrap_or(false);
+        // A document whose NAME matches the query is never skipped merely for
+        // having chunks. On the live G9 notebook the newer meetings are chunked
+        // PDFs while the older, table-heavy `.docx` files are legacy text, so
+        // once any chunk hit existed a query naming "Hönnunarfundur 006" could
+        // only score the older files — and their raw OOXML (rsid strings contain
+        // "006") outranked the real document.
+        let name_lower = doc.name.to_lowercase();
+        let name_matches_query = keywords.iter().any(|keyword| name_lower.contains(keyword));
+        if keyword_branch_may_skip(
+            already_represented,
+            has_prior_results,
+            has_chunks,
+            name_matches_query,
+        ) {
             continue;
         }
-        let content_lower = doc.content.to_lowercase();
+        // Score and excerpt the READABLE text, not stored OOXML from documents
+        // imported before the extractor was fixed. `legacy_markup` is reported,
+        // never hidden: the row still needs re-extraction.
+        let (document_text, legacy_markup) = retrieval_text_with_flag(&doc.content);
+        let content_lower = document_text.to_lowercase();
         let mut score = 0;
 
         for keyword in &keywords {
             if content_lower.contains(keyword) {
                 score += 1;
             }
-            if doc.name.to_lowercase().contains(keyword) {
+            if name_lower.contains(keyword) {
                 score += 2;
             }
         }
@@ -2009,18 +2126,29 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
             if still_live == 0 {
                 continue;
             }
-            results.push(serde_json::json!({
+            let mut hit = serde_json::json!({
                 "id": doc.id,
+                // The same identity a chunk of this source carries, so the two
+                // branches cannot present one source as two documents.
+                "documentKey": doc.id,
                 "name": doc.name,
                 "score": score,
                 // Show the passage that matched, not the document's opening
                 // paragraph — the opening 200 chars almost never contain it.
-                "preview": keyword_excerpt(&doc.content, &keywords, 600),
+                // Excerpted from the markup-free text so a legacy DOCX cannot
+                // return `<w:tblPr>…` as evidence.
+                "preview": keyword_excerpt(&document_text, &keywords, 600),
                 // Every hit says how it was found — including the legacy
                 // document branch, so no caller has to infer it.
                 "matchType": "keyword",
                 "source": "legacy_document"
-            }));
+            });
+            // A repaired row is still a polluted row. Say so, so the text being
+            // readable is never mistaken for a successful extraction.
+            if legacy_markup {
+                hit["legacyMarkupRepaired"] = serde_json::Value::Bool(true);
+            }
+            results.push(hit);
         }
     }
 
@@ -3799,6 +3927,147 @@ pub async fn knowledgebase_semantic_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Notebook DOCX extractor used to scan for `"<w:t"`, which also matches
+    /// `<w:tblPr>`, `<w:tblStyle>`, `<w:tcPr>` and `<w:rPr>`. On a table-bearing
+    /// document the stored text was the visible paragraph plus raw OOXML, and
+    /// retrieval returned those fragments to Atlas as evidence. This is the
+    /// exact shape of the live G9 documents (`<w:tblPr><w:tblStyle w:val=…`).
+    #[test]
+    fn docx_extraction_never_stores_raw_ooxml() {
+        use std::io::Write;
+        use zip::write::FileOptions;
+
+        let xml = concat!(
+            "<w:document><w:body>",
+            "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\"/></w:tblPr>",
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"5000\"/></w:tcPr>",
+            "<w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr>",
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>Verkþáttur</w:t></w:r></w:p>",
+            "</w:tc><w:tc><w:p><w:r><w:t>Ábyrgð</w:t></w:r></w:p></w:tc></w:tr>",
+            "<w:tr><w:tc><w:p><w:r><w:t>Skiladagur</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:p><w:r><w:t>2026-10-27</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+            "<w:p><w:r><w:t>Lokaorð</w:t></w:r></w:p>",
+            "</w:body></w:document>"
+        );
+
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let opts: FileOptions<()> = FileOptions::default();
+            zip.start_file("[Content_Types].xml", opts).unwrap();
+            zip.write_all(b"<Types/>").unwrap();
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let mut path = std::env::temp_dir();
+        path.push(format!("gn_docx_extract_test_{}.docx", uuid::Uuid::new_v4()));
+        std::fs::write(&path, buf.into_inner()).unwrap();
+        let text = extract_docx_text(&path).expect("DOCX should extract");
+        let _ = std::fs::remove_file(&path);
+
+        assert!(text.contains("Verkþáttur"), "{}", text);
+        assert!(text.contains("Ábyrgð"), "{}", text);
+        assert!(text.contains("Skiladagur"), "{}", text);
+        assert!(text.contains("2026-10-27"), "a date must survive: {}", text);
+        assert!(text.contains("Lokaorð"), "{}", text);
+        // Order is the document's order: table rows first, then the paragraph.
+        assert!(
+            text.find("Verkþáttur").unwrap() < text.find("Lokaorð").unwrap(),
+            "document order was not preserved: {}",
+            text
+        );
+        assert!(
+            text.find("Skiladagur").unwrap() < text.find("Lokaorð").unwrap(),
+            "table rows were not kept before the following paragraph: {}",
+            text
+        );
+        assert!(
+            !text.contains("<w:"),
+            "raw OOXML leaked into document text: {}",
+            text
+        );
+        assert!(!text.contains("tblPr"), "{}", text);
+        assert!(!text.contains("tcPr"), "{}", text);
+        assert!(!text.contains("rPr"), "{}", text);
+    }
+
+    /// Legacy rows imported before the DOCX fix still contain raw OOXML.
+    /// Retrieval must score and excerpt readable text, never markup. The live
+    /// query "Hönnunarfundur 006" scored old tables because their rsid
+    /// attributes contain "006".
+    #[test]
+    fn retrieval_text_strips_ooxml_but_not_ordinary_prose() {
+        let polluted = concat!(
+            "Verkefnalýsing\n",
+            "<w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\"/></w:tblPr>\n",
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"5000\"/></w:tcPr>Hönnunarfundur 006</w:tc></w:tr>\n"
+        );
+        let cleaned = retrieval_text(polluted);
+        assert!(cleaned.contains("Verkefnalýsing"), "{}", cleaned);
+        assert!(cleaned.contains("Hönnunarfundur 006"), "{}", cleaned);
+        assert!(!cleaned.contains("<w:"), "{}", cleaned);
+        assert!(!cleaned.contains("tblPr"), "{}", cleaned);
+        assert!(!cleaned.contains("tcPr"), "{}", cleaned);
+        assert!(
+            !cleaned.contains("w:val"),
+            "an attribute leaked into retrieval text: {}",
+            cleaned
+        );
+
+        // Ordinary comparison prose is not markup.
+        assert_eq!(retrieval_text("fall a < b, c > d"), "fall a < b, c > d");
+        // An unclosed tag fragment is dropped rather than shown as text.
+        assert_eq!(retrieval_text("text <w:tblPr rest"), "text ");
+    }
+
+    /// A chunked document may be skipped by the legacy keyword branch only when
+    /// the query does not NAME it, and a document already represented by its
+    /// OWN chunk is always skipped. The newer G9 meetings are chunked PDFs; the
+    /// older table-heavy DOCX files are legacy text and dominated the top 10.
+    #[test]
+    fn a_named_document_is_never_starved_by_a_chunk_hit() {
+        // Already represented by its own chunk: dedupe wins even when named.
+        assert!(keyword_branch_may_skip(true, true, true, true));
+        assert!(keyword_branch_may_skip(true, false, false, true));
+        // NOT represented: a named chunked document is still reachable.
+        assert!(!keyword_branch_may_skip(false, true, true, true));
+        // NOT represented, unnamed, chunks, other hits: not relevant.
+        assert!(keyword_branch_may_skip(false, true, true, false));
+        // No prior results: always search the legacy text.
+        assert!(!keyword_branch_may_skip(false, false, true, false));
+        assert!(!keyword_branch_may_skip(false, true, false, false));
+    }
+
+    /// A short digit-bearing token is a meeting/document number; a bare single
+    /// digit is not, because it would match almost every document.
+    #[test]
+    fn short_numeric_identifiers_are_keywords_but_a_bare_digit_is_not() {
+        assert!(is_keyword_token("006"));
+        assert!(is_keyword_token("005"));
+        assert!(is_keyword_token("g9"));
+        assert!(is_keyword_token("2026"));
+        assert!(!is_keyword_token("6"));
+        assert!(!is_keyword_token("nr"));
+        assert!(!is_keyword_token("a"));
+    }
+
+    /// The repair flag comes from the SAME scan that strips the markup, so a
+    /// readable legacy passage can never be presented as a clean extraction.
+    #[test]
+    fn legacy_markup_repair_is_reported() {
+        let (clean, had_markup) = retrieval_text_with_flag("Venjulegur texti");
+        assert_eq!(clean, "Venjulegur texti");
+        assert!(!had_markup);
+
+        let (cleaned, had_markup) =
+            retrieval_text_with_flag("<w:tblPr><w:t>Verkþáttur</w:t></w:tblPr>");
+        assert!(had_markup, "raw OOXML must be reported");
+        assert!(cleaned.contains("Verkþáttur"), "{}", cleaned);
+        assert!(!cleaned.contains("<w:"), "{}", cleaned);
+    }
 
     /// A restored backup carries the document text and chunks but NOT the
     /// derived embeddings, so retrieval falls back to keyword matching. The

@@ -1377,8 +1377,17 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'list_knowledge_bases',
       description:
-        'List the notebooks (document collections) that exist, with their ids. Call this when you need a knowledgeBaseId for search_knowledge_base and the user has not named one.',
-      parameters: { type: 'object', properties: {} },
+        "List the notebooks (document collections) that exist, with their ids and how many documents each holds. Pass projectId to list ONLY the notebooks linked to that project — this is the project-scoped form, and it is the one to use when the user asks what a project has in its Notebook or wants you to work from 'the new documents'. Omit projectId only when the user has not named a project and you need the portfolio catalogue.",
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: {
+            type: 'string',
+            description:
+              'Project ID or name — lists only the notebooks linked to that project, with their document counts and newest document date.',
+          },
+        },
+      },
     },
   },
   {
@@ -1447,7 +1456,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'propose_canonical_records',
       description:
-        'Propose register records (RFIs, risks, tasks, deliverables, submittals, transmittals or change orders) WITHOUT creating them. Use when the user asks you to suggest, draft or list records you would raise. Returns a proposal set the user can later accept with "create the first two" / "create them". Never call create_* as well.',
+        'Propose register records (RFIs, risks, tasks, deliverables, submittals, transmittals or change orders) WITHOUT creating them. Use when the user asks you to suggest, draft or list records you would raise, or to reconcile a project against newly uploaded documents. Returns a proposal set the user can later accept with "create the first two" / "create them" / "apply the changes". Never call create_* as well.',
       parameters: {
         type: 'object',
         properties: {
@@ -1460,11 +1469,49 @@ const CHAT_TOOLS: ToolSchema[] = [
           items: {
             type: 'array',
             description:
-              'The proposed records. Each item is an object of create_* arguments (e.g. for an RFI: subject, question, sentTo). Nothing is created until the user accepts.',
+              'The proposed NEW records. Each item is an object of create_* arguments (e.g. for an RFI: subject, question, sentTo). Nothing is created until the user accepts.',
             items: { type: 'object' },
           },
+          updates: {
+            type: 'array',
+            description:
+              'Changes to EXISTING records, reviewed separately by the user. Supported for the task register only. Provide ONLY the fields that must change, the exact existing task, and the source evidence. Nothing is changed until the user accepts. Never put an update in `items`: that would create a duplicate row.',
+            items: {
+              type: 'object',
+              properties: {
+                targetId: { type: 'string', description: 'The existing task id (preferred).' },
+                targetName: { type: 'string', description: 'The exact existing task title, when no id is available.' },
+                changes: {
+                  type: 'object',
+                  description:
+                    'ONLY the fields to change: title, status, priority, assignee, dueDate, startDate, description, dependencies, tags, estimatedHours. A status may not be set to done/archived from a document statement.',
+                },
+                evidence: {
+                  type: 'array',
+                  description: 'At least one source document and the verbatim supporting excerpt.',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      documentId: { type: 'string', description: 'Notebook document id or asset id.' },
+                      documentName: { type: 'string', description: 'The document name, if the id is not known.' },
+                      excerpt: { type: 'string', description: 'The verbatim passage that supports the change.' },
+                      sourceClass: {
+                        type: 'string',
+                        enum: ['authoritative', 'conflicting', 'unverified'],
+                        description: 'Whether the source is authoritative, conflicting with another source, or unverified.',
+                      },
+                    },
+                  },
+                },
+              },
+              required: ['changes'],
+            },
+          },
         },
-        required: ['register', 'items'],
+        // At least one of `items` / `updates` is required in practice; the
+        // handler refuses an empty call with its reason, so the schema does not
+        // force a model to invent a create item just to propose an update.
+        required: ['register'],
       },
     },
   },
@@ -1473,7 +1520,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'apply_workflow_proposals',
       description:
-        'Apply the user\'s accepted selection from the active proposal set — create exactly the proposed records they asked for ("create the first two", "create them"). The selection is resolved by the application from the user\'s own message. Already-created items are never duplicated.',
+        'Apply the user\'s accepted selection from the active proposal set — create exactly the proposed NEW records and apply exactly the reviewed changes to EXISTING rows ("create the first two", "create them", "apply the changes"). The selection is resolved by the application from the user\'s own message. Already-created items are never duplicated, and an existing-row change is re-checked and read back.',
       parameters: {
         type: 'object',
         properties: {

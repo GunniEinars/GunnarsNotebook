@@ -732,3 +732,43 @@ describe('3.76.0 ownership boundary — app receipts are evidence, not claims', 
     expect(editTurn('Ég hef uppfært „Execution plan“ til að endurspegla þessa staðfestingu.').fabricated).toBe(false);
   });
 });
+
+describe('claimCheck — a reviewed proposal is not an unattempted write', () => {
+  const MESSAGE = 'Uppfærðu verkefnið með nýjum skjölum.';
+  const PROPOSAL_ANSWER =
+    'Ég hef tekið saman 3 tillögur að breytingum. Ekkert verður framkvæmt fyrr en þú samþykkir.';
+  const call = (proposalRecorded: boolean) =>
+    checkTurnClaim({
+      intent: classifyTurn(MESSAGE),
+      modelText: PROPOSAL_ANSWER,
+      appliedTools: [],
+      executedTools: ['list_tasks', 'search_knowledge_base', 'propose_canonical_records'],
+      proposalRecorded,
+    });
+
+  it('the live reconciliation turn is a write request', () => {
+    expect(classifyTurn(MESSAGE).verb).toBe('write');
+  });
+
+  it('recording a proposal set suppresses ONLY the unattempted verdict', () => {
+    const v = call(true);
+    expect(v.unattempted).toBe(false);
+    expect(v.fabricated).toBe(false);
+    expect(v.announcedOnly).toBe(false);
+  });
+
+  it('WITHOUT the signal the same turn is corrected (the live 2026-11-09 defect)', () => {
+    expect(call(false).unattempted).toBe(true);
+  });
+
+  it('a completed-change claim is still fabricated even when a proposal was recorded', () => {
+    const v = checkTurnClaim({
+      intent: classifyTurn(MESSAGE),
+      modelText: 'Done — updated RFI #1024, status changed to closed.',
+      appliedTools: [],
+      executedTools: ['propose_canonical_records'],
+      proposalRecorded: true,
+    });
+    expect(v.fabricated).toBe(true);
+  });
+});

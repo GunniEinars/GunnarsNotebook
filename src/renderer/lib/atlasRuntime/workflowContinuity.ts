@@ -94,16 +94,52 @@ export interface StructuredReferent {
 
 export type ProposalItemState = 'proposed' | 'selected' | 'dismissed' | 'applied';
 
+/**
+ * What the source says about a proposed change. Only `authoritative` text may
+ * drive a status change; `conflicting` is never applied (both sources are shown)
+ * and `unverified` is reviewable but is not evidence of authority.
+ */
+export type ProposalEvidenceSource = 'authoritative' | 'conflicting' | 'unverified';
+
+export interface ProposalEvidence {
+  documentId?: string;
+  documentName?: string;
+  /** The verbatim supporting passage, bounded. */
+  excerpt?: string;
+  sourceClass: ProposalEvidenceSource;
+}
+
+/**
+ * A proposal item either CREATES a record or UPDATES one existing row.
+ *
+ * An update carries the canonical target and the fields to change; it is never
+ * a free-form payload. `currentValues` and `baseUpdatedAt` are captured from the
+ * row when the plan is prepared, so the apply can refuse a stale plan rather
+ * than silently overwrite a change made in between.
+ */
 export interface ProposalItem {
   itemId: string;
-  /** The register/kind this proposal would create. */
+  /** The register/kind this proposal would create/update. */
   kind: string;
   title: string;
-  /** Canonical create args — the ONLY thing later applied. No prose, no model. */
+  /** Canonical create args (create) or the requested FIELDS to change (update). */
   payload: Record<string, unknown>;
   sourceIds?: string[];
   state: ProposalItemState;
-  /** Set only after a successful canonical create; the app assigns it. */
+  /** `create` when absent — every older persisted set keeps its meaning. */
+  action?: 'create' | 'update';
+  /** Update only: the app-resolved canonical row. */
+  targetId?: string;
+  targetName?: string;
+  /** Update only: the source evidence for each proposed value. */
+  evidence?: ProposalEvidence[];
+  /** Update only: the row's values when the plan was prepared. */
+  currentValues?: Record<string, unknown>;
+  /** Update only: optimistic-concurrency stamp from the resolved row. */
+  baseUpdatedAt?: number;
+  /** Update only: app-authored reasons this item must be refused on apply. */
+  reviewProblems?: string[];
+  /** Set only after a successful canonical create/update; the app assigns it. */
   appliedRef?: CanonicalRef;
   appliedAt?: number;
   /** A truthful, app-authored reason when an apply was refused. */
@@ -207,6 +243,44 @@ function sanitizeSourceIds(ids: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+const EVIDENCE_SOURCES: ReadonlySet<ProposalEvidenceSource> = new Set([
+  'authoritative',
+  'conflicting',
+  'unverified',
+]);
+
+/**
+ * Evidence is DATA. It is bounded and its source class is a closed vocabulary;
+ * an unknown class degrades to `unverified` (never to `authoritative`).
+ */
+function sanitizeEvidence(raw: unknown): ProposalEvidence[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ProposalEvidence[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const sourceClass = EVIDENCE_SOURCES.has(e.sourceClass as ProposalEvidenceSource)
+      ? (e.sourceClass as ProposalEvidenceSource)
+      : 'unverified';
+    const documentId = str(e.documentId, 120);
+    const documentName = str(e.documentName, MAX_ITEM_TITLE_CHARS);
+    const excerpt = str(e.excerpt, 300);
+    if (!documentId && !documentName && !excerpt) continue;
+    out.push({ documentId, documentName, excerpt, sourceClass });
+    if (out.length >= 5) break;
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeProblems(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .map((v) => str(v, MAX_SUMMARY_CHARS))
+    .filter((v): v is string => !!v)
+    .slice(0, 6);
+  return out.length ? out : undefined;
+}
+
 // ── Parsing a persisted state (fail closed: anything unreadable is ignored) ──
 
 const REFERENT_KINDS: ReadonlySet<ReferentKind> = new Set([
@@ -248,6 +322,7 @@ function parseItem(raw: any): ProposalItem | null {
       ? raw.state
       : 'proposed';
   const appliedRef = sanitizeRefs(raw.appliedRef ? [raw.appliedRef] : undefined);
+  const action = raw.action === 'update' ? 'update' : raw.action === 'create' ? 'create' : undefined;
   return {
     itemId: raw.itemId,
     kind: raw.kind,
@@ -255,6 +330,13 @@ function parseItem(raw: any): ProposalItem | null {
     payload: sanitizePayload(raw.payload),
     sourceIds: sanitizeSourceIds(raw.sourceIds),
     state,
+    action,
+    targetId: str(raw.targetId, 120),
+    targetName: str(raw.targetName, MAX_ITEM_TITLE_CHARS),
+    evidence: sanitizeEvidence(raw.evidence),
+    currentValues: raw.currentValues ? sanitizePayload(raw.currentValues) : undefined,
+    baseUpdatedAt: Number(raw.baseUpdatedAt) || undefined,
+    reviewProblems: sanitizeProblems(raw.reviewProblems),
     appliedRef: appliedRef?.[0],
     appliedAt: Number(raw.appliedAt) || undefined,
     failReason: str(raw.failReason, MAX_SUMMARY_CHARS),
@@ -401,6 +483,14 @@ export interface ProposalItemInput {
   title: string;
   payload: Record<string, unknown>;
   sourceIds?: string[];
+  /** Absent means `create` (every older caller keeps its meaning). */
+  action?: 'create' | 'update';
+  targetId?: string;
+  targetName?: string;
+  evidence?: ProposalEvidence[];
+  currentValues?: Record<string, unknown>;
+  baseUpdatedAt?: number;
+  reviewProblems?: string[];
 }
 
 export interface RecordProposalSetInput {
@@ -421,14 +511,24 @@ export function recordProposalSet(
 ): { state: WorkflowContinuityState; set: ProposalSet } {
   const now = input.now ?? Date.now();
   const setId = input.replaceSetId ?? `P${state.nextId}`;
-  const items: ProposalItem[] = input.items.slice(0, MAX_ITEMS_PER_SET).map((item, index) => ({
-    itemId: `${setId}.${index + 1}`,
-    kind: str(item.kind, 40) ?? input.kind,
-    title: str(item.title, MAX_ITEM_TITLE_CHARS) ?? '',
-    payload: sanitizePayload(item.payload),
-    sourceIds: sanitizeSourceIds(item.sourceIds),
-    state: 'proposed',
-  }));
+  const items: ProposalItem[] = input.items.slice(0, MAX_ITEMS_PER_SET).map((item, index) => {
+    const action = item.action === 'update' ? 'update' : undefined;
+    return {
+      itemId: `${setId}.${index + 1}`,
+      kind: str(item.kind, 40) ?? input.kind,
+      title: str(item.title, MAX_ITEM_TITLE_CHARS) ?? '',
+      payload: sanitizePayload(item.payload),
+      sourceIds: sanitizeSourceIds(item.sourceIds),
+      state: 'proposed',
+      ...(action ? { action } : {}),
+      targetId: str(item.targetId, 120),
+      targetName: str(item.targetName, MAX_ITEM_TITLE_CHARS),
+      evidence: sanitizeEvidence(item.evidence),
+      currentValues: item.currentValues ? sanitizePayload(item.currentValues) : undefined,
+      baseUpdatedAt: Number(item.baseUpdatedAt) || undefined,
+      reviewProblems: sanitizeProblems(item.reviewProblems),
+    };
+  });
   if (items.length === 0) {
     return { state, set: { setId, kind: input.kind, createdAt: now, version: 1, items: [] } };
   }
@@ -956,7 +1056,10 @@ export function renderWorkflowForPrompt(
             : item.state === 'selected'
               ? 'selected'
               : 'proposed';
-      lines.push(`  ${index + 1}. ${item.itemId} "${cut(item.title, 80)}" (${stateLabel})`);
+      const actionLabel = item.action === 'update' ? 'UPDATE existing' : 'create';
+      lines.push(
+        `  ${index + 1}. ${item.itemId} "${cut(item.title, 80)}" (${actionLabel}; ${stateLabel})`
+      );
     });
   }
   const block = lines.join('\n');
@@ -991,14 +1094,14 @@ export function renderResumeSummary(
     const open = openProposalItems(set).length;
     const applied = appliedProposalItems(set).length;
     parts.push(
-      `Outstanding proposal set ${set.setId}: ${set.items.length} proposed ${set.kind}, ${applied} already created, ${open} not yet created.`
+      `Outstanding proposal set ${set.setId}: ${set.items.length} proposed ${set.kind}, ${applied} already applied, ${open} not yet applied.`
     );
     const titles = openProposalItems(set)
       .slice(0, 5)
       .map((i, idx) => `${idx + 1}. ${cut(i.title, 80)}`)
       .join(' ');
-    if (titles) parts.push(`Not yet created: ${titles}`);
+    if (titles) parts.push(`Not yet applied: ${titles}`);
   }
-  parts.push('No previous approval is in force — creating anything needs a fresh instruction.');
+  parts.push('No previous approval is in force — creating or changing anything needs a fresh instruction.');
   return parts.join(' ');
 }

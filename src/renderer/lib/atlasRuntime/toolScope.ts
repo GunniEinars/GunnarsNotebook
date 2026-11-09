@@ -76,6 +76,10 @@ const PROJECT_READ: ReadonlySet<string> = new Set([
   'compare_cost_estimates',
   'reconcile_estimate',
   'search_knowledge_base',
+  // Project-scoped form lists only the notebooks linked to ONE project. The
+  // portfolio form (no projectId) is only reachable when the turn is not
+  // project-scoped, so a project cloud grant can never enumerate every project.
+  'list_knowledge_bases',
   'list_vision_assets',
   'propose_canonical_records',
   'list_transmittals',
@@ -167,7 +171,6 @@ const PORTFOLIO_READ: ReadonlySet<string> = new Set([
   'list_projects',
   'global_search',
   'get_dashboard_insights',
-  'list_knowledge_bases',
   'list_contacts',
   'check_calendar',
   'fetch_inbox',

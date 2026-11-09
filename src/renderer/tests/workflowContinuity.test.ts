@@ -451,3 +451,43 @@ describe('workflowContinuity — rendering and diagnostics', () => {
     expect(line).not.toContain('Confirm wall');
   });
 });
+
+describe('continuityTurn — a natural approval of the reviewed CHANGES', () => {
+  const decide = (message: string, state: ReturnType<typeof withRfis>['state']) =>
+    decideContinuityTurn({ message, intent: classifyTurn(message), state, activeProjectId: P1 });
+
+  it('applies "Já, framkvæmdu breytingarnar sem eru staðfestar." (live 2026-11-09)', () => {
+    const { state } = withRfis();
+    const d = decide('Já, framkvæmdu breytingarnar sem eru staðfestar.', state);
+    expect(d.mode).toBe('apply');
+    expect(d.itemIds).toEqual(['P1.1', 'P1.2', 'P1.3']);
+  });
+
+  it('applies "Apply the changes." / "Staðfestu breytingarnar."', () => {
+    const { state } = withRfis();
+    expect(decide('Apply the changes.', state).mode).toBe('apply');
+    expect(decide('Staðfestu breytingarnar.', state).mode).toBe('apply');
+  });
+
+  it('does NOT turn an unrelated change request into an apply', () => {
+    const { state } = withRfis();
+    // "Breyttu verkþætti 5" names a specific row; it must reach the model.
+    expect(decide('Breyttu verkþætti 5.', state).mode).not.toBe('apply');
+    // "Gerðu breytingar á skránni" is not an approval of the pending set.
+    expect(decide('Gerðu breytingar á skránni.', state).mode).not.toBe('apply');
+  });
+
+  it('NEVER applies a denial ("Ekki framkvæma neitt ennþá") — live 2026-11-09', () => {
+    const { state } = withRfis();
+    for (const denial of [
+      'Ekki framkvæma neitt ennþá. Bíddu með breytingarnar.',
+      'Do not apply the changes yet.',
+      'Don’t execute the changes.',
+      'Bíddu — ekki samþykkja breytingarnar.',
+    ]) {
+      const d = decide(denial, state);
+      expect(d.mode, denial).not.toBe('apply');
+      expect(d.mode, denial).not.toBe('dismiss');
+    }
+  });
+});

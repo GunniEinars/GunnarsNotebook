@@ -275,6 +275,20 @@ export interface ClaimCheckInput {
    */
   executedTools?: string[];
   /**
+   * Did the turn record a REVIEWED PROPOSAL SET?
+   *
+   * A write-shaped request can legitimately end in a reviewable plan when the
+   * application routes it through `propose_canonical_records` (reconciliation,
+   * "suggest three RFIs", a generated task plan). That is not an unattempted
+   * write: the user's next turn approves it. Without this signal the
+   * `unattempted` verdict replaced a correct plan with "you asked for a change
+   * but I only fetched information" — observed live 2026-11-09.
+   *
+   * It suppresses ONLY `unattempted`. A completed-change claim with no applied
+   * write is still `fabricated`, and an imminent one is still `announcedOnly`.
+   */
+  proposalRecorded?: boolean;
+  /**
    * Verified writes from EARLIER in this conversation, persisted on assistant
    * messages (`appliedWrites`). A question turn — "did you update RFI-031?" —
    * is answered truthfully against these, so a real write is never corrected
@@ -897,7 +911,12 @@ function checkTurnClaimCore(input: ClaimCheckInput): ClaimVerdict {
     }
 
     const attempted = (input.executedTools ?? []).some(isWriteTool);
-    if (input.intent.verb === 'write' && !attempted && !alreadySaysUnchanged()) {
+    if (
+      input.intent.verb === 'write' &&
+      !attempted &&
+      !input.proposalRecorded &&
+      !alreadySaysUnchanged()
+    ) {
       return {
         fabricated: false,
         announcedOnly: false,
@@ -1005,7 +1024,7 @@ function checkTurnClaimCore(input: ClaimCheckInput): ClaimVerdict {
   if (input.intent.verb === 'write') {
     const attempted = (input.executedTools ?? []).some(isWriteTool);
     const applied = writeEvidence.length > 0;
-    if (!attempted && !applied && !alreadySaysUnchanged()) {
+    if (!attempted && !applied && !input.proposalRecorded && !alreadySaysUnchanged()) {
       return {
         fabricated: false,
         announcedOnly: false,

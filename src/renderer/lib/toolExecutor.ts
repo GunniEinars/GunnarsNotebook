@@ -34,6 +34,7 @@ import {
 import type { TurnCloudAuthorization } from './cloudConsent';
 import { isWriteOperationName } from './writePredicate';
 import { toolScopeFor } from './atlasRuntime/toolScope';
+import { dedupeRetrievalMatches } from './retrievalRanking';
 import { cancellationRefusal, type CancellationToken } from './autonomousAgent/cancellation';
 import {
   blockMutationForProjectId,
@@ -107,6 +108,12 @@ import {
   type RetrievedDocument,
 } from './evidence/retrievalProvenance';
 import { normalizeTaskStatus, TASK_STATUSES, TASK_STATUS_ALIASES } from './taskStatus';
+import {
+  isTaskUpdateStale,
+  resolveTaskUpdateProposal,
+  taskUpdateArgs,
+  verifyTaskUpdateApplied,
+} from './atlasRuntime/reconciliationUpdates';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
 import { mergeProjectProfile, getProjectProfile } from './projectProfile';
@@ -3953,6 +3960,24 @@ function normaliseForRef(text: unknown): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * How a proposed update's original/proposed value is shown in the review.
+ * Dates are rendered as DATES (the repo's date rule), never as raw epoch
+ * milliseconds, and strings are quoted so an empty value is visible.
+ */
+function formatProposalFieldValue(field: string, value: unknown): string {
+  if (value === undefined || value === null || value === '') return 'nothing';
+  if (field === 'dueDate' || field === 'startDate') {
+    const ms =
+      typeof value === 'number'
+        ? value
+        : (parseIsoDay(String(value)) ?? Date.parse(String(value)));
+    if (Number.isFinite(ms)) return formatDate(ms as number);
+  }
+  if (typeof value === 'string') return `"${value}"`;
+  return JSON.stringify(value);
 }
 
 /** A trimmed non-empty project id, or `undefined`. */
@@ -8586,18 +8611,13 @@ export class ToolExecutor {
           // Sort by score (descending)
           allMatches.sort((a, b) => b.score - a.score);
 
-          // Take top 10 unique results
-          const uniqueMatches = [];
-          const seenDocs = new Set();
-
-          for (const match of allMatches) {
-            if (!seenDocs.has(match.id || match.name)) {
-              // Use name as fallback key if id missing
-              seenDocs.add(match.id || match.name);
-              uniqueMatches.push(match);
-              if (uniqueMatches.length >= 10) break;
-            }
-          }
+          // ONE source, ONE result, and no single document may fill the budget.
+          // A chunked document used to appear again as its own legacy row, and
+          // a long document's chunks could occupy every slot while another
+          // selected notebook contributed nothing. The ranking rule lives in
+          // `retrievalRanking.ts` (pure, guarded) so this path and any future
+          // caller cannot disagree about what "one document" means.
+          const uniqueMatches = dedupeRetrievalMatches(allMatches);
 
           if (uniqueMatches.length > 0) {
             // CLASSIFY BEFORE RENDER (architecture §23). Each result's owning
@@ -8634,6 +8654,13 @@ export class ToolExecutor {
               if (r.source === 'semantic_chunk') metadata.push('semantic search');
               if (r.source === 'keyword_chunk') metadata.push('keyword search');
               if (r.source === 'legacy_document') metadata.push('keyword search');
+              // A legacy row whose stored text was raw OOXML stays polluted;
+              // the passage is readable because retrieval repaired the markup.
+              // Say so, so readable text is never mistaken for a clean
+              // extraction and the re-extraction repair is not forgotten.
+              if (r.legacyMarkupRepaired === true) {
+                metadata.push('legacy text repaired from stored markup — re-extract this source');
+              }
 
               const metaLine = metadata.length > 0 ? ` (${metadata.join(', ')})` : '';
 
@@ -8738,7 +8765,69 @@ export class ToolExecutor {
           return { content: 'Notification delivery status unknown.', metadata: { isError: true } };
         }
 
-        case 'list_knowledge_bases':
+        case 'list_knowledge_bases': {
+          // Project-scoped form. Under a project-cloud grant the egress gate
+          // injects `projectId`, so this can never enumerate another project's
+          // notebooks; the global list below is reachable only when the turn is
+          // not project-scoped (portfolio/local).
+          const requestedProject =
+            toolCall.args.projectId || context?.namedProjectId || context?.projectId;
+          if (requestedProject) {
+            const projectId = await this.resolveProjectId(requestedProject);
+            if (!projectId) {
+              return {
+                content:
+                  `Error: could not resolve "${String(requestedProject)}" to a project, ` +
+                  'so its linked notebooks were not listed. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            const linked =
+              (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', projectId)) || [];
+            if (linked.length === 0) {
+              return {
+                content:
+                  'No notebooks are linked to this project. Nothing was changed. ' +
+                  'Link a notebook to the project, or upload the documents into one first.',
+              };
+            }
+            const rows = await Promise.all(
+              linked.map(async (kb: any) => {
+                let docs: any[] = [];
+                try {
+                  docs = (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kb.id)) || [];
+                } catch {
+                  docs = [];
+                }
+                const newest = docs.reduce(
+                  (acc: number, d: any) => Math.max(acc, Number(d?.updatedAt || d?.createdAt || 0)),
+                  0
+                );
+                return {
+                  id: String(kb.id),
+                  name: String(kb.name ?? '(unnamed)'),
+                  count: docs.length,
+                  newest,
+                };
+              })
+            );
+            rows.sort((a, b) => b.newest - a.newest);
+            return {
+              content:
+                `Found ${rows.length} notebook(s) linked to this project:\n` +
+                rows
+                  .map(
+                    (r) =>
+                      `- ${r.name} (ID: ${r.id}) — ${r.count} document(s)` +
+                      (r.newest > 0
+                        ? `, newest ${new Date(r.newest).toISOString().slice(0, 10)}`
+                        : '')
+                  )
+                  .join('\n') +
+                '\nTo read them, call search_knowledge_base with this project as projectId. ' +
+                'A notebook can be linked to the project and still hold documents the registers do not.',
+            };
+          }
           result = await tauriAdapter.invoke<any>('knowledgebase:list', undefined);
           if (!result || result.length === 0) return { content: 'No knowledge bases found.' };
           return {
@@ -8746,6 +8835,7 @@ export class ToolExecutor {
               `Found ${result.length} knowledge bases:\n` +
               result.map((kb: any) => `- ${kb.name} (ID: ${kb.id})`).join('\n'),
           };
+        }
 
         case 'get_knowledge_base': {
           const allKbs = (await tauriAdapter.invoke<any>('knowledgebase:list', undefined)) || [];
@@ -9875,7 +9965,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           const rawItems = Array.isArray(toolCall.args?.items) ? toolCall.args.items : [];
-          if (rawItems.length === 0) {
+          const rawUpdates = Array.isArray(toolCall.args?.updates) ? toolCall.args.updates : [];
+          if (rawItems.length === 0 && rawUpdates.length === 0) {
             return { content: 'Error: no proposal items were provided. Nothing was changed.', metadata: { notApplied: true } };
           }
           const proposalItems = rawItems
@@ -9894,27 +9985,31 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               };
             })
             .filter((i: { title: string; payload: Record<string, unknown> }) => i.title !== '(untitled)' || Object.keys(i.payload).length > 1);
-          if (proposalItems.length === 0) {
+          if (proposalItems.length === 0 && rawUpdates.length === 0) {
             return { content: 'Error: every proposal item was empty. Nothing was changed.', metadata: { notApplied: true } };
           }
           const convId = context?.sessionId || 'default';
           const proposalProjectId = context?.projectId ?? context?.namedProjectId ?? context?.lastCreatedProjectId;
-          const baseState = (await loadWorkflowState(convId)) ?? emptyWorkflowState();
-          const recorded = recordProposalSet(baseState, {
-            kind: regKey,
-            objective: typeof toolCall.args?.objective === 'string' ? toolCall.args.objective : undefined,
-            items: proposalItems,
-            sourceTurnId: context?.turnId,
-            projectId: proposalProjectId,
-          });
-          let nextState = recorded.state;
-          let proposalSet = recorded.set;
-          // Contacts are read once for a task plan: they are evidence for the
-          // owner PROVENANCE shown below, never a source of responsibility.
-          // A failed read is remembered as unavailable, not as "no contacts".
+          const planProjectId = String(proposalProjectId ?? '').trim();
+          // A task plan's review and its EXISTING-row updates both need the same
+          // project-scoped reads. Read them once, before recording, so an update
+          // is bound to a real row and the review shows the row it names.
+          let planTasks: any[] = [];
+          let planProjectName = '';
           let planContacts: any[] = [];
           let planContactsKnown = true;
-          if (regKey === 'task') {
+          if (regKey === 'task' && planProjectId) {
+            try {
+              planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
+            } catch {
+              planTasks = [];
+            }
+            try {
+              const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
+              planProjectName = String(project?.name ?? '').trim();
+            } catch {
+              planProjectName = '';
+            }
             try {
               planContacts = await tauriAdapter.invoke<any[]>('contact:list');
             } catch {
@@ -9922,6 +10017,201 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               planContactsKnown = false;
             }
           }
+          // Existing-row UPDATE proposals. This workflow supports the TASK
+          // register only, because `update_task` is the existing canonical path
+          // with the tested resolution/read-back contract. Other registers are
+          // not silently widened: the review says so and the user is sent to the
+          // register's own update tool.
+          const unresolvedUpdateNote =
+            rawUpdates.length > 0 && regKey !== 'task'
+              ? ` ${rawUpdates.length} proposed change(s) to existing ${regKey} records were NOT included: ` +
+                `this workflow can update existing tasks only. Use update_${regKey} for those rows.`
+              : '';
+          const resolvedUpdates =
+            regKey === 'task'
+              ? rawUpdates.slice(0, 10).map((raw: any) =>
+                  resolveTaskUpdateProposal(raw, {
+                    tasks: planTasks,
+                    contacts: planContactsKnown ? planContacts : undefined,
+                    projectId: planProjectId,
+                  })
+                )
+              : [];
+          // Verify each cited source against the project's LINKED notebooks.
+          // A model-named document it cannot prove exists is not evidence, and
+          // an update that cannot cite a real source must not be applied.
+          if (resolvedUpdates.length > 0) {
+            const documentsById = new Map<string, { id: string; name: string }>();
+            const documentsByName = new Map<string, { id: string; name: string }>();
+            let documentsReadable = false;
+            if (planProjectId) {
+              try {
+                const linked =
+                  (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', planProjectId)) || [];
+                documentsReadable = true;
+                for (const kb of linked.slice(0, 20)) {
+                  try {
+                    const docs =
+                      (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kb.id)) || [];
+                    for (const doc of docs) {
+                      const id = String(doc?.id ?? '');
+                      if (!id) continue;
+                      const name = String(doc?.name ?? doc?.fileName ?? '');
+                      documentsById.set(id, { id, name });
+                      if (name) documentsByName.set(name.toLowerCase().trim(), { id, name });
+                      const assetId = String(doc?.metadata?.assetId ?? doc?.assetId ?? '');
+                      if (assetId) documentsById.set(assetId, { id, name });
+                    }
+                  } catch {
+                    /* one notebook failing does not invalidate the others */
+                  }
+                }
+              } catch {
+                documentsReadable = false;
+              }
+            }
+            for (const update of resolvedUpdates) {
+              for (const evidence of update.evidence) {
+                let resolved: { id: string; name: string } | undefined;
+                if (evidence.documentId) resolved = documentsById.get(evidence.documentId);
+                if (!resolved && evidence.documentName) {
+                  resolved = documentsByName.get(evidence.documentName.toLowerCase().trim());
+                  if (!resolved) {
+                    // A model often repeats a shortened but unambiguous name
+                    // ("Hönnunarfundur 006"). Accept it ONLY when exactly one
+                    // linked document can match; two candidates is ambiguous and
+                    // is not evidence.
+                    const needle = normaliseForRef(evidence.documentName);
+                    if (needle) {
+                      const candidates = Array.from(
+                        new Map(
+                          Array.from(documentsByName.values()).map((d) => [d.id, d])
+                        ).values()
+                      ).filter((d) => {
+                        const name = normaliseForRef(d.name);
+                        return name.includes(needle) || needle.includes(name);
+                      });
+                      if (candidates.length === 1) resolved = candidates[0];
+                    }
+                  }
+                }
+                if (resolved) {
+                  evidence.documentId = resolved.id;
+                  evidence.documentName = resolved.name || evidence.documentName;
+                } else {
+                  update.problems.push(
+                    evidence.documentName || evidence.documentId
+                      ? `The cited source "${evidence.documentName || evidence.documentId}" is not a document in this project's linked notebooks.`
+                      : 'The update cites no source document in this project’s linked notebooks.'
+                  );
+                }
+              }
+              if (!documentsReadable) {
+                update.problems.push(
+                  'The project’s linked notebooks could not be read, so the source of this update could not be verified.'
+                );
+              }
+              if (update.problems.length > 0) update.ok = false;
+            }
+          }
+          const updateProposalItems = resolvedUpdates.map((update) => ({
+            kind: 'task',
+            title: update.title,
+            payload: update.payload,
+            action: 'update' as const,
+            targetId: update.targetId,
+            targetName: update.targetName,
+            evidence: update.evidence,
+            currentValues: update.currentValues,
+            baseUpdatedAt: update.baseUpdatedAt,
+            reviewProblems: update.problems,
+          }));
+          // A task that ALREADY EXISTS must never be proposed as a NEW record.
+          // The create-batch duplicate rule keys title+owner+date, so a model
+          // that re-proposes an existing task with a corrected date would slip
+          // through and duplicate contractual work. This is the reconciliation
+          // path's deterministic guard: an exact title match is an existing row,
+          // not a new one — the change belongs in `updates`.
+          const existingTitleKeys = new Set(
+            planTasks
+              .map((t: any) => normaliseForRef(t?.title))
+              .filter((t: string) => t.length > 0)
+          );
+          const duplicateCreateItems = proposalItems.filter((item) =>
+            existingTitleKeys.has(normaliseForRef(item.title))
+          );
+          const acceptedCreateItems = proposalItems.filter(
+            (item) => !existingTitleKeys.has(normaliseForRef(item.title))
+          );
+          // A dependency named by TITLE must be resolved to its canonical id.
+          // Live 2026-11-09: the model proposed a valid new task with
+          // `dependencies: ["Steypa í kjallara"]`; the native batch validator
+          // correctly refused a non-existent id and the whole batch failed.
+          // A title that names an EXISTING task is the id; a title that names a
+          // SIBLING proposal becomes `dependsOn` (bound to a proposal item id);
+          // anything else is dropped WITH a visible note, never silently.
+          const taskByTitle = new Map(
+            planTasks
+              .map((t: any) => [normaliseForRef(t?.title), String(t?.id ?? '')] as const)
+              .filter(([title, id]) => title && id)
+          );
+          const proposalTitleKeys = new Set(acceptedCreateItems.map((i) => normaliseForRef(i.title)));
+          const dependencyNotes: string[] = [];
+          const normalizedCreateItems = acceptedCreateItems.map((item) => {
+            const rawDependencies = Array.isArray((item.payload as any)?.dependencies)
+              ? ((item.payload as any).dependencies as unknown[])
+              : [];
+            if (rawDependencies.length === 0) return item;
+            const resolvedIds: string[] = [];
+            const siblingTitles: string[] = [];
+            for (const dependency of rawDependencies) {
+              const value = String(dependency ?? '').trim();
+              if (!value) continue;
+              const key = normaliseForRef(value);
+              const existingId =
+                taskByTitle.get(key) ?? planTasks.find((t: any) => String(t?.id) === value)?.id;
+              if (existingId) {
+                resolvedIds.push(String(existingId));
+              } else if (proposalTitleKeys.has(key)) {
+                siblingTitles.push(value);
+              } else {
+                dependencyNotes.push(
+                  `Dependency "${value}" for "${item.title}" could not be resolved and was dropped.`
+                );
+              }
+            }
+            const payload: Record<string, unknown> = { ...(item.payload as Record<string, unknown>) };
+            if (resolvedIds.length > 0) payload.dependencies = resolvedIds;
+            else delete payload.dependencies;
+            if (siblingTitles.length > 0) {
+              const existing = Array.isArray(payload.dependsOn) ? (payload.dependsOn as unknown[]) : [];
+              payload.dependsOn = [...existing, ...siblingTitles];
+            }
+            return { ...item, payload: payload as Record<string, unknown> };
+          });
+          const baseState = (await loadWorkflowState(convId)) ?? emptyWorkflowState();
+          // ONE result per turn: a follow-up that proposes again REPLACES the
+          // same turn's earlier set rather than leaving two reviewable plans
+          // (observed live 2026-11-09 as P1 and P3 from one turn). The referent
+          // layer already replaces same-turn results; the proposal set must too.
+          const sameTurnSet = context?.turnId
+            ? baseState.proposalSets.find(
+                (s) =>
+                  s.sourceTurnId === context.turnId &&
+                  s.kind === regKey &&
+                  (s.projectId ?? '') === (proposalProjectId ?? '')
+              )
+            : undefined;
+          const recorded = recordProposalSet(baseState, {
+            kind: regKey,
+            objective: typeof toolCall.args?.objective === 'string' ? toolCall.args.objective : undefined,
+            items: [...normalizedCreateItems, ...updateProposalItems],
+            sourceTurnId: context?.turnId,
+            projectId: proposalProjectId,
+            replaceSetId: sameTurnSet?.setId,
+          });
+          let nextState = recorded.state;
+          let proposalSet = recorded.set;
           // ── Owner provenance and reviewed dependencies, ONCE ──────────────
           //
           // Owner: the app can prove only one thing deterministically — that the
@@ -9953,6 +10243,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             const contactFacts = contactFactsFromRows(planContacts);
             const planItemCount = proposalSet.items.length;
             const ownerAnnotated = proposalSet.items.map((item) => {
+              // An UPDATE item's payload is the set of fields to change, not a
+              // create payload; ownership provenance is a create concept and
+              // must not be written into a patch.
+              if (item.action === 'update') return item;
               const payload: Record<string, unknown> = { ...item.payload };
               // Recompute the WHOLE ownership state from trusted inputs. The
               // payload arrived from the model, so a supplied ownerProvenance,
@@ -9976,11 +10270,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               return { ...item, payload };
             });
             proposalSet = { ...proposalSet, items: ownerAnnotated };
+            // Dependencies belong to the CREATE plan. An update item is a
+            // patch to an existing row and must not acquire a create-time
+            // predecessor token.
+            const createOnly = proposalSet.items.filter((item) => item.action !== 'update');
             const binding = bindProposalDependencies(
-              proposalSet.items.map((item) => item.payload as Record<string, unknown>),
-              proposalSet.items.map((item) => item.itemId)
+              createOnly.map((item) => item.payload as Record<string, unknown>),
+              createOnly.map((item) => item.itemId)
             );
-            const boundItems = proposalSet.items.map((item, index) => {
+            let createIndex = 0;
+            const boundItems = proposalSet.items.map((item) => {
+              if (item.action === 'update') return item;
+              const index = createIndex++;
               const refs = binding.refs[index];
               const problem = binding.problems[index];
               if ((!refs || refs.length === 0) && !problem) return item;
@@ -10005,25 +10306,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             // The reviewable PLAN: title, owner, due date, priority and evidence
             // basis, with the problems the apply will refuse or skip already
             // marked. A plan the user cannot inspect is not a plan they can
-            // approve.
-            const planProjectId = String(proposalProjectId ?? '').trim();
-            let planTasks: any[] = [];
-            let planProjectName = '';
-            if (planProjectId) {
-              try {
-                planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
-              } catch {
-                planTasks = [];
-              }
-              try {
-                const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
-                planProjectName = String(project?.name ?? '').trim();
-              } catch {
-                planProjectName = '';
-              }
-            }
+            // approve. Existing-row updates are reviewed separately below.
+            const createItems = proposalSet.items.filter((item) => item.action !== 'update');
+            const updateItems = proposalSet.items.filter((item) => item.action === 'update');
             const planCheck = validateTaskBatch(
-              proposalSet.items.map((item) => item.payload),
+              createItems.map((item) => item.payload),
               {
                 projectId: planProjectId,
                 mode: 'approved',
@@ -10032,7 +10319,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 now: Date.now(),
               }
             );
-            lines = proposalSet.items.map((item, index) => {
+            lines = createItems.map((item, index) => {
               const payload = (item.payload ?? {}) as Record<string, unknown>;
               const bits: string[] = [];
               const owner = String(payload.assignee ?? payload.owner ?? '').trim();
@@ -10116,10 +10403,30 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                     : '';
               return `${index + 1}. ${item.title}${bits.length ? ` — ${bits.join(' · ')}` : ''} [${item.itemId}]${flag}`;
             });
+            const headerParts: string[] = [];
+            if (createItems.length > 0) {
+              headerParts.push(`${createItems.length} new task${createItems.length === 1 ? '' : 's'}`);
+            }
+            if (updateItems.length > 0) {
+              headerParts.push(
+                `${updateItems.length} change${updateItems.length === 1 ? '' : 's'} to existing tasks`
+              );
+            }
             planHeader =
-              `Proposed ${proposalSet.items.length} task${proposalSet.items.length === 1 ? '' : 's'}` +
+              `Proposed ${headerParts.join(' and ') || 'no records'}` +
               (planProjectName ? ` for "${planProjectName}"` : '') +
-              ' — NOTHING was created yet.';
+              ' — NOTHING was created or changed yet.';
+            if (unresolvedUpdateNote) planNotes += unresolvedUpdateNote;
+            if (duplicateCreateItems.length > 0) {
+              planNotes +=
+                `\n${duplicateCreateItems.length} proposed task${duplicateCreateItems.length === 1 ? '' : 's'} already exist and ` +
+                `${duplicateCreateItems.length === 1 ? 'was' : 'were'} NOT proposed as a duplicate: ` +
+                duplicateCreateItems.map((i) => `"${i.title}"`).join(', ') +
+                '. A change to an existing task belongs in `updates`.';
+            }
+            if (dependencyNotes.length > 0) {
+              planNotes += `\n${dependencyNotes.join(' ')}`;
+            }
             if (planCheck.blocked.length > 0 || planCheck.duplicates.length > 0) {
               planNotes =
                 '\nItems marked ⚠ will be refused (or skipped when the task already exists) when you approve; correct them first if they matter.';
@@ -10128,7 +10435,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             // a multi-task plan read as a complete dependency graph when the
             // model proposed none: sequencing stays unconfirmed unless the
             // evidence actually states it.
-            const anyDependencies = proposalSet.items.some((entry) => {
+            const anyDependencies = createItems.some((entry) => {
               const value = (entry.payload ?? {}) as Record<string, unknown>;
               return (
                 (Array.isArray(value.dependsOn) && value.dependsOn.length > 0) ||
@@ -10136,17 +10443,58 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 (Array.isArray(value.dependencies) && value.dependencies.length > 0)
               );
             });
-            if (proposalSet.items.length > 1 && !anyDependencies) {
+            if (createItems.length > 1 && !anyDependencies) {
               planNotes +=
                 '\nNo task dependencies were proposed — treat the sequence as unconfirmed unless the evidence states it.';
             } else if (anyDependencies) {
               planNotes +=
                 '\nDependencies are shown above; nothing is linked until you approve the plan.';
             }
+            // ── Existing-row updates, reviewed as their own block ──────────
+            //
+            // Each line names the row, the field, the ORIGINAL value, the
+            // proposed value and the source. An update carrying a problem is
+            // shown but will be refused on apply; the plan never pretends a
+            // conflict, an unverified source or a document-described completion
+            // is an approved change.
+            if (updateItems.length > 0) {
+              const updateLines = updateItems.map((item, i) => {
+                const number = createItems.length + i + 1;
+                const payload = (item.payload ?? {}) as Record<string, unknown>;
+                const fields = Object.keys(payload)
+                  .map((field) => {
+                    const from = (item.currentValues ?? {})[field];
+                    const to = payload[field];
+                    return `${field}: ${formatProposalFieldValue(field, from)} → ${formatProposalFieldValue(field, to)}`;
+                  })
+                  .join('; ');
+                const source = (item.evidence ?? [])
+                  .map((e) => {
+                    const name = e.documentName || e.documentId || 'a source';
+                    const excerpt = e.excerpt ? ` — “${e.excerpt}”` : '';
+                    return `${name} (${e.sourceClass})${excerpt}`;
+                  })
+                  .join(' | ');
+                const problems = (item.reviewProblems ?? []).map((p) => `  ⚠ ${p}`).join('\n');
+                return (
+                  `${number}. UPDATE "${item.title}"${item.targetId ? ` [${item.targetId}]` : ''}` +
+                  `${fields ? ` — ${fields}` : ''}${source ? `\n   evidence: ${source}` : ''}` +
+                  `${problems ? `\n${problems}` : ''}`
+                );
+              });
+              lines.push(...updateLines);
+              planNotes +=
+                '\nExisting tasks are shown as UPDATE lines with the original value, the proposed value and the source. ' +
+                'A ⚠ line will be refused when you approve. Nothing is changed until you say so.';
+              if (updateItems.some((item) => (item.reviewProblems ?? []).length > 0)) {
+                planNotes +=
+                  '\nSome updates have problems; correct or dismiss them, or ask me to propose them again with better evidence.';
+              }
+            }
             // Owner provenance is a DISPLAY contract, not an assignment. A
             // suggestion is confirmed by approving this plan; a missing owner is
             // pointed out and never invented (and not blocked by default).
-            const ownerValues = proposalSet.items.map((entry) => {
+            const ownerValues = createItems.map((entry) => {
               const value = (entry.payload ?? {}) as Record<string, unknown>;
               return {
                 assignee: String(value.assignee ?? value.owner ?? '').trim(),
@@ -10173,7 +10521,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           return {
             content:
               `${planHeader} ` +
-              `The user can say "create the first two", "create them", or "don't create them yet".\n` +
+              `The user can say "create the first two", "create them", "apply the changes", or "don't create them yet".\n` +
               lines.join('\n') +
               planNotes +
               (persisted ? '' : '\n(Note: this proposal could not be retained for later turns.)'),
@@ -10231,8 +10579,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           if (toolCall.args?.preview === true) {
+            const previewCreates = set.items.filter(
+              (i) => requested.includes(i.itemId) && i.action !== 'update'
+            ).length;
+            const previewUpdates = set.items.filter(
+              (i) => requested.includes(i.itemId) && i.action === 'update'
+            ).length;
             return {
-              content: `Preview — ${requested.length} would be created. Nothing was changed.`,
+              content:
+                `Preview — ${previewCreates} would be created and ${previewUpdates} existing task(s) would be updated. Nothing was changed.`,
               metadata: { notApplied: true, workflowApply: { setId: set.setId, preview: true, itemIds: requested } },
             };
           }
@@ -10257,8 +10612,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               return {
                 content:
                   dismissed.length > 0
-                    ? 'Those proposal items were dismissed, so nothing was created. Nothing was changed.'
-                    : `All ${alreadyApplied.length} of these tasks had already been created; nothing was duplicated. Nothing was changed.`,
+                    ? 'Those proposal items were dismissed, so nothing was created or changed. Nothing was changed.'
+                    : `All ${alreadyApplied.length} of these items had already been applied; nothing was duplicated. Nothing was changed.`,
                 metadata: {
                   notApplied: true,
                   workflowApply: {
@@ -10273,27 +10628,27 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             if (!batchProjectId) {
               return {
                 content:
-                  'I could not resolve the project this proposal belongs to, so no tasks were created. Nothing was changed.',
+                  'I could not resolve the project this proposal belongs to, so nothing was created or changed. Nothing was changed.',
                 metadata: { notApplied: true },
               };
             }
-            // Resolve the reviewed dependencies against the FULL proposal and
-            // this approval's selection. A predecessor already created in an
-            // earlier approval becomes an EXISTING id; a sibling approved now
-            // becomes a position in this batch; anything not approved blocks the
-            // dependent instead of creating an unlinked task (2026-11-07).
+            const pendingCreates = pending.filter((item) => item.action !== 'update');
+            const pendingUpdates = pending.filter((item) => item.action === 'update');
+            let taskState = state;
+            const now = Date.now();
+
+            // ── New records: ONE validated, atomic batch (unchanged path) ──
+            const createSetItems = set.items.filter((item) => item.action !== 'update');
             const applyPlan = planProposalTaskApply(
-              set.items.map((item) => ({
+              createSetItems.map((item) => ({
                 itemId: item.itemId,
                 title: item.title,
                 payload: (item.payload ?? {}) as Record<string, unknown>,
                 state: item.state,
                 ...(item.appliedRef ? { appliedRef: item.appliedRef } : {}),
               })),
-              pending.map((item) => item.itemId)
+              pendingCreates.map((item) => item.itemId)
             );
-            let taskState = state;
-            const now = Date.now();
             for (const blocked of applyPlan.blocked) {
               taskState = markProposalItemFailed(
                 taskState,
@@ -10315,7 +10670,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 : null;
             if (batch) {
               applyPlan.itemIds.forEach((itemId, position) => {
-                const item = pending.find((entry) => entry.itemId === itemId);
+                const item = pendingCreates.find((entry) => entry.itemId === itemId);
                 if (!item) return;
                 const outcome = batch.outcomes.find((o) => o.index === position);
                 if (!outcome) return;
@@ -10341,22 +10696,152 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 }
               });
             }
+
+            // ── Existing records: the ONE update_task handler, one row at a
+            // time, with a staleness check and a read-back verification ─────
+            //
+            // The values come from the APP-recorded proposal, never from this
+            // turn's model output. The authority is a bounded update grant the
+            // controller minted from the reviewed set. `rawUserMessage` is
+            // deliberately absent from the inner context: these fields were
+            // reviewed by the user, so they are not "model-inferred" and must
+            // not be dropped as if the approval message had to restate them.
+            const updateOutcomes: Array<Record<string, unknown>> = [];
+            let updateRows: any[] = [];
+            let updateRowsReadable = true;
+            if (pendingUpdates.length > 0) {
+              try {
+                updateRows = (await tauriAdapter.invoke<any[]>('task:list', { projectId: batchProjectId })) || [];
+              } catch {
+                updateRows = [];
+                updateRowsReadable = false;
+              }
+            }
+            for (const item of pendingUpdates) {
+              const payload = (item.payload ?? {}) as Record<string, unknown>;
+              const problems = Array.isArray(item.reviewProblems) ? item.reviewProblems : [];
+              if (problems.length > 0) {
+                const reason = problems.join(' ');
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason.slice(0, 200), now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'refused', message: reason });
+                continue;
+              }
+              if (!updateRowsReadable) {
+                const reason =
+                  'I could not read this project’s tasks, so the existing-row change was not applied. Nothing was changed.';
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason, now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'refused', message: reason });
+                continue;
+              }
+              const row = updateRows.find((t: any) => String(t?.id ?? '') === String(item.targetId ?? ''));
+              if (!row) {
+                const reason =
+                  `The task this update names (${item.targetId ?? item.title}) no longer exists, so nothing was changed.`;
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason, now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'refused', message: reason });
+                continue;
+              }
+              if (isTaskUpdateStale(item.baseUpdatedAt, row)) {
+                const reason =
+                  `"${item.title}" changed after this plan was prepared, so the update was not applied. ` +
+                  'Review the task again. Nothing was changed.';
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason, now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'stale', message: reason });
+                continue;
+              }
+              // Remove the operator message so `update_task` does not re-apply
+              // its model-inference drop to a user-reviewed field. Everything
+              // else — project scope, lifecycle, envelope, authority — stays.
+              const updateContext: ExecutionContext = context
+                ? ({ ...context } as ExecutionContext)
+                : ({} as ExecutionContext);
+              delete (updateContext as any).rawUserMessage;
+              delete (updateContext as any).trustedUserMessage;
+              const result = await this.execute(
+                { name: 'update_task', args: taskUpdateArgs(item) } as any,
+                updateContext,
+                workingSet
+              );
+              const applied = wasApplied(result.content || '', result.metadata);
+              if (!applied) {
+                const reason = String(result.content || 'the update was refused').slice(0, 240);
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason, now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'failed', message: reason });
+                continue;
+              }
+              // Read back the STORED row and prove every requested field.
+              let stored: any | undefined;
+              try {
+                const after = (await tauriAdapter.invoke<any[]>('task:list', { projectId: batchProjectId })) || [];
+                stored = after.find((t: any) => String(t?.id ?? '') === String(item.targetId ?? ''));
+              } catch {
+                stored = undefined;
+              }
+              const verified = stored ? verifyTaskUpdateApplied(payload, stored) : { ok: false, mismatches: ['read-back'] };
+              if (!verified.ok) {
+                const reason =
+                  `The update was written but could not be verified (${verified.mismatches.join(', ')}). ` +
+                  'Please check the task. Nothing else was changed.';
+                taskState = markProposalItemFailed(taskState, set.setId, item.itemId, reason, now);
+                updateOutcomes.push({ itemId: item.itemId, status: 'unverified', message: reason });
+                continue;
+              }
+              taskState = markProposalItemApplied(
+                taskState,
+                set.setId,
+                item.itemId,
+                { kind: 'task', id: String(item.targetId ?? ''), label: String(stored?.title ?? item.title) },
+                now
+              );
+              updateOutcomes.push({
+                itemId: item.itemId,
+                status: 'updated',
+                id: item.targetId,
+                label: stored?.title,
+                fields: Object.keys(payload),
+                evidence: item.evidence ?? [],
+                // The row's reviewed original values, for the durable undo
+                // record the controller writes after a continuity apply.
+                previousState: { id: item.targetId, ...(item.currentValues ?? {}) },
+              });
+            }
+
             const taskPersisted = await saveWorkflowState(convId, taskState);
             const blockedLines = applyPlan.blocked.map((b) => `${b.title} — ${b.message}`);
             const blockedNote =
               blockedLines.length > 0
                 ? ` Not approved in this batch: ${blockedLines.join(' | ')}.`
                 : '';
+            const updatedCount = updateOutcomes.filter((o) => o.status === 'updated').length;
+            const updateRefused = updateOutcomes.filter((o) => o.status !== 'updated');
+            const updateNote =
+              updateOutcomes.length > 0
+                ? ` ${updatedCount} existing task${updatedCount === 1 ? '' : 's'} updated` +
+                  (updateRefused.length > 0
+                    ? `; ${updateRefused.length} refused: ` +
+                      updateRefused.map((o) => String(o.message ?? '').replace(/\s+/g, ' ').slice(0, 160)).join(' | ')
+                    : '') +
+                  '.'
+                : '';
+            const createdContent = batch ? batch.content : pendingCreates.length > 0 ? 'No new tasks were created.' : '';
+            const contentParts = [createdContent + blockedNote + updateNote].filter((s) => s.trim().length > 0);
+            const appliedSomething = (batch?.applied ?? false) || updatedCount > 0;
             return {
-              content: batch
-                ? `${batch.content}${blockedNote}`
-                : `No tasks were created.${blockedNote} Nothing was changed.`,
+              content:
+                (contentParts.join(' ') || 'Nothing was changed.') +
+                (appliedSomething ? '' : ' Nothing was changed.'),
               metadata: {
-                ...(batch?.metadata ?? { notApplied: true }),
+                ...(batch?.metadata ?? {}),
+                // A partial success is the NORMAL case: an update applying
+                // while a create was refused must not be reported as nothing
+                // happened. Only "nothing applied" carries notApplied.
+                notApplied: appliedSomething ? undefined : true,
                 workflowApply: {
                   setId: set.setId,
                   ...(batch?.batchId ? { batchId: batch.batchId } : {}),
                   persisted: taskPersisted,
+                  updated: updatedCount,
+                  updateResults: updateOutcomes,
                   blockedDependencies: applyPlan.blocked.map((b) => ({
                     itemId: b.itemId,
                     code: b.code,
@@ -10731,7 +11216,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return {
               content:
                 `No meeting minutes are recorded${scope}. This is a genuine empty result from the ` +
-                'meeting-minutes register — not a failed lookup. Nothing was changed.',
+                'meeting-minutes register — not a failed lookup. Nothing was changed. ' +
+                'This register holds only SAVED minutes rows: meeting notes uploaded as Notebook ' +
+                'documents (PDF/DOCX) are not rows here. Use list_knowledge_bases with this project ' +
+                'and search_knowledge_base to check the documents.',
               metadata: { projectId: mlProjectId, recordType: 'meeting_minutes' },
             };
           }
@@ -10752,7 +11240,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               mlLines.join('\n') +
               '\n\nRead the content with `read_meeting_minutes` and the record id. ' +
               'Do NOT pass one of these ids to `read_artifact` — that is a different register.\n' +
-              'Newest is decided by the MEETING date, not by when the row was created or imported.',
+              'Newest is decided by the MEETING date, not by when the row was created or imported.\n' +
+              'IMPORTANT: this register holds only SAVED minutes rows. Newer meeting notes may exist ' +
+              'as uploaded Notebook documents and are NOT listed here. Before saying a meeting record ' +
+              'does not exist, call list_knowledge_bases with this project and search_knowledge_base ' +
+              'for the meeting name/number. "NEWEST" here means the newest saved minutes row.',
             metadata: {
               projectId: mlProjectId,
               recordType: 'meeting_minutes',

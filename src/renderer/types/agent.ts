@@ -158,6 +158,20 @@ export interface AgentContext {
      * a document-analysis turn reloads with the references it was built from.
      */
     documentReferences?: string[];
+    /**
+     * When the operator submitted this turn (epoch ms). Persisted with the row
+     * so an incident report can be correlated with the message it describes.
+     * Absent on legacy rows.
+     */
+    timestamp?: number;
+    /**
+     * PROVENANCE (2026-11-09) — who created this USER turn. Only an operator
+     * submission may set `operator`; an app-owned typed operation sets
+     * `app_operation`. A background/automated writer that stores a user-role
+     * message without this field is therefore visible rather than implicit.
+     * Absent on legacy rows.
+     */
+    origin?: 'operator' | 'app_operation' | 'unknown';
   }>;
   /**
    * STAGE 6 (B2) — the stable id of THIS turn's user message, set where that
