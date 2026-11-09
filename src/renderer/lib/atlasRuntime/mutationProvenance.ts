@@ -263,16 +263,38 @@ const PRIORITY_SYNONYMS: Record<string, readonly string[]> = {
   low: ['lág', 'lágt', 'lágan', 'lágri', 'minniháttar', 'low', 'minor'],
 };
 
+/**
+ * Find the synonym list for a vocabulary value.
+ *
+ * `fold` turns a hyphen into a SPACE, while the maps are keyed with an
+ * underscore (`in_progress`), so a register value like the task status
+ * `in-progress` matched NO key and its own synonym ("í vinnslu") was never
+ * accepted — an explicit "settu í vinnslu" update was then dropped as
+ * model-inferred. Compare through the same folding on both sides, so a key and a
+ * value are the same word whatever separator the register uses.
+ */
+function synonymsFor(
+  map: Record<string, readonly string[]>,
+  value: unknown
+): readonly string[] {
+  const raw = String(value ?? '').trim().toLowerCase();
+  const direct = map[raw] ?? map[fold(value)];
+  if (direct) return direct;
+  const folded = fold(value);
+  for (const [key, synonyms] of Object.entries(map)) {
+    if (fold(key) === folded) return synonyms;
+  }
+  return [];
+}
+
 /** The words that count as the user naming a given status value. */
 export function synonymsForStatus(value: unknown): readonly string[] {
-  const raw = String(value ?? '').trim().toLowerCase();
-  return STATUS_SYNONYMS[raw] ?? STATUS_SYNONYMS[fold(value)] ?? [];
+  return synonymsFor(STATUS_SYNONYMS, value);
 }
 
 /** The words that count as the user naming a given priority value. */
 export function synonymsForPriority(value: unknown): readonly string[] {
-  const raw = String(value ?? '').trim().toLowerCase();
-  return PRIORITY_SYNONYMS[raw] ?? PRIORITY_SYNONYMS[fold(value)] ?? [];
+  return synonymsFor(PRIORITY_SYNONYMS, value);
 }
 
 /**

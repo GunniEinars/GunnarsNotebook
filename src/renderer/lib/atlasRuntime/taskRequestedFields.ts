@@ -64,7 +64,7 @@ const OWNER_LABEL =
  * in the message — the label alone ("með skiladag") does not invent one.
  */
 const DUE_LABEL =
-  /(?<!\p{L})(?:skiladag\p{L}*|skilafrest\p{L}*|frestur|frest\p{L}*|deadline|due\s+(?:date|on|by)|due)(?!\p{L})/iu;
+  /(?<!\p{L})(?:skiladag\p{L}*|skiladeg\p{L}*|skilafrest\p{L}*|frestur|frest\p{L}*|svardag\p{L}*|svarfrest\p{L}*|deadline|due\s+(?:date|on|by)|due)(?!\p{L})/iu;
 
 /** Words that mean "no owner", so they are not a person the user named. */
 const NO_OWNER = new Set([

@@ -41,6 +41,12 @@ import { REGISTERS, classifyTurn, extractReferences, isMissionCommand, isNoWrite
 import type { ResolvedEntity } from './entityPreflight';
 import { MIN_LABEL_CHARS, normalizeRef } from './entityPreflight';
 import { findQuotedSpans, withoutQuotedSpans } from './quotedSpans';
+import {
+  isOrdinalPeriod,
+  mergeUpdateConstraints,
+  settledNonStatusUpdateFields,
+  writableFieldSpan,
+} from './directActionAuthority';
 import { parseTaskBatchRequest } from './taskBatchRequest';
 import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
@@ -213,7 +219,11 @@ const STATUS_CONSTRAINTS: Partial<Record<RegisterId, readonly StatusConstraintRu
   ],
   task: [
     { pattern: boundedAlternation('loka|lokaðu|lokið|klára|kláraðu|ljúk|close|closed|complete|completed|done'), value: 'done' },
-    { pattern: boundedAlternation('byrja|byrjaðu|hefja|hefðu|start|started|begin'), value: 'in-progress' },
+    // "Settu verkþátt X í vinnslu" is the ordinary way a PM moves a task to
+    // in-progress, and it earned NO grant: the pattern knew only the bare verbs
+    // ("byrjaðu"), never the noun a task lives in. `vinnslu` is the same word the
+    // deliverable vocabulary already used.
+    { pattern: boundedAlternation('byrja|byrjaðu|hefja|hefðu|vinnslu|í vinnslu|start|started|begin'), value: 'in-progress' },
     { pattern: boundedAlternation('blokker|blokkeru|block|blocked'), value: 'blocked' },
     { pattern: boundedAlternation('opna|enduropna|reopen|reopened'), value: 'todo' },
   ],
@@ -331,8 +341,19 @@ function ownInstructionSentenceForStatus(
     if (span.start < end && end < span.end) end = span.end;
   }
   // Then only as far as this sentence's terminator — a later sentence's status
-  // word is a different instruction and must not bind this row.
-  while (end < source.length && !/[.!?\n]/.test(source[end])) end += 1;
+  // word is a different instruction and must not bind this row. An ordinal
+  // period ("15. desember") is not a terminator, or the date the user wrote is
+  // cut off before the value can be settled.
+  while (end < source.length) {
+    const ch = source[end];
+    if (ch === '\n') break;
+    if (ch === '.' && isOrdinalPeriod(source, end)) {
+      end += 1;
+      continue;
+    }
+    if (ch === '.' || ch === '!' || ch === '?') break;
+    end += 1;
+  }
   return withoutQuotedSpans(source.slice(start, end)).trim();
 }
 
@@ -410,10 +431,17 @@ function taskUpdateGrantFromResolvedTitle(params: {
     matches[0].label
   );
   if (!instruction) return null;
-  const constraint = statusConstraint('task', {
+  // The ordinary fields the user's own clause settles — status (unchanged
+  // resolver) plus a due date, owner or priority (Stage B). A field that was
+  // REQUESTED but cannot be read unambiguously refuses the whole grant, so the
+  // turn asks a focused question instead of writing a partial change.
+  const status = statusConstraint('task', {
     ...candidate,
     provenance: { ...candidate.provenance, instruction },
   });
+  const direct = settledNonStatusUpdateFields({ register: 'task', instruction });
+  if (direct?.unreadable) return null;
+  const constraint = mergeUpdateConstraints(status, direct?.fields);
   if (!constraint) return null;
 
   const grant: ResolvedWriteGrant = {
@@ -1019,14 +1047,26 @@ export function resolveChatMutationAuthority(
     if (aliases.length > 0) grant.targetAliases = Object.freeze(aliases);
     if (operation === 'update') {
       // PART E (2b-2) — an UPDATE grant is issued only for a change the user's
-      // own words SETTLE. The one deterministic field/value contract the
-      // resolver can establish today is a canonical `status` ("Lokaðu RFI-002").
-      // A general "Uppfærðu RFI-002." resolves the row but identifies no
-      // change, so it yields NO grant — issuing one would hand the model an
-      // unrestricted update on a row the user merely named. The permitted FIELD
-      // set is bound alongside the value, so the runtime gate can refuse any
-      // sibling field the model tries to add.
-      const constraint = statusConstraint(register, candidate);
+      // own words SETTLE. A general "Uppfærðu RFI-002." resolves the row but
+      // identifies no change, so it yields NO grant — issuing one would hand the
+      // model an unrestricted update on a row the user merely named. The
+      // permitted FIELD set is bound alongside the value, so the runtime gate can
+      // refuse any sibling field the model tries to add.
+      //
+      // Stage B (2026-11-09) — the SETTLED change is no longer status-only. A
+      // clause that states a due/response date, an owner or a priority settles
+      // that ordinary, reversible field and earns the same bounded grant, so the
+      // operator is not asked to authorise the same explicit instruction twice.
+      // A field requested but not unambiguously readable yields NO grant.
+      const widened = writableFieldSpan(
+        input.userMessage,
+        candidate.provenance.start,
+        candidate.provenance.end
+      );
+      const status = statusConstraint(register, candidate);
+      const direct = settledNonStatusUpdateFields({ register, instruction: widened });
+      if (direct?.unreadable) continue;
+      const constraint = mergeUpdateConstraints(status, direct?.fields);
       if (!constraint) continue;
       grant.allowedFields = Object.freeze([...constraint.keys()]);
       grant.allowedValues = constraint;
@@ -1415,7 +1455,14 @@ const PROJECT_OBJECT_BREAK =
  * compound ("project status report" authorised `create_project`).
  */
 const PROJECT_OBJECT_END =
-  /^\s*(?:[.!?\u2026]?\s*$|[,;:]\s*|["'\u201c\u201d\u00ab\u00bb]|(?:called|named|heitir|nefnist)\b|(?:sem\s+heitir)\b|(?:sem\s+nefnist)\b|(?:a\u00f0\s+nafni)\b|(?:with\s+(?:the\s+)?name)\b|(?:me\u00f0\s+nafninu)\b|(?:nafni\u00f0)\b)/iu;
+  // A TOPIC qualifier after the noun still leaves the project as the object:
+  // "stofna\u00f0u verkefni um yfirfer\u00f0 brunah\u00f3lfunar" / "create a project
+  // about fire compartment review". The earlier rule rejected every trailing
+  // preposition, so the owner's own example earned no create grant. A DESTINATION
+  // or PART before the noun ("sk\u00fdrlsu fyrir verkefni\u00f0", "project plan") is
+  // still caught by PROJECT_OBJECT_BREAK / this end check, because the noun is
+  // not the first thing the create verb introduces.
+  /^\s*(?:[.!?\u2026]?\s*$|[,;:]\s*|["'\u201c\u201d\u00ab\u00bb]|(?:called|named|heitir|nefnist)\b|(?:sem\s+heitir)\b|(?:sem\s+nefnist)\b|(?:a\u00f0\s+nafni)\b|(?:with\s+(?:the\s+)?name)\b|(?:me\u00f0\s+nafninu)\b|(?:nafni\u00f0)\b|(?:um|about|regarding|concerning|for|fyrir|vegna)\s+\S)/iu;
 /** "the project" / "þetta verkefni" normally refers to an existing row. */
 const DEFINITE_PROJECT_LEAD = /(?:^|[\s,;:])(?:the|\u00feetta|\u00feessi)\s+$/iu;
 

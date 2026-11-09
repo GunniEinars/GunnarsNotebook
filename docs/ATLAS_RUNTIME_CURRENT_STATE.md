@@ -4451,7 +4451,7 @@ budget, now bounded by `retrievalRanking.ts`; and repaired legacy OOXML is repor
 (`legacyMarkupRepaired`) rather than made to look like a clean extraction. Project-scoped
 `list_knowledge_bases` now uses the Rust link-table read and fails closed on an unresolved project.
 
-The Meeting Minutes / Calendar source-linkage gap is real and is recorded, not implemented:
+The Meeting Minutes / Calendar source-linkage gap is now implemented (Stage C, uncommitted) as a reference through the existing document / asset / meeting tables - no second upload, ingestion or copy:
 [`ONE_ATLAS_NOTEBOOK_MEETING_MINUTES_LINKAGE.md`](ONE_ATLAS_NOTEBOOK_MEETING_MINUTES_LINKAGE.md).
 Product consolidation order: [`ONE_ATLAS_PRODUCT_CONSOLIDATION_MAP.md`](ONE_ATLAS_PRODUCT_CONSOLIDATION_MAP.md).
 
@@ -4463,3 +4463,45 @@ pre-existing task was not duplicated; a denial wrote nothing; a replay wrote not
 did not propose the conflicting/ambiguous change, so the app's deterministic conflict/ambiguity
 refusal was unit-proven rather than exercised live. Evidence:
 [`acceptance-evidence/2026-11-09-notebook-reconciliation/REPORT.md`](acceptance-evidence/2026-11-09-notebook-reconciliation/REPORT.md).
+
+
+### 2026-11-09 - Stage B/C follow-up (uncommitted for review)
+
+The reconciliation plan now states its REAL document scope (linked notebooks + document count) and
+says plainly that retrieval is relevance-ranked, not a full read or a complete project refresh
+(`notebookCoverage.test.ts`, 2 notebooks / 35 documents). The Meeting Minutes linkage is
+implemented: a document uploaded once is linked BY REFERENCE (`sourceDocumentId` + `assetId`, no
+`storedPath`, no byte copy), through the project-scoped `knowledgebase_document_source` resolver and
+the existing `meetingMinutes` write path; the Calendar link is the existing `data.sourceEventId`.
+Native `.e2e-tauri/one-atlas-meeting-source-reuse.mjs` **28/28** on the unbundled binary SHA-256
+`B228293047EC6B3CC298B68A15B9D84D6FC4B6365C2FCD56EAFB5939AB9B111D` (one upload, reference link,
+repeat = no duplicate, restart survives, wrong/no project refused). Defect fixed while
+implementing: `meeting_minutes_create` takes one `data` argument, so callers must wrap
+`{ data: { projectId, title, summary, data } }` or Rust loses the project/title.
+
+### 2026-11-09 - Stage A review fixes and Stage B direct-action authority
+
+**Meeting-source review (Stage A).** Three defects in the Stage C reference were found and fixed:
+
+- a managed `source_assets` path is now canonicalised before containment, so a stored
+  `../..` segment or a symlink cannot open a file outside app storage (`unsafe_path`);
+- `attach_meeting_minutes` applies `projectAuthorityRefusal` to the RESOLVED meeting's project,
+  so a cross-project event id cannot receive a document the user's request did not authorise;
+- `create_meeting_minutes` resolves the same source+meeting to the existing record instead of
+  writing a second one.
+
+Meeting-source evidence: Rust `document_source_tests` 7/7, focused renderer 17, native
+`one-atlas-meeting-source-reuse.mjs` 28/28.
+
+**Direct-action authority (Stage B, uncommitted).** `atlasRuntime/directActionAuthority.ts`
+settles the ordinary reversible fields a clause explicitly names — `dueDate`/`responseDue`,
+`assignee` and `priority` — in addition to the existing `status` value, and
+`chatAuthority` merges them into the SAME bounded single-use grant. A task update by title with a
+due date therefore reaches `update_task` without a second approval; a different field, value,
+target, a frozen project or a replay is still refused. A deadline label with no readable day, an
+ambiguous/imprecise date, an unparseable owner or an unknown priority yields NO grant. Two
+vocabulary defects were fixed for this to work: the dative deadline label ("skiladegi") was not
+recognised, and a hyphenated status value (`in-progress`) could not find its own synonym list.
+`Settu verkþáttinn í vinnslu` and `Setja ... í háan forgang` also earned no grant before.
+Negative instructions, review-only requests, quoted/pasted content and document-derived
+reconciliation remain zero-write/reviewed. Guard: `directActionAuthority.test.ts` (21 cases).

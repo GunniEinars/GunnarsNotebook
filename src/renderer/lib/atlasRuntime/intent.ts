@@ -696,7 +696,7 @@ const CREATE_PATTERNS: RegExp[] = [
  * so an update verb can never legitimately reach a `create_*` tool.
  */
 const UPDATE_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna|hækk|lækk|hak|leiðrétt|laga)\p{L}*/iu,
+  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna|hækk|lækk|hak|leiðrétt|laga|úthluta)\p{L}*/iu,
   /(?<!\p{L})set(?:ja|tu)(?!\p{L})/iu,
   /(?<!\p{L})taktu\s+\p{L}+.{0,20}\s+af(?!\p{L})/iu,
   /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete|bump|tick|correct|fix|amend|edit)\b/i,

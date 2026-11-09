@@ -166,6 +166,36 @@ function normalizeBoundaryText(input: unknown): string {
 }
 
 /**
+ * An explicit instruction NOT to execute the change, or not to change anything
+ * at all.
+ *
+ * This is deliberately narrower than "any sentence containing `ekki`": a
+ * target-specific prohibition ("ekki breyta verkþættinum, en búðu til nýjan")
+ * is handled by the write envelope's register prohibition and must not close
+ * writes for the whole turn. What this catches is the operator withdrawing the
+ * whole action after stating it — "Breyttu … Ekki framkvæma það." — which used
+ * to leave `writesAllowed: true` and let the positive clause win.
+ *
+ * A false positive is safe here: the turn becomes read-only and the user can
+ * restate the request. A false negative is the failure this boundary exists to
+ * prevent.
+ */
+const EXECUTION_PROHIBITIONS: readonly RegExp[] = [
+  /(?<!\p{L})(?:ekki|aldrei)\s+(?:framkvæma|framkvæmdu|framkvæmið|keyra|keyrðu|keyrið)(?!\p{L})/iu,
+  /(?<!\p{L})(?:ekki|aldrei)\s+(?:gera|gerðu|gerið)\s+(?:neinar\s+|þessar\s+|þau\s+|það\s+)?breytingar(?!\p{L})/iu,
+  /(?<!\p{L})(?:ekki|aldrei)\s+(?:breyta|breyttu|breytið)\s+(?:neinu|neinum|neinni)(?!\p{L})/iu,
+  /(?<!\p{L})(?:engu|engum)\s+(?:breyta|breytt)(?!\p{L})/iu,
+  /\b(?:do\s*n[o']?t|don't|never)\s+(?:execute|run|apply)\b/iu,
+  /\b(?:do\s*n[o']?t|don't|never)\s+(?:make|perform)\s+(?:any\s+)?changes?\b/iu,
+  /\bno\s+changes?\b/iu,
+];
+
+export function hasExplicitExecutionProhibition(text: string): boolean {
+  const value = normalizeBoundaryText(text);
+  return EXECUTION_PROHIBITIONS.some((pattern) => pattern.test(value));
+}
+
+/**
  * Where does an explicit workflow directive begin after a summarise/analyse
  * request? Returns `Infinity` when the message is an ordinary instruction (the
  * directive is at the start, or there is no leading analysis request).
@@ -263,13 +293,17 @@ export function splitInstructionAndContent(message: string): JarvisInstructionBo
         reason: 'the message begins with pasted content and carries no instruction',
       };
     }
+    const instructionText = instruction.slice(0, MAX_DERIVED_INSTRUCTION_CHARS);
+    const prohibited = hasExplicitExecutionProhibition(instructionText);
     return {
-      instruction: instruction.slice(0, MAX_DERIVED_INSTRUCTION_CHARS),
+      instruction: instructionText,
       content,
       separated: true,
       reliable: true,
-      writesAllowed: true,
-      reason: 'a structural instruction/content boundary was found',
+      writesAllowed: !prohibited,
+      reason: prohibited
+        ? 'the instruction explicitly says not to execute the change, so writes were not authorised'
+        : 'a structural instruction/content boundary was found',
     };
   }
 
@@ -277,13 +311,16 @@ export function splitInstructionAndContent(message: string): JarvisInstructionBo
   // instruction. This is not a character-prefix security boundary; a long or
   // structurally ambiguous message is handled below.
   if (text.length <= MAX_SHORT_INSTRUCTION_CHARS && !looksLikeRepeatedContent(text)) {
+    const prohibited = hasExplicitExecutionProhibition(text);
     return {
       instruction: text.trim(),
       content: '',
       separated: false,
       reliable: true,
-      writesAllowed: true,
-      reason: 'a short message with no pasted-content boundary is all instruction',
+      writesAllowed: !prohibited,
+      reason: prohibited
+        ? 'the instruction explicitly says not to execute the change, so writes were not authorised'
+        : 'a short message with no pasted-content boundary is all instruction',
     };
   }
 
