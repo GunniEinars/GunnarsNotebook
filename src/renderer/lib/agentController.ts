@@ -5188,6 +5188,7 @@ export class AgentController {
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
+            reconciliation: capability.reconciliation === true,
             projectId: context.projectId,
             // The LLM-failure fallback is still this turn's write authority.
             projectScope: namedProject,
@@ -5375,6 +5376,7 @@ export class AgentController {
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
+            reconciliation: capability.reconciliation === true,
             projectId: effectiveProjectId,
             namedProjectId: turnOperation
               ? turnOperation.projectId
@@ -5627,7 +5629,8 @@ export class AgentController {
               '`evidence.documentName`; never invent a name and never use a chunk id as the document. ' +
               '(c) A CONFLICT or an unapproved technical decision: show both sources and do not pick one; do not put a conflicting value in `updates`. ' +
               'This workflow updates existing TASKS only — name another register\'s needed change in the answer and say its own update tool is required. ' +
-              'Never mark a task done because a document describes work as done, and never create a second task the existing list already represents.'
+              'Never mark a task done because a document describes work as done, and never create a second task the existing list already represents. ' +
+              'Do NOT claim a complete project refresh: call list_knowledge_bases with the project first, state the scope you actually drew on, say that you did not read every document, and offer a narrower follow-up (a document or a topic).'
             : '';
         // Provider-independent structured intake is enabled ONLY for the
         // task-plan capability the router already settled. A different proposal
@@ -6029,6 +6032,7 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 turnId,
                 activeUserMessageId: context.activeUserMessageId,
+            reconciliation: capability.reconciliation === true,
                 projectId: effectiveProjectId,
                 namedProjectId: turnOperation
                   ? turnOperation.projectId

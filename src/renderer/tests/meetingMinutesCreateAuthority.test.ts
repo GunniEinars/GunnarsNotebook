@@ -38,12 +38,14 @@ const invoke = vi.fn(async (command: string, args: any) => {
     case 'meetingMinutes:get':
       return rows.find((r) => r.id === args.id) ?? null;
     case 'meetingMinutes:create': {
-      const blob = typeof args.data === 'string' ? JSON.parse(args.data) : args.data ?? {};
+      const p =
+        args.data && typeof args.data === 'object' && 'data' in args.data ? args.data : args;
+      const blob = typeof p.data === 'string' ? JSON.parse(p.data) : p.data ?? {};
       const row: Row = {
         id: `mm-${nextId++}`,
-        projectId: args.projectId ?? null,
-        title: args.title ?? '',
-        summary: args.summary ?? '',
+        projectId: p.projectId ?? null,
+        title: p.title ?? '',
+        summary: p.summary ?? '',
         data: blob,
         createdAt: NOW,
         updatedAt: NOW,

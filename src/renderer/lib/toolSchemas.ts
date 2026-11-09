@@ -2139,11 +2139,16 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'create_meeting_minutes',
       description:
-        'Record the minutes of a meeting (fundargerð) against a project — attendees, decisions, action items. Use when told what was discussed or agreed at a meeting, so the record exists and the actions are traceable.',
+        'Record the minutes of a meeting (fundargerð) against a project — attendees, decisions, action items. Use when told what was discussed or agreed at a meeting, so the record exists and the actions are traceable. When the minutes already exist as an uploaded Notebook document, pass its sourceDocumentId to link that document BY REFERENCE — do not upload or copy it again.',
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Meeting title, e.g. "Verkfundur 12"' },
+          title: { type: 'string', description: 'Meeting title, e.g. "Verkfundur 12". Omit only when sourceDocumentId is given; the document name seeds it.' },
+          sourceDocumentId: {
+            type: 'string',
+            description:
+              'A Notebook document id from the project\u2019s linked notebooks (find it with list_knowledge_bases + search_knowledge_base). Links the existing document to this minutes record as its source; no file is copied and nothing is re-ingested. The document must belong to a notebook linked to projectId.',
+          },
           summary: { type: 'string', description: 'What was discussed and agreed, in prose' },
           meetingDate: { type: 'string', description: 'Date of the meeting, YYYY-MM-DD' },
           sourceEventId: {
@@ -2165,7 +2170,8 @@ const CHAT_TOOLS: ToolSchema[] = [
               'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
-        required: ['title'],
+        // `title` OR `sourceDocumentId` is enough; the handler refuses neither.
+        required: [],
       },
     },
   },
@@ -2282,10 +2288,15 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'attach_meeting_minutes',
       description:
-        'Attach a document (usually the signed PDF minutes) to a specific calendar meeting. This works for a meeting that already happened — last week, last month, last year — exactly as well as a future one: the meeting\'s date, attendees and status are never changed, only the document association is added. Name the meeting by its id from list_events, or by its exact title (add meetingDate when the title repeats). If more than one meeting matches, you MUST ask the user which one — never pick. A local file the user has not yet chosen must be selected through the app\'s file picker; do not claim access to an arbitrary path you were not given.',
+        'Attach a document (usually the signed PDF minutes) to a specific calendar meeting. This works for a meeting that already happened — last week, last month, last year — exactly as well as a future one: the meeting\'s date, attendees and status are never changed, only the document association is added. Name the meeting by its id from list_events, or by its exact title (add meetingDate when the title repeats). If more than one meeting matches, you MUST ask the user which one — never pick. Prefer `documentId` when the document is already in one of the project\'s linked notebooks: it is linked by reference, with no second upload or copy. A local file the user has not yet chosen must be selected through the app\'s file picker; do not claim access to an arbitrary path you were not given.',
       parameters: {
         type: 'object',
         properties: {
+          documentId: {
+            type: 'string',
+            description:
+              'A Notebook document id from the project\'s linked notebooks. Links the existing document to the meeting by reference; no file is copied and the document is not re-ingested. Requires the meeting to belong to a project.',
+          },
           eventId: { type: 'string', description: 'Calendar event id from list_events.' },
           meetingTitle: {
             type: 'string',

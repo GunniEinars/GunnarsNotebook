@@ -1253,7 +1253,12 @@ function coordinationReadinessGrants(input: ChatAuthorityResolutionInput): Resol
 }
 
 /** An attach verb — files a document against a meeting ("hengdu", "attach"). */
-const MEETING_ATTACH_VERB = /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})|\battach\b/iu;
+const MEETING_ATTACH_VERB =
+  // `tengdu`/`tengja` ("connect") is the owner's ordinary verb for linking a
+  // Notebook document to a meeting. Without it, "Tengdu hana við réttan fund …"
+  // earned NO meeting-minutes grant at all, so the ONE executor refused the
+  // attach even after the capability route was corrected.
+  /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})|(?<!\p{L})teng(?:du|ja|ið)(?!\p{L})|\battach\b/iu;
 /** A meeting OR a minutes noun — what an attach verb may file against. */
 const MEETING_OR_MINUTES_NOUN =
   /fundargerð\p{L}*|(?<!\p{L})fund(?:ar|i|inn|um|ir|ur|s)(?!\p{L})|\bmeetings?\b|\bminutes?\b/iu;

@@ -25,6 +25,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { blockMutationForProjectId } from './projectAuthority';
 import { toIsoDate } from './dateFormat';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { occurrenceKey } from './eventEditability';
@@ -336,6 +337,207 @@ export async function storeMeetingFile(meetingKey: string, filePath: string): Pr
   return stored[0];
 }
 
+// ── Notebook source references (Stage C) ─────────────────────────────────────
+
+export interface NotebookSourceRef {
+  documentId: string;
+  assetId?: string;
+  knowledgeBaseId?: string;
+  name: string;
+  path?: string;
+  /** `managed` = app-owned source_assets copy; `original` = the upload-recorded file. */
+  sourceKind?: 'managed' | 'original';
+  size?: number;
+  sha256?: string;
+}
+
+/**
+ * Resolve a Notebook document to its app-owned source, scoped to ONE project.
+ *
+ * Read-only. The Rust command enforces that the document's notebook is linked to
+ * the project and that the file is the app's managed `source_assets` copy. It
+ * throws on a refusal, so no caller can link a document it could not prove.
+ */
+export async function resolveNotebookSource(
+  documentId: string,
+  projectId: string,
+): Promise<NotebookSourceRef> {
+  if (!documentId || !projectId) {
+    throw new Error('Choose a Notebook document and the project it belongs to. Nothing was changed.');
+  }
+  const res = await tauriAdapter.invoke<any>('knowledgebase_document_source', {
+    docId: documentId,
+    projectId,
+  });
+  if (!res || res.found !== true) {
+    const reason = String(res?.reason ?? 'The document is not a source in this project.');
+    throw new Error(`${reason} Nothing was changed.`);
+  }
+  return {
+    documentId: String(res.documentId || documentId),
+    assetId: res.assetId ? String(res.assetId) : undefined,
+    knowledgeBaseId: res.knowledgeBaseId ? String(res.knowledgeBaseId) : undefined,
+    name: String(res.name || 'Document'),
+    path: res.path ? String(res.path) : undefined,
+    sourceKind: res.sourceKind === 'managed' ? 'managed' : res.sourceKind === 'original' ? 'original' : undefined,
+    size: typeof res.sizeBytes === 'number' ? res.sizeBytes : undefined,
+    sha256: res.sha256 ? String(res.sha256) : undefined,
+  };
+}
+
+function fileTypeFromName(name: string): string {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return 'image';
+  if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) return 'audio';
+  if (['mp4', 'mov', 'webm', 'mkv'].includes(ext)) return 'video';
+  if (['pdf', 'doc', 'docx', 'txt', 'md', 'xlsx', 'xls', 'csv'].includes(ext)) return 'document';
+  return 'file';
+}
+
+/** The reference record stored in `data.files[]` — no byte copy. */
+export function notebookFileFromSource(
+  source: NotebookSourceRef,
+  addedBy: 'user' | 'atlas' = 'user',
+): MeetingFile {
+  return {
+    id: `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name: source.name,
+    sourceDocumentId: source.documentId,
+    assetId: source.assetId,
+    source: 'notebook',
+    size: source.size,
+    type: fileTypeFromName(source.name),
+    addedAt: Date.now(),
+    addedBy,
+  };
+}
+
+/**
+ * Link an already-uploaded Notebook document to a minutes record BY REFERENCE.
+ *
+ * The document's stored source is not copied; duplicate links are detected and
+ * reported instead of creating a second association. The association is written
+ * and then READ BACK — nothing is announced unless it persisted.
+ */
+export async function attachNotebookDocumentToRecord(
+  recordId: string,
+  sourceRef: { projectId: string; documentId: string },
+  opts: { addedBy?: 'user' | 'atlas'; resolved?: NotebookSourceRef } = {},
+): Promise<AttachResult & { alreadyLinked: boolean }> {
+  if (!recordId) throw new Error('No meeting minutes record to attach to.');
+  // The ONE project lifecycle policy: a Frozen/Closed (or unreadable) project
+  // is readable but not mutable. Linking a file is a mutation.
+  const lifecycleRefusal = await blockMutationForProjectId(sourceRef.projectId);
+  if (lifecycleRefusal) throw new Error(lifecycleRefusal.content);
+  const source =
+    opts.resolved ?? (await resolveNotebookSource(sourceRef.documentId, sourceRef.projectId));
+  const current = await tauriAdapter.invoke<MeetingMinutesRecord | null>('meetingMinutes:get', { id: recordId });
+  if (!current) throw new Error('The meeting minutes record no longer exists.');
+
+  const data = coerceMeeting(current.data ?? {});
+  const existing = (data.files ?? []).find((f) => f.sourceDocumentId === source.documentId);
+  if (existing) {
+    // Already linked: report the existing association and write NOTHING.
+    return { record: current, file: existing, alreadyLinked: true };
+  }
+
+  const file = notebookFileFromSource(source, opts.addedBy);
+  const files: MeetingFile[] = [...(data.files ?? []), file];
+  await tauriAdapter.invoke('meetingMinutes:update', {
+    id: recordId,
+    data: {
+      data: {
+        ...data,
+        files,
+        sourceDocumentId: data.sourceDocumentId ?? source.documentId,
+      },
+    },
+  });
+
+  const after = await tauriAdapter.invoke<MeetingMinutesRecord | null>('meetingMinutes:get', { id: recordId });
+  const persisted = after
+    ? recordFiles(after).some((f) => f.id === file.id && f.sourceDocumentId === source.documentId)
+    : false;
+  if (!after || !persisted) {
+    throw new Error('The Notebook link was not saved — nothing was changed.');
+  }
+  return { record: after, file, alreadyLinked: false };
+}
+
+/**
+ * The ONE entry point for "use this Notebook document as this meeting's minutes":
+ * ensure a minutes record exists for the meeting, then link the document by
+ * reference. No second ingestion, no byte copy, no calendar change.
+ */
+export async function attachNotebookDocumentToMeeting(
+  event: CalendarEvent,
+  sourceRef: { projectId: string; documentId: string },
+  opts: {
+    addedBy?: 'user' | 'atlas';
+    project?: Pick<Project, 'name'> & { projectNr?: string };
+    records: MeetingMinutesRecord[];
+  },
+): Promise<{ record: MeetingMinutesRecord; file: MeetingFile; created: boolean; alreadyLinked: boolean }> {
+  const projectId = sourceRef.projectId;
+  if (!projectId) {
+    throw new Error('Choose the project this meeting document belongs to. Nothing was changed.');
+  }
+  if (event.projectId && event.projectId !== projectId) {
+    throw new Error(
+      'That meeting belongs to a different project, so the Notebook document was not linked. Nothing was changed.',
+    );
+  }
+  // A Frozen/Closed project is readable, not mutable — including when the link
+  // would create the minutes record as well as the association.
+  const lifecycleRefusal = await blockMutationForProjectId(projectId);
+  if (lifecycleRefusal) throw new Error(lifecycleRefusal.content);
+  const match = matchMinutesForEvent(opts.records, event);
+  if (match.kind === 'ambiguous') {
+    throw new Error(
+      'More than one set of minutes matches that meeting — say which one to attach to. Nothing was changed.',
+    );
+  }
+  const source = await resolveNotebookSource(sourceRef.documentId, projectId);
+
+  const record = match.record;
+  if (!record) {
+    const data = seedMinutesFromEvent(event, opts.project ?? undefined, 'is');
+    // The association is the STABLE occurrence key, never the client's
+    // `-recur-<n>` display id (see attachFileToMeeting).
+    data.sourceEventId = occurrenceKey(event);
+    data.sourceDocumentId = source.documentId;
+    data.files = [notebookFileFromSource(source, opts.addedBy)];
+    const created = await tauriAdapter.invoke<MeetingMinutesRecord>('meetingMinutes:create', {
+      data: {
+        projectId: event.projectId ?? projectId,
+        title: meetingNoteTitle(data) || event.title,
+        summary: '',
+        data,
+      },
+    });
+    if (!created?.id) throw new Error('The meeting minutes record could not be created — nothing was changed.');
+    const after = await tauriAdapter.invoke<MeetingMinutesRecord | null>('meetingMinutes:get', { id: created.id });
+    const file = after
+      ? recordFiles(after).find((f) => f.sourceDocumentId === source.documentId)
+      : undefined;
+    if (!after || !file) {
+      throw new Error('The Notebook link was not saved — nothing was changed.');
+    }
+    return { record: after, file, created: true, alreadyLinked: false };
+  }
+
+  const linked = await attachNotebookDocumentToRecord(record.id, sourceRef, {
+    addedBy: opts.addedBy,
+    resolved: source,
+  });
+  return {
+    record: linked.record,
+    file: linked.file,
+    created: false,
+    alreadyLinked: linked.alreadyLinked,
+  };
+}
+
 /**
  * Attach a file to a minutes record and READ IT BACK. Throws if the association
  * did not persist, so no caller can announce an attachment that is not there.
@@ -404,8 +606,35 @@ export async function removeFileFromRecord(recordId: string, fileId: string): Pr
   return after;
 }
 
-export async function openMeetingFile(storedPath: string): Promise<void> {
-  await tauriAdapter.invoke('task:openAttachment', { storedPath });
+/**
+ * Open a meeting file: a referenced Notebook source, or a copied legacy file.
+ *
+ * A reference is opened through the project-scoped Rust resolver, so only the
+ * app's own managed `source_assets` copy can be opened — never an arbitrary
+ * path. A legacy `string` argument keeps the old copied-file behaviour.
+ */
+export async function openMeetingFile(
+  fileOrPath: MeetingFile | string,
+  opts: { projectId?: string } = {},
+): Promise<void> {
+  if (typeof fileOrPath === 'string') {
+    await tauriAdapter.invoke('task:openAttachment', { storedPath: fileOrPath });
+    return;
+  }
+  const file = fileOrPath;
+  if (file.sourceDocumentId) {
+    if (!opts.projectId) throw new Error('The Notebook source needs its project to open.');
+    await tauriAdapter.invoke('knowledgebase_open_document_source', {
+      docId: file.sourceDocumentId,
+      projectId: opts.projectId,
+    });
+    return;
+  }
+  if (file.storedPath) {
+    await tauriAdapter.invoke('task:openAttachment', { storedPath: file.storedPath });
+    return;
+  }
+  throw new Error('This document reference has no openable file.');
 }
 
 /**
@@ -434,14 +663,20 @@ export async function attachFileToMeeting(
     // same-date guess. For a real event the key is the event's own id, exactly
     // as before, so existing rows keep matching.
     data.sourceEventId = occurrenceKey(event);
+    // `meeting_minutes_create(data)` takes ONE command argument named `data`;
+    // the adapter passes an object that already contains a `data` key straight
+    // through, so the wrapper must be explicit. Without it Rust receives only
+    // the blob and the project/title are silently lost.
     record = await tauriAdapter.invoke<MeetingMinutesRecord>('meetingMinutes:create', {
-      projectId: event.projectId ?? null,
-      title: meetingNoteTitle(data) || event.title,
-      summary: '',
-      // An OBJECT, like the UI dialog sends: Rust flattens `data.date` /
-      // `data.meetingTitle` into their columns, which a pre-stringified blob
-      // would double-encode and make unreadable.
-      data,
+      data: {
+        projectId: event.projectId ?? null,
+        title: meetingNoteTitle(data) || event.title,
+        summary: '',
+        // An OBJECT, like the UI dialog sends: Rust flattens `data.date` /
+        // `data.meetingTitle` into their columns, which a pre-stringified blob
+        // would double-encode and make unreadable.
+        data,
+      },
     });
     if (!record?.id) throw new Error('The meeting minutes record could not be created — nothing was changed.');
     created = true;
@@ -578,7 +813,7 @@ export function formatMinutesForModel(
   if (files.length > 0) {
     lines.push(
       `Attached documents (${files.length}): ${files
-        .map((f) => encodeEvidenceValue(f.name, 200))
+        .map((f) => `${encodeEvidenceValue(f.name, 200)}${f.sourceDocumentId ? ' (Notebook source)' : ''}`)
         .join('; ')} — the file content is not extracted here; only the record above is readable.`,
     );
   }

@@ -676,6 +676,8 @@ fn main() {
             // visual sources and the source project-membership check.
             commands::knowledgebase_resolve_visual_source,
             commands::knowledgebase_document_scope,
+            commands::knowledgebase_document_source,
+            commands::knowledgebase_open_document_source,
             // Time Tracking commands (Phase 1.2)
             commands::time_entry_create,
             commands::time_entry_list,

@@ -99,7 +99,19 @@ const invoke = vi.fn(async (command: string, args: any) => {
     // source of the project. Mirror the real Rust shape: the project comes from
     // the top-level arg when the payload does not name one.
     const projectId = data?.projectId ?? (typeof args === 'object' ? args?.projectId : undefined);
-    const row = { id: `${key}-${store.length + 1}`, projectId, ...data };
+    const row: any = { id: `${key}-${store.length + 1}`, projectId, ...data };
+    // `meeting_minutes_create` flattens the blob's header fields into columns
+    // (meeting_flat_fields). Mirror that, or the test reads a column the real
+    // command writes.
+    if (key === 'meetingMinutes') {
+      const blob = typeof data?.data === 'string' ? JSON.parse(data.data) : data?.data;
+      if (blob && typeof blob === 'object') {
+        row.meetingTitle = blob.meetingTitle;
+        row.meetingNo = blob.meetingNo;
+        row.date = blob.date;
+        row.language = blob.language;
+      }
+    }
     store.push(row);
     return row;
   }

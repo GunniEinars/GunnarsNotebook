@@ -45,13 +45,17 @@ const invoke = vi.fn(async (command: string, args: any) => {
     case 'meetingMinutes:list':
       return args?.projectId ? rows.filter((r) => r.projectId === args.projectId) : [...rows];
     case 'meetingMinutes:create': {
-      const blob = typeof args.data === 'string' ? JSON.parse(args.data) : args.data ?? {};
+      // `meeting_minutes_create(data)` takes one `data` argument; the caller
+      // wraps projectId/title/summary/blob inside it.
+      const p =
+        args.data && typeof args.data === 'object' && 'data' in args.data ? args.data : args;
+      const blob = typeof p.data === 'string' ? JSON.parse(p.data) : p.data ?? {};
       const id = `mm-${rows.length + 1}`;
       const row: Row = {
         id,
-        projectId: args.projectId ?? null,
-        title: args.title ?? '',
-        summary: args.summary ?? '',
+        projectId: p.projectId ?? null,
+        title: p.title ?? '',
+        summary: p.summary ?? '',
         data: blob,
         createdAt: NOW,
         updatedAt: NOW,

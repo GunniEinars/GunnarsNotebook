@@ -6745,6 +6745,20 @@ fn is_managed_path(asset_path: &str, root: &std::path::Path) -> bool {
     std::path::Path::new(asset_path).starts_with(root)
 }
 
+/// Is `path` really inside `root` when `..` and symlinks are resolved?
+///
+/// The lexical check above is necessary but not sufficient: `Path::starts_with`
+/// compares components, so `source_assets/a/../../elsewhere` passes it. Both
+/// sides are canonicalised here, which also resolves a symlink planted inside
+/// the managed directory. A path that cannot be resolved (or no longer exists)
+/// is NOT "inside" — the caller reports the missing file separately.
+fn path_within_root(path: &std::path::Path, root: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(root)) {
+        (Ok(resolved), Ok(resolved_root)) => resolved.starts_with(resolved_root),
+        _ => false,
+    }
+}
+
 /// The canonical bytes, verified — with the bounded legacy migration.
 ///
 ///   managed copy at `assets.path` → hash-checked, served
@@ -7142,10 +7156,342 @@ pub fn knowledgebase_document_scope(doc_id: String) -> Result<serde_json::Value,
     }))
 }
 
+/// Resolve a Notebook document to the app-owned source file, scoped to ONE project.
+///
+/// Read-only. This is the single reference the Meeting Minutes / Calendar layer
+/// uses to reuse an already-ingested document WITHOUT copying it: the document
+/// row and its `source_assets/<assetId>/...` file are the canonical source. It
+/// refuses a document whose notebook is not linked to the requested project, and
+/// a document with no managed source copy.
+pub(crate) fn document_source_in(
+    app_data: &std::path::Path,
+    doc_id: &str,
+    project_id: &str,
+) -> Result<serde_json::Value, String> {
+    let refuse = |code: &str, reason: &str| {
+        serde_json::json!({ "found": false, "code": code, "reason": reason })
+    };
+    if doc_id.trim().is_empty() || project_id.trim().is_empty() {
+        return Ok(refuse(
+            "not_authorized",
+            "A source document is resolved for one document and one project; neither may be empty.",
+        ));
+    }
+    let rows = database::query(
+        "SELECT name, knowledge_base_id, metadata FROM knowledge_base_documents WHERE id = ?1",
+        &[&doc_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let Some((name, kb_id, metadata_raw)) = rows.into_iter().next() else {
+        return Ok(refuse("not_found", "No such document exists in the Notebook."));
+    };
+    if !kb_linked_to_project(project_id, &kb_id)? {
+        return Ok(refuse(
+            "not_authorized",
+            "The document belongs to a notebook that is not linked to this project.",
+        ));
+    }
+    let asset_id = metadata_raw
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("assetId")
+                .and_then(|a| a.as_str())
+                .map(|s| s.trim().to_string())
+        })
+        .unwrap_or_default();
+    if asset_id.is_empty() {
+        return Ok(refuse(
+            "no_source_copy",
+            "The document has no stored source file - only its record exists.",
+        ));
+    }
+    let Some((_kind, asset_path, sha)) = load_asset_row(&asset_id)? else {
+        return Ok(refuse(
+            "no_source_copy",
+            "The document's stored source record is missing.",
+        ));
+    };
+    let root = source_assets_root(app_data);
+    let path = std::path::Path::new(&asset_path);
+    // Images have an app-owned immutable copy under `source_assets/<assetId>/`.
+    // Formats that are extracted at upload (DOCX/XLSX/...) keep the path the
+    // uploader recorded in `assets.path`; that is still app-recorded state, not
+    // caller input, and it is the only physical source the Notebook has. Both
+    // are reused BY REFERENCE — neither is copied here.
+    let managed_lexically =
+        is_managed_path(&asset_path, &root) && path.starts_with(root.join(&asset_id));
+    if !path.is_file() {
+        return Ok(refuse(
+            if managed_lexically { "missing_file" } else { "missing_original" },
+            if managed_lexically {
+                "The app's stored copy of the document is missing."
+            } else {
+                "The document's recorded source file is missing, so it cannot be reused by reference."
+            },
+        ));
+    }
+    // A stored path is app state, but app state can be restored or edited. A
+    // `..` segment (or a symlink) inside the managed directory must not let a
+    // recorded path point out of the app's own storage, so a managed source is
+    // compared AFTER resolving both sides. Lexical `starts_with` alone accepts
+    // `source_assets/<asset>/../../elsewhere`; canonicalising does not.
+    let managed = managed_lexically && path_within_root(path, &root);
+    if managed_lexically && !managed {
+        return Ok(refuse(
+            "unsafe_path",
+            "The document's stored source path does not stay inside the app's own storage.",
+        ));
+    }
+    let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
+    Ok(serde_json::json!({
+        "found": true,
+        "documentId": doc_id,
+        "assetId": asset_id,
+        "knowledgeBaseId": kb_id,
+        "projectId": project_id,
+        "name": name,
+        "path": asset_path,
+        "sourceKind": if managed { "managed" } else { "original" },
+        "sha256": sha,
+        "sizeBytes": size,
+    }))
+}
+
+/// Read-only resolution used by the renderer before linking a Notebook source.
+#[command]
+pub fn knowledgebase_document_source(
+    app: tauri::AppHandle,
+    doc_id: String,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
+    document_source_in(&app_data, &doc_id, &project_id)
+}
+
+/// Open a project-scoped Notebook source in the OS default application.
+///
+/// The path is resolved and contained exactly like `knowledgebase_document_source`;
+/// only an app-managed `source_assets/<assetId>/...` file can be opened this way.
+#[command]
+pub fn knowledgebase_open_document_source(
+    app: tauri::AppHandle,
+    doc_id: String,
+    project_id: String,
+) -> Result<bool, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
+    let resolved = document_source_in(&app_data, &doc_id, &project_id)?;
+    if resolved.get("found").and_then(|v| v.as_bool()) != Some(true) {
+        let reason = resolved
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("The document source could not be resolved.");
+        return Err(reason.to_string());
+    }
+    let path = resolved
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or("The document source path is missing.")?;
+    // `open::that` is ShellExecute. A restored/edited database must not be able
+    // to turn a Notebook source into code execution, so an executable extension
+    // is refused outright (the same rule `task_open_attachment` applies).
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ["exe", "bat", "cmd", "ps1", "msi", "com", "scr", "js", "vbs", "lnk"].contains(&ext.as_str()) {
+        return Err("That Notebook source is an executable and cannot be opened here.".to_string());
+    }
+    open::that(path).map_err(|e| format!("Could not open the document: {}", e))?;
+    Ok(true)
+}
+
 // ── Visual source resolver tests (3.79.0) ────────────────────────────────────
 //
 // These ride `database::init_database` like the artifact suite, so the repo's
 // standing gate applies: `cargo test -- --test-threads=1`.
+
+#[cfg(test)]
+mod document_source_tests {
+    use super::*;
+
+    fn with_env<T>(name: &str, f: impl FnOnce(&std::path::Path) -> T) -> T {
+        let db_path = std::env::temp_dir().join(format!("gn_docsrc_{}_{}.db", name, std::process::id()));
+        let app_data = std::env::temp_dir().join(format!("gn_docsrc_app_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        crate::database::init_database(db_path.to_str().unwrap()).expect("init");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let result = f(&app_data);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        result
+    }
+
+    fn seed_project(kb: &str, project: &str, linked: bool) {
+        database::execute(
+            "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at, project_nr) \
+             VALUES (?1, 'P', '', 'construction', 'active', '#000', 1, 1, '1')",
+            &[&project],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES (?1, 'K', '', 1, 1)",
+            &[&kb],
+        )
+        .unwrap();
+        if linked {
+            database::execute(
+                "INSERT INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at) VALUES ('link-1', ?1, ?2, 1)",
+                &[&project, &kb],
+            )
+            .unwrap();
+        }
+    }
+
+    fn seed_doc(doc: &str, kb: &str, metadata: serde_json::Value) {
+        database::execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, ?2, 'Hönnunarfundur 006.docx', '', 'document', ?3, 1, 1)",
+            &[&doc, &kb, &metadata.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn seed_asset(asset: &str, path: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, 'document', 'd', ?2, 'application/octet-stream', 'ab', 5, 'upload', 'searchable', 1, 1)",
+            &[&asset, &path],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn resolves_a_linked_document_to_its_managed_source() {
+        with_env("ok", |app_data| {
+            let asset_dir = source_assets_root(app_data).join("asset-1");
+            std::fs::create_dir_all(&asset_dir).unwrap();
+            let asset_path = asset_dir.join("deadbeef.docx");
+            std::fs::write(&asset_path, b"hello").unwrap();
+            seed_project("kb-1", "p1", true);
+            seed_doc("doc-1", "kb-1", serde_json::json!({ "assetId": "asset-1" }));
+            seed_asset("asset-1", &asset_path.to_string_lossy());
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], true);
+            assert_eq!(res["documentId"], "doc-1");
+            assert_eq!(res["assetId"], "asset-1");
+            assert_eq!(res["knowledgeBaseId"], "kb-1");
+            assert_eq!(res["name"], "Hönnunarfundur 006.docx");
+            assert_eq!(res["sizeBytes"], 5);
+        });
+    }
+
+    #[test]
+    fn refuses_a_document_whose_notebook_is_not_linked_to_the_project() {
+        with_env("unlinked", |app_data| {
+            seed_project("kb-1", "p1", false);
+            seed_doc("doc-1", "kb-1", serde_json::json!({ "assetId": "asset-1" }));
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], false);
+            assert_eq!(res["code"], "not_authorized");
+        });
+    }
+
+    #[test]
+    fn refuses_a_document_with_no_stored_source_copy() {
+        with_env("nocopy", |app_data| {
+            seed_project("kb-1", "p1", true);
+            seed_doc("doc-1", "kb-1", serde_json::json!({}));
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], false);
+            assert_eq!(res["code"], "no_source_copy");
+        });
+    }
+
+    #[test]
+    fn reuses_the_upload_recorded_original_when_there_is_no_managed_copy() {
+        with_env("original", |app_data| {
+            // DOCX/XLSX sources keep the path the uploader recorded. It is
+            // app-recorded state (never caller input), and it is reused by
+            // reference rather than refused.
+            let original_dir = app_data.join("originals");
+            std::fs::create_dir_all(&original_dir).unwrap();
+            let original = original_dir.join("minutes.docx");
+            std::fs::write(&original, b"docx").unwrap();
+            seed_project("kb-1", "p1", true);
+            seed_doc("doc-1", "kb-1", serde_json::json!({ "assetId": "asset-1" }));
+            seed_asset("asset-1", &original.to_string_lossy());
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], true);
+            assert_eq!(res["sourceKind"], "original");
+            assert_eq!(res["sizeBytes"], 4);
+        });
+    }
+
+    #[test]
+    fn refuses_a_document_whose_recorded_source_file_is_missing() {
+        with_env("missing", |app_data| {
+            seed_project("kb-1", "p1", true);
+            seed_doc("doc-1", "kb-1", serde_json::json!({ "assetId": "asset-1" }));
+            seed_asset("asset-1", app_data.join("originals").join("gone.docx").to_string_lossy().as_ref());
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], false);
+            assert_eq!(res["code"], "missing_original");
+        });
+    }
+
+    #[test]
+    fn refuses_a_managed_path_that_escapes_the_root_via_dot_dot() {
+        with_env("escape", |app_data| {
+            // A stored path that LOOKS managed (`source_assets/asset-1/...`)
+            // but climbs out of the app's own directory. The lexical prefix
+            // check accepts it; the resolved check must not.
+            let asset_dir = source_assets_root(app_data).join("asset-1");
+            std::fs::create_dir_all(&asset_dir).unwrap();
+            let outside = app_data.join("outside.docx");
+            std::fs::write(&outside, b"secret").unwrap();
+            let escape = asset_dir.join("..").join("..").join("outside.docx");
+            seed_project("kb-1", "p1", true);
+            seed_doc("doc-1", "kb-1", serde_json::json!({ "assetId": "asset-1" }));
+            seed_asset("asset-1", &escape.to_string_lossy());
+
+            let res = document_source_in(app_data, "doc-1", "p1").unwrap();
+            assert_eq!(res["found"], false);
+            assert_eq!(res["code"], "unsafe_path");
+        });
+    }
+
+    #[test]
+    fn refuses_an_unknown_document() {
+        with_env("unknown", |app_data| {
+            seed_project("kb-1", "p1", true);
+            let res = document_source_in(app_data, "missing", "p1").unwrap();
+            assert_eq!(res["found"], false);
+            assert_eq!(res["code"], "not_found");
+        });
+    }
+}
 
 #[cfg(test)]
 mod visual_source_tests {

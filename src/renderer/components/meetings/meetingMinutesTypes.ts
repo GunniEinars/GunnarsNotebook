@@ -50,8 +50,18 @@ export interface MeetingFile {
   id: string;
   /** Original file name as the user sees it. */
   name: string;
-  /** Absolute path inside the app's managed attachment directory. */
-  storedPath: string;
+  /**
+   * Absolute path inside the app's managed attachment directory. Absent on a
+   * Notebook SOURCE REFERENCE: that record reuses the document's existing
+   * `source_assets/` copy instead of filing a second one.
+   */
+  storedPath?: string;
+  /** Notebook document this file references (no byte copy). */
+  sourceDocumentId?: string;
+  /** The Notebook asset backing the referenced document. */
+  assetId?: string;
+  /** How the file reached the record. Absent on a legacy copied file. */
+  source?: 'notebook';
   /** Bytes, when known. */
   size?: number;
   /** Coarse kind: document | image | audio | video | file. */
@@ -75,6 +85,13 @@ export interface MeetingMinutesData {
    * covers those.
    */
   sourceEventId?: string;
+
+  /**
+   * The Notebook document these minutes were seeded from, when they were created
+   * from an already-uploaded source. The document stays the source of truth (its
+   * text and chunks are never copied here); this is a provenance reference.
+   */
+  sourceDocumentId?: string;
 
   /** Attached minute documents (PDF/Word/…). Never the meeting's own metadata. */
   files?: MeetingFile[];
@@ -354,6 +371,8 @@ export function coerceMeeting(d: any): MeetingMinutesData {
     subtype: 'meeting_minutes',
     language: d.language || 'en',
     sourceEventId: typeof d.sourceEventId === 'string' && d.sourceEventId ? d.sourceEventId : undefined,
+    sourceDocumentId:
+      typeof d.sourceDocumentId === 'string' && d.sourceDocumentId ? d.sourceDocumentId : undefined,
     files: Array.isArray(d.files) ? d.files.map(coerceFile).filter(Boolean) as MeetingFile[] : [],
     projectNo: d.projectNo || '',
     projectName: d.projectName || '',
@@ -405,15 +424,27 @@ function coerceItem(i: any): MeetingItem {
   };
 }
 
-/** Coerce one stored attachment record. A record with no path is unusable. */
+/**
+ * Coerce one stored attachment record. A record is usable when it has a copied
+ * `storedPath` (legacy) OR a Notebook `sourceDocumentId` reference (no copy).
+ */
 function coerceFile(f: any): MeetingFile | null {
   if (!f || typeof f !== 'object') return null;
-  const storedPath = typeof f.storedPath === 'string' ? f.storedPath : '';
-  if (!storedPath) return null;
+  const storedPath = typeof f.storedPath === 'string' && f.storedPath ? f.storedPath : undefined;
+  const sourceDocumentId =
+    typeof f.sourceDocumentId === 'string' && f.sourceDocumentId ? f.sourceDocumentId : undefined;
+  if (!storedPath && !sourceDocumentId) return null;
   return {
     id: typeof f.id === 'string' && f.id ? f.id : `f-${Math.random().toString(36).slice(2)}`,
     name: String(f.name || 'Document'),
-    storedPath,
+    ...(storedPath ? { storedPath } : {}),
+    ...(sourceDocumentId
+      ? {
+          sourceDocumentId,
+          assetId: typeof f.assetId === 'string' && f.assetId ? f.assetId : undefined,
+          source: 'notebook' as const,
+        }
+      : {}),
     size: typeof f.size === 'number' ? f.size : undefined,
     type: typeof f.type === 'string' ? f.type : undefined,
     addedAt: typeof f.addedAt === 'number' ? f.addedAt : undefined,

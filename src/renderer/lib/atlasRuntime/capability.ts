@@ -1145,7 +1145,11 @@ function routeCapabilityCore(
   const reconciliationProject =
     /(?<!\p{L})(?:verkefnið|verkefninu|verkefnis|verkefni|project)(?!\p{L})/iu.test(authorityText);
   const reconciliationDocNoun =
-    /(?<!\p{L})(?:skjöl|skjölum|skjals|skjali|skjal|gögn|gögnum|fundarger[ðd]ir|fundarger[ðd]um|notebook|documents?|files?|notes?)(?!\p{L})/iu.test(
+    // Inflected/definite forms are matched with a suffix: "nýju fundargerðirnar"
+    // (the definite plural a PM actually writes) did not match the bare
+    // `fundargerðir` alternative, so the turn fell through to the artifact route
+    // and never proposed the project reconciliation.
+    /(?<!\p{L})(?:skjöl\p{L}*|skjal\p{L}*|gögn\p{L}*|fundarger[ðd]\p{L}*|notebook|documents?|files?|notes?)(?!\p{L})/iu.test(
       authorityText
     );
   const reconciliationNew =
@@ -1182,6 +1186,34 @@ function routeCapabilityCore(
       namedArtifact,
       needsArtifactResolution: !hasOpenArtifact,
     });
+  }
+
+  // ── Linking an EXISTING Notebook source to a meeting ────────────────────
+  //
+  // `Tengdu` is in EDIT_WORK_PRODUCT_PATTERNS, so "Tengdu hana við réttan fund
+  // í fundargerðaskránni" + the durable noun `fundargerð` routed the owner's
+  // live request to `edit_artifact` — the meeting-minutes association was never
+  // offered and the answer talked about artifacts. The requested operation is
+  // the EXISTING meeting-minutes write (`attach_meeting_minutes`), not an edit
+  // of the document's content. A genuine structural attach such as "Tengdu
+  // kaflann við innganginn" names no meeting, so it stays a document edit.
+  const meetingSourceAttach =
+    /(?<!\p{L})(?:tengdu|tengja|tengið|hengdu|hengja|festa|festu|skráðu|skrá|link|attach|associate)(?!\p{L})/iu.test(
+      authorityText
+    ) &&
+    /(?<!\p{L})(?:fundargerð\p{L}*|fundargerðaskrá\p{L}*|fundur|fundi|fundinn|fundar|fundum|meeting|minutes)(?!\p{L})/iu.test(
+      authorityText
+    ) &&
+    /(?<!\p{L})(?:skjal\p{L}*|document\p{L}*|notebook|source|mappa|möppu|file|fundargerð\p{L}*)(?!\p{L})/iu.test(
+      authorityText
+    );
+  if (meetingSourceAttach) {
+    return decision(
+      'update_canonical_records',
+      'medium',
+      'the request links an existing Notebook document to a meeting or minutes record',
+      { canonicalAsks: ['meeting'] }
+    );
   }
 
   // ── A durable work product NAMED in the message ─────────────────────────
@@ -1629,7 +1661,9 @@ export function renderCapabilityForPrompt(
           '(c) a CONFLICT or an unapproved technical decision — show both sources and do not pick one. Do not put a conflicting value in `updates`.',
           'This workflow can update existing TASKS only; for other registers, name the existing row and its needed change in the answer and say the register\'s own update tool is required. Never pretend a task update covers another register.',
           'NEVER set a task to done/archived because a document says the work is finished: completion needs a separate, explicit instruction naming the task. Never treat technical guidance as an approved project decision.',
-          'Do not create a second task that the existing task list already represents, and do not put an existing row in `items`.'
+          'Do not create a second task that the existing task list already represents, and do not put an existing row in `items`.',
+          'Do NOT claim a complete project refresh. Call list_knowledge_bases with this project first to see how many notebooks and documents are in scope. ' +
+            'Search is relevance-ranked, so state how much you actually drew on, say plainly that you did not read every document, and offer a narrower follow-up (name a document or a topic).'
         );
       }
       break;
@@ -1719,6 +1753,22 @@ export function renderCapabilityForPrompt(
         'EXISTING row by the id you were shown — never create a register row to have something to link.'
       );
       break;
+    case 'update_canonical_records': {
+      // Stage A (2026-11-09) — linking an EXISTING Notebook source to a
+      // meeting. The model found the document text but had no canonical
+      // document id to pass, so the association could not be made. The
+      // retrieval result now states `Document ID:`; this tells the model to
+      // use it, and never to upload or copy the source again.
+      if (decision.canonicalAsks?.includes('meeting')) {
+        lines.push(
+          'The EXISTING Notebook document is the source: find it with `list_knowledge_bases` for this project and `search_knowledge_base`, then read its "Document ID:" line.',
+          'Call `attach_meeting_minutes` with that `documentId` and the meeting (`eventId`, or `meetingTitle` when the id is not known). If no minutes record exists yet, `create_meeting_minutes` accepts `sourceDocumentId` and `sourceEventId`.',
+          'Do NOT upload, re-ingest, copy or create a new document, and do not create a new meeting. If the document or the meeting is missing or ambiguous, ask instead of guessing. Never pass a chunk id or a document name as the document id.'
+        );
+      }
+      break;
+    }
+
     case 'create_canonical_records':
       lines.push(
         'Create ONLY the canonical records the user named in THIS message — never one more, and never a record the',

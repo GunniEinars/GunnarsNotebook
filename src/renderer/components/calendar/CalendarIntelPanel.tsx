@@ -37,9 +37,11 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { ipc } from '../../lib/ipc';
 import { recordToMeeting, type MeetingMinutesData, type MeetingMinutesRecord, type MeetingFile } from '../meetings/meetingMinutesTypes';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
+import { NotebookSourcePicker } from '../meetings/NotebookSourcePicker';
 import { EditEventDialog } from './EditEventDialog';
 import {
   attachFileToMeeting,
+  attachNotebookDocumentToMeeting,
   matchMinutesForEvent,
   removeFileFromRecord,
   openMeetingFile,
@@ -308,6 +310,7 @@ function DetailPanel({
   const [editingMinutesId, setEditingMinutesId] = useState<string | null>(null);
   const [editEventOpen, setEditEventOpen] = useState(false);
   const [attaching, setAttaching] = useState(false);
+  const [notebookPickerOpen, setNotebookPickerOpen] = useState(false);
   const [removingFile, setRemovingFile] = useState<MeetingFile | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -410,6 +413,52 @@ function DetailPanel({
     }
   };
 
+  const handleLinkNotebookSource = async (document: { id: string; name: string }) => {
+    if (!event.projectId) {
+      toast.error(
+        t('calendar:notebookLinkFailedToast'),
+        t('calendar:notebookSourcePickerChooseProject'),
+      );
+      return;
+    }
+    setAttaching(true);
+    try {
+      const result = await attachNotebookDocumentToMeeting(
+        event,
+        { projectId: event.projectId, documentId: document.id },
+        {
+          addedBy: 'user',
+          project: project
+            ? { name: project.name, projectNr: (project as any)?.projectNr }
+            : undefined,
+          records: meetingMinutes,
+        },
+      );
+      emitDataChanged({
+        type: 'meeting_minutes',
+        action: result.created ? 'create' : 'update',
+        id: result.record.id,
+        projectId: event.projectId ?? undefined,
+      });
+      setNotebookPickerOpen(false);
+      if (result.alreadyLinked) {
+        toast.success(
+          t('calendar:notebookLinkedToast'),
+          t('calendar:minutesAttachedDetail', { name: result.file.name, title: event.title }),
+        );
+      } else {
+        toast.success(
+          t('calendar:notebookLinkedToast'),
+          t('calendar:notebookLinkedDetail', { name: result.file.name }),
+        );
+      }
+    } catch (error: any) {
+      toast.error(t('calendar:notebookLinkFailedToast'), String(error?.message ?? error));
+    } finally {
+      setAttaching(false);
+    }
+  };
+
   const handleRemoveFile = async () => {
     if (!removingFile || !minutesRecord) return;
     setRemoving(true);
@@ -427,7 +476,7 @@ function DetailPanel({
 
   const handleOpenFile = async (file: MeetingFile) => {
     try {
-      await openMeetingFile(file.storedPath);
+      await openMeetingFile(file, { projectId: event.projectId ?? undefined });
     } catch (error: any) {
       toast.error(t('calendar:openAttachmentFailedToast'), String(error?.message ?? error));
     }
@@ -661,6 +710,16 @@ function DetailPanel({
               {attaching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
               {t('calendar:attachMinutesButton')}
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5 w-full justify-start"
+              disabled={attaching || minutesAmbiguous || !event.projectId}
+              onClick={() => setNotebookPickerOpen(true)}
+            >
+              <BookOpen className="h-3 w-3" />
+              {t('calendar:attachFromNotebookButton')}
+            </Button>
           </>
         ) : (
           <>
@@ -683,6 +742,16 @@ function DetailPanel({
             >
               {attaching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
               {t('calendar:attachMinutesButton')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5 w-full justify-start"
+              disabled={attaching || minutesAmbiguous || !event.projectId}
+              onClick={() => setNotebookPickerOpen(true)}
+            >
+              <BookOpen className="h-3 w-3" />
+              {t('calendar:attachFromNotebookButton')}
             </Button>
           </>
         )}
@@ -753,6 +822,15 @@ function DetailPanel({
         initialData={editingMinutes ?? undefined}
         onSaved={() => setMinutesOpen(false)}
         onDeleted={() => setMinutesOpen(false)}
+      />
+
+      {/* Reuse an already-uploaded Notebook document — linked by reference. */}
+      <NotebookSourcePicker
+        open={notebookPickerOpen}
+        onOpenChange={setNotebookPickerOpen}
+        projectId={event.projectId ?? ''}
+        busy={attaching}
+        onSelect={handleLinkNotebookSource}
       />
 
       {/* Remove an incorrect attachment — explicit confirmation, never silent. */}

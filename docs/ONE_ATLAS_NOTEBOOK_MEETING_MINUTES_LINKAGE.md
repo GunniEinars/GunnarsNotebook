@@ -114,9 +114,106 @@ Add a *reference* form to the two existing commands and one column-free field in
 - The Calendar event link is the existing `sourceEventId`; no duplicate event is created.
 - Native harness: one upload, one minutes record, one event link, zero extra file copies.
 
-## Why this is not implemented in the 2026-11-09 correction
+## Implemented (Stage C, 2026-11-09 — uncommitted for review)
 
-The correction increment was scoped to the Notebook-to-project reconciliation (reading multiple
-linked notebooks and proposing/applying existing-task updates) and explicitly told not to implement a
-new meeting subsystem. The linkage above is a **one-field reference plus one existing handler's
-input**, not a redesign; it should be a separate, reviewed increment with its own native acceptance.
+The linkage is implemented as a **reference plus an existing handler's input**, not a new subsystem.
+
+- **Rust resolver** — `knowledgebase_document_source(docId, projectId)` (read-only) proves the
+  document's Notebook is linked to the project, resolves its asset, and returns the app-owned
+  source: `sourceKind: "managed"` for an immutable `source_assets/<assetId>/…` copy, or
+  `sourceKind: "original"` for the path the uploader recorded (DOCX/XLSX/… are extracted at upload
+  and keep their original path). A missing recorded file is refused. A document with no asset is
+  refused. `knowledgebase_open_document_source` opens the same resolved path and refuses an
+  executable extension (ShellExecute containment).
+- **Service** — `attachNotebookDocumentToMeeting` / `attachNotebookDocumentToRecord` write a
+  `data.files[]` entry `{ id, name, sourceDocumentId, assetId, source: 'notebook', … }` with **no
+  `storedPath` and no byte copy**, detect an existing `sourceDocumentId` and write nothing, read the
+  association back, and check the ONE project lifecycle policy before any write. Removing the entry
+  deletes only a legacy `storedPath`, never the Notebook source.
+- **Atlas tools** — `attach_meeting_minutes` accepts `documentId` (no file picker, no copy);
+  `create_meeting_minutes` accepts `sourceDocumentId` (reference file + `data.sourceDocumentId`,
+  read back before success). Both are covered by the existing `meeting_minute` create grant.
+- **Calendar** — the link is the existing `data.sourceEventId` stable occurrence key; no event is
+  created or changed by linking a document.
+- **UI** — the Calendar meeting detail panel gains **Attach from Notebook**, a project-scoped picker
+  listing the linked notebooks' documents. The picker is read-only; it never uploads or re-ingests.
+- **Defect found and fixed while implementing** — `meeting_minutes_create` takes ONE command
+  argument named `data`; callers that passed `{ projectId, title, summary, data }` had the adapter
+  pass the inner blob through, silently losing project and title. The create calls now wrap
+  explicitly as `{ data: { projectId, title, summary, data } }`. Update calls already used the
+  correct `{ id, data: { data: … } }` shape.
+- **Evidence** — `.e2e-tauri/one-atlas-meeting-source-reuse.mjs` **28/28** on the built binary:
+  one upload, one reference link, no copy, no duplicate on repeat, event link, restart persistence,
+  wrong-project and no-project refusals, and the linked source visible in the Meeting Minutes view.
+  Unit: `meetingNotebookSource.test.ts` (14, including a Frozen-project refusal); Rust
+  `document_source_tests` (7).
+
+**Not built:** auto-classifying every uploaded document as an approved meeting record. A link is an
+explicit user/Atlas action; uploading to a Notebook creates no meeting record.
+
+### Stage A review fixes (2026-11-09)
+
+Three defects were found in the review of the implementation above and fixed with regressions; none
+of them changed the reference design.
+
+1. **A managed source path could climb out of app storage.** `document_source_in` compared the
+   stored path to `source_assets/<assetId>` lexically. `Path::starts_with` compares components,
+   so `source_assets/<asset>/../../outside.docx` passed and opened a file outside the app's own
+   storage. Managed sources are now canonicalised on both sides (`path_within_root`), which also
+   resolves a symlink planted inside the managed directory; an escape returns
+   `code: "unsafe_path"` and is never opened. Rust test
+   `refuses_a_managed_path_that_escapes_the_root_via_dot_dot`. External/uploader-recorded sources
+   are still reported as `sourceKind: "original"` — they are by definition outside the app root,
+   and they are reused by reference, never copied.
+2. **A meeting in another project could receive an Atlas-attached document.** `attach_meeting_minutes`
+   resolves the meeting from a two-year CROSS-PROJECT event list. It already checked the meeting's
+   lifecycle, but not that the meeting's project was covered by the USER's authority. It now applies
+   the same `projectAuthorityRefusal` every project write uses, so a model-supplied event id cannot
+   file a document against a project the request did not name. Renderer test
+   `refuses a meeting that belongs to another project than this turn`.
+3. **A repeated `create_meeting_minutes` call could store a second minutes record for the same
+   source and meeting.** The same Notebook source linked to the same `sourceEventId` now resolves
+   to the existing record and writes nothing. Renderer test
+   `a repeated create for the same source and meeting duplicates nothing`.
+
+`meeting_minutes_create` callers were audited: the dialog (`ipc.meetingMinutes.create`), the
+file-attach service, the Atlas handler and every test mock now use the one-argument `data` envelope
+correctly, and update calls keep `{ id, data: { data: … } }`.
+
+**Evidence:** .e2e-tauri/one-atlas-meeting-source-reuse.mjs **28/28** on the built binary; Rust
+document_source_tests **7/7**; focused renderer **17** meeting-source cases. A live DeepSeek
+Direct turn (natural Icelandic request, isolated synthetic data) is recorded in
+docs/acceptance-evidence/2026-11-09-meeting-source-live/.
+
+### Stage A live DeepSeek findings (fixed in the same increment)
+
+The deterministic native harness used the Calendar control, so it never exercised Atlas's own tool
+route. A live DeepSeek Direct turn on isolated synthetic data (the owner's natural Icelandic
+request) exposed four more defects, each fixed with a regression:
+
+1. **The request routed to `edit_artifact`.** `Tengdu` is an edit-work-product verb and
+   `fundargerð`/`skjal` are durable nouns, so the meeting-minutes association was never offered and
+   the answer talked about artifacts. `capability.ts` now recognises an ATTACH verb + a
+   meeting/minutes noun + a document/source object and routes it to `update_canonical_records`
+   (`canonicalAsks: ['meeting']`). A structural attach with no meeting ("tengdu kaflann við
+   innganginn") stays a document edit. Guard: `meetingSourceRouting.test.ts`.
+2. **No meeting-minutes grant for `tengdu`.** `MEETING_ATTACH_VERB` knew `hengdu`/`attach` only, so
+   even the corrected route would have been refused with `NO_MATCHING_GRANT`. `tengdu`/`tengja`/
+   `tengið` are now attach verbs. The same request earns one bounded `meeting_minute` grant.
+3. **Retrieval named the document but withheld its id.** The model could find the right passage and
+   still had no legal `documentId` to pass, so it correctly refused to invent one. A retrieved
+   passage now states `Document ID: <id>` (the app-resolved owning document, never the chunk id).
+   Guard: `retrievalDocumentIdentity.test.ts`.
+4. **A sourced minutes record could be created with no meeting link.** `create_meeting_minutes`
+   resolved `sourceEventId` with `event:get` only, so a title (or any non-id) was silently dropped
+   and the record was stored unassociated — the exact half-association the owner asked to avoid. It
+   now resolves the event by id OR title within the project, and a `sourceDocumentId` with no
+   resolvable meeting is REFUSED with the real meetings named, writing nothing. A repeated call for
+   the same source + meeting remains idempotent. Guards in `meetingNotebookSource.test.ts`.
+
+**Live result (DeepSeek Direct, isolated synthetic data, app SHA-256 `6D2F2424…F7C5`): 35/35 live checks — one meeting
+and one Notebook link; the existing document is reused by reference (no upload, no copy, no second
+document); the direct due-date update and direct task creation execute with read-back and a durable
+operation-log row; the negation turn and the pasted-email injection turn write nothing; the
+wrong-project request is refused with zero writes in the other project. Detailed checks and the
+provider ledger: `docs/acceptance-evidence/2026-11-09-meeting-source-live/live-deepseek.json`.

@@ -81,10 +81,15 @@ import {
   resolveMeetingForRequest,
   describeMeeting,
   attachFileToMeeting,
+  attachNotebookDocumentToMeeting,
+  resolveNotebookSource,
+  notebookFileFromSource,
   formatMinutesForModel,
   latestMeetingMinutes,
   compareMinutesRecency,
   minutesDay,
+  recordFiles,
+  recordSourceEventId,
 } from './meetingMinutesService';
 import { newEmptyMeeting, type MeetingMinutesData } from '../components/meetings/meetingMinutesTypes';
 import {
@@ -3601,6 +3606,13 @@ export interface ExecutionContext {
   lastCreatedEventId?: string;
   lastCreatedNoteId?: string;
   knowledgeBaseId?: string;
+  /**
+   * Stage B (2026-11-09) — this turn is a project-wide document reconciliation.
+   * Used ONLY to make the proposal state the real document scope it worked from
+   * (and that it is not a complete project refresh). It grants no authority and
+   * changes no write path.
+   */
+  reconciliation?: boolean;
   rawUserMessage?: string;
   /**
    * The operator's FULL message for this turn, when the surface could supply it
@@ -8683,9 +8695,21 @@ export class ToolExecutor {
                   kbLineageCache.get(kbId) ?? null
                 );
               }
+              // The document's NAME is what the user means by "which document",
+              // and its canonical ID is what a tool must pass to reuse it
+              // (`attach_meeting_minutes` / `create_meeting_minutes`). The
+              // retrieval result used to show neither id nor a way to obtain it,
+              // so a meeting-source request could find the text and still have
+              // no reference to link. This is app-resolved identity, never a
+              // model-invented one.
+              const owningDocumentId =
+                owningDocument && (owningDocument as any).id
+                  ? String((owningDocument as any).id).trim()
+                  : '';
               const documentLine =
                 owningDocument?.name && String(owningDocument.name).trim()
-                  ? `**Document: ${String(owningDocument.name).trim()}**\n`
+                  ? `**Document: ${String(owningDocument.name).trim()}**\n` +
+                    (owningDocumentId ? `Document ID: ${owningDocumentId}\n` : '')
                   : '';
 
               renderedLines.push(
@@ -10017,6 +10041,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               planContactsKnown = false;
             }
           }
+          // Stage B — a reconciliation works from documents by RELEVANCE, not
+          // by reading every file. The linked-notebook inventory is read ONCE
+          // (below) and reused for both the scope note and source verification,
+          // so the plan can state its real scope and never imply a complete
+          // refresh. A failed read leaves coverage undefined; the plan then
+          // says nothing about scope rather than quoting a number it could not
+          // establish.
+          let reconciliationCoverage: { notebooks: number; documents: number } | undefined;
+          let reconciliationDocuments: Array<{ id: string; name: string; assetId?: string }> | undefined;
+          let reconciliationDocumentsReadable = false;
           // Existing-row UPDATE proposals. This workflow supports the TASK
           // register only, because `update_task` is the existing canonical path
           // with the tested resolution/read-back contract. Other registers are
@@ -10037,38 +10071,57 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                   })
                 )
               : [];
-          // Verify each cited source against the project's LINKED notebooks.
-          // A model-named document it cannot prove exists is not evidence, and
-          // an update that cannot cite a real source must not be applied.
+          // Read the project's linked-notebook inventory ONCE. It serves two
+          // purposes: the Stage B scope note (a reconciliation is relevance-
+          // ranked, not exhaustive) and source verification for updates. A
+          // model-named document that cannot be proven to exist is not
+          // evidence, and an update without a real source must not be applied.
+          const needsDocumentInventory =
+            planProjectId !== '' &&
+            ((context?.reconciliation === true && regKey === 'task') || resolvedUpdates.length > 0);
+          if (needsDocumentInventory) {
+            try {
+              const linked =
+                (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', planProjectId)) || [];
+              reconciliationDocumentsReadable = true;
+              reconciliationDocuments = [];
+              for (const kb of linked.slice(0, 50)) {
+                try {
+                  const docs =
+                    (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kb.id)) || [];
+                  for (const doc of docs) {
+                    const id = String(doc?.id ?? '');
+                    if (!id) continue;
+                    reconciliationDocuments.push({
+                      id,
+                      name: String(doc?.name ?? doc?.fileName ?? ''),
+                      assetId: String(doc?.metadata?.assetId ?? doc?.assetId ?? '') || undefined,
+                    });
+                  }
+                } catch {
+                  /* one notebook failing does not invalidate the others */
+                  reconciliationDocumentsReadable = false;
+                }
+              }
+              if (context?.reconciliation && regKey === 'task') {
+                reconciliationCoverage = {
+                  notebooks: linked.length,
+                  documents: reconciliationDocumentsReadable ? reconciliationDocuments.length : -1,
+                };
+              }
+            } catch {
+              reconciliationDocuments = undefined;
+              reconciliationDocumentsReadable = false;
+            }
+          }
           if (resolvedUpdates.length > 0) {
             const documentsById = new Map<string, { id: string; name: string }>();
             const documentsByName = new Map<string, { id: string; name: string }>();
-            let documentsReadable = false;
-            if (planProjectId) {
-              try {
-                const linked =
-                  (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', planProjectId)) || [];
-                documentsReadable = true;
-                for (const kb of linked.slice(0, 20)) {
-                  try {
-                    const docs =
-                      (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kb.id)) || [];
-                    for (const doc of docs) {
-                      const id = String(doc?.id ?? '');
-                      if (!id) continue;
-                      const name = String(doc?.name ?? doc?.fileName ?? '');
-                      documentsById.set(id, { id, name });
-                      if (name) documentsByName.set(name.toLowerCase().trim(), { id, name });
-                      const assetId = String(doc?.metadata?.assetId ?? doc?.assetId ?? '');
-                      if (assetId) documentsById.set(assetId, { id, name });
-                    }
-                  } catch {
-                    /* one notebook failing does not invalidate the others */
-                  }
-                }
-              } catch {
-                documentsReadable = false;
-              }
+            const documentsReadable = reconciliationDocumentsReadable;
+            for (const doc of reconciliationDocuments ?? []) {
+              documentsById.set(doc.id, { id: doc.id, name: doc.name });
+              if (doc.name) documentsByName.set(doc.name.toLowerCase().trim(), { id: doc.id, name: doc.name });
+              if (doc.assetId) documentsById.set(doc.assetId, { id: doc.id, name: doc.name });
             }
             for (const update of resolvedUpdates) {
               for (const evidence of update.evidence) {
@@ -10490,6 +10543,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 planNotes +=
                   '\nSome updates have problems; correct or dismiss them, or ask me to propose them again with better evidence.';
               }
+            }
+            // Stage B — state the REAL scope of a reconciliation. Documents are
+            // read by relevance (bounded retrieval), so this is not a full read
+            // of every file and must never be presented as a complete refresh.
+            if (context?.reconciliation && reconciliationCoverage) {
+              const scope =
+                reconciliationCoverage.notebooks === 0
+                  ? 'No notebooks are linked to this project'
+                  : reconciliationCoverage.documents < 0
+                    ? `${reconciliationCoverage.notebooks} linked notebook(s); the document count could not be read`
+                    : `${reconciliationCoverage.notebooks} linked notebook(s) holding ${reconciliationCoverage.documents} document(s)`;
+              planNotes +=
+                `\nScope: ${scope}. Atlas reads by relevance, so this plan is based on the passages it retrieved, not a full read of every document — ` +
+                'do NOT treat it as a complete project refresh. To cover more, name a document or a topic and Atlas will search it directly.';
             }
             // Owner provenance is a DISPLAY contract, not an assignment. A
             // suggestion is confirmed by approving this plan; a missing owner is
@@ -11068,7 +11135,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         case 'create_meeting_minutes': {
           const ma = toolCall.args as Record<string, any>;
-          if (!ma.title) return { content: 'Error: title is required.', metadata: { notApplied: true } };
+          // A source document can seed the title, so it is enough on its own.
+          if (!ma.title && !ma.sourceDocumentId) {
+            return { content: 'Error: title is required.', metadata: { notApplied: true } };
+          }
           // Meeting minutes may legitimately record no project (a general
           // internal meeting), same reasoning as create_contact above.
           const meetProjRes = await resolveTargetProject(
@@ -11093,6 +11163,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // put a phantom association on the record; the minutes are still
           // created and the same-project/same-day fallback still finds them.
           let linkedEventId: string | undefined;
+          const projectEvents = async (): Promise<CalendarEvent[]> =>
+            ((await tauriAdapter
+              .invoke<CalendarEvent[]>('event:list', meetProjectId ? { projectId: meetProjectId } : undefined)
+              .catch(() => [])) || []) as CalendarEvent[];
           if (typeof ma.sourceEventId === 'string' && ma.sourceEventId.trim()) {
             const wanted = ma.sourceEventId.trim();
             const ev = (await tauriAdapter.invoke<any>('event:get', wanted).catch(() => null)) as
@@ -11101,7 +11175,107 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             const evProject = ev?.projectId ?? undefined;
             const sameProject = !meetProjectId || !evProject || evProject === meetProjectId;
             if (ev?.id && sameProject) linkedEventId = ev.id;
+            // A live model may pass the meeting's TITLE (or a non-UUID label)
+            // where the schema asks for an id. Resolve it deterministically
+            // within the project instead of silently dropping the association.
+            if (!linkedEventId && !looksLikeUuid(wanted)) {
+              const byTitle = resolveMeetingForRequest(await projectEvents(), {
+                title: wanted,
+                projectId: meetProjectId,
+              });
+              if (byTitle.kind === 'resolved') linkedEventId = byTitle.event.id;
+            }
           }
+          // Stage C — link an already-uploaded Notebook document BY REFERENCE.
+          // The Rust resolver proves the document's notebook is linked to this
+          // project and that its app-managed source exists; no bytes are copied
+          // and no second ingestion happens.
+          let sourceRef: Awaited<ReturnType<typeof resolveNotebookSource>> | undefined;
+          if (typeof ma.sourceDocumentId === 'string' && ma.sourceDocumentId.trim()) {
+            if (!meetProjectId) {
+              return {
+                content:
+                  'A Notebook document link needs the project the document belongs to. Name the project. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            try {
+              sourceRef = await resolveNotebookSource(ma.sourceDocumentId.trim(), meetProjectId);
+            } catch (e: any) {
+              return {
+                content: `Could not link the Notebook document: ${String(e?.message ?? e)}`,
+                metadata: { notApplied: true },
+              };
+            }
+          }
+          // A NOTEBOOK SOURCE BELONGS TO A MEETING. The model may pass a title
+          // where the schema asks for an event id; resolve that title against
+          // THIS project's events before deciding the association is missing.
+          if (sourceRef && !linkedEventId) {
+            const wantedTitle = String(ma.title || '').trim();
+            if (wantedTitle) {
+              const byTitle = resolveMeetingForRequest(await projectEvents(), {
+                title: wantedTitle,
+                projectId: meetProjectId,
+              });
+              if (byTitle.kind === 'resolved') linkedEventId = byTitle.event.id;
+            }
+          }
+          // Idempotency: the SAME Notebook source already linked to the SAME
+          // meeting is ONE association, never a second minutes record. This is
+          // a repeated model call or a retry after a lost response, and the
+          // record it would otherwise duplicate is a contract document.
+          if (sourceRef && linkedEventId && meetProjectId) {
+            const existing =
+              (await tauriAdapter.invoke<any[]>('meetingMinutes:list', {
+                projectId: meetProjectId,
+              })) || [];
+            const already = existing.find(
+              (rec) =>
+                recordSourceEventId(rec) === linkedEventId &&
+                recordFiles(rec).some((f) => f.sourceDocumentId === sourceRef!.documentId),
+            );
+            if (already) {
+              return {
+                content:
+                  `The Notebook source "${sourceRef.name}" is already linked to that meeting ` +
+                  `(ID: ${already.id}) — nothing was created or duplicated.`,
+                metadata: {
+                  meetingMinutesId: already.id,
+                  projectId: meetProjectId,
+                  alreadyLinked: true,
+                  recordType: 'meeting_minutes',
+                },
+              };
+            }
+          }
+
+          // A minutes record created from a Notebook source with NO meeting is
+          // an unlinked row no calendar meeting shows. The owner's request
+          // ("tengdu hana við réttan fund") is the association, so refuse rather
+          // than persist half of it — and name the real meetings so the next
+          // attempt can pass an id. A record with no source (ordinary minutes)
+          // is unaffected.
+          if (sourceRef && !linkedEventId) {
+            const events = await projectEvents();
+            const list = events
+              .slice(0, 8)
+              .map((e) => `"${e.title}" (id ${e.id})`)
+              .join('; ');
+            return {
+              content:
+                `Refused: the Notebook source "${sourceRef.name}" can only be linked to a specific meeting, and none was resolved. ` +
+                `Meetings in this project: ${list || 'none'}. Pass the meeting's sourceEventId (from list_events), or use ` +
+                `attach_meeting_minutes with meetingTitle. Nothing was changed.`,
+              metadata: {
+                notApplied: true,
+                projectId: meetProjectId,
+                sourceDocumentId: sourceRef.documentId,
+                recordType: 'meeting_minutes',
+              },
+            };
+          }
+
           // P2-2A/2B (v3.79.20 HIGH-2) — a meeting date the user never gave is
           // not the model's to invent; the app's own "now" is the default.
           const meetDateSupported = ma.meetingDate && shouldPersistModelDate(context?.rawUserMessage, ma.meetingDate);
@@ -11118,8 +11292,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const base = newEmptyMeeting('is');
           const minutesData: MeetingMinutesData = {
             ...base,
-            meetingTitle: String(ma.title),
+            meetingTitle: String(ma.title || sourceRef?.name || ''),
             sourceEventId: linkedEventId,
+            sourceDocumentId: sourceRef?.documentId,
             date: meetDateMs ? toIsoDate(new Date(meetDateMs)) : toIsoDate(new Date()),
             attendees: (Array.isArray(ma.attendees) ? ma.attendees : []).map((a: any, i: number) =>
               typeof a === 'string'
@@ -11153,21 +11328,52 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 isNew: true,
               })),
             ],
-            files: [],
+            // A Notebook source is a REFERENCE, never a copied attachment.
+            files: sourceRef ? [notebookFileFromSource(sourceRef, 'atlas')] : [],
           };
+          // `meeting_minutes_create(data)` takes ONE command argument named
+          // `data`; an object that already carries a `data` key is passed
+          // through by the adapter, so the wrapper must be explicit or Rust
+          // receives only the blob and drops the project/title.
           const mm = await tauriAdapter.invoke<any>('meetingMinutes:create', {
-            projectId: meetProjectId || null,
-            title: ma.title,
-            summary: ma.summary || '',
-            // An OBJECT, exactly as the UI dialog sends it (see the note above).
-            data: minutesData,
+            data: {
+              projectId: meetProjectId || null,
+              title: ma.title || sourceRef?.name || '',
+              summary: ma.summary || '',
+              // An OBJECT, exactly as the UI dialog sends it (see the note above).
+              data: minutesData,
+            },
           });
           if (!mm) return { content: 'Error: could not save the minutes.', metadata: { isError: true } };
+          // A Notebook link is a provenance claim, so READ IT BACK before it is
+          // announced. A create that dropped the reference is reported, never
+          // presented as a successful link.
+          if (sourceRef) {
+            const stored = await tauriAdapter
+              .invoke<any>('meetingMinutes:get', { id: mm.id })
+              .catch(() => null);
+            let blob: any = stored?.data;
+            if (typeof blob === 'string') {
+              try { blob = JSON.parse(blob); } catch { blob = null; }
+            }
+            const linked = Array.isArray(blob?.files)
+              ? blob.files.some((f: any) => f?.sourceDocumentId === sourceRef!.documentId)
+              : false;
+            if (!linked) {
+              return {
+                content:
+                  'The minutes record was created but the Notebook source link could not be verified. ' +
+                  'Open the record and link the document again. Nothing else was changed.',
+                metadata: { isError: true },
+              };
+            }
+          }
           emitDataChanged({ type: 'meeting_minutes', action: 'create', id: mm.id, projectId: meetProjectId });
           const counts: string[] = [];
           if (minutesData.attendees.length) counts.push(`${minutesData.attendees.length} attendee(s)`);
           if (minutesData.items.length) counts.push(`${minutesData.items.length} item(s)`);
           if (linkedEventId) counts.push('linked to the meeting');
+          if (sourceRef) counts.push(`linked to Notebook source "${sourceRef.name}" (no copy)`);
           return {
             content: `Recorded minutes "${mm.title}"${counts.length ? ` — ${counts.join(', ')}` : ''}. (ID: ${mm.id})`,
           };
@@ -11670,19 +11876,28 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
           const meeting = resolution.event;
 
+          // A Notebook document already in this project is linked BY REFERENCE
+          // (Stage C): no file picker, no second copy, no re-ingestion.
+          const sourceDocumentId =
+            typeof aa.documentId === 'string' && aa.documentId.trim()
+              ? aa.documentId.trim()
+              : typeof aa.sourceDocumentId === 'string' && aa.sourceDocumentId.trim()
+                ? aa.sourceDocumentId.trim()
+                : undefined;
+
           // A local file the application has not already resolved is chosen by
           // the USER through the OS picker — the model cannot reach an
           // arbitrary path, and must never pretend it did.
           let filePath: string | undefined =
             typeof aa.filePath === 'string' && aa.filePath.trim() ? aa.filePath.trim() : undefined;
-          if (!filePath) {
+          if (!sourceDocumentId && !filePath) {
             const picked = await tauriAdapter.invoke<any>('dialog:openFile', {
               multiple: false,
               filters: [{ name: 'Documents', extensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'png', 'jpg', 'jpeg'] }],
             });
             if (picked && !picked.canceled) filePath = picked.filePaths?.[0];
           }
-          if (!filePath) {
+          if (!sourceDocumentId && !filePath) {
             return {
               content:
                 'No document was selected, so nothing was attached. Ask the user to choose the file, ' +
@@ -11707,10 +11922,57 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (meeting.projectId) {
             const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
             meetingProject = projects.find((p) => p.id === meeting.projectId);
+            // The meeting was resolved from a CROSS-PROJECT event list, so the
+            // row's own project must be covered by the USER's authority â€” not
+            // merely chosen by an event id the model supplied. Without this a
+            // model could file a document against another project's meeting
+            // while the turn's own project was the one lifecycle-checked (the
+            // pre-existing local-file path had the same shape). The handler's
+            // document resolver still proves the Notebook belongs to the
+            // meeting's project; this proves the meeting belongs to the turn.
+            const notAuthorized = projectAuthorityRefusal(context, meeting.projectId, projects);
+            if (notAuthorized) return projectResolutionError(notAuthorized);
           }
 
           try {
-            const attached = await attachFileToMeeting(meeting, filePath, {
+            const day = new Date(meeting.startDate).toISOString().slice(0, 10);
+
+            if (sourceDocumentId) {
+              if (!meeting.projectId) {
+                return {
+                  content:
+                    'That meeting has no project, so a Notebook source cannot be proven to belong to it. ' +
+                    'Link the meeting to a project, or attach a local file. Nothing was changed.',
+                  metadata: { notApplied: true },
+                };
+              }
+              const linked = await attachNotebookDocumentToMeeting(
+                meeting,
+                { projectId: meeting.projectId, documentId: sourceDocumentId },
+                {
+                  addedBy: 'atlas',
+                  project: meetingProject
+                    ? { name: meetingProject.name, projectNr: (meetingProject as any).projectNr }
+                    : undefined,
+                  records: mmRecords,
+                },
+              );
+              emitDataChanged({
+                type: 'meeting_minutes',
+                action: linked.created ? 'create' : 'update',
+                id: linked.record.id,
+                projectId: meeting.projectId ?? undefined,
+              });
+              return {
+                content: linked.alreadyLinked
+                  ? `"${linked.file.name}" is already linked to "${meeting.title}" (${day}) — nothing was copied or duplicated. (ID: ${linked.record.id})`
+                  : `Linked Notebook source "${linked.file.name}" to "${meeting.title}" (${day})` +
+                    `${linked.created ? ' — and created the minutes record for this meeting' : ''}. ` +
+                    `No second copy was made. (ID: ${linked.record.id})`,
+              };
+            }
+
+            const attached = await attachFileToMeeting(meeting, filePath as string, {
               addedBy: 'atlas',
               project: meetingProject
                 ? { name: meetingProject.name, projectNr: (meetingProject as any).projectNr }
@@ -11723,7 +11985,6 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               id: attached.record.id,
               projectId: meeting.projectId ?? undefined,
             });
-            const day = new Date(meeting.startDate).toISOString().slice(0, 10);
             return {
               content:
                 `Attached "${attached.file.name}" to "${meeting.title}" (${day})` +
