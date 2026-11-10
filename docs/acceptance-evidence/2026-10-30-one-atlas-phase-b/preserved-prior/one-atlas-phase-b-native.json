@@ -1,0 +1,737 @@
+{
+  "startedAt": "2026-10-30T10:56:46.723Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\debug\\gunnars-notebook.exe",
+  "binarySha256AtStart": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A",
+  "acceptanceBuildEnv": "VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_dock_30268_1793357806722",
+  "outboundIntegrations": "none configured; fresh isolated data root; no production database copied",
+  "mode": "native WebView2 driver chain + acceptance-env debug binary + isolated data root + localhost model stand-in",
+  "checks": [
+    {
+      "name": "one visible ATLAS dock",
+      "ok": true,
+      "detail": "docks=1"
+    },
+    {
+      "name": "one visible ATLAS surface",
+      "ok": true,
+      "detail": "surfaces=1 kinds=notebook"
+    },
+    {
+      "name": "the visible surface is the Notebook ATLAS",
+      "ok": true,
+      "detail": "notebook"
+    },
+    {
+      "name": "no duplicate legacy chat panel",
+      "ok": true,
+      "detail": "legacy=0"
+    },
+    {
+      "name": "notebook context shown",
+      "ok": true,
+      "detail": "ONE ATLAS Native Notebook"
+    },
+    {
+      "name": "project context shown",
+      "ok": true,
+      "detail": "ONE ATLAS Native Project"
+    },
+    {
+      "name": "durable legacy history restored",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "document citation restored",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dock width in range at 1366x768",
+      "ok": true,
+      "detail": "dock=384"
+    },
+    {
+      "name": "workspace remains usable at 1366x768",
+      "ok": true,
+      "detail": "main=694"
+    },
+    {
+      "name": "composer is not clipped at 1366x768",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "client-area and edge measurements captured at 1366x768",
+      "ok": true,
+      "detail": "client=1366x768 dock=982-1366 workspace=288-982"
+    },
+    {
+      "name": "no whole-page horizontal overflow at 1366x768",
+      "ok": true,
+      "detail": "scroll=1366 client=1366"
+    },
+    {
+      "name": "dock width in range at 1920x1080",
+      "ok": true,
+      "detail": "dock=384"
+    },
+    {
+      "name": "workspace remains usable at 1920x1080",
+      "ok": true,
+      "detail": "main=1248"
+    },
+    {
+      "name": "composer is not clipped at 1920x1080",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "client-area and edge measurements captured at 1920x1080",
+      "ok": true,
+      "detail": "client=1920x1080 dock=1536-1920 workspace=288-1536"
+    },
+    {
+      "name": "no whole-page horizontal overflow at 1920x1080",
+      "ok": true,
+      "detail": "scroll=1920 client=1920"
+    },
+    {
+      "name": "keyboard resize changes the dock width within range",
+      "ok": true,
+      "detail": "384 → 416"
+    },
+    {
+      "name": "pointer drag changes the dock width within range",
+      "ok": true,
+      "detail": "416 → 464"
+    },
+    {
+      "name": "resized dock and workspace edges stay inside the client area",
+      "ok": true,
+      "detail": "dock=1456-1920 workspace=288-1456"
+    },
+    {
+      "name": "collapse produces the 44 px rail",
+      "ok": true,
+      "detail": "rail=44"
+    },
+    {
+      "name": "collapse increases usable workspace width",
+      "ok": true,
+      "detail": "1168 → 1588"
+    },
+    {
+      "name": "no duplicate dock while collapsed",
+      "ok": true,
+      "detail": "dock present with rail"
+    },
+    {
+      "name": "reopening restores the dock",
+      "ok": true,
+      "detail": "464 → 464"
+    },
+    {
+      "name": "reopening restores the intended conversation",
+      "ok": true,
+      "detail": "durable conversation restored"
+    },
+    {
+      "name": "Work Product opens with the seeded body",
+      "ok": true,
+      "detail": "ONE ATLAS Native Work Product; blocks=2"
+    },
+    {
+      "name": "Work Product editor is not clipped",
+      "ok": true,
+      "detail": "title=323 workspace=1167"
+    },
+    {
+      "name": "Work Product is usable (title edit reaches the editor)",
+      "ok": true,
+      "detail": "ONE ATLAS Native Work Product edited"
+    },
+    {
+      "name": "Ask ATLAS focuses the composer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Ask ATLAS sends nothing",
+      "ok": true,
+      "detail": "composer=\"ASK-ATLAS-NO-SEND\""
+    },
+    {
+      "name": "stream survives navigation and remount",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the user turn was not duplicated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Stop is clicked while the stream is demonstrably active",
+      "ok": true,
+      "detail": "sent 15/120, completed=false"
+    },
+    {
+      "name": "Stop control reachable after navigation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "transport confirms cancellation before natural completion",
+      "ok": true,
+      "detail": "sent 15/120, closed=true, completed=false"
+    },
+    {
+      "name": "Stop prevents further tokens",
+      "ok": true,
+      "detail": "45 → 45"
+    },
+    {
+      "name": "Stop did not pass after natural completion",
+      "ok": true,
+      "detail": "planned 120, sent 15"
+    },
+    {
+      "name": "the long answer renders once before collapse",
+      "ok": true,
+      "detail": "summary=1"
+    },
+    {
+      "name": "the durable long answer is the truncated representation",
+      "ok": true,
+      "detail": "1201 chars"
+    },
+    {
+      "name": "a long answer is rendered once after dock collapse/reopen",
+      "ok": true,
+      "detail": "summary=1 tail=1"
+    },
+    {
+      "name": "normal and document history remain correct across navigation",
+      "ok": true,
+      "detail": "history=2 citation=1"
+    },
+    {
+      "name": "document-analysis history survives restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "one-shot operation dispatches exactly once",
+      "ok": true,
+      "detail": "visible 1 → 1; durable 1 → 1"
+    },
+    {
+      "name": "active Notebook identity is canonical",
+      "ok": true,
+      "detail": "nb_a83853a7-6674-4cd3-aa9d-038625dff23f::ea71588a-15cd-4ca2-9e2b-d89d9f902e4b"
+    },
+    {
+      "name": "Clear control reachable while streaming",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Clear removes the streaming transcript",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "durable conversation is empty after Clear",
+      "ok": true,
+      "detail": "0 message(s) in nb_a83853a7-6674-4cd3-aa9d-038625dff23f::ea71588a-15cd-4ca2-9e2b-d89d9f902e4b"
+    },
+    {
+      "name": "production data/profile byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshots and JSON came from the same binary",
+      "ok": true,
+      "detail": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A → AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    }
+  ],
+  "providerRequests": [],
+  "streams": [
+    {
+      "id": 1,
+      "at": 1793357815452,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357815452,
+      "clientClosedAt": null
+    },
+    {
+      "id": 2,
+      "at": 1793357815783,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357815783,
+      "clientClosedAt": null
+    },
+    {
+      "id": 3,
+      "at": 1793357816307,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357816307,
+      "clientClosedAt": null
+    },
+    {
+      "id": 4,
+      "at": 1793357817477,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357817477,
+      "clientClosedAt": null
+    },
+    {
+      "id": 5,
+      "at": 1793357817798,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357817798,
+      "clientClosedAt": null
+    },
+    {
+      "id": 6,
+      "at": 1793357818329,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357818329,
+      "clientClosedAt": null
+    },
+    {
+      "id": 7,
+      "at": 1793357821743,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357821743,
+      "clientClosedAt": null
+    },
+    {
+      "id": 8,
+      "at": 1793357821809,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357821809,
+      "clientClosedAt": null
+    },
+    {
+      "id": 9,
+      "at": 1793357822335,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357822335,
+      "clientClosedAt": null
+    },
+    {
+      "id": 10,
+      "at": 1793357832390,
+      "streaming": true,
+      "mode": "survive",
+      "lastUser": "STREAM-SURVIVE stream through navigation",
+      "planned": 30,
+      "sent": 30,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357836737,
+      "clientClosedAt": null
+    },
+    {
+      "id": 11,
+      "at": 1793357837262,
+      "streaming": true,
+      "mode": "stop",
+      "lastUser": "STREAM-STOP stop after navigation",
+      "planned": 120,
+      "sent": 15,
+      "completedNaturally": false,
+      "clientClosed": true,
+      "completedAt": null,
+      "clientClosedAt": 1793357840223
+    },
+    {
+      "id": 12,
+      "at": 1793357842770,
+      "streaming": true,
+      "mode": "long",
+      "lastUser": "[APP HELP - reference for this answer]\nManaging RFIs\nRFIs track questions and responses between project stakeholders.\n\nSteps: 1. Open a Project | 2. Go to the RFI tab | 3. Click \"New RFI\" | 4. Fill in question details and recipient | 5. Track status (Open/Answered/Closed) | 6. Add response when rece",
+      "planned": 18,
+      "sent": 18,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357845412,
+      "clientClosedAt": null
+    },
+    {
+      "id": 13,
+      "at": 1793357856668,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357856668,
+      "clientClosedAt": null
+    },
+    {
+      "id": 14,
+      "at": 1793357858679,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357858679,
+      "clientClosedAt": null
+    },
+    {
+      "id": 15,
+      "at": 1793357859064,
+      "streaming": true,
+      "mode": "immediate",
+      "lastUser": "[APP HELP - reference for this answer]\nUploading Documents to Knowledge Base\nYou can upload documents to a Knowledge Base for AI analysis and comparison.\n\nSteps: 1. Navigate to the Notebook section in the sidebar | 2. Click on the Knowledge Base you want to add documents to | 3. Click the \"Add Docum",
+      "planned": 1,
+      "sent": 1,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357859064,
+      "clientClosedAt": null
+    },
+    {
+      "id": 16,
+      "at": 1793357862698,
+      "streaming": false,
+      "mode": "immediate",
+      "lastUser": "warmup",
+      "planned": 0,
+      "sent": 0,
+      "completedNaturally": true,
+      "clientClosed": false,
+      "completedAt": 1793357862698,
+      "clientClosedAt": null
+    },
+    {
+      "id": 17,
+      "at": 1793357863732,
+      "streaming": true,
+      "mode": "clear",
+      "lastUser": "STREAM-CLEAR clear while streaming",
+      "planned": 20,
+      "sent": 2,
+      "completedNaturally": false,
+      "clientClosed": true,
+      "completedAt": null,
+      "clientClosedAt": 1793357863992
+    }
+  ],
+  "geometry": {
+    "1366x768": {
+      "composerVisible": true,
+      "dockWidth": 384,
+      "innerHeight": 768,
+      "innerWidth": 1366,
+      "mainWidth": 694
+    },
+    "edges-1366x768": {
+      "body": {
+        "clientHeight": 768,
+        "clientWidth": 1366
+      },
+      "dock": {
+        "bottom": 768,
+        "height": 631,
+        "left": 982,
+        "right": 1366,
+        "top": 137,
+        "width": 384
+      },
+      "dockVisible": true,
+      "document": {
+        "clientHeight": 768,
+        "clientWidth": 1366,
+        "horizontalOverflow": false,
+        "scrollHeight": 768,
+        "scrollWidth": 1366
+      },
+      "rail": null,
+      "railVisible": false,
+      "window": {
+        "innerHeight": 768,
+        "innerWidth": 1366
+      },
+      "workspace": {
+        "bottom": 768,
+        "height": 631,
+        "left": 288,
+        "right": 982,
+        "top": 137,
+        "width": 694
+      }
+    },
+    "1920x1080": {
+      "composerVisible": true,
+      "dockWidth": 384,
+      "innerHeight": 1080,
+      "innerWidth": 1920,
+      "mainWidth": 1248
+    },
+    "edges-1920x1080": {
+      "body": {
+        "clientHeight": 1080,
+        "clientWidth": 1920
+      },
+      "dock": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 1536,
+        "right": 1920,
+        "top": 137,
+        "width": 384
+      },
+      "dockVisible": true,
+      "document": {
+        "clientHeight": 1080,
+        "clientWidth": 1920,
+        "horizontalOverflow": false,
+        "scrollHeight": 1080,
+        "scrollWidth": 1920
+      },
+      "rail": null,
+      "railVisible": false,
+      "window": {
+        "innerHeight": 1080,
+        "innerWidth": 1920
+      },
+      "workspace": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 288,
+        "right": 1536,
+        "top": 137,
+        "width": 1248
+      }
+    },
+    "resized": {
+      "body": {
+        "clientHeight": 1080,
+        "clientWidth": 1920
+      },
+      "dock": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 1456,
+        "right": 1920,
+        "top": 137,
+        "width": 464
+      },
+      "dockVisible": true,
+      "document": {
+        "clientHeight": 1080,
+        "clientWidth": 1920,
+        "horizontalOverflow": false,
+        "scrollHeight": 1080,
+        "scrollWidth": 1920
+      },
+      "rail": null,
+      "railVisible": false,
+      "window": {
+        "innerHeight": 1080,
+        "innerWidth": 1920
+      },
+      "workspace": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 288,
+        "right": 1456,
+        "top": 137,
+        "width": 1168
+      }
+    },
+    "collapsed": {
+      "body": {
+        "clientHeight": 1080,
+        "clientWidth": 1920
+      },
+      "dock": null,
+      "dockVisible": false,
+      "document": {
+        "clientHeight": 1080,
+        "clientWidth": 1920,
+        "horizontalOverflow": false,
+        "scrollHeight": 1080,
+        "scrollWidth": 1920
+      },
+      "rail": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 1876,
+        "right": 1920,
+        "top": 137,
+        "width": 44
+      },
+      "railVisible": true,
+      "window": {
+        "innerHeight": 1080,
+        "innerWidth": 1920
+      },
+      "workspace": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 288,
+        "right": 1876,
+        "top": 137,
+        "width": 1588
+      }
+    },
+    "workProduct": {
+      "workspace": {
+        "bottom": 1080,
+        "height": 943,
+        "left": 288,
+        "right": 1455,
+        "top": 137,
+        "width": 1167
+      },
+      "title": {
+        "bottom": 185,
+        "height": 32,
+        "left": 360,
+        "right": 683,
+        "top": 153,
+        "width": 323
+      },
+      "horizontalOverflow": false
+    }
+  },
+  "evidenceFiles": [
+    {
+      "name": "one-atlas-phase-b-layout-1366x768.png",
+      "at": "2026-10-30T10:57:00.726Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    },
+    {
+      "name": "one-atlas-phase-b-layout-1920x1080.png",
+      "at": "2026-10-30T10:57:03.007Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    },
+    {
+      "name": "one-atlas-phase-b-resized.png",
+      "at": "2026-10-30T10:57:04.702Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    },
+    {
+      "name": "one-atlas-phase-b-collapsed.png",
+      "at": "2026-10-30T10:57:05.900Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    },
+    {
+      "name": "one-atlas-phase-b-work-product.png",
+      "at": "2026-10-30T10:57:09.057Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    },
+    {
+      "name": "one-atlas-phase-b-long-reopened.png",
+      "at": "2026-10-30T10:57:27.074Z",
+      "binarySha256": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A"
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "binarySha256AtFinish": "AF95643B7CDD5FBABD8FD339E9419866A41B023A86EAC5089A6BB7C4218A0A1A",
+  "fatal": null,
+  "finishedAt": "2026-10-30T10:57:49.434Z"
+}
