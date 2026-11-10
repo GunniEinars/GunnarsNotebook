@@ -128,6 +128,11 @@ const INVENTORY: Record<string, Classification> = {
     reason:
       'Takes the authorization the controller obtained for the review turn; every call is recipient-constrained.',
   },
+  'lib/reconciliation/runFromChat.ts': {
+    category: 'feature-gate',
+    reason:
+      'A full reconciliation reuses the enclosing turn’s live operation authorization and re-checks it through authorizeFeatureCloudDispatch before every section request; no grant means nothing is sent.',
+  },
   'lib/visionInput.ts': {
     category: 'constrained-authorization',
     reason:

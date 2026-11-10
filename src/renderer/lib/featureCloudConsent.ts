@@ -73,6 +73,7 @@ export type FeatureCloudFeature =
   | 'email_import'
   | 'finance_parse'
   | 'routed_chat'
+  | 'reconciliation'
   | 'jarvis_workflow';
 
 export interface FeatureCloudDispatchInput {

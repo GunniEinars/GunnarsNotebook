@@ -1456,7 +1456,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'propose_canonical_records',
       description:
-        'Propose register records (RFIs, risks, tasks, deliverables, submittals, transmittals or change orders) WITHOUT creating them. Use when the user asks you to suggest, draft or list records you would raise, or to reconcile a project against newly uploaded documents. Returns a proposal set the user can later accept with "create the first two" / "create them" / "apply the changes". Never call create_* as well.',
+        'Propose register records (RFIs, risks, tasks, deliverables, submittals, transmittals or change orders) WITHOUT creating them. Use when the user asks you to suggest, draft or list records you would raise, or to reconcile a project against newly uploaded documents. For a project reconciliation, call with register:"task" and scan:"linked_notebooks": the app reads EVERY document in the project-linked notebooks, records per-document coverage, and returns the reviewed plan. Returns a proposal set the user can later accept with "create the first two" / "create them" / "apply the changes". Never call create_* as well.',
       parameters: {
         type: 'object',
         properties: {
@@ -1464,6 +1464,12 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: ['rfi', 'risk', 'task', 'deliverable', 'submittal', 'transmittal', 'change_order'],
             description: 'The register to propose records for.',
+          },
+          scan: {
+            type: 'string',
+            enum: ['linked_notebooks'],
+            description:
+              'Reconcile the selected project across EVERY document in its linked notebooks. Use with register:"task". Do not pass items or updates: the application inventories and reads the documents, then returns the reviewed plan and a coverage report.',
           },
           objective: { type: 'string', description: 'Optional short description of what this set is for.' },
           items: {

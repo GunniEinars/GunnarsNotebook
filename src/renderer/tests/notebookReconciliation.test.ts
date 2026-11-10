@@ -35,6 +35,8 @@ const G9_CLARIFICATION =
   'Ok but I asked you to update the project and its tasks etc, with all the new information I just uploaded in the notebook page - a lot of files and meeting notes etc.';
 const G9_EARLIER =
   'Ok geturðu uppfært verkefnið G9- Ölgerðin með þeirri vitneskju sem þú hefur ú skjölum þess';
+const STAGE_C_REQUEST =
+  'Atlas, ég hef bætt við nýjum skjölum og fundargerðum í verkefnið. Farðu yfir öll ný og breytt gögn, uppfærðu verkefnið samkvæmt staðfestum upplýsingum og stofnaðu þau verkefni sem vantar. Ef eitthvað er óljóst skaltu segja mér það.';
 
 function route(message: string) {
   const intent = classifyTurn(message);
@@ -46,6 +48,7 @@ describe('project reconciliation from newly uploaded documents', () => {
     ['the exact live Icelandic request', G9_REQUEST],
     ['the owner clarification that names tasks too', G9_CLARIFICATION],
     ['the earlier "can you update it from its documents" turn', G9_EARLIER],
+    ['the Stage C natural request (uploaded documents + create what is missing)', STAGE_C_REQUEST],
   ] as const) {
     it(`routes ${label} to the EXISTING proposal capability`, () => {
       const { decision } = route(message);
@@ -55,19 +58,19 @@ describe('project reconciliation from newly uploaded documents', () => {
     });
   }
 
-  it('states the classification contract in the live-context instruction', () => {
+  it('states the full-scan contract in the live-context instruction', () => {
     const { decision } = route(G9_REQUEST);
     const prompt = renderCapabilityForPrompt(decision, 'cloud', true);
     expect(prompt).toContain('RECONCILIATION');
-    expect(prompt).toContain('genuinely NEW record');
-    expect(prompt).toContain('EXISTING task');
-    expect(prompt).toContain('`updates`');
-    expect(prompt).toContain('ORIGINAL value');
-    expect(prompt).toContain('verbatim supporting excerpt');
-    expect(prompt).toContain('CONFLICT');
+    expect(prompt).toContain('scan:"linked_notebooks"');
+    expect(prompt).toContain('EVERY document');
+    expect(prompt).toContain('coverage report');
+    expect(prompt).toContain('existing TASKS only');
     expect(prompt).toContain('Never pretend a task update covers another register');
-    expect(prompt).toContain('separate, explicit instruction');
-    expect(prompt).toContain('Do not create a second task');
+    expect(prompt).toContain('never marks a task done');
+    expect(prompt).toContain('never chooses between conflicting sources');
+    expect(prompt).toContain('NOT complete');
+    expect(prompt).toContain('Never claim a complete project refresh');
   });
 
   it('does not hijack a specific row update or a document creation', () => {
@@ -132,5 +135,43 @@ describe('project reconciliation from newly uploaded documents', () => {
     expect(source).toContain('const reconciliationObligation =');
     expect(source).toContain('${reconciliationObligation}');
     expect(source).toContain('This is a RECONCILIATION turn');
+  });
+
+  it('an incomplete reconciliation outranks proposal-set continuity', () => {
+    // Live 2026-11-09: "haltu áfram" was answered with the proposal-set
+    // "show" ack and the coverage record never advanced. The reconciliation
+    // continuation must be decided BEFORE decideContinuityTurn, and the
+    // continuity route must be skipped while it is true.
+    const source = readFileSync(join(__dirname, '..', 'lib', 'agentController.ts'), 'utf8');
+    const reconciliationCheck = source.indexOf('const reconciliationContinuation =');
+    const continuityDecision = source.indexOf('const continuityDecision =');
+    expect(reconciliationCheck).toBeGreaterThan(-1);
+    expect(continuityDecision).toBeGreaterThan(-1);
+    expect(reconciliationCheck).toBeLessThan(continuityDecision);
+    expect(source).toContain('!reconciliationContinuation');
+    expect(source).toContain('if (effectiveProjectId && reconciliationContinuation)');
+  });
+
+  it('the app persists and renders the coverage report when the model omits it', () => {
+    // Native 2026-11-09: the model answered with a short summary and did not
+    // repeat the coverage counts. The app must still show the persisted facts.
+    const source = readFileSync(join(__dirname, '..', 'lib', 'agentController.ts'), 'utf8');
+    expect(source).toContain('composeReconciliationBody(');
+    expect(source).toContain('metadata.reconciliationCoverage');
+    expect(source).toContain('reconciliationCoverage,');
+    expect(source).toContain('deterministicReconciliationAnswer: true');
+    const card = readFileSync(
+      join(__dirname, '..', 'components', 'ai', 'ReconciliationCoverageCard.tsx'),
+      'utf8'
+    );
+    expect(card).toContain('data-testid="atlas-reconciliation-coverage"');
+    const chat = readFileSync(join(__dirname, '..', 'components', 'ai', 'ChatInterface.tsx'), 'utf8');
+    expect(chat).toContain('<ReconciliationCoverageCard');
+    const executor = readFileSync(join(__dirname, '..', 'lib', 'toolExecutor.ts'), 'utf8');
+    expect(executor).toContain('reconciliationConflicts: reconciliationRun.conflicts');
+    expect(executor).toContain(
+      'reconciliationRecommendations: reconciliationRun.recommendations'
+    );
+    expect(executor).toContain('reconciliationRun.job.proposalSetId = proposalSet.setId');
   });
 });

@@ -1,0 +1,80 @@
+{
+  "kind": "one-atlas-multi-document-reconciliation-deterministic-fixture",
+  "generatedBy": "src/renderer/tests/multiDocumentReconciliation.test.ts",
+  "model": "deterministic reader (NOT a live model-quality result)",
+  "project": {
+    "id": "project-g9",
+    "name": "G9 - Ölgerðin",
+    "linkedNotebooks": 2,
+    "decoyProject": "project-g10"
+  },
+  "documents": {
+    "discovered": 35,
+    "formats": ["DOCX", "PDF", "XLSX", "MD", "TXT"],
+    "new": 31,
+    "duplicateContent": 1,
+    "failedIngestion": 1,
+    "wrongProject": 1,
+    "promptInjection": 1,
+    "fullyAnalyzed": 31,
+    "partiallyAnalyzed": 0,
+    "skipped": 3,
+    "failed": 1,
+    "pending": 0,
+    "coverageComplete": false,
+    "fullCoverage": false,
+    "note": "Coverage is not complete because one document failed ingestion. Duplicate, wrong-project and injection-blocked documents are named skips, not silent omissions."
+  },
+  "continuation": {
+    "firstRunModelCalls": 1,
+    "firstRunFullyAnalyzed": 1,
+    "secondRunResumed": true,
+    "firstDocumentReRead": false,
+    "restartLoadedPersistedJob": true
+  },
+  "proposals": {
+    "newTasks": [
+      "Klára brunahólfun í kjallara",
+      "Yfirfara brunavarnir",
+      "Stór hluti 1",
+      "Stór hluti 2"
+    ],
+    "existingTaskUpdates": [
+      {
+        "target": "Annað verk",
+        "changes": { "dueDate": "2026-12-31" }
+      }
+    ],
+    "conflictsKeptOut": [
+      {
+        "target": "Steypa í kjallara",
+        "field": "dueDate",
+        "values": ["2026-12-15", "2026-12-20"],
+        "action": "no value chosen"
+      }
+    ],
+    "recommendationsNotTasks": ["BREEAM vottun"],
+    "injectedTaskCreated": false,
+    "duplicateTitleCreated": false
+  },
+  "safety": {
+    "writeBeforeApproval": false,
+    "staleTargetOverwritten": false,
+    "documentCompletionClaimApplied": false,
+    "wrongProjectWritten": false,
+    "promptInjectionSentToModel": false,
+    "replayAppliedTwice": false
+  },
+  "tests": {
+    "focusedFiles": 6,
+    "focusedTests": 74,
+    "invariantFiles": 9,
+    "invariantTests": 186,
+    "tscErrors": 0,
+    "changedFileEslintErrors": 0,
+    "fullRendererPassed": 9644,
+    "fullRendererFailed": 1,
+    "fullRendererSkipped": 25,
+    "fullRendererKnownFailure": "markdownIntegrity.test.ts — pre-existing U+000C historical evidence, unrelated to this increment"
+  }
+}

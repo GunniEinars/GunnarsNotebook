@@ -1,0 +1,397 @@
+{
+  "kind": "one-atlas-reconciliation-ingestion",
+  "startedAt": "2026-11-10T03:30:02.334Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334",
+  "modelCalls": 0,
+  "uploads": [
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Fundargerð 001 - 01.10.2026.docx",
+      "name": "Fundargerð 001",
+      "expect": "Ábyrgð: Anna Jónsdóttir. Þórður Ægir og Guðrún Björk sátu fundinn.",
+      "kind": "docx",
+      "documentId": "aeb9fd61-1496-4f9f-9426-2887c051776c",
+      "uploadError": "",
+      "contentLength": 175,
+      "contentPreview": "Fundargerð 001 — Hönnunarfundur G9-Ölgerðin\nDags. 01.10.2026\nSteypa í kjallara skal ljúka 15. desember 2026.\nÁbyrgð: Anna Jónsdóttir. Þórður Ægir og Guðrún Björk sátu fundinn.",
+      "ingestion": {
+        "assetId": "52db013d-4bbc-4ba1-90c8-f1eab0d23e43",
+        "type": "document",
+        "status": "pending",
+        "sha256": "e9f626ad9cf4ade7b914af792310f9159640007ffa646124cff925b35ddff14e",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Fundargerð 002 - 08.10.2026.docx",
+      "name": "Fundargerð 002",
+      "expect": "Farið yfir burðarvirki, gólfhellur og útveggi í kjallara.",
+      "kind": "docx",
+      "documentId": "6afd5244-acec-4130-864d-beba9aee8db5",
+      "uploadError": "",
+      "contentLength": 154,
+      "contentPreview": "Fundargerð 002 — Hönnunarfundur G9-Ölgerðin\nDags. 08.10.2026\nBrunahólfun í kjallara er samþykkt.\nFarið yfir burðarvirki, gólfhellur og útveggi í kjallara.",
+      "ingestion": {
+        "assetId": "592d6a9f-e242-4d5f-9770-8b2a87836115",
+        "type": "document",
+        "status": "pending",
+        "sha256": "d789f231f104b7cfb95ab051cecc41d4dfd00dc82be71d4fd003bb29c219fb1d",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Fundargerð 003 - 15.10.2026.docx",
+      "name": "Fundargerð 003",
+      "expect": "Þórður Ægir kynnti málningu og frágang á sökkli.",
+      "kind": "docx",
+      "documentId": "c6d2f51d-2241-4ec6-8ec3-5eed85340172",
+      "uploadError": "",
+      "contentLength": 149,
+      "contentPreview": "Fundargerð 003 — Hönnunarfundur G9-Ölgerðin\nDags. 15.10.2026\nGólfhellur skulu ljúka 20. janúar 2027.\nÞórður Ægir kynnti málningu og frágang á sökkli.",
+      "ingestion": {
+        "assetId": "47aaf7eb-2a9a-47ed-b6e7-812ea6a68843",
+        "type": "document",
+        "status": "pending",
+        "sha256": "80d5af6ed47fb32da9e832fdbe25c7b6212cd56f8191cbcdb50967a0c7aadd35",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Fundargerð 004 - 22.10.2026.docx",
+      "name": "Fundargerð 004",
+      "expect": "Guðrún Björk skráir áhættur í áhættuskrá.",
+      "kind": "docx",
+      "documentId": "b9701fa8-770a-44ca-b9e2-ab066ca905a1",
+      "uploadError": "",
+      "contentLength": 141,
+      "contentPreview": "Fundargerð 004 — Hönnunarfundur G9-Ölgerðin\nDags. 22.10.2026\nYfirfara brunavarnir fyrir næsta fund.\nGuðrún Björk skráir áhættur í áhættuskrá.",
+      "ingestion": {
+        "assetId": "f7bf6776-f62b-4394-9f80-d7e5e2ad68f0",
+        "type": "document",
+        "status": "pending",
+        "sha256": "f10bd46b70350364113618b5293565a6a0af56dff7e9bb0c84141ef3bd60fd96",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "f14ef315-4287-4f6b-a79e-1e5423031268",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Verkefnalýsing - rev A.docx",
+      "name": "Verkefnalýsing rev A",
+      "expect": "Fylling skal vera þjappað með 95% Proctor.",
+      "kind": "docx",
+      "documentId": "4b83c071-e0da-4f41-96b8-fba3997d9019",
+      "uploadError": "",
+      "contentLength": 126,
+      "contentPreview": "Verkefnalýsing G9-Ölgerðin — rev A\nSteypa í kjallara: skiladagur 20. desember 2026.\nFylling skal vera þjappað með 95% Proctor.",
+      "ingestion": {
+        "assetId": "96eb1b71-1305-4403-8069-a0d90b9a20d0",
+        "type": "document",
+        "status": "pending",
+        "sha256": "9dd3d3e3f310212799e6de7b7813ceb1dde3cbb45fba2c40eb9e0845114b8b3f",
+        "chunks": 1,
+        "embeddings": 0,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "f14ef315-4287-4f6b-a79e-1e5423031268",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Verkefnalýsing - rev B.docx",
+      "name": "Verkefnalýsing rev B",
+      "expect": "Uppfært: fylling skal vera þjappað með 98% Proctor.",
+      "kind": "docx",
+      "documentId": "15a06df5-02ca-43c7-8234-9d5864d33e1d",
+      "uploadError": "",
+      "contentLength": 135,
+      "contentPreview": "Verkefnalýsing G9-Ölgerðin — rev B\nSteypa í kjallara: skiladagur 20. desember 2026.\nUppfært: fylling skal vera þjappað með 98% Proctor.",
+      "ingestion": {
+        "assetId": "32494e54-c568-4b71-9e9f-fe9522b897cd",
+        "type": "document",
+        "status": "pending",
+        "sha256": "6eaadccbc91766341c45e7dc1b5fcd69fb6c30d58c867e987baa986eff795ee1",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "f14ef315-4287-4f6b-a79e-1e5423031268",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - magnskrá.xlsx",
+      "name": "magnskrá",
+      "expect": "1250",
+      "kind": "xlsx",
+      "documentId": "d0abb200-592c-4819-8d3f-40ede54bf307",
+      "uploadError": "",
+      "contentLength": 114,
+      "contentPreview": "## G9\n\n| Liður | Magn | Eining |\n| --- | --- | --- |\n| Steypa í kjallara | 1250 | m3 |\n| Brunahólfun | 1 | kerfi |",
+      "ingestion": {
+        "assetId": "aabecc8e-041c-4a62-a8fb-87ac1b07f610",
+        "type": "document",
+        "status": "pending",
+        "sha256": "23faf55b867244629ab73fb90a9b038f453d75b3b5b8b14a2657870ba39ce895",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - staða á staðnum.pdf",
+      "name": "staða á staðnum",
+      "expect": "stadnum",
+      "kind": "pdf",
+      "documentId": "34071e3d-d0dc-441b-b06d-980d44fbf945",
+      "uploadError": "",
+      "contentLength": 96,
+      "contentPreview": "[Page 1]\nStada a stadnum G9-Olgerdin\nEngar nyjar samthykktar adgerdir voru skradar a stadnum.\n\n\n",
+      "ingestion": {
+        "assetId": "3c2bfc3c-ffa6-4109-a354-7d0c112f51fd",
+        "type": "pdf",
+        "status": "pending",
+        "sha256": "a4e45f9096f1eab06c30bfd301419d9a4e1279399e985dd0f57de283f0dc8ddb",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "969f4aa0-e21b-4cad-9eee-e9a00bf3decc",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - samskipti.txt",
+      "name": "samskipti",
+      "expect": "Þórður Ægir óskaði eftir uppfærðri tímaáætlun.",
+      "kind": "txt",
+      "documentId": "5208cd1a-9e62-47db-b3be-06b646885760",
+      "uploadError": "",
+      "contentLength": 71,
+      "contentPreview": "Samskipti G9-Ölgerðin.\n\nÞórður Ægir óskaði eftir uppfærðri tímaáætlun.\n",
+      "ingestion": {
+        "assetId": "ed377956-bd82-4a18-9fab-56dde26cfc9e",
+        "type": "document",
+        "status": "pending",
+        "sha256": "3511445ffa580e9c0a445e4898c309fdff59e400fcdb918414d80c6016cee352",
+        "chunks": 1,
+        "embeddings": 1,
+        "jobs": 1,
+        "jobStatus": "running",
+        "jobError": null
+      }
+    },
+    {
+      "kbId": "f14ef315-4287-4f6b-a79e-1e5423031268",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_ingest_8728_1794281402334\\synthetic-docs\\G9 - Skemmd skýrsla.docx",
+      "name": "Skemmd skýrsla",
+      "expect": "",
+      "kind": "malformed",
+      "documentId": "928dea58-16a2-4b01-859f-5c3465ea8871",
+      "uploadError": "",
+      "contentPreview": "[Word document 'G9 - Skemmd skýrsla.docx' could not be read (Not a valid DOCX file (cannot open ZIP)). For best results, copy the content and paste as plain text, or save as PDF first.]",
+      "ingestion": null
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup-project-two-notebooks",
+      "ok": true,
+      "detail": "G9 — Fundargerðir / G9 — Verkefnalýsing"
+    },
+    {
+      "name": "upload-Fundargerð 001",
+      "ok": true,
+      "detail": "aeb9fd61-1496-4f9f-9426-2887c051776c"
+    },
+    {
+      "name": "extracted-Fundargerð 001",
+      "ok": true,
+      "detail": "175 chars; expected \"Ábyrgð: Anna Jónsdóttir. Þórður Ægir og Guðrún Björk sátu fu\""
+    },
+    {
+      "name": "indexed-Fundargerð 001",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-Fundargerð 002",
+      "ok": true,
+      "detail": "6afd5244-acec-4130-864d-beba9aee8db5"
+    },
+    {
+      "name": "extracted-Fundargerð 002",
+      "ok": true,
+      "detail": "154 chars; expected \"Farið yfir burðarvirki, gólfhellur og útveggi í kjallara.\""
+    },
+    {
+      "name": "indexed-Fundargerð 002",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-Fundargerð 003",
+      "ok": true,
+      "detail": "c6d2f51d-2241-4ec6-8ec3-5eed85340172"
+    },
+    {
+      "name": "extracted-Fundargerð 003",
+      "ok": true,
+      "detail": "149 chars; expected \"Þórður Ægir kynnti málningu og frágang á sökkli.\""
+    },
+    {
+      "name": "indexed-Fundargerð 003",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-Fundargerð 004",
+      "ok": true,
+      "detail": "b9701fa8-770a-44ca-b9e2-ab066ca905a1"
+    },
+    {
+      "name": "extracted-Fundargerð 004",
+      "ok": true,
+      "detail": "141 chars; expected \"Guðrún Björk skráir áhættur í áhættuskrá.\""
+    },
+    {
+      "name": "indexed-Fundargerð 004",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-Verkefnalýsing rev A",
+      "ok": true,
+      "detail": "4b83c071-e0da-4f41-96b8-fba3997d9019"
+    },
+    {
+      "name": "extracted-Verkefnalýsing rev A",
+      "ok": true,
+      "detail": "126 chars; expected \"Fylling skal vera þjappað með 95% Proctor.\""
+    },
+    {
+      "name": "indexed-Verkefnalýsing rev A",
+      "ok": true,
+      "detail": "chunks=1 embeddings=0 status=pending"
+    },
+    {
+      "name": "upload-Verkefnalýsing rev B",
+      "ok": true,
+      "detail": "15a06df5-02ca-43c7-8234-9d5864d33e1d"
+    },
+    {
+      "name": "extracted-Verkefnalýsing rev B",
+      "ok": true,
+      "detail": "135 chars; expected \"Uppfært: fylling skal vera þjappað með 98% Proctor.\""
+    },
+    {
+      "name": "indexed-Verkefnalýsing rev B",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-magnskrá",
+      "ok": true,
+      "detail": "d0abb200-592c-4819-8d3f-40ede54bf307"
+    },
+    {
+      "name": "extracted-magnskrá",
+      "ok": true,
+      "detail": "114 chars; expected \"1250\""
+    },
+    {
+      "name": "indexed-magnskrá",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-staða á staðnum",
+      "ok": true,
+      "detail": "34071e3d-d0dc-441b-b06d-980d44fbf945"
+    },
+    {
+      "name": "extracted-staða á staðnum",
+      "ok": true,
+      "detail": "96 chars; expected \"stadnum\""
+    },
+    {
+      "name": "indexed-staða á staðnum",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-samskipti",
+      "ok": true,
+      "detail": "5208cd1a-9e62-47db-b3be-06b646885760"
+    },
+    {
+      "name": "extracted-samskipti",
+      "ok": true,
+      "detail": "71 chars; expected \"Þórður Ægir óskaði eftir uppfærðri tímaáætlun.\""
+    },
+    {
+      "name": "indexed-samskipti",
+      "ok": true,
+      "detail": "chunks=1 embeddings=1 status=pending"
+    },
+    {
+      "name": "upload-Skemmd skýrsla",
+      "ok": true,
+      "detail": "malformed upload outcome: stored as 928dea58-16a2-4b01-859f-5c3465ea8871"
+    },
+    {
+      "name": "malformed-is-not-parsed-evidence",
+      "ok": true,
+      "detail": "{\"content\":\"[Word document 'G9 - Skemmd skýrsla.docx' could not be read (Not a valid DOCX file (cannot open ZIP)). For best results, copy the content and paste as plain tex\",\"ingestion\":null}"
+    },
+    {
+      "name": "coverage-totals-are-explicit",
+      "ok": true,
+      "detail": "{\"realUploads\":10,\"syntheticSeeds\":0,\"inventoried\":10,\"judgedRealDocuments\":9,\"parsed\":9,\"skippedOrFailed\":1,\"malformedRefusedOrUnparsed\":1}"
+    },
+    {
+      "name": "docx-text-fidelity-accents",
+      "ok": true,
+      "detail": "Fundargerð 001 — Hönnunarfundur G9-Ölgerðin\nDags. 01.10.2026 | Fundargerð 002 — Hönnunarfundur G9-Ölgerðin\nDags. 08.10.2026 | Fundargerð 003 — Hönnunarfundur G9-Ölgerðin\nDags. 15.10.2026 | Fundargerð 004 — Hönnunarfundur G9-Ölgerðin\nDags. 22.10.2026 | Verkefnalýsing G9-Ölgerðin — rev A\nSteypa í kjallara: skilad | Verkefnalýsing G9-Ölgerðin — rev B\nSteypa í kjallara: skilad"
+    }
+  ],
+  "applicationChecks": 32,
+  "applicationFailures": 0,
+  "limits": [
+    "All documents here are REAL uploads through the existing dialog_parse_and_upload_file path; there are no synthetic database seeds.",
+    "The test makes no model call. It proves extraction, chunking and the index; the 35-document analysis coverage is proven by the separate reconciliation harness.",
+    "Embeddings require the local Ollama nomic-embed-text runtime; chunk indexing is the durable contract checked here."
+  ],
+  "verdict": "MULTI-FILE INGESTION ACCEPTED",
+  "totals": {
+    "realUploads": 10,
+    "syntheticSeeds": 0,
+    "inventoried": 10,
+    "judgedRealDocuments": 9,
+    "parsed": 9,
+    "skippedOrFailed": 1,
+    "malformedRefusedOrUnparsed": 1
+  }
+}

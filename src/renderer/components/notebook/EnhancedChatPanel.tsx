@@ -53,6 +53,7 @@ import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
 import { MeetingReviewHandoff } from '../ai/MeetingReviewHandoff';
 import { InlineApproval } from '../ai/InlineApproval';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
+import { ReconciliationCoverageCard } from '../ai/ReconciliationCoverageCard';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { CloudConsentBar } from '../ai/CloudConsentBar';
 import { CloudConsentStatus } from '../ai/CloudConsentStatus';
@@ -1700,6 +1701,15 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         response metadata a model cannot write to. */}
                     {message.role === 'assistant' && (
                       <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                    )}
+
+                    {/* The durable reconciliation coverage, from persisted
+                        response metadata — the same contract as Global Atlas. */}
+                    {message.role === 'assistant' && (
+                      <ReconciliationCoverageCard
+                        coverage={message.metadata?.reconciliationCoverage}
+                        applied={message.metadata?.reconciliationApplied}
+                      />
                     )}
 
                     {/* Atlas asked for a decision while the user was at their

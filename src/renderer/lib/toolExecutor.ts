@@ -260,6 +260,15 @@ import {
   markProposalItemApplied,
   markProposalItemFailed,
 } from './atlasRuntime/workflowContinuity';
+// ── Full multi-document reconciliation (bounded coverage over existing RAG) ──
+import { runReconciliationBatch } from './reconciliation/batch';
+import { createChatReconciliationModel } from './reconciliation/runFromChat';
+import { saveReconciliationJob, loadReconciliationJob } from './reconciliation/jobStore';
+import {
+  formatConflicts,
+  formatRecommendations,
+  formatReconciliationReport,
+} from './reconciliation/report';
 // ── Project artifacts (3.69.0) ─────────────────────────────────────────────
 import {
   artifactService,
@@ -9988,10 +9997,133 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true },
             };
           }
-          const rawItems = Array.isArray(toolCall.args?.items) ? toolCall.args.items : [];
-          const rawUpdates = Array.isArray(toolCall.args?.updates) ? toolCall.args.updates : [];
+          let rawItems = Array.isArray(toolCall.args?.items) ? toolCall.args.items : [];
+          let rawUpdates = Array.isArray(toolCall.args?.updates) ? toolCall.args.updates : [];
+          const convId = context?.sessionId || 'default';
+          const proposalProjectId = context?.projectId ?? context?.namedProjectId ?? context?.lastCreatedProjectId;
+          const planProjectId = String(proposalProjectId ?? '').trim();
+          let planTasks: any[] = [];
+          let planProjectName = '';
+          let planContacts: any[] = [];
+          let planContactsKnown = true;
+          let reconciliationCoverage: { notebooks: number; documents: number } | undefined;
+          let reconciliationDocuments: Array<{ id: string; name: string; assetId?: string }> | undefined;
+          let reconciliationDocumentsReadable = false;
+          let reconciliationRun: Awaited<ReturnType<typeof runReconciliationBatch>> | undefined;
+          if (planProjectId) {
+            try {
+              const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
+              planProjectName = String(project?.name ?? '').trim();
+            } catch {
+              planProjectName = '';
+            }
+          }
+          // ── The full multi-document reconciliation ─────────────────────────
+          //
+          // A reconciliation turn does not rely on lexical retrieval to decide
+          // which files matter. The app inventories EVERY linked-Notebook
+          // document, classifies it against the persisted coverage record, reads
+          // each pending document in bounded sections and persists the exact
+          // section reached. The model is a per-section reader; the app owns
+          // coverage, identity, validation and continuation.
+          const scanRequested =
+            regKey === 'task' &&
+            (toolCall.args?.scan === 'linked_notebooks' ||
+              (context?.reconciliation === true && rawItems.length === 0 && rawUpdates.length === 0));
+          if (scanRequested) {
+            if (!planProjectId) {
+              return {
+                content:
+                  'A full document reconciliation needs the selected project. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            let allProjects: any[] = [];
+            try {
+              allProjects = (await tauriAdapter.invoke<any[]>('project:list')) || [];
+            } catch {
+              allProjects = [];
+            }
+            const chatModel = createChatReconciliationModel({
+              projectId: planProjectId,
+              projectName: planProjectName || undefined,
+              surface: context?.cloudConsentSurface ?? 'headless',
+              authorization: context?.cloudAuthorization ?? null,
+            });
+            reconciliationRun = await runReconciliationBatch({
+              conversationId: convId,
+              projectId: planProjectId,
+              deps: {
+                invoke: (command, args) => tauriAdapter.invoke(command, args),
+                model: chatModel.model,
+                canUseModel: chatModel.canUseModel,
+                refusalReason: chatModel.refusalReason,
+                projectName: planProjectName || undefined,
+                currentProject: allProjects.find((p) => String(p?.id ?? '') === planProjectId),
+                allProjects,
+                now: () => Date.now(),
+                // The operator's Stop ends the scan at the next section
+                // boundary. An in-flight read is allowed to settle; no new
+                // request is sent afterwards, and no canonical write exists on
+                // this path at all.
+                shouldStop: () => context?.signal?.aborted === true,
+              },
+            });
+            const scanReport = reconciliationRun.report;
+            reconciliationCoverage = {
+              notebooks: scanReport.notebooks,
+              documents: scanReport.discovered,
+            };
+            reconciliationDocuments = scanReport.documents.map((doc) => ({
+              id: doc.documentId,
+              name: doc.name,
+            }));
+            reconciliationDocumentsReadable = scanReport.refusal ? false : true;
+            if (!reconciliationRun.ok) {
+              return {
+                content: `${formatReconciliationReport(scanReport)}\n\nNothing was changed.`,
+                metadata: {
+                  notApplied: true,
+                  reconciliation: scanReport,
+                  reconciliationContinue: false,
+                },
+              };
+            }
+            rawItems = reconciliationRun.items;
+            rawUpdates = reconciliationRun.updates;
+          }
           if (rawItems.length === 0 && rawUpdates.length === 0) {
+            if (reconciliationRun) {
+              const scanReport = reconciliationRun.report;
+              return {
+                content:
+                  `${formatReconciliationReport(scanReport)}` +
+                  `\n\n${formatConflicts(reconciliationRun.conflicts)}` +
+                  `\n${formatRecommendations(reconciliationRun.recommendations)}` +
+                  '\n\nNo canonical records were changed. Nothing was changed.',
+                metadata: {
+                  notApplied: true,
+                  reconciliation: scanReport,
+                  reconciliationConflicts: reconciliationRun.conflicts,
+                  reconciliationRecommendations: reconciliationRun.recommendations,
+                  reconciliationContinue: !scanReport.complete,
+                },
+              };
+            }
             return { content: 'Error: no proposal items were provided. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          if (regKey === 'task' && planProjectId) {
+            try {
+              planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
+            } catch {
+              planTasks = [];
+            }
+            try {
+              planContacts = await tauriAdapter.invoke<any[]>('contact:list');
+            } catch {
+              planContacts = [];
+              planContactsKnown = false;
+            }
           }
           const proposalItems = rawItems
             .slice(0, 20)
@@ -10012,45 +10144,6 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (proposalItems.length === 0 && rawUpdates.length === 0) {
             return { content: 'Error: every proposal item was empty. Nothing was changed.', metadata: { notApplied: true } };
           }
-          const convId = context?.sessionId || 'default';
-          const proposalProjectId = context?.projectId ?? context?.namedProjectId ?? context?.lastCreatedProjectId;
-          const planProjectId = String(proposalProjectId ?? '').trim();
-          // A task plan's review and its EXISTING-row updates both need the same
-          // project-scoped reads. Read them once, before recording, so an update
-          // is bound to a real row and the review shows the row it names.
-          let planTasks: any[] = [];
-          let planProjectName = '';
-          let planContacts: any[] = [];
-          let planContactsKnown = true;
-          if (regKey === 'task' && planProjectId) {
-            try {
-              planTasks = await tauriAdapter.invoke<any[]>('task:list', { projectId: planProjectId });
-            } catch {
-              planTasks = [];
-            }
-            try {
-              const project = await tauriAdapter.invoke<any>('project:get', planProjectId);
-              planProjectName = String(project?.name ?? '').trim();
-            } catch {
-              planProjectName = '';
-            }
-            try {
-              planContacts = await tauriAdapter.invoke<any[]>('contact:list');
-            } catch {
-              planContacts = [];
-              planContactsKnown = false;
-            }
-          }
-          // Stage B — a reconciliation works from documents by RELEVANCE, not
-          // by reading every file. The linked-notebook inventory is read ONCE
-          // (below) and reused for both the scope note and source verification,
-          // so the plan can state its real scope and never imply a complete
-          // refresh. A failed read leaves coverage undefined; the plan then
-          // says nothing about scope rather than quoting a number it could not
-          // establish.
-          let reconciliationCoverage: { notebooks: number; documents: number } | undefined;
-          let reconciliationDocuments: Array<{ id: string; name: string; assetId?: string }> | undefined;
-          let reconciliationDocumentsReadable = false;
           // Existing-row UPDATE proposals. This workflow supports the TASK
           // register only, because `update_task` is the existing canonical path
           // with the tested resolution/read-back contract. Other registers are
@@ -10077,6 +10170,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // model-named document that cannot be proven to exist is not
           // evidence, and an update without a real source must not be applied.
           const needsDocumentInventory =
+            !reconciliationRun &&
             planProjectId !== '' &&
             ((context?.reconciliation === true && regKey === 'task') || resolvedUpdates.length > 0);
           if (needsDocumentInventory) {
@@ -10352,6 +10446,25 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           const persisted = await saveWorkflowState(convId, nextState);
+          // Link the reviewed set to the durable coverage record. Without this,
+          // the apply turn cannot prove the set came from a reconciliation and
+          // the operator would get no applied counts on that turn.
+          if (reconciliationRun?.job) {
+            reconciliationRun.job.proposalSetId = proposalSet.setId;
+            try {
+              await saveReconciliationJob(
+                { invoke: (command, args) => tauriAdapter.invoke(command, args) },
+                reconciliationRun.job
+              );
+            } catch (error) {
+              // The reviewed plan is already durable. Losing only the
+              // set↔job link means the apply turn cannot show the app-owned
+              // applied counts; it must not invalidate the plan.
+              appWarn('[ToolExecutor]', 'Could not link the reconciliation job to its proposal set', {
+                error: String(error),
+              });
+            }
+          }
           let lines = proposalSet.items.map((i, n) => `${n + 1}. ${i.title} [${i.itemId}]`);
           let planHeader = `Proposed ${proposalSet.items.length} ${regKey} — NOTHING was created yet.`;
           let planNotes = '';
@@ -10544,10 +10657,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                   '\nSome updates have problems; correct or dismiss them, or ask me to propose them again with better evidence.';
               }
             }
-            // Stage B — state the REAL scope of a reconciliation. Documents are
-            // read by relevance (bounded retrieval), so this is not a full read
-            // of every file and must never be presented as a complete refresh.
-            if (context?.reconciliation && reconciliationCoverage) {
+            // Stage B — state the REAL scope. A full scan is app-owned coverage
+            // over every linked document; the old relevance-only note would now
+            // be false. A relevance-based plan (no scan) keeps its honest note.
+            if (reconciliationRun) {
+              planNotes += `\n\n${formatReconciliationReport(reconciliationRun.report)}`;
+              const conflictsText = formatConflicts(reconciliationRun.conflicts);
+              if (conflictsText) planNotes += `\n\n${conflictsText}`;
+              const recommendationsText = formatRecommendations(reconciliationRun.recommendations);
+              if (recommendationsText) planNotes += `\n\n${recommendationsText}`;
+            } else if (context?.reconciliation && reconciliationCoverage) {
               const scope =
                 reconciliationCoverage.notebooks === 0
                   ? 'No notebooks are linked to this project'
@@ -10600,6 +10719,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 items: proposalSet.items.map((i) => ({ itemId: i.itemId, title: i.title })),
                 persisted,
               },
+              ...(reconciliationRun
+                ? {
+                    reconciliation: reconciliationRun.report,
+                    reconciliationConflicts: reconciliationRun.conflicts,
+                    reconciliationRecommendations: reconciliationRun.recommendations,
+                    reconciliationContinue: !reconciliationRun.report.complete,
+                  }
+                : {}),
             },
           };
         }
@@ -10893,6 +11020,35 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             const createdContent = batch ? batch.content : pendingCreates.length > 0 ? 'No new tasks were created.' : '';
             const contentParts = [createdContent + blockedNote + updateNote].filter((s) => s.trim().length > 0);
             const appliedSomething = (batch?.applied ?? false) || updatedCount > 0;
+            // Attach applied counts ONLY when this set belongs to a durable
+            // reconciliation job. A normal proposal set must never be described
+            // as an approved reconciliation, and a failed job read must not
+            // invent the attribution.
+            let reconciliationApplied: Record<string, unknown> | undefined;
+            try {
+              const reconJob = await loadReconciliationJob(
+                { invoke: (command, args) => tauriAdapter.invoke(command, args) },
+                convId,
+                batchProjectId
+              );
+              if (reconJob?.proposalSetId === set.setId) {
+                const batchMeta = (batch?.metadata ?? {}) as Record<string, unknown>;
+                const taskBatch = (batchMeta.taskBatch ?? {}) as Record<string, unknown>;
+                const created = Number(taskBatch.createdCount) || 0;
+                const existing = Number(taskBatch.existingCount) || 0;
+                const blocked = Number(taskBatch.blockedCount) || 0;
+                reconciliationApplied = {
+                  created,
+                  existing,
+                  blocked,
+                  updated: updatedCount,
+                  refused: updateRefused.length,
+                  applied: created > 0 || updatedCount > 0,
+                };
+              }
+            } catch {
+              /* not a reconciliation set, or its coverage record is unreadable */
+            }
             return {
               content:
                 (contentParts.join(' ') || 'Nothing was changed.') +
@@ -10903,6 +11059,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 // while a create was refused must not be reported as nothing
                 // happened. Only "nothing applied" carries notApplied.
                 notApplied: appliedSomething ? undefined : true,
+                ...(reconciliationApplied ? { reconciliationApplied } : {}),
                 workflowApply: {
                   setId: set.setId,
                   ...(batch?.batchId ? { batchId: batch.batchId } : {}),

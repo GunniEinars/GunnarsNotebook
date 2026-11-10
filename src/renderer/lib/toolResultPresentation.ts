@@ -103,6 +103,8 @@ export function presentAssistantContent(
   metadata?: Record<string, unknown> | null
 ): PresentedTurn {
   const appOwned =
-    metadata?.deterministic === true || metadata?.deterministicOverviewAnswer === true;
+    metadata?.deterministic === true ||
+    metadata?.deterministicOverviewAnswer === true ||
+    metadata?.deterministicReconciliationAnswer === true;
   return appOwned ? { body: content ?? '', results: [] } : splitToolResults(content, calls);
 }

@@ -36,15 +36,40 @@ export function readConversationMessages(dbPath) {
     try { db.close(); } catch { /* noop */ }
   }
 }
-
 /** The newest assistant message, with its tool calls and parsed metadata. */
 export function readLatestAssistant(dbPath) {
   const assistants = readConversationMessages(dbPath).filter((m) => m?.role === 'assistant');
   const last = assistants[assistants.length - 1];
   if (!last) return null;
+  return normaliseAssistant(last);
+}
+
+/**
+ * The newest assistant ANSWER — excluding a `claim_correction` entry.
+ *
+ * A corrected turn stores the answer and the correction as two typed history
+ * entries; the correction is last, so reading "the last assistant message"
+ * inspects the correction and misses the answer's metadata (including the
+ * app-authored reconciliation coverage). This reads the answer that the
+ * correction is about.
+ */
+export function readLatestAssistantAnswer(dbPath) {
+  const assistants = readConversationMessages(dbPath).filter(
+    (m) => m?.role === 'assistant' && m?.kind !== 'claim_correction'
+  );
+  const last = assistants[assistants.length - 1];
+  if (!last) return null;
+  return normaliseAssistant(last);
+}
+
+function normaliseAssistant(last) {
   let metadata = last.metadata ?? null;
   if (typeof metadata === 'string') {
-    try { metadata = JSON.parse(metadata); } catch { metadata = { raw: metadata }; }
+    try {
+      metadata = JSON.parse(metadata);
+    } catch {
+      metadata = { raw: metadata };
+    }
   }
   return {
     content: String(last.content ?? ''),
@@ -54,7 +79,6 @@ export function readLatestAssistant(dbPath) {
     metadata,
   };
 }
-
 /** The newest durable operation log row for one entity. */
 export function readOperationLogForEntity(dbPath, entityId) {
   if (!entityId) return null;

@@ -1655,15 +1655,11 @@ export function renderCapabilityForPrompt(
       if (decision.reconciliation) {
         lines.push(
           'This is a RECONCILIATION turn: the user uploaded new documents and asked for the project to be brought up to date.',
-          'Read the project-linked notebooks and the existing records first, then classify every finding:',
-          '(a) a genuinely NEW record — put it in `items`;',
-          '(b) a change to an EXISTING task — put it in `updates`, naming the exact task (targetId/targetName), ONLY the fields that must change, the ORIGINAL value, and the source document plus the verbatim supporting excerpt. Copy the "Document:" name from the search result into `evidence.documentName`; never invent a document name or use a chunk id as the document;',
-          '(c) a CONFLICT or an unapproved technical decision — show both sources and do not pick one. Do not put a conflicting value in `updates`.',
-          'This workflow can update existing TASKS only; for other registers, name the existing row and its needed change in the answer and say the register\'s own update tool is required. Never pretend a task update covers another register.',
-          'NEVER set a task to done/archived because a document says the work is finished: completion needs a separate, explicit instruction naming the task. Never treat technical guidance as an approved project decision.',
-          'Do not create a second task that the existing task list already represents, and do not put an existing row in `items`.',
-          'Do NOT claim a complete project refresh. Call list_knowledge_bases with this project first to see how many notebooks and documents are in scope. ' +
-            'Search is relevance-ranked, so state how much you actually drew on, say plainly that you did not read every document, and offer a narrower follow-up (name a document or a topic).'
+          'Call `propose_canonical_records` with register:"task" and scan:"linked_notebooks". The APPLICATION inventories EVERY document in the project-linked notebooks, classifies new/revised/unchanged/duplicate/failed/other-project, reads each pending document in bounded sections, and returns the reviewed plan plus a coverage report.',
+          'Do NOT try to read every document yourself with search_knowledge_base or list_knowledge_bases for this turn, and do NOT pass items/updates alongside the scan.',
+          'The scan updates existing TASKS only; for another register, name the existing row and its needed change in the answer and say the register\'s own update tool is required. Never pretend a task update covers another register.',
+          'The scan never marks a task done/archived because a document says the work is finished, never turns a recommendation or unapproved technical decision into an approved task, and never chooses between conflicting sources.',
+          'If the coverage report says the run is NOT complete, say exactly what remains and that the user can say "continue" (or "haltu áfram") to resume. Never claim a complete project refresh when the report says the coverage is partial.'
         );
       }
       break;

@@ -64,6 +64,7 @@ import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { MeetingReviewHandoff } from './MeetingReviewHandoff';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
+import { ReconciliationCoverageCard } from './ReconciliationCoverageCard';
 import { JarvisWorkflowPanel } from './JarvisWorkflowPanel';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { MODELS } from '../../lib/models';
@@ -2469,6 +2470,17 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
                       prose that says "✓ Task created" gets no styling. */}
                   {message.role === 'assistant' && (
                     <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                  )}
+
+                  {/* The durable reconciliation completion contract. Rendered
+                      from persisted response metadata, never from the answer
+                      text, so the counts survive a restart and a model omission
+                      cannot hide them. */}
+                  {message.role === 'assistant' && (
+                    <ReconciliationCoverageCard
+                      coverage={message.metadata?.reconciliationCoverage}
+                      applied={message.metadata?.reconciliationApplied}
+                    />
                   )}
 
                   {/* Atlas asked for a decision while the user was at their desk */}

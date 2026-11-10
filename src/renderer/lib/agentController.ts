@@ -160,6 +160,18 @@ import {
   type WorkflowContinuityState,
 } from './atlasRuntime/workflowContinuity';
 import { loadWorkflowState, saveWorkflowState, clearWorkflowState } from './assistant/workingMemory';
+import {
+  hasIncompleteReconciliationJob,
+  isReconciliationContinuationCue,
+} from './reconciliation/jobStore';
+import { buildCoverageSummary } from './reconciliation/report';
+import {
+  composeReconciliationBody,
+  formatAppliedSummary,
+  reconciliationAppliedFromCalls,
+  reconciliationScanFromCalls,
+} from './reconciliation/completion';
+import type { ReconciliationCoverageSummary } from './reconciliation/types';
 import { readAtlasContextState, useAtlasContextStore } from '../store/useAtlasContextStore';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
@@ -2104,6 +2116,20 @@ export class AgentController {
     // lifecycle, target revalidation and read-back all apply — and a previous
     // approval is never carried over.
     const continuityConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
+    // A reconciliation continuation OUTRANKS the proposal-set continuity route.
+    // "haltu áfram" while the document coverage is incomplete means "read the
+    // next batch", not "show me the proposal set I have already seen". The
+    // app-state check is the same one the capability override below uses, so a
+    // bare continuation cannot hijack an unrelated turn.
+    const reconciliationContinuation =
+      hasTrustedUserMessage &&
+      !!effectiveProjectId &&
+      isReconciliationContinuationCue(authorityMessage) &&
+      (await hasIncompleteReconciliationJob(
+        { invoke: (command, args) => tauriAdapter.invoke(command, args) },
+        continuityConversationId,
+        effectiveProjectId
+      ));
     const workflowState: WorkflowContinuityState | null = await loadWorkflowState(continuityConversationId);
     // Continuity "apply" is a WRITE. A legacy concatenated prompt cannot
     // establish that the operator said "apply", so it gets no continuity route.
@@ -2116,7 +2142,7 @@ export class AgentController {
     // remains narrowed by `filterNotebookOperationGrants` and
     // `restrictEnvelopeToNotebookOperation`, so this only removes a competing
     // route; it cannot widen what the operation may write.
-    const continuityDecision = hasTrustedUserMessage && !turnOperation
+    const continuityDecision = hasTrustedUserMessage && !turnOperation && !reconciliationContinuation
       ? decideContinuityTurn({
           message: authorityMessage,
           intent: turnIntent,
@@ -2340,8 +2366,17 @@ export class AgentController {
           });
         }
       }
+      const deterministicApplied = reconciliationAppliedFromCalls([
+        {
+          name: 'apply_workflow_proposals',
+          resultMetadata: (result.metadata ?? {}) as Record<string, unknown>,
+          resultContent: result.content,
+        },
+      ]);
       const response: AgentResponse = {
-        content: result.content,
+        content: deterministicApplied
+          ? `${result.content.trim()}\n\n${formatAppliedSummary(deterministicApplied)}`
+          : result.content,
         agentName: 'Atlas',
         toolCalls: [{ name: 'apply_workflow_proposals', args: { setId: continuityDecision.setId } }],
         metadata: {
@@ -2380,7 +2415,7 @@ export class AgentController {
       message.includes('[ATTACHED FILE:'); // CatchUp file attachments
     // Routing reads the AUTHORITATIVE message only. A document body cannot turn
     // a read-only question into a document write or a canonical create.
-    const capability = routeCapability(authorityMessage, turnIntent, {
+    let capability = routeCapability(authorityMessage, turnIntent, {
       projectId,
       artifactId: surfaceArtifactId,
       artifactTitle: surfaceArtifactTitle,
@@ -2388,6 +2423,21 @@ export class AgentController {
       sourceMaterialPresent: sourceMaterialPresent === true || hasInlineDocContext,
       documentsSelected: documentsSelected === true,
     });
+    // A bare "continue" is meaningful only when THIS conversation and project
+    // actually hold an unfinished reconciliation. The app-state check above
+    // already established that; the resumed call re-enters the SAME
+    // scan/handler — no second continuation mechanism.
+    if (effectiveProjectId && reconciliationContinuation) {
+      capability = {
+        target: 'propose_canonical_records',
+        confidence: 'high',
+        reason: 'the user is continuing an unfinished document reconciliation for this project',
+        durableWorkProduct: false,
+        needsArtifactResolution: false,
+        proposalRegister: 'task',
+        reconciliation: true,
+      };
+    }
     const capabilityNeedsModel = isDocumentWriteCapability(capability);
     // A document-context turn that also asks for a durable work product (or the
     // tasks in one) must stay on the tool-capable road. The `<RESULT>`-only
@@ -5142,11 +5192,30 @@ export class AgentController {
       );
     }
 
+    // The reconciliation capability is decided by the APPLICATION, not by the
+    // model's tool choice. If the model answers the natural request with prose
+    // (or with a different read) and never asks for the full scan, the app runs
+    // the scan itself: it is a read/planning call that writes nothing, and the
+    // user is still shown the reviewed plan and the coverage report. A model
+    // omission must not silently turn a full-refresh request into a partial read.
+    if (
+      capability.reconciliation === true &&
+      capability.target === 'propose_canonical_records' &&
+      !limitedToolCalls.some((tc) => tc.name === 'propose_canonical_records')
+    ) {
+      limitedToolCalls.unshift({
+        id: `reconciliation-scan-${Date.now()}`,
+        name: 'propose_canonical_records',
+        args: { register: 'task', scan: 'linked_notebooks' },
+        source: 'structured',
+      });
+      console.log('[AgentController] Added the app-owned full reconciliation scan');
+    }
+
     // FALLBACK: If no tool calls but intent is obvious retrieval, execute directly
     // This handles cases where local model answers in free text instead of using tools
     if (isLocalMode && limitedToolCalls.length === 0) {
       const intent = classifyRetrievalIntent(message);
-
       if (
         intent.type === 'tasks' ||
         intent.type === 'projects' ||
@@ -5579,12 +5648,26 @@ export class AgentController {
         const outstandingProposal =
           capability.target === 'propose_canonical_records' &&
           !executedToolCalls.some((tc) => tc.name === 'propose_canonical_records');
+        // A completed reconciliation scan is also followed up: the model must
+        // present the coverage and the reviewed plan (or say nothing changed),
+        // and a partial scan must be told to continue rather than left as a
+        // tool block the user cannot act on.
+        const reconciliationScanned = executedToolCalls.some((tc) => {
+          const meta = (tc.resultMetadata as Record<string, unknown> | undefined) ?? {};
+          return tc.name === 'propose_canonical_records' && !!meta.reconciliation;
+        });
+        const reconciliationIncomplete = executedToolCalls.some(
+          (tc) =>
+            tc.name === 'propose_canonical_records' &&
+            (tc.resultMetadata as Record<string, unknown> | undefined)?.reconciliationContinue === true
+        );
+        const reconciliationNeedsFollowUp = reconciliationScanned;
 
         // Iterate after a read (the user might act on the results, or the
         // results need composing into an answer). Never after a create/update —
         // those are terminal actions.
         const retrievalNeedsFollowUp =
-          hasListResult || hasEvidenceRead || insufficientEvidence || outstandingProposal;
+          hasListResult || hasEvidenceRead || insufficientEvidence || outstandingProposal || reconciliationNeedsFollowUp;
         if (!retrievalNeedsFollowUp || hasCreateResult) break;
 
         iteration++;
@@ -5622,15 +5705,17 @@ export class AgentController {
         // record vs change to an EXISTING row vs conflict/unapproved decision.
         const reconciliationObligation =
           capability.reconciliation && capability.target === 'propose_canonical_records'
-            ? '\n\nThis is a RECONCILIATION turn: the user uploaded new documents and asked for the project to be brought up to date. ' +
-              'Classify every finding. (a) A genuinely NEW record goes in `items`. ' +
-              '(b) A change to an EXISTING task goes in `updates`: the exact target (targetId or exact targetName), ONLY the fields to change, ' +
-              'the original value, and the source document plus the verbatim supporting excerpt. Copy the "Document:" name from the search result into ' +
-              '`evidence.documentName`; never invent a name and never use a chunk id as the document. ' +
-              '(c) A CONFLICT or an unapproved technical decision: show both sources and do not pick one; do not put a conflicting value in `updates`. ' +
-              'This workflow updates existing TASKS only — name another register\'s needed change in the answer and say its own update tool is required. ' +
-              'Never mark a task done because a document describes work as done, and never create a second task the existing list already represents. ' +
-              'Do NOT claim a complete project refresh: call list_knowledge_bases with the project first, state the scope you actually drew on, say that you did not read every document, and offer a narrower follow-up (a document or a topic).'
+            ? reconciliationScanned
+              ? reconciliationIncomplete
+                ? '\n\nThe full reconciliation scan ran but its coverage report says it is NOT complete. Claim nothing is finished. Call `propose_canonical_records` with register:"task" and scan:"linked_notebooks" again to read the next batch, then report the updated coverage. The user does not need to name the remaining files.'
+                : '\n\nThe full reconciliation scan is complete. Report the coverage and the reviewed plan from the tool result, including any conflicts, recommendations, skipped and failed documents. Do NOT call the scan again unless the user asks for another pass. Never say the project is fully updated unless the coverage report says the coverage is full.'
+              : '\n\nThis is a RECONCILIATION turn: the user uploaded new documents and asked for the project to be brought up to date. ' +
+                'Call `propose_canonical_records` with register:"task" and scan:"linked_notebooks". The APPLICATION inventories EVERY document in the project-linked notebooks, ' +
+                'classifies new/revised/unchanged/duplicate/failed/other-project, reads each pending document in bounded sections, and returns the reviewed plan plus a coverage report. ' +
+                'Do NOT try to read every document yourself with search_knowledge_base or list_knowledge_bases for this turn, and do NOT pass items/updates alongside the scan. ' +
+                'The scan updates existing TASKS only; name another register\'s needed change in the answer and say its own update tool is required. ' +
+                'It never marks a task done because a document says work is finished, never turns a recommendation into an approved task, and never chooses between conflicting sources. ' +
+                'If the coverage report says the run is NOT complete, say exactly what remains and that the user can say "continue" (or "haltu áfram") to resume; never claim the project is fully updated.'
             : '';
         // Provider-independent structured intake is enabled ONLY for the
         // task-plan capability the router already settled. A different proposal
@@ -6382,6 +6467,49 @@ User's original request: "${message}"`;
       // "Did you create the task?" → "Yes." — the question names the claim.
       userMessage: cleanMessage,
     });
+    // A reconciliation outcome is APP-AUTHORED, not model prose. The operator
+    // must see the exact coverage even when the model's own answer omitted it
+    // (live 2026-11-09 it did), and it must survive a restart. Two channels are
+    // written, both from the durable report:
+    //
+    //   1. the assistant BODY, with the raw scan block removed and the app
+    //      report appended exactly once (so a transcript/export is complete);
+    //   2. `metadata.reconciliationCoverage`, which the chat renders as a card.
+    //      A model cannot write response metadata, so this is unforgeable and
+    //      hydration does not depend on the presentation layer keeping the body.
+    //
+    // This runs BEFORE `answerWithoutCorrection` is captured, so a corrected
+    // turn keeps the app facts and drops only the model's own claim.
+    // Detection is by the tool RESULT, not by the turn classification, so a scan
+    // run through any route still produces the contract.
+    const reconciliationScan = reconciliationScanFromCalls(executedToolCalls);
+    let reconciliationCoverage: ReconciliationCoverageSummary | undefined;
+    if (reconciliationScan) {
+      reconciliationCoverage = buildCoverageSummary({
+        report: reconciliationScan.report,
+        projectId: effectiveProjectId ?? '',
+        projectName: effectiveProjectName ?? '',
+        conflicts: reconciliationScan.conflicts,
+        recommendations: reconciliationScan.recommendations,
+      });
+      fullContent = composeReconciliationBody(
+        fullContent,
+        executedToolCalls,
+        reconciliationCoverage
+      );
+    }
+
+    // The approved plan's real write counts, from the apply tool's own result.
+    // It is attached only when this turn actually applied a set; the scan turn
+    // correctly reports zero canonical writes.
+    const reconciliationApplied = reconciliationAppliedFromCalls(executedToolCalls);
+    if (reconciliationApplied) {
+      const appliedLine = formatAppliedSummary(reconciliationApplied);
+      if (!fullContent.includes(appliedLine)) {
+        fullContent = `${fullContent.trim()}\n\n${appliedLine}`;
+      }
+    }
+
     const answerWithoutCorrection = fullContent;
     const correctionNotes: string[] = [];
 
@@ -6504,6 +6632,16 @@ User's original request: "${message}"`;
         // — a model cannot write to response metadata — which is what makes the
         // styled "✓ Task created — X" line unforgeable.
         ...(verifiedConfirmations.length ? { verifiedConfirmations } : {}),
+        // The durable reconciliation completion contract. Rendered from this
+        // channel, so a restart shows the same counts without re-reading a tool
+        // dump or trusting the model to repeat them.
+        ...(reconciliationCoverage
+          ? {
+              reconciliationCoverage,
+              deterministicReconciliationAnswer: true,
+            }
+          : {}),
+        ...(reconciliationApplied ? { reconciliationApplied } : {}),
         // A large artifact edit is a PROPOSAL the user applies from a card
         // (ArtifactEditPreview). The tool result carries it; without this line
         // no chat surface ever rendered the card, and the answer told the user

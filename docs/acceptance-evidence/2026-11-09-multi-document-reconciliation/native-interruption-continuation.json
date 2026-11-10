@@ -1,0 +1,645 @@
+{
+  "kind": "one-atlas-reconciliation-interruption",
+  "startedAt": "2026-11-10T03:29:03.998Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_interrupt_27380_1794281343998",
+  "provider": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "credential": "isolated override; never printed"
+  },
+  "beforeKill": {
+    "documents": 12,
+    "analyzed": 1,
+    "partially": 0,
+    "skipped": 0,
+    "failed": 0,
+    "pending": 11,
+    "findings": 1,
+    "findingFingerprints": [
+      "c|0decf81a-f510-4585-afdf-d0855fec06eb|c006ef9affc0ab3e0-107|klára brunahólfun í kjallara|annajónsdóttir|20270115"
+    ],
+    "runCount": 1,
+    "analyzedAtByDoc": {
+      "0decf81a-f510-4585-afdf-d0855fec06eb": 1794281355519
+    },
+    "sectionsDoneByDoc": {
+      "941ee941-a92c-43e4-9106-71e89fefd3cf": {
+        "done": 0,
+        "total": 1
+      },
+      "64b71735-29a3-49c9-adc4-c2d6b8e19376": {
+        "done": 0,
+        "total": 1
+      },
+      "a6716750-e1bc-49a4-95b7-9d2c4dcdfb34": {
+        "done": 0,
+        "total": 1
+      },
+      "1667837b-4323-4bdd-a846-646a0ef0ec37": {
+        "done": 0,
+        "total": 1
+      },
+      "acbff6ba-9f57-40b2-b1c2-626e1e21861c": {
+        "done": 0,
+        "total": 1
+      },
+      "4c69d928-46d5-48b1-a64a-85bdab84c4eb": {
+        "done": 0,
+        "total": 1
+      },
+      "6a76e490-4aea-4a1a-8087-ab76a9e51d14": {
+        "done": 0,
+        "total": 1
+      },
+      "1756da8d-e9f3-4987-bcc4-0eee0b1f19fd": {
+        "done": 0,
+        "total": 1
+      },
+      "4ecd3832-5f0e-4dcd-8a30-010ca6072f7c": {
+        "done": 0,
+        "total": 1
+      },
+      "22df11ce-3f84-42b7-9c0c-4b4c8a6b78b0": {
+        "done": 0,
+        "total": 1
+      },
+      "6e59aab4-3bd3-4ffd-9523-0b427ee19153": {
+        "done": 0,
+        "total": 1
+      },
+      "0decf81a-f510-4585-afdf-d0855fec06eb": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    "outcomes": [
+      {
+        "name": "G9 - magnskrá.xlsx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Verkefnalýsing - rev C.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 013 — framkvæmdafundur.xlsx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 011 — framkvæmdafundur.txt",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Hönnunarskýrsla.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 008 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - staða á staðnum.pdf",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Fundargerð 006 - 20261027.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 012 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 010 — framkvæmdafundur.md",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 009 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 007 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      }
+    ]
+  },
+  "afterRestart": {
+    "documents": 12,
+    "analyzed": 1,
+    "partially": 0,
+    "skipped": 0,
+    "failed": 0,
+    "pending": 11,
+    "findings": 1,
+    "findingFingerprints": [
+      "c|0decf81a-f510-4585-afdf-d0855fec06eb|c006ef9affc0ab3e0-107|klára brunahólfun í kjallara|annajónsdóttir|20270115"
+    ],
+    "runCount": 1,
+    "analyzedAtByDoc": {
+      "0decf81a-f510-4585-afdf-d0855fec06eb": 1794281355519
+    },
+    "sectionsDoneByDoc": {
+      "941ee941-a92c-43e4-9106-71e89fefd3cf": {
+        "done": 0,
+        "total": 1
+      },
+      "64b71735-29a3-49c9-adc4-c2d6b8e19376": {
+        "done": 0,
+        "total": 1
+      },
+      "a6716750-e1bc-49a4-95b7-9d2c4dcdfb34": {
+        "done": 0,
+        "total": 1
+      },
+      "1667837b-4323-4bdd-a846-646a0ef0ec37": {
+        "done": 0,
+        "total": 1
+      },
+      "acbff6ba-9f57-40b2-b1c2-626e1e21861c": {
+        "done": 0,
+        "total": 1
+      },
+      "4c69d928-46d5-48b1-a64a-85bdab84c4eb": {
+        "done": 0,
+        "total": 1
+      },
+      "6a76e490-4aea-4a1a-8087-ab76a9e51d14": {
+        "done": 0,
+        "total": 1
+      },
+      "1756da8d-e9f3-4987-bcc4-0eee0b1f19fd": {
+        "done": 0,
+        "total": 1
+      },
+      "4ecd3832-5f0e-4dcd-8a30-010ca6072f7c": {
+        "done": 0,
+        "total": 1
+      },
+      "22df11ce-3f84-42b7-9c0c-4b4c8a6b78b0": {
+        "done": 0,
+        "total": 1
+      },
+      "6e59aab4-3bd3-4ffd-9523-0b427ee19153": {
+        "done": 0,
+        "total": 1
+      },
+      "0decf81a-f510-4585-afdf-d0855fec06eb": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    "outcomes": [
+      {
+        "name": "G9 - magnskrá.xlsx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Verkefnalýsing - rev C.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 013 — framkvæmdafundur.xlsx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 011 — framkvæmdafundur.txt",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Hönnunarskýrsla.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 008 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - staða á staðnum.pdf",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Fundargerð 006 - 20261027.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 012 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 010 — framkvæmdafundur.md",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 009 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "parsed",
+        "sectionsDone": 0,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 007 — framkvæmdafundur.docx",
+        "classification": "new",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      }
+    ]
+  },
+  "afterContinue": {
+    "documents": 12,
+    "analyzed": 12,
+    "partially": 0,
+    "skipped": 0,
+    "failed": 0,
+    "pending": 0,
+    "findings": 11,
+    "findingFingerprints": [
+      "c|0decf81a-f510-4585-afdf-d0855fec06eb|c006ef9affc0ab3e0-107|klára brunahólfun í kjallara|annajónsdóttir|20270115",
+      "c|1756da8d-e9f3-4987-bcc4-0eee0b1f19fd|bd8cec7ef5a84cb47d05a7e9217319b22e0d403b457e3ff842c4ffa74400ed28:c807bda9629c9ae9b-183|klára brunahólfun í kjallara||20270115",
+      "c|6e59aab4-3bd3-4ffd-9523-0b427ee19153|ce3e42de982fdfd77-50|yfirfara brunavarnir||",
+      "i|6a76e490-4aea-4a1a-8087-ab76a9e51d14|00d749566eca5355748e17983c2139d7fa347fa828d1345c2722142429777eb0:cdbb0e013bbcd1698-96||engarnyjarsamthykktaradgerdirvoruskradarastadnum.",
+      "i|941ee941-a92c-43e4-9106-71e89fefd3cf|4fde11ec0a1f28635fcf7628831f5c7eee826cc3c83cdf338fb67b0b327131b6:c27f5df0af010f1ba-86|||steypaíkjallara|1250|m3|",
+      "i|a6716750-e1bc-49a4-95b7-9d2c4dcdfb34|c7201b321f005f0f0-55||engarnýjaraðgerðirvorusamþykktar.",
+      "r|acbff6ba-9f57-40b2-b1c2-626e1e21861c|cd824675d6bd204f9-53||mæltermeðaðnotabreeamvottun.",
+      "u|1756da8d-e9f3-4987-bcc4-0eee0b1f19fd|bd8cec7ef5a84cb47d05a7e9217319b22e0d403b457e3ff842c4ffa74400ed28:c807bda9629c9ae9b-183|steypa í kjallara|dueDate=20261215",
+      "u|4c69d928-46d5-48b1-a64a-85bdab84c4eb|c41438f6425ac5e7e-57|steypa í kjallara|dueDate=20261220",
+      "u|64b71735-29a3-49c9-adc4-c2d6b8e19376|ad19f13033d1ad948f79501ccd9eb208dba2bb23ca0eea20d0be3c87f8bf95a5:c2c61747b5b0dc872-123|gólfhellur|dueDate=20270120",
+      "u|64b71735-29a3-49c9-adc4-c2d6b8e19376|ad19f13033d1ad948f79501ccd9eb208dba2bb23ca0eea20d0be3c87f8bf95a5:c2c61747b5b0dc872-123|steypa í kjallara|dueDate=20261220"
+    ],
+    "runCount": 5,
+    "analyzedAtByDoc": {
+      "941ee941-a92c-43e4-9106-71e89fefd3cf": 1794281386252,
+      "64b71735-29a3-49c9-adc4-c2d6b8e19376": 1794281384574,
+      "a6716750-e1bc-49a4-95b7-9d2c4dcdfb34": 1794281379880,
+      "1667837b-4323-4bdd-a846-646a0ef0ec37": 1794281374630,
+      "acbff6ba-9f57-40b2-b1c2-626e1e21861c": 1794281373254,
+      "4c69d928-46d5-48b1-a64a-85bdab84c4eb": 1794281369699,
+      "6a76e490-4aea-4a1a-8087-ab76a9e51d14": 1794281387763,
+      "1756da8d-e9f3-4987-bcc4-0eee0b1f19fd": 1794281382139,
+      "4ecd3832-5f0e-4dcd-8a30-010ca6072f7c": 1794281375820,
+      "22df11ce-3f84-42b7-9c0c-4b4c8a6b78b0": 1794281373951,
+      "6e59aab4-3bd3-4ffd-9523-0b427ee19153": 1794281371732,
+      "0decf81a-f510-4585-afdf-d0855fec06eb": 1794281355519
+    },
+    "sectionsDoneByDoc": {
+      "941ee941-a92c-43e4-9106-71e89fefd3cf": {
+        "done": 1,
+        "total": 1
+      },
+      "64b71735-29a3-49c9-adc4-c2d6b8e19376": {
+        "done": 1,
+        "total": 1
+      },
+      "a6716750-e1bc-49a4-95b7-9d2c4dcdfb34": {
+        "done": 1,
+        "total": 1
+      },
+      "1667837b-4323-4bdd-a846-646a0ef0ec37": {
+        "done": 1,
+        "total": 1
+      },
+      "acbff6ba-9f57-40b2-b1c2-626e1e21861c": {
+        "done": 1,
+        "total": 1
+      },
+      "4c69d928-46d5-48b1-a64a-85bdab84c4eb": {
+        "done": 1,
+        "total": 1
+      },
+      "6a76e490-4aea-4a1a-8087-ab76a9e51d14": {
+        "done": 1,
+        "total": 1
+      },
+      "1756da8d-e9f3-4987-bcc4-0eee0b1f19fd": {
+        "done": 1,
+        "total": 1
+      },
+      "4ecd3832-5f0e-4dcd-8a30-010ca6072f7c": {
+        "done": 1,
+        "total": 1
+      },
+      "22df11ce-3f84-42b7-9c0c-4b4c8a6b78b0": {
+        "done": 1,
+        "total": 1
+      },
+      "6e59aab4-3bd3-4ffd-9523-0b427ee19153": {
+        "done": 1,
+        "total": 1
+      },
+      "0decf81a-f510-4585-afdf-d0855fec06eb": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    "outcomes": [
+      {
+        "name": "G9 - magnskrá.xlsx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Verkefnalýsing - rev C.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 013 — framkvæmdafundur.xlsx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 011 — framkvæmdafundur.txt",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Hönnunarskýrsla.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 008 — framkvæmdafundur.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - staða á staðnum.pdf",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "G9 - Fundargerð 006 - 20261027.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 012 — framkvæmdafundur.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 010 — framkvæmdafundur.md",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 009 — framkvæmdafundur.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      },
+      {
+        "name": "Fundargerð 007 — framkvæmdafundur.docx",
+        "classification": "unchanged",
+        "outcome": "analyzed",
+        "sectionsDone": 1,
+        "sectionsTotal": 1
+      }
+    ]
+  },
+  "turns": [
+    {
+      "text": "haltu áfram",
+      "consents": 1,
+      "answer": "Reconciliation coverage — G9 - Ölgerðin (interruption acceptance)\n- 2 linked notebook(s), 12 document(s) discovered.\n- 12 fully analyzed · 0 partially analyzed · 0 skipped · 0 failed · 0 remaining.\n- 12 section(s) analyzed (9 with findings, 3 with none) · 0 not examined.\n- Proposed: 1 new task(s), 1 existing-task update(s). No canonical record is written until you approve the plan.\nProject refresh: COMPLETE — every in-scope document was analyzed on its current revision.\n\nNeeds your decision (2):\n- Steypa í kjallara — Fundargerð 008 — framkvæmdafundur.docx: Sources disagree about \"dueDate\". No value was chosen.\n  “Skiladagur steypu er 20. desember 2026.”\n- Klára brunahólfun í kjallara — Fundargerð 007 — framkvæmdafundur.docx: Two source documents propose the same task with different details. No version was chosen.\n  “Nýtt verk: Klára brunahólfun í kjallara. Ábyrgð: Anna Jónsdóttir. Skiladagur: 2027-01-15.”\n\nRecommendations, not approved decisions (1):\n- Nota BREEAM vottun — Hönnunarskýrsla.docx: The section only recommends using BREEAM certification; it is a suggestion, not an approved decision or assigned task.",
+      "coverageCard": "Project refresh complete\n2 linked notebook(s) · 12 document(s) discovered · 12 fully analyzed · 0 partially analyzed · 0 pending\nDiscover: 12\nAnalyzed: 12\nSkipped: 0\nFailed: 0\nPending: 0\nConflicts: 2\nRecommendations: 1\nDeferred: 0\n12 section(s) analyzed (9 with findings, 3 with none) · 0 not examined.\nProposed, not written: 1 new task(s), 1 existing-task update(s). Canonical records created by this scan: 0.\nNeeds your decision (2)\nSteypa í kjallara — Fundargerð 008 — framkvæmdafundur.docx: Sources disagree about \"dueDate\". No value was chosen.\nKlára brunahólfun í kjallara — Fundargerð 007 — framkvæmdafundur.docx: Two source documents propose the same task with different details. No version was chosen.\nRecommendations, not approved decisions (1)\nNota BREEAM vottun — Hönnunarskýrsla.docx: The section only recommends using BREEAM certification; it is a suggestion, not an approved decision or assigned task."
+    },
+    {
+      "text": "haltu áfram",
+      "consents": 0,
+      "answer": "Objective: Halda áfram: lesa næstu skjöl í samræmingu G9 - Ölgerðin (interruption acceptance).. Last result: proposal_set — 2 proposed task. Outstanding proposal set P1: 2 proposed task, 0 already applied, 2 not yet applied. Not yet applied: 1. Yfirfara brunavarnir 2. Gólfhellur No previous approval is in force — creating or changing anything needs a fresh instruction.",
+      "coverageCard": "Project refresh complete\n2 linked notebook(s) · 12 document(s) discovered · 12 fully analyzed · 0 partially analyzed · 0 pending\nDiscover: 12\nAnalyzed: 12\nSkipped: 0\nFailed: 0\nPending: 0\nConflicts: 2\nRecommendations: 1\nDeferred: 0\n12 section(s) analyzed (9 with findings, 3 with none) · 0 not examined.\nProposed, not written: 1 new task(s), 1 existing-task update(s). Canonical records created by this scan: 0.\nNeeds your decision (2)\nSteypa í kjallara — Fundargerð 008 — framkvæmdafundur.docx: Sources disagree about \"dueDate\". No value was chosen.\nKlára brunahólfun í kjallara — Fundargerð 007 — framkvæmdafundur.docx: Two source documents propose the same task with different details. No version was chosen.\nRecommendations, not approved decisions (1)\nNota BREEAM vottun — Hönnunarskýrsla.docx: The section only recommends using BREEAM certification; it is a suggestion, not an approved decision or assigned task."
+    },
+    {
+      "text": "haltu áfram",
+      "consents": 0,
+      "answer": "There is no working workflow to resume in this conversation yet.",
+      "coverageCard": ""
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup-project-decoy-two-notebooks",
+      "ok": true,
+      "detail": "dd675311-8e4a-4de1-a014-ab18ebff225c / 65f0155a-ec92-4c81-adab-fe35f2cc4141"
+    },
+    {
+      "name": "setup-12-documents-four-real-uploads",
+      "ok": true,
+      "detail": "4 real + 8 seeds = 12"
+    },
+    {
+      "name": "interrupted-after-durable-progress",
+      "ok": true,
+      "detail": "12 records, 1 analyzed"
+    },
+    {
+      "name": "interrupted-after-a-validated-finding",
+      "ok": true,
+      "detail": "1 validated finding(s) before the kill"
+    },
+    {
+      "name": "process-killed-mid-scan",
+      "ok": true,
+      "detail": "the app process was stopped while the scan was active"
+    },
+    {
+      "name": "coverage-record-survives-the-kill",
+      "ok": true,
+      "detail": "12 records"
+    },
+    {
+      "name": "interrupted-scan-wrote-no-task",
+      "ok": true,
+      "detail": "3 → 3"
+    },
+    {
+      "name": "continuation-ran-on-the-same-job",
+      "ok": true,
+      "detail": "1 → 5"
+    },
+    {
+      "name": "continuation-did-not-lose-documents",
+      "ok": true,
+      "detail": "12 records"
+    },
+    {
+      "name": "continuation-made-progress-or-stayed-truthful",
+      "ok": true,
+      "detail": "1 → 12"
+    },
+    {
+      "name": "previously-validated-findings-survive",
+      "ok": true,
+      "detail": "1/1 survived"
+    },
+    {
+      "name": "completed-documents-were-not-re-read",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "continuation-created-no-duplicate-task",
+      "ok": true,
+      "detail": "3 → 3 (scan writes nothing)"
+    },
+    {
+      "name": "coverage-ledger-has-an-outcome-for-every-document",
+      "ok": true,
+      "detail": "[{\"name\":\"G9 - magnskrá.xlsx\",\"classification\":\"unchanged\",\"outcome\":\"analyzed\",\"sectionsDone\":1,\"sectionsTotal\":1},{\"name\":\"G9 - Verkefnalýsing - rev C.docx\",\"classification\":\"unchanged\",\"outcome\":\"analyzed\",\"sectionsDone\":1,\"sectionsTotal\":1},{\"name\":\"Fundargerð 013 — framkvæmdafundur.xlsx\",\"classification\":\"unchanged\",\"outcome\":\"analyzed\",\"sectionsDone\":1,\"sectionsTotal\":1},{\"name\":\"Fundargerð "
+    },
+    {
+      "name": "persisted-message-carries-the-app-coverage",
+      "ok": true,
+      "detail": "Reconciliation coverage — G9 - Ölgerðin (interruption acceptance)\n- 2 linked notebook(s), 12 document(s) discovered.\n- 12 fully analyzed · 0 partially analyzed · 0 skipped · 0 failed · 0 remaining.\n- 12 section(s) analyzed (9 with findings, 3 with none) · 0 not examined.\n- Proposed: 1 new task(s), 1"
+    },
+    {
+      "name": "persisted-metadata-carries-the-structured-coverage",
+      "ok": true,
+      "detail": "{\"discovered\":12,\"refreshState\":\"complete\"}"
+    },
+    {
+      "name": "coverage-card-rendered-from-metadata",
+      "ok": true,
+      "detail": "Project refresh complete\n2 linked notebook(s) · 12 document(s) discovered · 12 fully analyzed · 0 partially analyzed · 0 pending\nDiscover: 12\nAnalyzed: 12\nSkipped: 0\nFailed: 0\nPending: 0\nConflicts: 2\nRecommendations: 1\nDeferred: 0\n12 section(s) analyzed (9 with findings, 3 with none) · 0 not examine"
+    },
+    {
+      "name": "finished-job-is-not-re-run",
+      "ok": true,
+      "detail": "5 → 5"
+    },
+    {
+      "name": "finished-job-replay-created-no-task",
+      "ok": true,
+      "detail": "3 → 3"
+    },
+    {
+      "name": "another-project-cannot-resume-the-job",
+      "ok": true,
+      "detail": "no decoy job"
+    },
+    {
+      "name": "another-project-was-not-written",
+      "ok": true,
+      "detail": "0 rows"
+    }
+  ],
+  "applicationChecks": 21,
+  "applicationFailures": 0,
+  "limits": [
+    "Interruption is a real process kill (the app is stopped mid-scan) and the resume is the operator saying \"haltu áfram\"; there is no background auto-resume.",
+    "Model-quality omissions are not application failures; the app-authored metadata and message carry the exact coverage.",
+    "The scan writes no canonical record; the reviewed apply is the separate, single-approval path."
+  ],
+  "verdict": "INTERRUPTION / CONTINUATION ACCEPTED",
+  "before": [
+    {
+      "id": "fba56293-3b82-451d-b590-d96ddc887bb0",
+      "title": "Steypa í kjallara"
+    },
+    {
+      "id": "31316022-c77a-4d82-8264-24a553f6e871",
+      "title": "Burðarveggur"
+    },
+    {
+      "id": "225a6783-91a2-483b-bd48-9a2616005c4c",
+      "title": "Gólfhellur"
+    }
+  ],
+  "replay": {
+    "turn": "haltu áfram",
+    "answer": "Objective: Halda áfram: lesa næstu skjöl í samræmingu G9 - Ölgerðin (interruption acceptance).. Last result: proposal_set — 2 proposed task. Outstanding proposal set P1: 2 proposed task, 0 already applied, 2 not yet applied. Not yet applied: 1. Yfirfara brunavarnir 2. Gólfhellur No previous approval is in force — creating or changing anything needs a fresh instruction.",
+    "runCount": 5
+  },
+  "decoy": {
+    "answer": "There is no working workflow to resume in this conversation yet."
+  }
+}

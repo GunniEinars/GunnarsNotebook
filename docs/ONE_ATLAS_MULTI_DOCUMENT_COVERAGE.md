@@ -1,5 +1,12 @@
 # ONE ATLAS — realistic multi-document coverage (Stage B)
 
+> **Superseded for the coverage mechanism by
+> [`MULTI_DOCUMENT_RECONCILIATION.md`](MULTI_DOCUMENT_RECONCILIATION.md).** This file records the
+> Stage B assessment and the Stage D plan. The durable coverage ledger, new/revised/unchanged
+> classification, bounded batches, per-document outcome, continuation and the app-authored
+> completion contract now exist; the rows below describe the state *before* that increment and are
+> kept as history. The current limits are in the reconciliation contract.
+
 **Status: verified and tightened; not an exhaustive document sweep.** The original G9 case was
 ~35 newly uploaded documents across two project-linked Notebooks, not two synthetic files. This
 stage asked what the existing reconciliation workflow actually does at that scale.
