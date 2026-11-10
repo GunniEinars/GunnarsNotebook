@@ -249,6 +249,10 @@ path. It closed the defects the previous acceptance exposed.
 - The scan still requires a cloud model and reuses the enclosing turn's live authorization.
   No background grant was added; the model can still omit a finding (now visible against the
   app counts).
+- **Remaining authority gap for the next product stage:** the scan runs only inside an Atlas chat
+  turn with a live cloud authorization. There is no scheduled/background refresh grant, and a
+  reconciliation started from a non-chat surface still needs that turn's authorization. The
+  review/apply remains one approval; no per-item confirmations were added.
 - Interruption resume is operator-driven; there is no scheduler or background continuation.
 - The real-ingestion harness proves extraction, chunking and the index for 10 physical files
   (DOCX/PDF/XLSX/TXT, two Notebooks, four sequential meeting numbers, two specification
