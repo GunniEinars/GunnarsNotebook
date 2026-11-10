@@ -138,6 +138,8 @@
   "chatErrorLocalHint": "• The local text model (llama-server) is running on port 8080 with {{model}} loaded\n• Ollama is running on port 11434 (vision · embeddings)",
   "chatErrorCloudHint": "• Your OpenRouter API key is configured in Settings\n• You have credits in your OpenRouter account",
   "atlasHeaderTitle": "Atlas",
+  "atlasContextProject": "Project: {{name}}",
+  "atlasContextPortfolio": "All projects",
   "aiOfflineStartOllama": "AI Offline — start Ollama",
   "cloudFallback": "Cloud Fallback",
   "providerLocalOllama": "Local Ollama",

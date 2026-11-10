@@ -21,6 +21,7 @@
 
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import type { NotebookTurnOperation } from './notebookTurnOperation';
+import type { NotebookSourceScope } from './notebookSourceScope';
 import {
   conversationStorageId,
   MAIN_CHAT_CONVERSATION_ID,
@@ -101,6 +102,10 @@ export interface AtlasSurfaceContext {
   documents?: KnowledgeBaseDocument[];
   /** Documents the user explicitly selected for the next turn. */
   selectedDocuments?: KnowledgeBaseDocument[];
+  /** The source scope the user selected (project / folder / checked docs). */
+  sourceScope?: NotebookSourceScope;
+  /** Called when the user changes the source scope. */
+  onSourceScopeChange?: (scope: NotebookSourceScope) => void;
   /** Called when a document checkbox toggles. */
   onDocumentsChange?: (documents: KnowledgeBaseDocument[]) => void;
   /** The work product open in the workspace — CONTEXT, never authority. */
@@ -140,6 +145,8 @@ export function notebookSurface(input: {
   projectName?: string;
   documents?: KnowledgeBaseDocument[];
   selectedDocuments?: KnowledgeBaseDocument[];
+  sourceScope?: NotebookSourceScope;
+  onSourceScopeChange?: (scope: NotebookSourceScope) => void;
   onDocumentsChange?: (documents: KnowledgeBaseDocument[]) => void;
   openArtifactId?: string;
   openArtifactTitle?: string;
@@ -156,6 +163,8 @@ export function notebookSurface(input: {
     projectName: input.projectName,
     documents: input.documents ?? [],
     selectedDocuments: input.selectedDocuments ?? [],
+    sourceScope: input.sourceScope,
+    onSourceScopeChange: input.onSourceScopeChange,
     onDocumentsChange: input.onDocumentsChange,
     openArtifactId: input.openArtifactId,
     openArtifactTitle: input.openArtifactTitle,

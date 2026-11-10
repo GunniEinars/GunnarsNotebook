@@ -899,6 +899,8 @@
   "pdTabFinance": "Finance",
   "pdTabDeliverables": "Deliverables",
   "pdTabMeetings": "Meetings",
+  "pdAskAtlasMeetings": "Ask Atlas about meetings",
+  "pdAskAtlasMeetingsPrefill": "About this project's meetings ({{project}}): ",
   "pdTabHandOver": "Hand-Over",
   "pdTabCosts": "Costs",
   "pdTabChangeOrders": "Change Orders",

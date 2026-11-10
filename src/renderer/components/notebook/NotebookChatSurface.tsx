@@ -28,6 +28,7 @@ import {
   type AtlasOneShotDispatch,
 } from '../../lib/atlasSurfaceContext';
 import type { NotebookTurnOperation } from '../../lib/notebookTurnOperation';
+import type { NotebookSourceScope } from '../../lib/notebookSourceScope';
 import {
   ATLAS_DOCK_MIN_WIDTH,
   ATLAS_DOCK_MAX_WIDTH,
@@ -46,6 +47,9 @@ export interface NotebookChatSurfaceProps {
   projectName?: string;
   documents: KnowledgeBaseDocument[];
   selectedDocuments: KnowledgeBaseDocument[];
+  /** What this Atlas turn may read: all project folders, this folder, or checked docs. */
+  sourceScope: NotebookSourceScope;
+  onSourceScopeChange: (scope: NotebookSourceScope) => void;
   onDocumentsChange: (documents: KnowledgeBaseDocument[]) => void;
   openArtifactId?: string;
   openArtifactTitle?: string;
@@ -76,6 +80,8 @@ export function NotebookChatSurface({
   projectName,
   documents,
   selectedDocuments,
+  sourceScope,
+  onSourceScopeChange,
   onDocumentsChange,
   openArtifactId,
   openArtifactTitle,
@@ -197,6 +203,8 @@ export function NotebookChatSurface({
                 projectName,
                 documents,
                 selectedDocuments,
+                sourceScope,
+                onSourceScopeChange,
                 onDocumentsChange,
                 openArtifactId,
                 openArtifactTitle,

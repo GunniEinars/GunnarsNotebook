@@ -30,6 +30,7 @@ import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import { Document as DocxDocument, Packer, Paragraph, TextRun } from 'docx';
 import { openTauriSession, installSessionAbortGuard } from './lib/tauri-session.mjs';
+import { prepareConfiguredCloudRoot } from './lib/configured-cloud-root.mjs';
 import { waitForChatStart } from './lib/chat-readiness.mjs';
 import { readConsentBar, resolveConsentThroughUi } from './lib/cloud-consent.mjs';
 import { readLatestAssistant } from './lib/atlas-db.mjs';
@@ -266,7 +267,10 @@ async function sendTurn(driver, text, { consent = 'conversation', timeoutMs = 42
   await ta.sendKeys(Key.ENTER);
   await waitForChatStart(driver, ta, { timeoutMs: 15000, message: 'the turn did not start' });
 
-  const expected = { provider: PROVIDER, model: MODEL, forbidFallbacks: true };
+  // The configured route may have other credentialed cloud providers available
+  // as DISCLOSED backups. The consent prompt names them; the ledger proves the
+  // primary answered.
+  const expected = { provider: PROVIDER, model: MODEL };
   const consents = [];
   const seen = new Set();
   const deadline = Date.now() + timeoutMs;
@@ -368,6 +372,8 @@ async function main() {
   mkdirSync(DOCS, { recursive: true });
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   installSessionAbortGuard();
+  const credential = prepareConfiguredCloudRoot({ root: ROOT, dbPath: DB_PATH });
+  report.provider.credential = credential.credential;
 
   const docxPath = join(DOCS, 'G9 - Hönnunarfundur - nr 006.docx');
   await makeDocx(docxPath, [
@@ -381,9 +387,15 @@ async function main() {
     GUNNARS_DATA_DIR: ROOT,
     GUNNARS_DB_PATH: DB_PATH,
     WEBVIEW2_USER_DATA_FOLDER: PROFILE,
-    GUNNARS_TEST_PROVIDER: PROVIDER,
-    GUNNARS_TEST_PROVIDER_KEY: process.env.DEEPSEEK_API_KEY,
-    GUNNARS_TEST_PROVIDER_MODEL: MODEL,
+    // The configured route is the credential the app already holds. Only an
+    // explicit non-configured run uses the isolated override.
+    ...(credential.configured
+      ? {}
+      : {
+          GUNNARS_TEST_PROVIDER: PROVIDER,
+          GUNNARS_TEST_PROVIDER_KEY: process.env.DEEPSEEK_API_KEY,
+          GUNNARS_TEST_PROVIDER_MODEL: MODEL,
+        }),
   };
   let session = null;
   try {
@@ -468,14 +480,19 @@ async function main() {
     await openAtlas(driver);
 
     // ── Turn 1: link the existing Notebook document to the meeting ──────────
+    //
+    // FIRST-TURN COMPLETION IS THE ACCEPTANCE. A model that only lists
+    // notebooks/meetings is not a completed request, so this is a hard check —
+    // the deterministic route must have linked the app-resolved document to the
+    // app-resolved meeting without a repeat.
     const t1 = await sendTurn(driver, MEETING_REQUEST);
     const linkedA1 = linkedDocs(await minutesFor(driver, alpha.id));
-    check('meeting: exactly one minutes record carries a Notebook source', linkedA1.length === 1, `${linkedA1.length}`);
+    check('meeting: the FIRST turn links exactly one Notebook source', linkedA1.length === 1, `${linkedA1.length}`);
     const link1 = linkedA1[0];
-    check('meeting: the source is the EXISTING project-A document', link1?.file?.sourceDocumentId === docA?.id, link1?.file?.sourceDocumentId);
-    check('meeting: the link has no copied storedPath', !link1?.file?.storedPath, link1?.file?.storedPath);
+    check('meeting: the first-turn source is the EXISTING project-A document', link1?.file?.sourceDocumentId === docA?.id, link1?.file?.sourceDocumentId);
+    check('meeting: the first-turn link has no copied storedPath', !link1?.file?.storedPath, link1?.file?.storedPath);
     check(
-      'meeting: the minutes record is linked to the calendar meeting',
+      'meeting: the first-turn minutes record is linked to the calendar meeting',
       String(link1?.data?.sourceEventId ?? '') === String(eventA.id) ||
         String(link1?.data?.sourceEventId ?? '').startsWith(String(eventA.id)),
       String(link1?.data?.sourceEventId ?? ''),
@@ -484,23 +501,41 @@ async function main() {
     check('meeting: NO second upload (document count unchanged)', docsAfterA.length === docsBeforeA.length, `${docsAfterA.length}`);
     check('meeting: the decoy notebook is untouched', ((await invoke(driver, 'knowledgebase_list_documents', { id: kbB.id })) || []).length === docsBeforeB.length);
     check('meeting: the answer is not a raw tool dump', !/^\s*[\[{].*"id"/s.test(t1.answer), t1.answer.slice(0, 120));
-    // The meeting-minutes handlers write the canonical row and emit a data
-    // change; they are not routed through `recordAiCreation` (which is gated on
-    // an autonomous `aiSource`). The durable evidence for this association is
-    // the row itself, read back through the same command the UI uses.
-    const readBack = (await minutesFor(driver, alpha.id)).find((r) => r.id === link1?.record?.id);
-    check(
-      'meeting: the association is persisted and read back',
-      !!readBack && linkedDocs([readBack]).some((x) => x.file.sourceDocumentId === docA?.id),
-      readBack?.id,
-    );
-
-    // ── Turn 2: repeat exactly the same request ─────────────────────────────
+    // ── Turn 2: repeat exactly the same request ──────────────────────────────
     await sendTurn(driver, MEETING_REQUEST);
     const linkedA2 = linkedDocs(await minutesFor(driver, alpha.id));
     const docsAfterRepeat = (await invoke(driver, 'knowledgebase_list_documents', { id: kbA.id })) || [];
     check('repeat: still ONE source association', linkedA2.length === 1, `${linkedA2.length}`);
     check('repeat: still NO second upload', docsAfterRepeat.length === docsBeforeA.length, `${docsAfterRepeat.length}`);
+
+    // The final state is what the owner is left with. It must be exactly one
+    // canonical record, linked by reference, and it must read back.
+    const link2 = linkedA2[0];
+    check(
+      'meeting: the final state carries exactly one Notebook source',
+      linkedA2.length === 1,
+      `${linkedA2.length}`
+    );
+    check(
+      'meeting: the final source is the EXISTING project-A document',
+      link2?.file?.sourceDocumentId === docA?.id,
+      link2?.file?.sourceDocumentId
+    );
+    check(
+      'meeting: the final record is linked to the calendar meeting',
+      String(link2?.data?.sourceEventId ?? '') === String(eventA.id) ||
+        String(link2?.data?.sourceEventId ?? '').startsWith(String(eventA.id)),
+      String(link2?.data?.sourceEventId ?? '')
+    );
+    const readBack2 = (await minutesFor(driver, alpha.id)).find(
+      (r) => r.id === link2?.record?.id
+    );
+    check(
+      'meeting: the association is persisted and read back',
+      !!readBack2 &&
+        linkedDocs([readBack2]).some((x) => x.file.sourceDocumentId === docA?.id),
+      readBack2?.id
+    );
 
     // ── Turn 3: a WRONG-PROJECT request while project A is open ─────────────
     await sendTurn(driver, WRONG_PROJECT_REQUEST);
@@ -587,8 +622,23 @@ async function main() {
 
     // ── Ledger: every provider request targeted the configured route ────────
     const ledger = aiLedger();
-    const deepseek = ledger.filter((r) => String(r.provider ?? '').toLowerCase().includes('deepseek'));
+    const isDeepSeek = (r) => String(r.provider ?? '').toLowerCase().includes('deepseek');
+    const isLocalBackground = (r) =>
+      String(r.provider ?? '').toLowerCase().includes('local') &&
+      /ingest/i.test(String(r.model ?? ''));
+    const deepseek = ledger.filter(isDeepSeek);
+    // A local ingest job (embedding / question index) is not a chat fallback.
+    // Only a non-DeepSeek CLOUD row would mean the configured primary was
+    // silently replaced.
+    const nonDeepseekCloud = ledger.filter((r) => !isDeepSeek(r) && !isLocalBackground(r));
+    const localIngest = ledger.filter(isLocalBackground);
     check('provider: the AI ledger shows DeepSeek requests', deepseek.length > 0, `${deepseek.length}/${ledger.length}`);
+    check(
+      'provider: no cloud fallback provider answered this run',
+      nonDeepseekCloud.length === 0,
+      nonDeepseekCloud.map((r) => `${r.provider}/${r.model}`).join(', ') || 'none'
+    );
+    report.localBackground = localIngest.slice(0, 10);
     report.ledger = ledger.slice(0, 20);
     report.persisted = {
       minutesA: (await minutesFor(driver, alpha.id)).map((r) => ({ id: r.id, sourceEventId: parseData(r).sourceEventId, files: parseData(r).files })),

@@ -64,7 +64,7 @@
  *   node .e2e-tauri/atlas-one-dock.mjs
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +114,13 @@ const LEGACY_REPEAT_MARK = 'NATIVE-PHASE-B-LEGACY-REPEAT';
 const LEGACY_REPEAT_ANSWER = 'NATIVE-PHASE-B-LEGACY-ANSWER';
 const WORK_PRODUCT_TITLE = 'ONE ATLAS Native Work Product';
 const WORK_PRODUCT_BODY = 'WORK-PRODUCT-BODY-NOT-CLIPPED';
+const SECOND_NOTEBOOK_NAME = 'ONE ATLAS Native Specs';
+const FOLDER_ONE_DOC = 'Fundargerð 007';
+const FOLDER_TWO_DOC = 'Verkefnalýsing rev B';
+const MULTI_FOLDER_MARK = 'MULTI-FOLDER-PROBE';
+const MULTI_FOLDER_ANSWER =
+  `${FOLDER_ONE_DOC} segir að brunahólfun skuli lokið 15. desember 2026, en ` +
+  `${FOLDER_TWO_DOC} segir að steypa skuli vera C30/37.`;
 const ACCEPTANCE_BUILD_ENV =
   process.env.VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE === '1'
     ? 'VITE_ATLAS_UNIFIED_NOTEBOOK_ACCEPTANCE=1'
@@ -172,6 +179,7 @@ function lastUserMessage(body) {
 }
 
 function modeFor(text) {
+  if (text.includes(MULTI_FOLDER_MARK)) return 'multi';
   if (text.includes(LONG_MARK)) return 'long';
   if (text.includes(SURVIVE_MARK)) return 'survive';
   if (text.includes(STOP_MARK)) return 'stop';
@@ -248,6 +256,7 @@ function startMockProvider() {
           streaming: body.stream === true,
           mode,
           lastUser: user.slice(0, 300),
+          lastUserFull: user,
           planned: 0,
           sent: 0,
           completedNaturally: false,
@@ -255,7 +264,13 @@ function startMockProvider() {
           completedAt: null,
           clientClosedAt: null,
         };
-        mock.requests.push({ at: Date.now(), streaming: body.stream === true, mode, lastUser: user.slice(0, 300) });
+        mock.requests.push({
+          at: Date.now(),
+          streaming: body.stream === true,
+          mode,
+          lastUser: user.slice(0, 300),
+          lastUserFull: user,
+        });
         mock.streams.push(record);
         report.streams = mock.streams;
         mock.streamingCount += 1;
@@ -281,6 +296,18 @@ function startMockProvider() {
         let chunks;
         if (mode === 'immediate') {
           chunks = ['NATIVE ATLAS ANSWER'];
+        } else if (mode === 'multi') {
+          const seesOne = user.includes(FOLDER_ONE_DOC);
+          const seesTwo = user.includes(FOLDER_TWO_DOC);
+          chunks = [
+            seesOne && seesTwo
+              ? MULTI_FOLDER_ANSWER
+              : seesOne
+                ? `${FOLDER_ONE_DOC} segir að brunahólfun skuli lokið 15. desember 2026.`
+                : seesTwo
+                  ? `${FOLDER_TWO_DOC} segir að steypa skuli vera C30/37.`
+                  : 'Engin skjöl fundust um kjallara.',
+          ];
         } else if (mode === 'stop') {
           // Long enough that the navigation round trip cannot outlive it; the
           // check is only valid if the stream is still running at the click.
@@ -480,6 +507,96 @@ function readConversation(id) {
   }
 }
 
+function chunksForDocument(documentId) {
+  if (!documentId) return 0;
+  const db = new DatabaseSync(join(ROOT, 'database', 'gunnars.db'), { readOnly: true });
+  try {
+    const row = db
+      .prepare('SELECT metadata FROM knowledge_base_documents WHERE id = ?1')
+      .get(documentId);
+    if (!row?.metadata) return 0;
+    let assetId = '';
+    try {
+      assetId = String(JSON.parse(String(row.metadata)).assetId ?? '');
+    } catch {
+      return 0;
+    }
+    if (!assetId) return 0;
+    return Number(
+      db.prepare('SELECT COUNT(*) AS c FROM chunks WHERE asset_id = ?1').get(assetId).c ?? 0
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function waitForChunks(documentId, timeoutMs = 90000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = 0;
+  while (Date.now() < deadline) {
+    last = chunksForDocument(documentId);
+    if (last > 0) return last;
+    await sleep(1000);
+  }
+  return last;
+}
+
+/**
+ * Seed ONE readable chunk in a linked Notebook without starting the ingest
+ * worker. Ingestion into two real folders is proven separately by
+ * `one-atlas-reconciliation-ingestion.mjs`; this acceptance is about the
+ * RETRIEVAL scope and the citations, and a background indexer holding the
+ * shared connection would make the chat turn measure the worker, not Atlas.
+ */
+function seedRetrievalChunk(knowledgeBaseId, name, text) {
+  const db = new DatabaseSync(join(ROOT, 'database', 'gunnars.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const now = Date.now();
+    const docId = randomUUID();
+    const assetId = randomUUID();
+    const fileName = `${name}.txt`;
+    const digest = createHash('sha256').update(text).digest('hex');
+    db.prepare(
+      `INSERT INTO assets
+         (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+       VALUES (?1, NULL, 'document', ?2, ?3, 'text/plain', ?4, ?5, 'upload', 'searchable', ?6, ?6)`
+    ).run(assetId, fileName, `seed/${fileName}`, digest, Buffer.byteLength(text), now);
+    db.prepare(
+      `INSERT INTO knowledge_base_documents
+         (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at)
+       VALUES (?1, ?2, ?3, '', 'txt', ?4, ?5, ?5)`
+    ).run(
+      docId,
+      knowledgeBaseId,
+      fileName,
+      JSON.stringify({
+        assetId,
+        extension: 'txt',
+        modality: 'native_text',
+        processingStatus: 'completed',
+        size: Buffer.byteLength(text),
+      }),
+      now
+    );
+    db.prepare(
+      `INSERT INTO chunks
+         (id, asset_id, chunk_index, text, token_estimate, char_count, created_at)
+       VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)`
+    ).run(
+      `${assetId}_0`,
+      assetId,
+      text,
+      Math.ceil(text.length / 4),
+      text.length,
+      now
+    );
+    return { docId, assetId };
+  } finally {
+    db.close();
+  }
+}
+
 function platformEnv() {
   return {
     GUNNARS_DATA_DIR: ROOT,
@@ -592,6 +709,39 @@ async function seedSyntheticData(driver) {
     },
   });
   return { project, kb, conversationId, workProduct };
+}
+
+/**
+ * Add a SECOND linked Notebook folder and upload one real, chunked document
+ * into each folder. Called AFTER the original transcript checks so the existing
+ * `knowledgebase:list` order (and the selected Notebook) is unchanged.
+ */
+async function seedSecondFolder(driver, seeded) {
+  const kbTwo = await invoke(driver, 'knowledgebase_create', {
+    data: { name: SECOND_NOTEBOOK_NAME },
+  });
+  await invoke(driver, 'project_link_knowledge_base', {
+    projectId: seeded.project.id,
+    knowledgeBaseId: kbTwo.id,
+  });
+
+  const folderOne = seedRetrievalChunk(
+    seeded.kb.id,
+    FOLDER_ONE_DOC,
+    `${FOLDER_ONE_DOC}\nBrunahólfun í kjallara skal lokið 15. desember 2026. Ábyrgð: Anna Jónsdóttir.`
+  );
+  const folderTwo = seedRetrievalChunk(
+    kbTwo.id,
+    FOLDER_TWO_DOC,
+    `${FOLDER_TWO_DOC}\nSteypa í kjallara skal vera C30/37 og þjappað með 98% Proctor.`
+  );
+  check(
+    'two folders are indexed for retrieval',
+    !!folderOne.docId && !!folderTwo.docId,
+    `${FOLDER_ONE_DOC}:1 chunk · ${FOLDER_TWO_DOC}:1 chunk`
+  );
+  await sleep(500);
+  return { kbTwo, folderOneDocId: folderOne.docId, folderTwoDocId: folderTwo.docId };
 }
 
 async function visibleSurfaceCount(driver) {
@@ -1169,8 +1319,12 @@ async function main() {
       stopStream ? `planned ${stopStream.planned}, sent ${stopStream.sent}` : 'no stop stream'
     );
 
-    // ── A long answer: local complete copy + truncated durable row must render
+    // ── A long answer: complete local copy + complete durable row must render
     // ONCE across a real dock collapse/reopen (the rejected Phase B defect).
+    // P2 changed what the durable row IS: it now stores the COMPLETE answer,
+    // byte-identical to what the user saw. The historical 1,200/2,000-char cap
+    // belonged to a projection that showed a restored conversation a truncation
+    // the user never saw. This check asserts the complete body.
     await sendText(driver, `${LONG_MARK} give me the long answer`);
     await waitFor(async () => (await bodyText(driver)).includes(LONG_TAIL), 45000, 'long answer did not finish');
     const identityForLong = await activeIdentity(driver);
@@ -1181,11 +1335,11 @@ async function main() {
           (m) =>
             m.role === 'assistant' &&
             String(m.content ?? '').startsWith(LONG_ANSWER_MARK) &&
-            String(m.content ?? '').length <= 1201
+            String(m.content ?? '').includes(LONG_TAIL)
         );
       },
       20000,
-      'truncated durable long answer was not written'
+      'complete durable long answer was not written'
     );
     const longRow = identityForLong ? readConversation(identityForLong) : null;
     const durableLong = (longRow?.messages ?? []).find(
@@ -1199,8 +1353,10 @@ async function main() {
       `summary=${(beforeCollapseText.match(new RegExp(LONG_ANSWER_MARK, 'g')) || []).length}`
     );
     check(
-      'the durable long answer is the truncated representation',
-      durableLong !== undefined && String(durableLong.content).length <= 1201,
+      'the durable long answer is the complete answer',
+      durableLong !== undefined &&
+        String(durableLong.content).startsWith(LONG_ANSWER_MARK) &&
+        String(durableLong.content).includes(LONG_TAIL),
       `${String(durableLong?.content ?? '').length} chars`
     );
 
@@ -1370,6 +1526,131 @@ async function main() {
         secondDurableCount === 1,
       `visible ${firstCount} → ${secondCount}; durable ${firstDurableCount} → ${secondDurableCount}`
     );
+
+    // The one-shot turn may still be settling its follow-up loop when the
+    // durable answer appears. Wait for the surface itself to go idle before
+    // starting an unrelated retrieval turn, otherwise the next send is queued
+    // behind the previous conversation's turn.
+    await waitFor(
+      async () => !(await bodyText(driver)).includes('Local model is processing'),
+      120000,
+      'the previous turn did not settle before the retrieval turn'
+    );
+
+    // Add the second folder only now, so the original Notebook selection and
+    // its durable transcript checks are unaffected. A navigation round trip
+    // reloads the project library with both folders.
+    await seedSecondFolder(driver, seeded);
+    await navigate(driver, '#/projects');
+    await sleep(600);
+    await navigate(driver, '#/notebook');
+    await waitForDock(driver);
+    await sleep(1200);
+
+    // ── One project question across TWO linked Notebook folders. The default
+    // project scope must read both; the folder scope must read only the open
+    // one, and both answers must cite the documents they actually read.
+    const multiQuery = `${MULTI_FOLDER_MARK} Hvað segja skjölin um kjallara?`;
+    const projectScopeButton = await driver.findElement(
+      By.css('[data-testid="atlas-source-scope-project"]')
+    );
+    check(
+      'project source scope is the default',
+      (await projectScopeButton.getAttribute('aria-pressed')) === 'true'
+    );
+    await driver.executeScript(`
+      window.__gnLogs = [];
+      if (!window.__gnLogHook) {
+        window.__gnLogHook = true;
+        const original = console.log;
+        console.log = (...args) => {
+          try {
+            window.__gnLogs.push(args.map((a) => typeof a === 'string' ? a : JSON.stringify(a)).join(' '));
+            if (window.__gnLogs.length > 200) window.__gnLogs.shift();
+          } catch {}
+          original.apply(console, args);
+        };
+      }
+    `);
+    const beforeProjectRequests = mock.requests.length;
+    await sendText(driver, multiQuery);
+    try {
+      await waitFor(
+        async () => {
+          const text = await visibleSurfaceText(driver);
+          return text.includes(FOLDER_ONE_DOC) && text.includes(FOLDER_TWO_DOC);
+        },
+        120000,
+        'project-scope answer did not arrive'
+      );
+    } catch (error) {
+      console.log('[one-dock] project-scope timeout diagnostic', JSON.stringify({
+        requests: mock.requests.slice(-8).map((request) => ({
+          mode: request.mode,
+          tail: String(request.lastUserFull ?? '').slice(-400),
+        })),
+        logs: await driver.executeScript('return (window.__gnLogs || []).slice(-60)'),
+        visible: (await visibleSurfaceText(driver)).slice(-1600),
+      }, null, 2));
+      throw error;
+    }
+    const projectRequest = mock.requests
+      .slice(beforeProjectRequests)
+      .find((request) => String(request.lastUserFull ?? '').includes(MULTI_FOLDER_MARK));
+    const projectPrompt = String(projectRequest?.lastUserFull ?? '');
+    if (!projectPrompt.includes(FOLDER_ONE_DOC) || !projectPrompt.includes(FOLDER_TWO_DOC)) {
+      console.log('[one-dock] multi-folder diagnostic', JSON.stringify({
+        foundRequest: !!projectRequest,
+        requestCount: mock.requests.length,
+        projectPrompt: projectPrompt.slice(0, 1600),
+        visible: (await visibleSurfaceText(driver)).slice(-1200),
+        logs: await driver.executeScript('return (window.__gnLogs || []).slice(-40)'),
+        recentRequests: mock.requests.slice(-6).map((request) => ({
+          mode: request.mode,
+          tail: String(request.lastUserFull ?? '').slice(-300),
+        })),
+      }, null, 2));
+    }
+    check(
+      'the project scope read BOTH linked folders',
+      projectPrompt.includes(FOLDER_ONE_DOC) && projectPrompt.includes(FOLDER_TWO_DOC),
+      `${FOLDER_ONE_DOC}=${projectPrompt.includes(FOLDER_ONE_DOC)} ${FOLDER_TWO_DOC}=${projectPrompt.includes(FOLDER_TWO_DOC)}`
+    );
+    const projectAnswer = await visibleSurfaceText(driver);
+    check(
+      'the project answer cites a document from each folder',
+      projectAnswer.includes(FOLDER_ONE_DOC) && projectAnswer.includes(FOLDER_TWO_DOC),
+      `visible text contains both document names`
+    );
+
+    await waitFor(
+      async () => !(await bodyText(driver)).includes('Local model is processing'),
+      60000,
+      'the project-scope turn did not settle'
+    );
+    await clickByTestId(driver, 'atlas-source-scope-folder');
+    const beforeFolderRequests = mock.requests.length;
+    await sendText(driver, multiQuery);
+    await waitFor(
+      () =>
+        mock.requests
+          .slice(beforeFolderRequests)
+          .some((request) => String(request.lastUserFull ?? '').includes(MULTI_FOLDER_MARK)),
+      60000,
+      'folder-scope request did not arrive'
+    );
+    const folderRequest = mock.requests
+      .slice(beforeFolderRequests)
+      .find((request) => String(request.lastUserFull ?? '').includes(MULTI_FOLDER_MARK));
+    const folderPrompt = String(folderRequest?.lastUserFull ?? '');
+    const folderSawOne = folderPrompt.includes(FOLDER_ONE_DOC);
+    const folderSawTwo = folderPrompt.includes(FOLDER_TWO_DOC);
+    check(
+      'the folder scope read ONLY the open folder',
+      (folderSawOne || folderSawTwo) && !(folderSawOne && folderSawTwo),
+      `${FOLDER_ONE_DOC}=${folderSawOne} ${FOLDER_TWO_DOC}=${folderSawTwo}`
+    );
+    await clickByTestId(driver, 'atlas-source-scope-project');
 
     // Clear during an active stream.
     const identity = await activeIdentity(driver);

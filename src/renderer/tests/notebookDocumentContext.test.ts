@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   fetched: new Map<string, string | null>(),
   ragCalls: [] as any[],
   ragContext: '',
+  ragDocumentNames: [] as string[],
   ollamaPrompts: [] as string[],
   ollamaReplies: [] as string[],
 }));
@@ -45,7 +46,13 @@ vi.mock('../lib/ragService', () => ({
     query: vi.fn(async (request: any) => {
       state.ragCalls.push(request);
       return state.ragContext
-        ? { success: true, context: { contextText: state.ragContext } }
+        ? {
+            success: true,
+            context: {
+              contextText: state.ragContext,
+              documentNames: state.ragDocumentNames,
+            },
+          }
         : { success: false };
     }),
     detectRAGQuery: () => false,
@@ -86,6 +93,7 @@ beforeEach(() => {
   state.fetched.clear();
   state.ragCalls.length = 0;
   state.ragContext = '';
+  state.ragDocumentNames = [];
   state.ollamaPrompts.length = 0;
   state.ollamaReplies.length = 0;
 });
@@ -199,14 +207,68 @@ describe('F6 â€” buildNotebookTurnPrompt', () => {
     expect(classifyNotebookQueryIntent('Summarize this', false)).toBe('plain_chat');
   });
 
-  it('scopes RAG to the open knowledge base and project', async () => {
+  it('a project-level question reads every project-linked Notebook by default', async () => {
     state.ragContext = 'RAG PASSAGE ABOUT THE PROJECT';
+    state.ragDocumentNames = ['Fundargerð 007', 'Verkefnalýsing rev B'];
     const result = await buildNotebookTurnPrompt({
       query: 'What is the current status?',
       knowledgeBaseId: 'kb-1',
       projectId: 'project-a',
       documents: [],
       selectedDocuments: [],
+      sourceScope: 'project',
+      isLocalMode: false,
+    });
+
+    expect(state.ragCalls).toHaveLength(1);
+    expect(state.ragCalls[0]).toMatchObject({
+      projectId: 'project-a',
+      maxResults: 4,
+      maxChars: 3000,
+    });
+    // No explicit kbIds: the canonical link table resolves every linked folder,
+    // not only the Notebook that happens to be open.
+    expect(state.ragCalls[0].kbIds).toBeUndefined();
+    expect(result.intent).toBe('plain_chat');
+    expect(result.prompt).toContain('RAG PASSAGE ABOUT THE PROJECT');
+    expect(result.prompt).toContain('[RETRIEVED CONTEXT');
+    // The owning document names cross the folder boundary, so the answer can
+    // cite a document that is not in the open folder.
+    expect(result.retrievedDocumentNames).toEqual([
+      'Fundargerð 007',
+      'Verkefnalýsing rev B',
+    ]);
+  });
+
+  it('citations can name a document from another linked Notebook folder', () => {
+    // Only the answer text and the retrieved owning names are inputs; the open
+    // folder's own document list is not the citation boundary.
+    const cited = extractNotebookDocumentReferences(
+      'Samkvæmt Verkefnalýsing rev B er steypan C30/37, en Fundargerð 007 segir annað.',
+      [
+        { name: 'Steypuskjal í opnu möppunni' },
+        { name: 'Fundargerð 007' },
+        { name: 'Verkefnalýsing rev B' },
+      ]
+    );
+    expect(cited).toEqual(['Fundargerð 007', 'Verkefnalýsing rev B']);
+    // A retrieved name the answer did NOT mention is not a citation.
+    const notMentioned = extractNotebookDocumentReferences('Aðeins Fundargerð 007.', [
+      { name: 'Fundargerð 007' },
+      { name: 'Verkefnalýsing rev B' },
+    ]);
+    expect(notMentioned).toEqual(['Fundargerð 007']);
+  });
+
+  it('the folder scope reads ONLY the open Notebook', async () => {
+    state.ragContext = 'FOLDER-ONLY PASSAGE';
+    await buildNotebookTurnPrompt({
+      query: 'What is the current status?',
+      knowledgeBaseId: 'kb-1',
+      projectId: 'project-a',
+      documents: [],
+      selectedDocuments: [],
+      sourceScope: 'folder',
       isLocalMode: false,
     });
 
@@ -214,12 +276,46 @@ describe('F6 â€” buildNotebookTurnPrompt', () => {
     expect(state.ragCalls[0]).toMatchObject({
       kbIds: ['kb-1'],
       projectId: 'project-a',
-      maxResults: 4,
-      maxChars: 3000,
     });
-    expect(result.intent).toBe('plain_chat');
-    expect(result.prompt).toContain('RAG PASSAGE ABOUT THE PROJECT');
-    expect(result.prompt).toContain('[RETRIEVED CONTEXT');
+  });
+
+  it('a project-scope turn ignores a leftover checked document', async () => {
+    state.ragContext = 'PROJECT-WIDE PASSAGE';
+    const checked = doc('checked', 'Checked Document', 'CHECKED BODY '.repeat(20));
+    await buildNotebookTurnPrompt({
+      query: 'What is the current project status?',
+      knowledgeBaseId: 'kb-1',
+      projectId: 'project-a',
+      documents: [checked],
+      selectedDocuments: [checked],
+      sourceScope: 'project',
+      isLocalMode: false,
+    });
+
+    expect(state.ragCalls).toHaveLength(1);
+    expect(state.ragCalls[0].kbIds).toBeUndefined();
+    expect(state.ragCalls[0].projectId).toBe('project-a');
+  });
+
+  it('the documents scope still uses ONLY the checked documents', async () => {
+    const checked = doc(
+      'checked',
+      'Checked Document',
+      'Checked body sentence, with punctuation. '.repeat(20)
+    );
+    const result = await buildNotebookTurnPrompt({
+      query: 'Analyze this document',
+      knowledgeBaseId: 'kb-1',
+      projectId: 'project-a',
+      documents: [checked],
+      selectedDocuments: [checked],
+      sourceScope: 'documents',
+      isLocalMode: false,
+    });
+
+    expect(result.intent).toBe('doc_analysis');
+    expect(result.prompt).toContain('[DOCUMENT: Checked Document]');
+    expect(state.ragCalls).toHaveLength(0);
   });
 
   it('serves app help without a RAG read', async () => {

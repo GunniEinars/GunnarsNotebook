@@ -898,6 +898,8 @@
   "pdTabFinance": "Fjármál",
   "pdTabDeliverables": "Afurðir",
   "pdTabMeetings": "Fundir",
+  "pdAskAtlasMeetings": "Spyrja Atlas um fundi",
+  "pdAskAtlasMeetingsPrefill": "Um fundi þessa verkefnis ({{project}}): ",
   "pdTabHandOver": "Yfirfærsla",
   "pdTabCosts": "Kostnaður",
   "pdTabChangeOrders": "Breytingatilkynningar",

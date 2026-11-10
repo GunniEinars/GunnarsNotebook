@@ -138,6 +138,8 @@
   "chatErrorLocalHint": "• Að staðbundna textalíkanið (llama-server) keyri á porti 8080 með {{model}} hlaðið\n• Að Ollama keyri á porti 11434 (sjón · innfellingar)",
   "chatErrorCloudHint": "• Að OpenRouter API-lykillinn þinn sé stilltur í Stillingum\n• Að þú eigir inneign á OpenRouter-reikningnum þínum",
   "atlasHeaderTitle": "Atlas",
+  "atlasContextProject": "Verkefni: {{name}}",
+  "atlasContextPortfolio": "Öll verkefni",
   "aiOfflineStartOllama": "AI ótengt — ræstu Ollama",
   "cloudFallback": "Ský til vara",
   "providerLocalOllama": "Staðbundið Ollama",

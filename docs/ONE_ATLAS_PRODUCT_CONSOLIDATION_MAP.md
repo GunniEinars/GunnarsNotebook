@@ -107,3 +107,48 @@ explicitly.
 2. Notebook Chat capability parity + one shared conversation identity regression.
 3. Register-wide reconciliation updates, one register at a time, only with handler read-back.
 4. Approval-friction tuning in the resolver (not in the UI), with the existing gates intact.
+
+## 2026-11-10 — unified experience implemented (uncommitted)
+
+The consolidation is no longer only a map. The owner-facing gaps were closed with existing
+components, and the result was accepted natively with the **configured cloud route** first.
+
+- **ONE chat surface.** `ChatInterface` is the one assistant; `useAtlasPanelStore` owns the global
+  panel's open/prefill state so Calendar and a project's meetings view can OPEN that same panel
+  with context, without mounting a second chat. The Notebook dock stays the same component with
+  Notebook context. The legacy `EnhancedChatPanel` remains a DEV rollback only and is not a
+  competing production surface.
+- **Notebook is project-scoped by default.** `lib/notebookSourceScope.ts` decides `project`,
+  `folder` or `documents` for every turn. Project scope passes `projectId` and no `kbIds`, so the
+  canonical link table reads every linked Notebook; the open folder is no longer a silent retrieval
+  boundary. Checked documents narrow only in the documents scope, and a checked document left over
+  from an earlier question cannot narrow a project-level question.
+- **Cross-folder citations are real.** `ragService` records the owning document names it rendered;
+  the prompt result carries them; the controller publishes them on response metadata and persists
+  them in the durable assistant row. The chat can cite a document from another linked folder
+  without inventing it, and only when the answer mentions it.
+- **The scope is visible and is a READ filter.** The Notebook strip shows all project documents /
+  this folder / selected; changing it changes retrieval and never grants a write. The global strip
+  shows the active project or "All projects".
+- **Page context.** Calendar publishes the selected meeting's project (or a single-project filter);
+  Notebook publishes its resolved project; ProjectDetail keeps its route project. A meeting's
+  Calendar panel offers "Ask Atlas" and the project's meetings view does the same; both open the
+  ONE global panel with an editable prefill, never an automatic turn.
+- **Source reuse is visible in the meeting view.** A linked Notebook document is shown in the
+  Meeting Minutes dialog as a reference with a Notebook badge, and in the Calendar attachment list.
+  It is not copied, re-uploaded or re-indexed.
+- **Retrieval fallback correctness.** The keyword fallback now splits on non-alphanumeric
+  characters, so `... um kjallara?` matches `kjallara` on a text-only source instead of failing on
+  the question mark.
+
+**Verification:** real configured DeepSeek Direct (`deepseek-flash`) reconciliation **35/35**
+application checks across two linked folders with **4/4 DeepSeek requests, no cloud fallback**;
+meeting source reuse/direct actions **35/35** final-state checks with **14/16 DeepSeek** (two local
+ingest jobs), no cloud fallback; Notebook dock/source scope/history **60/60** native fixture;
+meeting source reuse **28/28**; two-folder ingestion PASS; native smoke PASS.
+
+**Known limits:** the Dashboard and Calendar entry points were fixture/UI-proven, not live-cloud
+tested; the live model omits the first-turn meeting link often enough that one repeat is currently
+required (the deterministic control and the final state are correct); reconciliation did not
+propose the conflicting change in the live run. Full evidence:
+`docs/acceptance-evidence/2026-11-10-one-atlas-unified-experience/REPORT.md`.

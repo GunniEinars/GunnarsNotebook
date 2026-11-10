@@ -22,6 +22,10 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { ragService } from './ragService';
 import { getHelpByKeyword } from './appHelp';
 import {
+  resolveNotebookSourceScope,
+  type NotebookSourceScope,
+} from './notebookSourceScope';
+import {
   classifyProjectDocument,
   isTrustedGeneratedProjectDoc,
   type GeneratedDocLineage,
@@ -558,29 +562,38 @@ Do NOT use action blocks or tool calls. Use ONLY the <RESULT> XML tags above.`;
  */
 export async function buildNotebookRetrievedPrompt(params: {
   query: string;
-  knowledgeBaseId?: string;
+  /**
+   * Explicit folder ids. `undefined` means the retrieval resolves every
+   * Notebook linked to `projectId` — the project-level default.
+   */
+  kbIds?: string[];
   projectId?: string;
   onLookingUpHelp?: () => void;
-}): Promise<string> {
-  const { query, knowledgeBaseId, projectId } = params;
+}): Promise<{ prompt: string; documentNames: string[] }> {
+  const { query, kbIds, projectId } = params;
   const helpTopic = getHelpByKeyword(query.trim());
   if (helpTopic) {
     params.onLookingUpHelp?.();
-    return `[APP HELP - reference for this answer]\n${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`;
+    return {
+      prompt: `[APP HELP - reference for this answer]\n${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`,
+      documentNames: [],
+    };
   }
 
   let ragContext = '';
+  let documentNames: string[] = [];
   try {
-    if (ragService.isRAGEnabled() || knowledgeBaseId) {
+    if (ragService.isRAGEnabled() || projectId || (kbIds?.length ?? 0) > 0) {
       const ragResponse = await ragService.query({
         query: query.trim(),
-        kbIds: knowledgeBaseId ? [knowledgeBaseId] : undefined,
+        kbIds,
         projectId,
         maxResults: 4,
         maxChars: 3000,
       });
       if (ragResponse.success && ragResponse.context?.contextText) {
         ragContext = ragResponse.context.contextText;
+        documentNames = ragResponse.context.documentNames ?? [];
       }
     }
   } catch (error) {
@@ -588,18 +601,21 @@ export async function buildNotebookRetrievedPrompt(params: {
   }
 
   if (ragContext) {
-    return `[RETRIEVED CONTEXT — relevant passages from your knowledge bases]\n${ragContext}\n\n---\n\nBased on the above context (if relevant) and your general knowledge, answer:\n\n${query.trim()}`;
+    return {
+      prompt: `[RETRIEVED CONTEXT — relevant passages from your knowledge bases]\n${ragContext}\n\n---\n\nBased on the above context (if relevant) and your general knowledge, answer:\n\n${query.trim()}`,
+      documentNames,
+    };
   }
 
   // STAGE 6 (Phase 6): NO raw ambient PROJECT_STATE injection. Generated digest
   // documents reach a model only through a classified, explicitly-scoped path.
-  return query.trim();
+  return { prompt: query.trim(), documentNames: [] };
 }
 
 /** Document names mentioned in an answer, for citation badges. */
 export function extractNotebookDocumentReferences(
   content: string,
-  documents: KnowledgeBaseDocument[]
+  documents: Array<Pick<KnowledgeBaseDocument, 'name'>>
 ): string[] {
   const references: string[] = [];
   const lowerContent = content.toLowerCase();
@@ -701,6 +717,12 @@ export interface NotebookTurnPromptResult {
    * unified surface does the same.
    */
   loadFailure?: string;
+  /**
+   * The owning DOCUMENT names a project-scoped retrieval actually read. They
+   * may span several linked Notebook folders, so the answer can cite a document
+   * that is not in the open folder without inventing one.
+   */
+  retrievedDocumentNames?: string[];
 }
 
 /**
@@ -720,17 +742,39 @@ export async function buildNotebookTurnPrompt(params: {
   projectId?: string;
   documents: KnowledgeBaseDocument[];
   selectedDocuments: KnowledgeBaseDocument[];
+  /**
+   * What the user chose to let this turn read. Omitted preserves the legacy
+   * behaviour: checked documents win, otherwise the open folder. A Notebook
+   * surface always passes the resolved scope, so "all project documents"
+   * cannot silently read one folder.
+   */
+  sourceScope?: NotebookSourceScope;
   isLocalMode: boolean;
   forceCloudOverride?: boolean;
   signal?: AbortSignal;
   onStage?: (stage: NotebookTurnPromptStage) => void;
 }): Promise<NotebookTurnPromptResult> {
   const query = params.query.trim();
-  const selectedDocuments = params.selectedDocuments;
+  const sourceResolution = resolveNotebookSourceScope({
+    scope: params.sourceScope,
+    knowledgeBaseId: params.knowledgeBaseId,
+    projectId: params.projectId,
+    selectedDocumentIds: params.selectedDocuments.map((doc) => doc.id),
+  });
+  /**
+   * A checked document narrows the turn ONLY in the `documents` scope. A
+   * project-level question must not be narrowed by a checkbox left over from
+   * an earlier question — the visible scope and the retrieval scope agree.
+   */
+  const selectedDocuments =
+    sourceResolution.scope === 'documents'
+      ? params.selectedDocuments
+      : [];
   const hasSelectedDocuments = selectedDocuments.length > 0;
   const intent = classifyNotebookQueryIntent(query, hasSelectedDocuments);
   const documentNames = selectedDocuments.map((doc) => doc.name).join(', ');
   let prompt = query;
+  let retrievedDocumentNames: string[] = [];
 
   if (intent === 'doc_analysis') {
     if (params.isLocalMode && selectedDocuments.length >= 2) {
@@ -757,6 +801,7 @@ export async function buildNotebookTurnPrompt(params: {
           intent,
           forceCloud: false,
           documentsSelected: hasSelectedDocuments,
+          retrievedDocumentNames: [],
           loadFailure: documentContext.includes('No documents found')
             ? 'No documents found in the library. Please upload documents first.'
             : 'Document content could not be loaded. The PDFs may still be processing — please wait a moment and try again, or check that Ollama is running (needed for document indexing).',
@@ -776,12 +821,17 @@ export async function buildNotebookTurnPrompt(params: {
           });
     }
   } else {
-    prompt = await buildNotebookRetrievedPrompt({
+    // Project scope deliberately passes NO kbIds: `resolveKbScope` then asks
+    // the canonical link table for every Notebook linked to the project. The
+    // folder scope passes exactly the open folder.
+    const retrieved = await buildNotebookRetrievedPrompt({
       query,
-      knowledgeBaseId: params.knowledgeBaseId,
-      projectId: params.projectId,
+      kbIds: sourceResolution.scope === 'folder' ? sourceResolution.kbIds : undefined,
+      projectId: sourceResolution.projectId,
       onLookingUpHelp: () => params.onStage?.({ stage: 'looking-up-help' }),
     });
+    prompt = retrieved.prompt;
+    retrievedDocumentNames = retrieved.documentNames;
   }
 
   const forceCloud =
@@ -811,5 +861,6 @@ export async function buildNotebookTurnPrompt(params: {
     forceCloud,
     documentsSelected: hasSelectedDocuments,
     agentConversationId: intent === 'doc_analysis' ? `doc_analysis_${Date.now()}` : undefined,
+    retrievedDocumentNames,
   };
 }

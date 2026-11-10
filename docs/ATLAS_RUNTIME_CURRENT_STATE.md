@@ -4505,3 +4505,79 @@ recognised, and a hyphenated status value (`in-progress`) could not find its own
 `Settu verkþáttinn í vinnslu` and `Setja ... í háan forgang` also earned no grant before.
 Negative instructions, review-only requests, quoted/pasted content and document-derived
 reconciliation remain zero-write/reviewed. Guard: `directActionAuthority.test.ts` (21 cases).
+
+**Direct-action Stage A closeout (commit `f0b9391`).** The reviewed direct-action source and its
+authority tests are committed locally. The closeout also added an explicit execution-prohibition
+check to the shared instruction boundary, so a positive update clause followed by
+"ekki framkvæma það" / "do not execute it" is READ-ONLY; before that it left `writesAllowed: true`
+and let the positive clause win. Adversarial cases added: a prohibition after a positive action,
+a document sentence saying work is finished (not an instruction to mark it done), and a pasted
+completion statement. The three-level `ai_operations_log` update path records the previous row;
+an update is undoable through that previous-state record, while the operation log alone is only
+audit history. Direct single-record updates use the live row read and the existing no-op/refusal
+rules; the multi-record reconciliation apply path is the one with explicit target CAS.
+
+**Multi-document reconciliation coverage (Stage B/C, uncommitted).** The full contract is
+[`MULTI_DOCUMENT_RECONCILIATION.md`](MULTI_DOCUMENT_RECONCILIATION.md). A reconciliation turn now
+calls the existing `propose_canonical_records` with `scan:"linked_notebooks"`; the application
+inventories EVERY document in every project-linked Notebook, classifies new/revised/unchanged/
+duplicate/failed/pending/other-project, reads each pending document in bounded sections, persists
+the exact section reached in `app_state`, and feeds only validated findings into the existing
+reviewed proposal set. It is not a second RAG pipeline, document database, agent or approval
+system.
+
+- The source revision is the asset SHA **plus** the extracted-text fingerprint, so an OCR/text
+  write-back is a revision; duplicate content uses a text-only fingerprint.
+- A document-derived terminal status is refused, a recommendation is not a task, an ambiguous
+  owner or invalid date is a needs-decision entry, and two sources disagreeing about a field
+  leave the field out entirely.
+- A conflict is shown with both sources; it is never silently chosen.
+- The coverage report distinguishes fully / partially / skipped / failed / remaining and never
+  says "project fully updated" unless the coverage is complete.
+- A partial run is resumable with a bare `continue` / `haltu áfram` only when an unfinished job
+  exists for that exact conversation and project; the existing follow-up loop continues within
+  the turn.
+- Explicit Local/headless inventories the documents and reports the cloud requirement; it sends
+  nothing and writes nothing.
+- The controller injects the app-owned scan on a non-native turn when the model answers the
+  natural reconciliation request without asking for it (`source: 'structured'`), so a model
+  omission cannot silently reduce the request to a relevance-only read.
+
+Stage C evidence status is recorded in
+`docs/acceptance-evidence/2026-11-09-multi-document-reconciliation/REPORT.md`; the implementation
+is uncommitted for review, and no installer, deployment or production write was performed.
+Final native DeepSeek Direct run on the unbundled build (`87972A1C…823BA6`): **0 application
+failures**, 35/35 documents with an honest outcome, 31 fully analyzed, 3 legitimate skips,
+1 deliberately failed document, 0 pending, 3 reviewed tasks applied exactly once, conflict kept
+out, decoy and production untouched, restart preserved. Coverage verdict **PARTIAL** because the
+deliberately malformed document failed; six model-quality prose omissions are recorded
+separately. The app-authored coverage report is in the plan/tool result and the durable job; the
+final-prose append did not yet reach the persisted chat message (Stage D UI integration gap).
+## 2026-11-10 — unified experience: one Atlas, project-wide Notebook scope, cross-folder citations
+
+- `ChatInterface` is the one assistant. `useAtlasPanelStore` owns the global panel open/prefill
+  state; Calendar and the project meetings view open that same panel with an editable prefill and
+  send nothing. The Notebook dock is the same component with Notebook context; the legacy panel is
+  DEV-only.
+- `lib/notebookSourceScope.ts` is the ONE source-scope rule. A project-level Notebook turn passes
+  `projectId` and no `kbIds`, so every linked Notebook is read; the folder scope passes only the
+  open folder; checked documents narrow only in the documents scope. The visible scope and the
+  retrieval scope cannot disagree.
+- `ragService` records the owning document names it rendered; the prompt result and the controller
+  carry them, and the durable assistant row stores them as `documentReferences`. Cross-folder
+  citations are therefore possible without inventing a document, and only mentioned documents are
+  cited.
+- Calendar publishes the selected meeting's project; Notebook publishes its resolved project; the
+  global context strip shows the active project or "All projects".
+- Meeting Minutes shows a linked Notebook source as a reference with a Notebook badge, and the
+  Calendar attachment list marks it.
+- The semantic-search keyword fallback now splits on non-alphanumeric characters, so a normal
+  question ending in `?` still matches the stored word on a text-only source.
+
+Evidence: `docs/acceptance-evidence/2026-11-10-one-atlas-unified-experience/REPORT.md`.
+Real configured DeepSeek Direct (`deepseek-flash`) reconciliation **35/35** app checks / **4/4
+DeepSeek requests, no cloud fallback**; meeting source + direct actions **35/35** final-state checks
+/ **14/16 DeepSeek** (two local ingest jobs), no cloud fallback; Notebook dock/source scope/history
+**60/60** fixture; meeting source reuse **28/28**. Known limits: Dashboard/Calendar entry points
+were fixture-proven, not live-cloud; the first-turn meeting link sometimes needs one repeat
+(model-quality); reconciliation did not propose the conflicting change in the live run.

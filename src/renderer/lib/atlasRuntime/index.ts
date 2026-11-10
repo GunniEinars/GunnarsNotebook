@@ -80,6 +80,26 @@ export type {
 export { classifyMeetingTaskReviewRequest } from './meetingTaskRoute';
 export type { MeetingTaskRoute, MeetingTaskRouteInput } from './meetingTaskRoute';
 
+// 2026-11-10 — the deterministic Notebook-document → meeting link route. The
+// classifier EXECUTES NOTHING; the controller resolves and runs the ONE
+// existing handler. Ambiguity asks, never guesses.
+export {
+  classifyMeetingSourceLinkRequest,
+  matchMeetingForDocument,
+  documentsNamedInMessage,
+  meetingsNamedInMessage,
+  isMeetingDocumentName,
+  significantTokens,
+  looksLikeDocumentReference,
+} from './meetingSourceRoute';
+export type {
+  MeetingSourceLinkRoute,
+  MeetingSourceLinkInput,
+  MatchableEvent,
+  MatchableDocument,
+  MeetingMatch,
+} from './meetingSourceRoute';
+
 export {
   deriveTurnMutationPolicy,
   isProjectScopedTool,

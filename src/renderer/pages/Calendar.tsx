@@ -27,6 +27,7 @@ import 'react-day-picker/dist/style.css';
 import { formatDateShort } from '../lib/dateFormat';
 import { expandRecurringEvents } from '../lib/eventRecurrence';
 import { meetingMinutesMarkerDates } from '../lib/meetingMinutesService';
+import { useAtlasContextStore } from '../store/useAtlasContextStore';
 
 function useIsDarkMode() {
   const [isDark, setIsDark] = useState(
@@ -59,6 +60,17 @@ export function Calendar() {
 
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
+
+  // The Calendar is a real Atlas surface. A selected meeting or a single-project
+  // filter is the project context; "All projects" stays a portfolio surface.
+  const atlasSurfaceProject =
+    selectedEvent?.projectId || (projectFilter !== 'all' ? projectFilter : null);
+  useEffect(() => {
+    useAtlasContextStore.getState().setSurfaceProject(atlasSurfaceProject ?? null);
+    return () => {
+      useAtlasContextStore.getState().setSurfaceProject(null);
+    };
+  }, [atlasSurfaceProject]);
 
   const loadProjects = useCallback(async () => {
     try {

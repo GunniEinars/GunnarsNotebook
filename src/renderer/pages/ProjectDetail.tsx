@@ -41,6 +41,7 @@ import { FolderBrowser } from '../components/project/FolderBrowser';
 import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { EmailRegister } from './EmailRegister';
 import { useToast } from '../components/ui/toast';
+import { useAtlasPanelStore } from '../store/useAtlasPanelStore';
 import type { Project, Task, Note, CalendarEvent, KnowledgeBase } from '@/shared/types';
 import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { eventBus } from '../lib/eventBus';
@@ -1094,6 +1095,24 @@ export function ProjectDetail() {
         </TabsContent>
 
         <TabsContent value="meetings" className="space-y-4">
+          {/* The SAME global Atlas, with this project's meeting context. It
+              pre-fills the composer and sends nothing on its own. */}
+          <div className="flex justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              data-testid="project-ask-atlas-meetings"
+              onClick={() =>
+                useAtlasPanelStore
+                  .getState()
+                  .openPanel(t('project:pdAskAtlasMeetingsPrefill', { project: project.name }))
+              }
+            >
+              <Sparkles className="h-4 w-4" />
+              {t('project:pdAskAtlasMeetings')}
+            </Button>
+          </div>
           <MeetingIntelligence projectId={project.id} projectName={project.name} projectNr={(project as any).projectNr || ''} />
         </TabsContent>
 

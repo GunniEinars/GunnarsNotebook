@@ -85,6 +85,28 @@ rerankResults: true,        // Hybrid vector + keyword ranking
 - **Ref Trees**: Stored as JSON for quick section access
 - **All local**: Nothing leaves your machine
 
+**2026-11-06 update — every text format uses the SAME pipeline.** Markdown, TXT, DOCX, XLSX and
+the other already-supported text formats are extracted at upload, stored as `document` assets
+(schema v45), and chunked/embedded by `ingest_worker` into the same `chunks` /
+`chunk_embeddings` / `chunk_questions` tables with the same local `nomic-embed-text` model. There
+is no second parser and no second vector store. Routing is by ASSET TYPE, never by file name: a
+Telegram DOCX is a `pdf` asset whose document body is a placeholder, so it stays on the real DOCX
+extractor rather than indexing the placeholder. Deletion removes the deleted document's chunks and
+vectors transactionally, and a late worker write cannot resurrect them.
+
+**2026-11-07 update — one proposal pipeline, two intake shapes.** A task plan reaches the ONE
+canonical proposal system either as a native `propose_canonical_records` tool call OR as ONE
+`atlas-plan-json` fenced block that is the entire reply
+(`src/renderer/lib/atlasRuntime/proposalIntake.ts`). Both produce the same arguments and enter the
+same handler: the same proposal store, review card, single approval, batch apply, idempotency and
+lifecycle/consent authority. The structured block is refused unless it is valid JSON, the expected
+register, a known field set, real ISO dates and no placeholder/template or id fields; there is no
+prose-scanning fallback. Reviewed `dependsOn` tokens are bound to proposal item ids ONCE against
+the full plan (`taskBatch.bindProposalDependencies`), so a subset approval cannot re-aim a
+dependency at a different task; `planProposalTaskApply` resolves it to a sibling, an already
+created id, or blocks the dependent. The pipeline creates nothing before approval and never writes
+directly from the structured response.
+
 ---
 
 ## Catch-Up Page Processing

@@ -15,11 +15,12 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   FileText, Plus, Trash2, Printer, Loader2, Sparkles,
   Users, List, ChevronDown, ChevronRight, Globe, RotateCcw, Brain,
-  AlertTriangle, Clock, User, CalendarDays,
+  AlertTriangle, Clock, User, CalendarDays, BookOpen,
 } from 'lucide-react';
 import { cloudEnabled } from '../../lib/aiRouting';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
@@ -914,6 +915,35 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
               </button>
               {expandedSections.footer && (
                 <div className="grid gap-3">
+                  {/* Sources reused from a linked Notebook. This is a
+                      REFERENCE, not a second upload: the document keeps its
+                      Notebook identity, text and chunks. */}
+                  {Array.isArray(data.files) && data.files.length > 0 && (
+                    <div className="grid gap-1.5" data-testid="meeting-linked-sources">
+                      <Label>{lang === 'is' ? 'Tengd skjöl' : 'Linked sources'}</Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {data.files.map((file) => (
+                          <span
+                            key={file.id}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/30 px-2 py-1 text-xs"
+                          >
+                            <BookOpen className="h-3 w-3 shrink-0 text-primary" />
+                            <span className="truncate">{file.name}</span>
+                            {file.source === 'notebook' && (
+                              <Badge variant="outline" className="shrink-0 text-[9px] px-1 py-0">
+                                Notebook
+                              </Badge>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        {lang === 'is'
+                          ? 'Skjölin eru notuð með tilvísun í glósuna; þau eru ekki afrituð hér.'
+                          : 'These documents are referenced from the Notebook; they are not copied here.'}
+                      </p>
+                    </div>
+                  )}
                   <div className="grid gap-1.5">
                     <Label>{L.attachments}</Label>
                     <Input value={data.attachments} onChange={e => setField('attachments', e.target.value)} placeholder={lang === 'is' ? 'Fylgiskjöl…' : 'Attachments…'} />

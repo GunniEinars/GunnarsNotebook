@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useLocation, matchPath } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
@@ -29,6 +29,9 @@ import {
   ChevronUp,
   Sparkles,
   Quote,
+  Folder,
+  Files,
+  Globe2,
 } from 'lucide-react';
 // Note: AI Diagnostics and Debug features have been moved to Settings page
 import type { AIProvider } from '@/shared/types';
@@ -57,6 +60,7 @@ import type { ToolCall } from '@/shared/types';
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { useAtlasContextStore } from '../../store/useAtlasContextStore';
+import { useAtlasPanelStore } from '../../store/useAtlasPanelStore';
 import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { useNotebookChatStore } from '../../store/useNotebookChatStore';
 import type { TurnProjectScope } from '../../lib/atlasRuntime/turnProjectScope';
@@ -81,6 +85,7 @@ import {
   extractNotebookDocumentReferences,
   formatDocumentCitations,
 } from '../../lib/notebookDocumentContext';
+import { resolveNotebookSourceScope } from '../../lib/notebookSourceScope';
 import { mergeHistoryWithLocal } from '../../lib/chatHistoryMerge';
 import type { NotebookTurnOperation } from '../../lib/notebookTurnOperation';
 import { notebookOperationInstruction } from '../../lib/notebookTurnOperation';
@@ -158,7 +163,29 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
   const isNotebook = surface.kind === 'notebook';
   const knowledgeBaseId = surface.knowledgeBaseId;
   const notebookDocuments = surface.documents ?? [];
-  const selectedDocuments = surface.selectedDocuments ?? [];
+  const selectedDocuments = useMemo(
+    () => surface.selectedDocuments ?? [],
+    [surface.selectedDocuments]
+  );
+  /**
+   * ONE scope decision for the visible surface. `sourceResolution.scope` is
+   * what retrieval may actually read; `inScopeSelectedDocuments` is the checked
+   * set only when the user chose the `documents` scope. A project-level
+   * question therefore reads every linked Notebook even when an old checkbox
+   * is still checked.
+   */
+  const sourceResolution = useMemo(
+    () =>
+      resolveNotebookSourceScope({
+        scope: surface.sourceScope,
+        knowledgeBaseId,
+        projectId: isNotebook ? surface.projectId : undefined,
+        selectedDocumentIds: selectedDocuments.map((doc) => doc.id),
+      }),
+    [surface.sourceScope, knowledgeBaseId, surface.projectId, isNotebook, selectedDocuments]
+  );
+  const inScopeSelectedDocuments =
+    isNotebook && sourceResolution.scope === 'documents' ? selectedDocuments : [];
   // ChatInterface is mounted once, globally, in Layout.tsx — OUTSIDE the
   // <Routes> tree (Layout wraps <Routes> as a child; ChatInterface is a
   // sibling of the routed page, not a descendant of the matched <Route>).
@@ -189,6 +216,33 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
     : `${routeProjectId ?? ''}|${surfaceProjectId ?? ''}`;
   const identityKeyRef = useRef(projectIdentityKey);
   identityKeyRef.current = projectIdentityKey;
+  /**
+   * The global surface's project label, resolved from the SAME scope the turn
+   * uses. It is context, never authority, and it is re-read only when the
+   * surface identity changes (not on every keystroke).
+   */
+  const [globalProjectLabel, setGlobalProjectLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (isNotebook || (!routeProjectId && !surfaceProjectId)) {
+      // A portfolio surface has no project to resolve; the strip says
+      // "All projects" without an IPC read.
+      setGlobalProjectLabel(null);
+      return;
+    }
+    let cancelled = false;
+    agentController
+      .resolveSurfaceProjectScope(routeProjectIdRef.current)
+      .then((scope) => {
+        if (cancelled) return;
+        setGlobalProjectLabel(scope.kind === 'project' ? scope.name : null);
+      })
+      .catch(() => {
+        if (!cancelled) setGlobalProjectLabel(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isNotebook, projectIdentityKey]);
   const routeProjectIdRef = useRef<string | undefined>(routeProjectId);
   routeProjectIdRef.current = routeProjectId;
   const notebookProjectIdRef = useRef<string | undefined>(notebookProjectId);
@@ -250,6 +304,20 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
   const [pendingImages, setPendingImages] = useState<Array<{ id: string; dataUrl: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  // A page can OPEN this one global Atlas panel with a context-aware prefill.
+  // It places text in the composer and sends nothing; the user still submits.
+  const panelPrefill = useAtlasPanelStore((state) => state.prefill);
+  const panelPrefillNonce = useAtlasPanelStore((state) => state.prefillNonce);
+  const clearPanelPrefill = useAtlasPanelStore((state) => state.clearPrefill);
+  const consumedPanelPrefillRef = useRef(0);
+  useEffect(() => {
+    if (isNotebook || !panelPrefill) return;
+    if (panelPrefillNonce === consumedPanelPrefillRef.current) return;
+    consumedPanelPrefillRef.current = panelPrefillNonce;
+    setInput(panelPrefill);
+    clearPanelPrefill(panelPrefillNonce);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [isNotebook, panelPrefill, panelPrefillNonce, clearPanelPrefill]);
   const MAX_IMAGES = 4;
   const [loading, setLoading] = useState(false);
   // B2 reliability closeout — Stop is a REQUEST, not an instant. The surface
@@ -723,10 +791,22 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
 
     const streamed = last.content;
     const finalContent = resolveFinalAssistantContent(finalResponse.content, streamed);
-    const citedDocumentReferences = extractNotebookDocumentReferences(
-      finalContent,
-      selectedDocuments.length > 0 ? selectedDocuments : notebookDocuments
-    );
+    // A project-scoped retrieval may have read a document in another linked
+    // Notebook folder. The controller publishes those owning names; cite one
+    // only when the answer actually mentions it.
+    const retrievedReferences = Array.isArray(
+      finalResponse.metadata?.documentReferences
+    )
+      ? (finalResponse.metadata!.documentReferences as unknown[]).filter(
+          (name): name is string => typeof name === 'string'
+        )
+      : [];
+    const citedDocumentReferences = extractNotebookDocumentReferences(finalContent, [
+      ...(inScopeSelectedDocuments.length > 0
+        ? inScopeSelectedDocuments
+        : notebookDocuments),
+      ...retrievedReferences.map((name) => ({ name })),
+    ]);
     const responseDurationMs =
       typeof last.metadata?.responseDurationMs === 'number'
         ? (last.metadata.responseDurationMs as number)
@@ -1379,7 +1459,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
       // F5 parity — the legacy turn records which documents the request was
       // built from, so the user-visible turn shows the same source names.
       ...(isNotebook
-        ? { documentReferences: selectedDocuments.map((document) => document.name) }
+        ? { documentReferences: inScopeSelectedDocuments.map((document) => document.name) }
         : {}),
     };
 
@@ -1624,6 +1704,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           projectId: turnProjectId,
           documents: notebookDocuments,
           selectedDocuments,
+          sourceScope: surface.sourceScope,
           isLocalMode: aiProvider === 'ollama',
           forceCloudOverride: !!useCloud,
           signal: controller.signal,
@@ -1643,7 +1724,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
             } else {
               setThinkingStep(
                 t('notebook:chatStepSynthesizing', {
-                  n: selectedDocuments.length + 1,
+                  n: inScopeSelectedDocuments.length + 1,
                   docCount: stage.docCount ?? 0,
                 })
               );
@@ -1654,7 +1735,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
 
         // Native image sources: selected image documents go to a cloud provider
         // as REAL pixels (the same Phase-6 rule the Notebook panel uses).
-        const imageDocuments = selectedDocuments.filter((doc) => isImageDocument(doc));
+        const imageDocuments = inScopeSelectedDocuments.filter((doc) => isImageDocument(doc));
         if (imageDocuments.length > 0 && turnProjectId && cloudNativeVisionAvailable()) {
           try {
             const resolved = await resolveDocumentsForVision(imageDocuments, turnProjectId);
@@ -1922,12 +2003,15 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               knowledgeBaseId,
               surfaceArtifactId: surface.openArtifactId,
               surfaceArtifactTitle: surface.openArtifactTitle,
-              sourceDocuments: selectedDocuments.map((doc) => ({
+              sourceDocuments: inScopeSelectedDocuments.map((doc) => ({
                 id: doc.id,
                 name: doc.name,
                 type: doc.type,
               })),
-              documentsSelected: selectedDocuments.length > 0,
+              // Names the cross-folder retrieval actually read. Provenance for
+              // citations and the durable answer; never additional authority.
+              retrievedDocumentNames: notebookPromptResult?.retrievedDocumentNames ?? [],
+              documentsSelected: inScopeSelectedDocuments.length > 0,
               images:
                 notebookVisionImages.length > 0
                   ? notebookVisionImages.map((image) => image.dataUrl)
@@ -2000,11 +2084,20 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
         // showed — a timeout notice is the answer when the model produced
         // nothing, and the controller now persists the same text.
         const finalContent = resolveFinalAssistantContent(finalResponse.content, fullContent);
-        const citedDocumentReferences = isNotebook
-          ? extractNotebookDocumentReferences(
-              finalContent,
-              selectedDocuments.length > 0 ? selectedDocuments : notebookDocuments
+        const retrievedReferences = Array.isArray(
+          finalResponse.metadata?.documentReferences
+        )
+          ? (finalResponse.metadata!.documentReferences as unknown[]).filter(
+              (name): name is string => typeof name === 'string'
             )
+          : [];
+        const citedDocumentReferences = isNotebook
+          ? extractNotebookDocumentReferences(finalContent, [
+              ...(inScopeSelectedDocuments.length > 0
+                ? inScopeSelectedDocuments
+                : notebookDocuments),
+              ...retrievedReferences.map((name) => ({ name })),
+            ])
           : undefined;
         // Phase B — propagate the durable ids so the complete live answer and
         // its trimmed/typed durable row reconcile as ONE turn after a remount.
@@ -2320,7 +2413,7 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
           project and open document an answer is about without guessing from the
           transcript. These are labels only — the canonical ids remain the
           surface identity and the turn scope. */}
-      {isNotebook && (
+      {isNotebook ? (
         <div
           className="px-4 py-2 border-b bg-muted/20 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
           data-testid="atlas-surface-context"
@@ -2355,6 +2448,63 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
                 : t('notebook:chatSelectedDocsOther', { n: selectedDocuments.length })}
             </span>
           )}
+
+          {/* READ filter. It changes what retrieval may read, never write
+              authority. The active scope is the one the resolver honoured. */}
+          <div className="ml-auto inline-flex items-center gap-0.5 rounded-md border bg-background p-0.5" data-testid="atlas-source-scope">
+            <button
+              type="button"
+              data-testid="atlas-source-scope-project"
+              aria-pressed={sourceResolution.scope === 'project'}
+              disabled={!surface.projectId}
+              onClick={() => surface.onSourceScopeChange?.('project')}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 disabled:opacity-40 ${
+                sourceResolution.scope === 'project' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
+              }`}
+            >
+              <Globe2 className="h-3 w-3" />
+              {t('notebook:atlasScopeAllProjectDocs')}
+            </button>
+            <button
+              type="button"
+              data-testid="atlas-source-scope-folder"
+              aria-pressed={sourceResolution.scope === 'folder'}
+              onClick={() => surface.onSourceScopeChange?.('folder')}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                sourceResolution.scope === 'folder' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
+              }`}
+            >
+              <Folder className="h-3 w-3" />
+              {t('notebook:atlasScopeThisFolder')}
+            </button>
+            <button
+              type="button"
+              data-testid="atlas-source-scope-documents"
+              aria-pressed={sourceResolution.scope === 'documents'}
+              disabled={selectedDocuments.length === 0}
+              onClick={() => surface.onSourceScopeChange?.('documents')}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 disabled:opacity-40 ${
+                sourceResolution.scope === 'documents' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
+              }`}
+            >
+              <Files className="h-3 w-3" />
+              {selectedDocuments.length > 0
+                ? t('notebook:atlasScopeSelectedCount', { n: selectedDocuments.length })
+                : t('notebook:atlasScopeSelectedDocs')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="px-4 py-1.5 border-b bg-muted/20 flex items-center gap-1.5 text-[11px] text-muted-foreground"
+          data-testid="atlas-global-context"
+        >
+          <Globe2 className="h-3 w-3 shrink-0" />
+          <span className="truncate" data-testid="atlas-global-context-project">
+            {globalProjectLabel
+              ? t('ai:atlasContextProject', { name: globalProjectLabel })
+              : t('ai:atlasContextPortfolio')}
+          </span>
         </div>
       )}
 
@@ -2644,13 +2794,16 @@ export function ChatInterface({ surface = GLOBAL_ATLAS_SURFACE }: ChatInterfaceP
               className="h-7 px-2 text-xs"
               onClick={() => setShowNotebookDocuments((open) => !open)}
               disabled={showLoading || isClearingDisplayed}
+              data-testid="atlas-docs-toggle"
             >
               <FileText className="h-3 w-3 mr-1" />
-              {selectedDocuments.length > 0
-                ? selectedDocuments.length === 1
-                  ? t('notebook:chatDocsCountOne', { n: selectedDocuments.length })
-                  : t('notebook:chatDocsCountOther', { n: selectedDocuments.length })
-                : t('notebook:chatAllDocs')}
+              {sourceResolution.scope === 'project'
+                ? t('notebook:atlasScopeAllProjectDocs')
+                : sourceResolution.scope === 'folder'
+                  ? t('notebook:atlasScopeThisFolder')
+                  : selectedDocuments.length === 1
+                    ? t('notebook:chatDocsCountOne', { n: selectedDocuments.length })
+                    : t('notebook:chatDocsCountOther', { n: selectedDocuments.length })}
               {showNotebookDocuments ? (
                 <ChevronUp className="h-3 w-3 ml-1" />
               ) : (

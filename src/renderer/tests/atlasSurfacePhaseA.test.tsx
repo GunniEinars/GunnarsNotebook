@@ -998,16 +998,46 @@ describe('Phase A — Notebook feature parity', () => {
     await flush();
 
     // Open the selector, then check the first document.
-    const toggle = Array.from(document.querySelectorAll('button')).find((button) =>
-      (button.textContent ?? '').includes('All docs')
-    ) as HTMLButtonElement;
-    act(() => toggle.click());
+    const toggle = document.querySelector(
+      '[data-testid="atlas-docs-toggle"]'
+    ) as HTMLButtonElement | null;
+    expect(toggle, 'the document selector must be reachable').toBeTruthy();
+    act(() => toggle!.click());
     await flush(2);
 
     const checkbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement;
     expect(checkbox).toBeTruthy();
     act(() => checkbox.click());
     expect(onDocumentsChange).toHaveBeenCalledWith([documents[0]]);
+  });
+
+  it('shows and changes the READ source scope without touching authority', async () => {
+    const onSourceScopeChange = vi.fn();
+    renderSurface(
+      notebookSurface({
+        knowledgeBaseId: KB,
+        projectId: A,
+        documents: [doc('d1', 'Doc One')],
+        selectedDocuments: [],
+        sourceScope: 'project',
+        onSourceScopeChange,
+      })
+    );
+    await flush();
+
+    const projectScope = document.querySelector(
+      '[data-testid="atlas-source-scope-project"]'
+    ) as HTMLButtonElement | null;
+    const folderScope = document.querySelector(
+      '[data-testid="atlas-source-scope-folder"]'
+    ) as HTMLButtonElement | null;
+    expect(projectScope?.getAttribute('aria-pressed')).toBe('true');
+    expect(folderScope?.getAttribute('aria-pressed')).toBe('false');
+
+    act(() => folderScope!.click());
+    expect(onSourceScopeChange).toHaveBeenCalledWith('folder');
+    // The control is a read filter: it never dispatches a turn.
+    expect(processStreamSpy).not.toHaveBeenCalled();
   });
 
   it('renders document citations from an answer', async () => {

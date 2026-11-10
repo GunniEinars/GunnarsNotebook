@@ -1954,6 +1954,22 @@ pub(crate) fn keyword_branch_may_skip(
 /// at least TWO characters is therefore kept. A bare single digit is NOT: it
 /// would match nearly every document (a date, a measurement, an id fragment)
 /// and is the false-positive behaviour the length rule existed to prevent.
+/// Tokenize a query for the semantic-search keyword fallback.
+///
+/// Punctuation is a SEPARATOR, not part of the word. Splitting on whitespace
+/// only made the ordinary question `... um kjallara?` search for the literal
+/// token `kjallara?`, which never matches the stored `kjallara` — so a
+/// punctuation mark silently turned a real hit into "no relevant documents".
+/// Unicode `is_alphanumeric` keeps Icelandic letters intact.
+pub(crate) fn retrieval_keyword_tokens(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() > 2)
+        .map(|word| word.to_string())
+        .collect()
+}
+
 pub(crate) fn is_keyword_token(token: &str) -> bool {
     if token.len() > 3 {
         return true;
@@ -3863,12 +3879,7 @@ pub async fn knowledgebase_semantic_search(
     }
 
     // --- Keyword fallback: TF-like scoring ---
-    let query_lower = query.to_lowercase();
-    let keywords: Vec<String> = query_lower
-        .split_whitespace()
-        .filter(|w| w.len() > 2)
-        .map(|s| s.to_string())
-        .collect();
+    let keywords = retrieval_keyword_tokens(&query);
 
     if keywords.is_empty() {
         return Ok(vec![]);
@@ -4052,6 +4063,20 @@ mod tests {
         assert!(!is_keyword_token("6"));
         assert!(!is_keyword_token("nr"));
         assert!(!is_keyword_token("a"));
+    }
+
+    /// A normal question ends with punctuation. The keyword fallback must search
+    /// the WORD, not the word plus `?`, or a text-only source is reported as
+    /// having no relevant documents whenever the user asks a question.
+    #[test]
+    fn keyword_fallback_strips_question_punctuation() {
+        let tokens = retrieval_keyword_tokens("Hvað segja skjölin um kjallara?");
+        assert!(tokens.contains(&"kjallara".to_string()));
+        assert!(!tokens.iter().any(|token| token.ends_with('?')));
+        // Icelandic letters survive the split.
+        let icelandic = retrieval_keyword_tokens("Hönnunarfundur 007 — brunahólfun");
+        assert!(icelandic.contains(&"hönnunarfundur".to_string()));
+        assert!(icelandic.contains(&"brunahólfun".to_string()));
     }
 
     /// The repair flag comes from the SAME scan that strips the markup, so a

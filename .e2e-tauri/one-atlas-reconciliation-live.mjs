@@ -43,6 +43,7 @@ import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import { Document as DocxDocument, Packer, Paragraph, TextRun, Table, TableRow, TableCell } from 'docx';
 import { openTauriSession, installSessionAbortGuard } from './lib/tauri-session.mjs';
+import { prepareConfiguredCloudRoot } from './lib/configured-cloud-root.mjs';
 import { waitForChatStart } from './lib/chat-readiness.mjs';
 import { readConsentBar, resolveConsentThroughUi } from './lib/cloud-consent.mjs';
 import { readConversationMessages, readLatestAssistant } from './lib/atlas-db.mjs';
@@ -225,7 +226,10 @@ async function sendTurn(driver, text, { consent = 'conversation', timeoutMs = 30
   await ta.sendKeys(Key.ENTER);
   await waitForChatStart(driver, ta, { timeoutMs: 12000, message: 'the turn did not start' });
 
-  const expected = { provider: PROVIDER, model: MODEL, forbidFallbacks: true };
+  // The configured route may have other credentialed cloud providers available
+  // as DISCLOSED backups. That is not a silent substitution: the consent prompt
+  // names them, and the ledger check below proves the primary answered.
+  const expected = { provider: PROVIDER, model: MODEL };
   const consents = [];
   const seen = new Set();
   const deadline = Date.now() + timeoutMs;
@@ -254,6 +258,23 @@ async function tasksOf(driver, projectId) {
 }
 
 /** The durable audit is read from SQLite, not from a command-shape guess. */
+function aiLedger() {
+  if (!existsSync(DB_PATH)) return [];
+  let db;
+  try {
+    db = new DatabaseSync(DB_PATH, { readOnly: true });
+    return db
+      .prepare(
+        'SELECT provider, model_name AS model, success, response_time_ms AS duration_ms FROM ai_model_performance ORDER BY timestamp DESC LIMIT 80',
+      )
+      .all();
+  } catch {
+    return [];
+  } finally {
+    try { db?.close(); } catch { /* noop */ }
+  }
+}
+
 function readAuditRowsFor(entityId) {
   if (!existsSync(DB_PATH)) return [];
   let db;
@@ -344,6 +365,8 @@ async function main() {
   mkdirSync(DOCS, { recursive: true });
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   installSessionAbortGuard();
+  const credential = prepareConfiguredCloudRoot({ root: ROOT, dbPath: DB_PATH });
+  report.provider.credential = credential.credential;
 
   let session = null;
   try {
@@ -355,9 +378,13 @@ async function main() {
         GUNNARS_DATA_DIR: ROOT,
         GUNNARS_DB_PATH: DB_PATH,
         WEBVIEW2_USER_DATA_FOLDER: PROFILE,
-        GUNNARS_TEST_PROVIDER: PROVIDER,
-        GUNNARS_TEST_PROVIDER_KEY: process.env.DEEPSEEK_API_KEY,
-        GUNNARS_TEST_PROVIDER_MODEL: MODEL,
+        ...(credential.configured
+          ? {}
+          : {
+              GUNNARS_TEST_PROVIDER: PROVIDER,
+              GUNNARS_TEST_PROVIDER_KEY: process.env.DEEPSEEK_API_KEY,
+              GUNNARS_TEST_PROVIDER_MODEL: MODEL,
+            }),
       },
       label: 'reconcile-live',
       mountTimeoutMs: 120000,
@@ -690,6 +717,28 @@ async function main() {
     // ── Isolation: the decoy project has no rows ─────────────────────────────
     const decoyTasks = await tasksOf(driver, other.id);
     check('decoy-project-untouched', decoyTasks.length === 0, `${decoyTasks.length} rows`);
+
+    // ── Provider route: the configured primary answered, no silent fallback ──
+    const ledger = aiLedger();
+    const isDeepSeek = (r) => String(r.provider ?? '').toLowerCase().includes('deepseek');
+    const isLocalBackground = (r) =>
+      String(r.provider ?? '').toLowerCase().includes('local') &&
+      /ingest/i.test(String(r.model ?? ''));
+    const deepseekRows = ledger.filter(isDeepSeek);
+    const nonDeepseekCloud = ledger.filter((r) => !isDeepSeek(r) && !isLocalBackground(r));
+    const localIngest = ledger.filter(isLocalBackground);
+    check(
+      'provider: the AI ledger shows configured DeepSeek requests',
+      deepseekRows.length > 0,
+      `${deepseekRows.length}/${ledger.length}`
+    );
+    check(
+      'provider: no cloud fallback provider answered this run',
+      nonDeepseekCloud.length === 0,
+      nonDeepseekCloud.map((r) => `${r.provider}/${r.model}`).join(', ') || 'none'
+    );
+    report.localBackground = localIngest.slice(0, 10);
+    report.ledger = ledger.slice(0, 30);
 
     const errors = report.checks.filter((c) => !c.ok);
     report.verdict =

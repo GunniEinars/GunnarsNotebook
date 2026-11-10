@@ -11,6 +11,7 @@ import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
 import { NAV_ITEMS, type NavItem } from './navItems';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
+import { useAtlasPanelStore } from '../../store/useAtlasPanelStore';
 import { CloudConsentHost } from '../ai/CloudConsentBar';
 
 interface LayoutProps {
@@ -33,7 +34,9 @@ function useMediaQuery(query: string): boolean {
 }
 
 export function Layout({ children }: LayoutProps) {
-  const [isChatOpen, setIsChatOpen] = useState(false);
+  const isChatOpen = useAtlasPanelStore((state) => state.open);
+  const toggleChat = useAtlasPanelStore((state) => state.togglePanel);
+  const closeChat = useAtlasPanelStore((state) => state.closePanel);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
   const { t } = useTranslation(['nav', 'layout']);
@@ -118,7 +121,7 @@ export function Layout({ children }: LayoutProps) {
         }`}
       >
         <IsolatedInstanceBanner />
-        <Header onToggleChat={() => setIsChatOpen(!isChatOpen)} isChatOpen={isChatOpen} />
+        <Header onToggleChat={toggleChat} isChatOpen={isChatOpen} />
         <main
           className={`flex-1 ${isNotebookPage ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-6'}`}
         >
@@ -145,7 +148,7 @@ export function Layout({ children }: LayoutProps) {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => setIsChatOpen(false)}
+            onClick={closeChat}
             aria-label={t('layout:closeAtlasPanel')}
           >
             <X className="h-4 w-4" aria-hidden="true" />

@@ -53,6 +53,7 @@ import type { CalendarEvent, Project, Task } from '@/shared/types';
 import { formatDateShort, toIsoDate } from '../../lib/dateFormat';
 import { isOpenTask } from '../../lib/taskStatus';
 import { isAwaitingResponse } from '../../lib/rfiStatus';
+import { useAtlasPanelStore } from '../../store/useAtlasPanelStore';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -685,6 +686,14 @@ function DetailPanel({
                     >
                       {f.name}
                     </button>
+                    {(f.source === 'notebook' || f.sourceDocumentId) && (
+                      <span
+                        className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground"
+                        title={t('calendar:notebookSourceBadgeTooltip')}
+                      >
+                        {t('calendar:notebookSourceBadge')}
+                      </span>
+                    )}
                     <button
                       className="text-muted-foreground hover:text-destructive shrink-0"
                       aria-label={t('calendar:removeAttachmentButton')}
@@ -797,6 +806,26 @@ function DetailPanel({
                     : t('calendar:atlasAllClear')}
         </p>
       </div>
+
+      {/* The SAME global Atlas, opened with this meeting's project context. It
+          places a meeting-specific prompt in the composer and sends nothing. */}
+      <Button
+        variant="outline"
+        size="sm"
+        className="w-full justify-start gap-2 h-8 text-xs"
+        data-testid="calendar-ask-atlas"
+        onClick={() =>
+          useAtlasPanelStore.getState().openPanel(
+            t('calendar:askAtlasPrefill', {
+              title: event.title,
+              project: project?.name ?? '',
+            })
+          )
+        }
+      >
+        <Sparkles className="h-3.5 w-3.5 text-primary" />
+        {t('calendar:askAtlasButton')}
+      </Button>
 
       {/* Edit meeting details — a real event only; a series occurrence is locked. */}
       {editEventOpen && (

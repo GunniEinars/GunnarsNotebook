@@ -113,6 +113,15 @@ import {
   // project and meeting in software and hands their identity to the EXISTING
   // P-11 surface; it extracts nothing, writes nothing and calls no provider.
   classifyMeetingTaskReviewRequest,
+  // 2026-11-10 — the deterministic Notebook-document → meeting link route. It
+  // resolves the ONE source document and the ONE meeting in software, then
+  // executes through the SAME `attach_meeting_minutes` handler and turn
+  // authority. Ambiguity asks; it never guesses.
+  classifyMeetingSourceLinkRequest,
+  matchMeetingForDocument,
+  documentsNamedInMessage,
+  meetingsNamedInMessage,
+  isMeetingDocumentName,
   // `project_pulse` is a project-page Skill, not a chat tool. This names the
   // specific fabricated execution claim when the generic claim taxonomy would
   // otherwise pass it.
@@ -236,6 +245,7 @@ import {
 import { blockMutationForProjectId } from './projectAuthority';
 import { ipc } from './ipc';
 import type { MeetingMinutes } from './bindings';
+import type { CalendarEvent } from '@/shared/types';
 // 1D — the meeting→task-proposal handoff: resolve the ONE project + meeting in
 // software and persist a typed pointer to the EXISTING P-11 review surface. No
 // extraction, no proposal, no task and no provider call happens here.
@@ -655,6 +665,10 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   DELETE_EVENT: { tool: 'delete_event', isWrite: true },
   DELETE_NOTE: { tool: 'delete_note', isWrite: true },
   ANALYZE_AND_CREATE_TASKS: { tool: 'analyze_and_create_tasks', isWrite: true },
+  // 2026-11-10 — the deterministic Notebook-document → meeting link. Only the
+  // meeting-source route calls it, and only after the app has resolved exactly
+  // one document and one meeting.
+  ATTACH_MEETING_MINUTES: { tool: 'attach_meeting_minutes', isWrite: true },
 
   // ── Lists: Read operations ────────────────────────────────────────────────
   LIST_PROJECTS: { tool: 'list_projects' },
@@ -1425,6 +1439,10 @@ export class AgentController {
       // turn really showed them, and the published "Built from N …" note then
       // counts what was used rather than what happened to exist.
       sourceDocuments,
+      // The owning document names a cross-folder retrieval actually read. They
+      // are provenance for the durable answer only; they do not widen the
+      // authority of the checked-document set.
+      retrievedDocumentNames,
       // Phase 6 — native image inputs for THIS turn. Base64 data URLs supplied
       // by the Notebook when the active cloud provider can inspect images
       // natively. Attached to the answering request as real multimodal parts;
@@ -2174,7 +2192,8 @@ export class AgentController {
           continuityContext,
           rawVisibleConversationId,
           rawVisibleConversationProjectId,
-          sourceDocuments
+          sourceDocuments,
+          retrievedDocumentNames
         );
         const userMessageId = newConversationMessageId();
         continuityContext.activeUserMessageId = userMessageId;
@@ -2467,7 +2486,8 @@ export class AgentController {
         crudContext,
         rawVisibleConversationId,
         rawVisibleConversationProjectId,
-        sourceDocuments
+        sourceDocuments,
+        retrievedDocumentNames
       );
       const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
@@ -2536,7 +2556,8 @@ export class AgentController {
           context,
           rawVisibleConversationId,
           rawVisibleConversationProjectId,
-          sourceDocuments
+          sourceDocuments,
+          retrievedDocumentNames
         );
         // The stored canonical target is authority to execute EXACTLY that
         // mutation. The model's original arguments, and anything the "yes" turn
@@ -2582,7 +2603,8 @@ export class AgentController {
       context,
       rawVisibleConversationId,
       rawVisibleConversationProjectId,
-      sourceDocuments
+      sourceDocuments,
+      retrievedDocumentNames
     );
 
     // 4. Push current user message to history (clean — strips doc context preambles)
@@ -2626,6 +2648,300 @@ export class AgentController {
         [currentUserEntry],
         context.clearEpoch
       );
+    }
+
+    // ── 2026-11-10 — deterministic Notebook document → meeting link ─────────
+    //
+    // The owner's natural request ("ég setti fundargerð inn í Notebook fyrir
+    // þetta verkefni. Tengdu hana við réttan fund í fundargerðaskránni") is not
+    // ambiguous to the application once the SOURCE and the MEETING each resolve
+    // uniquely inside the project the surface already established. Waiting for
+    // the model to choose `attach_meeting_minutes` made first-turn completion
+    // model-dependent (1 of 4 live runs on 2026-11-10 listed instead of acted).
+    //
+    // This route decides only WHAT the app can prove:
+    //   • a named document/meeting must exist in THIS project, or it REFUSES;
+    //   • two candidates are AMBIGUOUS and the user is asked — never guessed;
+    //   • the ONE existing handler still resolves the meeting, proves the
+    //     Notebook belongs to the project, checks lifecycle, writes by
+    //     reference (no copy, no re-ingest) and reads the association back;
+    //   • the turn's own chat grant and write envelope still apply, so a
+    //     frozen project, a foreign row and a model-style replay are refused by
+    //     the SAME authority every write uses.
+    const meetingSourceRoute =
+      hasTrustedUserMessage && !turnOperation
+        ? classifyMeetingSourceLinkRequest({
+            message: authorityMessage,
+            intent: turnIntent,
+            projectScope: namedProject,
+            activeProjectId: effectiveProjectId,
+            hasInlineDocument: hasInlineDocContext,
+          })
+        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    if (meetingSourceRoute.matched) {
+      const linkProjectId = String(authorityProjectBinding ?? '').trim();
+      const linkProjectName = String(authorityProjectName ?? '').trim();
+      appLog('[Atlas]', 'Deterministic meeting-source link route', {
+        reason: meetingSourceRoute.reason,
+        projectBasis: meetingSourceRoute.projectBasis,
+        project: linkProjectName || linkProjectId,
+      });
+
+      const meetingSourceResponse = (
+        content: string,
+        metadata: Record<string, unknown>
+      ): AgentResponse => ({
+        content,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: {
+          model: 'System',
+          tier: 'ultraFast',
+          deterministic: true,
+          meetingSourceLink: true,
+          ...metadata,
+        },
+      });
+
+      const ask = (content: string, reason: string): AgentResponse =>
+        meetingSourceResponse(content, { notApplied: true, reason });
+
+      let outcome: { kind: 'execute'; documentId: string; eventId: string } | { kind: 'response'; response: AgentResponse };
+
+      if (!linkProjectId) {
+        outcome = {
+          kind: 'response',
+          response: ask(
+            'I could not establish which project this meeting document belongs to, so nothing was linked. ' +
+              'Name the project explicitly. Nothing was changed.',
+            'no-project'
+          ),
+        };
+      } else {
+        // Read every Notebook linked to the project and every meeting in the
+        // same two-year window the handler uses. A failed read is NOT an empty
+        // list: linking against a partial view could pick the wrong source.
+        let documents: Array<{ id: string; name?: string; knowledgeBaseId?: string }> = [];
+        let documentsReadFailed = false;
+        try {
+          const linkedKbs =
+            (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', { id: linkProjectId })) || [];
+          for (const kb of linkedKbs.slice(0, 50)) {
+            const kbId = typeof kb?.id === 'string' ? kb.id : '';
+            if (!kbId) continue;
+            try {
+              const rows = (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kbId)) || [];
+              for (const row of rows) {
+                if (typeof row?.id === 'string' && row.id) {
+                  documents.push({ ...row, knowledgeBaseId: row.knowledgeBaseId ?? kbId });
+                }
+              }
+            } catch {
+              documentsReadFailed = true;
+            }
+          }
+        } catch {
+          documentsReadFailed = true;
+        }
+
+        let events: CalendarEvent[] = [];
+        let eventsReadFailed = false;
+        try {
+          const winStart = new Date();
+          winStart.setFullYear(winStart.getFullYear() - 2);
+          const winEnd = new Date();
+          winEnd.setFullYear(winEnd.getFullYear() + 2);
+          const allEvents =
+            (await tauriAdapter.invoke<any[]>('event:list', {
+              startDate: winStart.getTime(),
+              endDate: winEnd.getTime(),
+            })) || [];
+          events = allEvents.filter((event) => String(event?.projectId ?? '') === linkProjectId);
+        } catch {
+          eventsReadFailed = true;
+        }
+
+        if (documentsReadFailed) {
+          outcome = {
+            kind: 'response',
+            response: ask(
+              'I could not read every Notebook linked to this project, so I did not choose a document. ' +
+                'Nothing was changed.',
+              'documents-unreadable'
+            ),
+          };
+        } else if (eventsReadFailed) {
+          outcome = {
+            kind: 'response',
+            response: ask(
+              'I could not read this project’s meetings, so I did not choose one. Nothing was changed.',
+              'meetings-unreadable'
+            ),
+          };
+        } else {
+          const namedMeetings = meetingsNamedInMessage(authorityMessage, events);
+          const namedDocuments = documentsNamedInMessage(authorityMessage, documents);
+          const meetingDocuments = documents.filter((doc) => isMeetingDocumentName(String(doc.name ?? '')));
+
+          let document: { id: string; name?: string | null } | undefined;
+          let meeting: CalendarEvent | undefined;
+          let refusal: AgentResponse | undefined;
+
+          // 1. A meeting the operator named explicitly must exist HERE. A title
+          //    from another project is a refusal, never a different meeting.
+          if (namedMeetings.unresolved.length > 0) {
+            refusal = ask(
+              `No meeting in this project matches “${namedMeetings.unresolved[0]}”, so nothing was linked. ` +
+                'Name the meeting exactly as it appears in this project’s calendar. Nothing was changed.',
+              'meeting-not-in-project'
+            );
+          } else if (namedMeetings.matches.length > 1) {
+            refusal = ask(
+              'More than one meeting in this project matches that name, so I did not choose one. ' +
+                'Which meeting should receive the document? Nothing was changed.',
+              'meeting-ambiguous'
+            );
+          } else if (namedMeetings.matches.length === 1) {
+            meeting = events.find((event) => event.id === namedMeetings.matches[0].id);
+          }
+
+          // 2. The source document. An explicitly named one wins; otherwise the
+          //    project's ONE meeting-kind document. Several candidates are
+          //    narrowed only by the meeting the operator already named.
+          if (!refusal) {
+            if (namedDocuments.length > 1) {
+              refusal = ask(
+                `More than one Notebook document matches that name (${namedDocuments
+                  .slice(0, 5)
+                  .map((doc) => `“${doc.name}”`)
+                  .join(', ')}), so I did not choose one. Name the exact document. Nothing was changed.`,
+                'document-ambiguous'
+              );
+            } else if (namedDocuments.length === 1) {
+              document = namedDocuments[0];
+            } else if (meetingDocuments.length === 0) {
+              refusal = ask(
+                'No meeting document was found in the Notebooks linked to this project, so nothing was linked. ' +
+                  'Upload the minutes to a linked Notebook first. Nothing was changed.',
+                'no-meeting-document'
+              );
+            } else if (meetingDocuments.length === 1) {
+              document = meetingDocuments[0];
+            } else if (meeting) {
+              const narrowed = meetingDocuments.filter(
+                (doc) => matchMeetingForDocument(String(doc.name ?? ''), [meeting as CalendarEvent]).kind === 'resolved'
+              );
+              if (narrowed.length === 1) {
+                document = narrowed[0];
+              } else {
+                refusal = ask(
+                  `More than one meeting document is available (${meetingDocuments
+                    .slice(0, 5)
+                    .map((doc) => `“${doc.name}”`)
+                    .join(', ')}), so I did not choose one. Name the exact document. Nothing was changed.`,
+                  'document-ambiguous'
+                );
+              }
+            } else {
+              refusal = ask(
+                `More than one meeting document is available (${meetingDocuments
+                  .slice(0, 5)
+                  .map((doc) => `“${doc.name}”`)
+                  .join(', ')}), so I did not choose one. Name the exact document. Nothing was changed.`,
+                'document-ambiguous'
+              );
+            }
+          }
+
+          // 3. The meeting. Derived from the document's own words when the
+          //    operator did not name one. A single project meeting is accepted
+          //    only when the project also holds a single meeting document —
+          //    otherwise the app asks instead of choosing a meeting at random.
+          if (!refusal && !meeting && document) {
+            const match = matchMeetingForDocument(String(document.name ?? ''), events);
+            if (match.kind === 'resolved' && match.event) {
+              meeting = match.event as CalendarEvent;
+            } else if (match.kind === 'ambiguous') {
+              refusal = ask(
+                `That document matches more than one meeting (${match.candidates
+                  .slice(0, 5)
+                  .map((event) => `“${event.title}”`)
+                  .join(', ')}), so I did not choose one. Which meeting is it? Nothing was changed.`,
+                'meeting-ambiguous'
+              );
+            } else if (events.length === 1) {
+              meeting = events[0];
+            } else {
+              refusal = ask(
+                events.length === 0
+                  ? 'This project has no calendar meeting to link the document to, so nothing was linked. ' +
+                      'Create the meeting first. Nothing was changed.'
+                  : `I could not tell which meeting “${document.name}” belongs to (${events
+                      .slice(0, 5)
+                      .map((event) => `“${event.title}”`)
+                      .join(', ')}). Name the meeting. Nothing was changed.`,
+                'meeting-unresolved'
+              );
+            }
+          }
+
+          if (refusal) {
+            outcome = { kind: 'response', response: refusal };
+          } else if (document && meeting) {
+            outcome = { kind: 'execute', documentId: document.id, eventId: meeting.id };
+          } else {
+            outcome = {
+              kind: 'response',
+              response: ask(
+                'I could not identify both the Notebook document and the meeting, so nothing was linked. ' +
+                  'Nothing was changed.',
+                'unresolved'
+              ),
+            };
+          }
+        }
+      }
+
+      if (signal?.aborted) {
+        const cancelled: AgentResponse = {
+          content: '',
+          agentName: 'Atlas',
+          toolCalls: [],
+          metadata: { model: 'System', tier: 'ultraFast', cancelled: true, notApplied: true },
+        };
+        return cancelled;
+      }
+
+      if (outcome.kind === 'execute') {
+        // The ONE existing handler: resolve → lifecycle → project proof →
+        // reference link (no copy) → read back. The turn authority and envelope
+        // are the same ones every model-issued write uses.
+        const executed = await this.executeAction(
+          'ATTACH_MEETING_MINUTES',
+          { documentId: outcome.documentId, eventId: outcome.eventId },
+          context,
+          authorityMessage,
+          signal,
+          conversationId,
+          turnId,
+          chatMutationAuthority,
+          {
+            deterministic: true,
+            meetingSourceLink: {
+              documentId: outcome.documentId,
+              eventId: outcome.eventId,
+              projectId: linkProjectId,
+            },
+          }
+        );
+        yield executed;
+        return executed;
+      }
+
+      const response = outcome.response;
+      await this.updateContext(context, cleanMessage, response);
+      yield response;
+      return response;
     }
 
     // ── ONE ATLAS 1D — the deterministic meeting→task-proposal handoff ───────
@@ -6913,7 +7229,9 @@ User's original request: "${message}"`;
     signal?: AbortSignal,
     sessionId?: string,
     turnId?: string,
-    mutationAuthority?: TurnMutationAuthority
+    mutationAuthority?: TurnMutationAuthority,
+    /** App-owned facts about THIS deterministic route (never model prose). */
+    extraMetadata?: Record<string, unknown>
   ): Promise<AgentResponse> {
     // Stage 2G: this is the write path for BOTH the "Direct CRUD" no-LLM fast
     // path and a confirmed pending-delete proposal (processMessageStream's two
@@ -6965,7 +7283,7 @@ User's original request: "${message}"`;
           content: `Error fetching data: ${toolError instanceof Error ? toolError.message : String(toolError)}`,
           agentName: 'System',
           toolCalls: [toolCall],
-          metadata: { unifiedClassification: true, toolExecuted: false, error: true },
+        metadata: { unifiedClassification: true, toolExecuted: false, error: true, ...(extraMetadata ?? {}) },
         };
         return response;
       }
@@ -7149,6 +7467,7 @@ User's original request: "${message}"`;
           toolExecuted: true,
           ...(sink.verifiedConfirmations.length ? { verifiedConfirmations: sink.verifiedConfirmations } : {}),
           ...(sink.appliedWrites.length ? { appliedWrites: sink.appliedWrites } : {}),
+          ...(extraMetadata ?? {}),
         },
       };
       await this.updateContext(context, userInput, response);
@@ -7910,7 +8229,8 @@ User's original request: "${message}"`;
     context: AgentContext,
     visibleConversationId?: string,
     visibleConversationProjectId?: string | null,
-    sourceDocuments?: Array<{ name?: string }>
+    sourceDocuments?: Array<{ name?: string }>,
+    retrievedDocumentNames?: string[]
   ): void {
     if (typeof visibleConversationId !== 'string' || !visibleConversationId.trim()) return;
     context.visibleConversationId = visibleConversationId;
@@ -7923,9 +8243,14 @@ User's original request: "${message}"`;
     }
     context.visibleConversationClearEpoch =
       this.conversationClearEpoch.get(target.storageId) ?? 0;
-    const names = (sourceDocuments ?? [])
-      .map((doc) => (typeof doc?.name === 'string' ? doc.name.trim() : ''))
-      .filter(Boolean);
+    const names = [
+      ...(sourceDocuments ?? []).map((doc) =>
+        typeof doc?.name === 'string' ? doc.name.trim() : ''
+      ),
+      ...(retrievedDocumentNames ?? []).map((name) =>
+        typeof name === 'string' ? name.trim() : ''
+      ),
+    ].filter(Boolean);
     if (names.length > 0) context.visibleDocumentReferences = Array.from(new Set(names));
   }
 
@@ -8218,6 +8543,16 @@ User's original request: "${message}"`;
     // with `kind: 'claim_correction'`, and `historySemantics` excludes that kind
     // from every model-history build. The user still sees it, it is still
     // persisted, and it is still auditable.
+    // The owning documents this turn actually read. The durable entry already
+    // carries them; publishing them on the response metadata lets the LIVE
+    // surface cite a document from another linked Notebook folder without
+    // guessing, and a restart reads the same list from the assistant row.
+    if (context.visibleDocumentReferences?.length) {
+      response.metadata = {
+        ...(response.metadata ?? {}),
+        documentReferences: context.visibleDocumentReferences,
+      };
+    }
     const metadata = { ...(response.metadata ?? {}) } as Record<string, any>;
     const correctionNotice =
       typeof metadata.claimCorrection === 'string' ? (metadata.claimCorrection as string) : '';

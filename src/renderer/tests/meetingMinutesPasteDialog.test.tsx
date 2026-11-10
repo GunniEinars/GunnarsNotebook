@@ -120,6 +120,7 @@ vi.mock('../lib/exportUtils', () => ({ printHtmlReport: () => true }));
 import '../i18n';
 import { ToastProvider } from '../components/ui/toast';
 import { MeetingMinutesDialog } from '../components/meetings/MeetingMinutesDialog';
+import { newEmptyMeeting } from '../components/meetings/meetingMinutesTypes';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 async function flush(times = 4) {
@@ -215,6 +216,49 @@ describe('MeetingMinutesDialog — Paste analysis keeps the selected meeting ide
     await act(async () => root.unmount());
     container.remove();
     document.body.replaceChildren();
+  });
+
+  it('shows a Notebook source linked to the minutes without copying it', async () => {
+    const data = newEmptyMeeting('en');
+    data.meetingTitle = 'Hönnunarfundur 007';
+    data.files = [
+      {
+        id: 'file-1',
+        name: 'G9 - Hönnunarfundur 007.docx',
+        sourceDocumentId: 'doc-1',
+        assetId: 'asset-1',
+        source: 'notebook',
+      } as any,
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(
+          ToastProvider,
+          null,
+          createElement(MeetingMinutesDialog as any, {
+            open: true,
+            onOpenChange: () => {},
+            projectId: 'p1',
+            projectName: 'G9 - Ölgerðin',
+            projectNr: '24123',
+            editingNoteId: 'mm-1',
+            initialData: data,
+            onSaved: () => {},
+          })
+        )
+      );
+    });
+    await flush();
+
+    const block = document.body.querySelector('[data-testid="meeting-linked-sources"]');
+    expect(block, 'the linked Notebook source must be visible in the minutes view').toBeTruthy();
+    expect(block?.textContent).toContain('G9 - Hönnunarfundur 007.docx');
+    expect(block?.textContent).toContain('Notebook');
+    expect(block?.textContent).toContain('not copied');
+    // Reading a linked source is not a write.
+    expect(ipcMock.create).not.toHaveBeenCalled();
+    expect(ipcMock.update).not.toHaveBeenCalled();
   });
 
   it('the extracted date/title/project cannot override the Calendar meeting', async () => {

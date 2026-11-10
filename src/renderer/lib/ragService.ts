@@ -118,6 +118,12 @@ export interface RAGContext {
   contextText: string;
   totalTokens: number;
   sources: string[];
+  /**
+   * The owning DOCUMENT names the rendered passages came from. A retrieval may
+   * span several linked Notebook folders; this is what lets the chat cite a
+   * document that is not in the open folder without inventing one.
+   */
+  documentNames: string[];
   /** Metadata about search coverage and failures */
   metadata?: {
     fromBackend: boolean;
@@ -496,7 +502,9 @@ export class RAGService {
   private async buildContext(results: SearchResult[], query: RAGQuery): Promise<RAGContext> {
     let contextText = '';
     const sources: string[] = [];
+    const documentNames: string[] = [];
     const uniqueSources = new Set<string>();
+    const uniqueDocumentNames = new Set<string>();
 
     // CLASSIFY BEFORE RENDER (architecture §23). A semantic result is a CHUNK,
     // not a document, so the owning document is resolved inside the SAME scoped
@@ -558,6 +566,10 @@ export class RAGService {
         const owning = resolveRetrievedDocument(docs, { assetId: backendResult.assetId });
         if (owning?.name && String(owning.name).trim()) {
           owningDocumentName = String(owning.name).trim();
+          if (!uniqueDocumentNames.has(owningDocumentName)) {
+            uniqueDocumentNames.add(owningDocumentName);
+            documentNames.push(owningDocumentName);
+          }
         }
         provenance = renderRetrievedDocumentProvenance(
           owning,
@@ -613,6 +625,7 @@ export class RAGService {
       contextText: contextText.trim(),
       totalTokens: tokenManager.estimateTokens(contextText),
       sources,
+      documentNames,
     };
   }
 

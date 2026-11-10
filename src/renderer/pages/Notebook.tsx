@@ -23,7 +23,12 @@ import {
   type AtlasOneShotDispatch,
 } from '../lib/atlasSurfaceContext';
 import { unifiedNotebookAtlasEnabled } from '../lib/atlasNotebookMode';
+import {
+  defaultNotebookSourceScope,
+  type NotebookSourceScope,
+} from '../lib/notebookSourceScope';
 import { useAtlasDockStore } from '../store/useAtlasDockStore';
+import { useAtlasContextStore } from '../store/useAtlasContextStore';
 import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { KBLoadIndicator } from '../components/notebook/KBLoadIndicator';
 import { DigestModal } from '../components/notebook/DigestModal';
@@ -116,6 +121,13 @@ export function Notebook() {
   const [selectedKb, setSelectedKb] = useState<KnowledgeBase | null>(null);
   const [kbDocuments, setKbDocuments] = useState<KnowledgeBaseDocument[]>([]);
   const [selectedDocuments, setSelectedDocuments] = useState<KnowledgeBaseDocument[]>([]);
+  /**
+   * What the Notebook Atlas may read. The open folder is a browse location, not
+   * the project's retrieval boundary: a linked project defaults to every
+   * project Notebook. `resolveNotebookSourceScope` is the authoritative
+   * fallback, so a stale label can never read a different scope.
+   */
+  const [atlasSourceScope, setAtlasSourceScope] = useState<NotebookSourceScope>('project');
   const [projects, setProjects] = useState<Project[]>([]);
   const [linkedProjectIds, setLinkedProjectIds] = useState<string[]>([]);
   // Project Library — the browse container (project vs the global "My Library").
@@ -141,6 +153,20 @@ export function Notebook() {
       libraryProjectId,
       notebookProjectId: linkedProjectIds[0],
     });
+  // The page is a real Atlas surface: a project-level question must carry the
+  // same project the user is looking at, and a different project must not leave
+  // its scope behind. This is context, never write authority.
+  useEffect(() => {
+    useAtlasContextStore.getState().setSurfaceProject(atlasProjectId ?? null);
+    return () => {
+      useAtlasContextStore.getState().setSurfaceProject(null);
+    };
+  }, [atlasProjectId]);
+  // A project change resets the source scope to that project's default. The
+  // user can still narrow it for this project immediately afterwards.
+  useEffect(() => {
+    setAtlasSourceScope(defaultNotebookSourceScope(atlasProjectId));
+  }, [atlasProjectId]);
   const [loading, setLoading] = useState(true);
   const [templateQuery, setTemplateQuery] = useState<string>('');
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
@@ -436,16 +462,42 @@ export function Notebook() {
     loadProjectLibrary(libraryProjectId);
   }, [libraryProjectId, loadProjectLibrary]);
 
+  /**
+   * The ONE place a checked-document change also settles the source scope.
+   * Checking a document is an explicit narrowing; clearing the last one leaves
+   * the explicit `documents` scope, so the surface must fall back rather than
+   * claim a scope with nothing in it.
+   */
+  const setSelectedDocumentsWithScope = useCallback(
+    (next: KnowledgeBaseDocument[]) => {
+      setSelectedDocuments(next);
+      setAtlasSourceScope((current) => {
+        if (next.length > 0) return 'documents';
+        return current === 'documents'
+          ? defaultNotebookSourceScope(atlasProjectId)
+          : current;
+      });
+    },
+    [atlasProjectId]
+  );
+
   const handleToggleDocument = useCallback((doc: KnowledgeBaseDocument) => {
-    setSelectedDocuments((prev) => toggleSelected(prev, doc));
-  }, []);
+    setSelectedDocumentsWithScope(toggleSelected(selectedDocuments, doc));
+  }, [selectedDocuments, setSelectedDocumentsWithScope]);
 
   const handleRemoveDocument = useCallback((docId: string) => {
-    setSelectedDocuments((prev) => removeSelected(prev, docId));
-  }, []);
+    setSelectedDocumentsWithScope(removeSelected(selectedDocuments, docId));
+  }, [selectedDocuments, setSelectedDocumentsWithScope]);
 
   const handleClearSelection = useCallback(() => {
-    setSelectedDocuments([]);
+    setSelectedDocumentsWithScope([]);
+  }, [setSelectedDocumentsWithScope]);
+
+  const handleSourceScopeChange = useCallback((scope: NotebookSourceScope) => {
+    // A folder/project scope is a pure READ filter. Clearing the checked set
+    // makes the visible scope and the retrieval scope agree.
+    if (scope !== 'documents') setSelectedDocuments([]);
+    setAtlasSourceScope(scope);
   }, []);
 
   const openProjectFolder = useCallback((kb: KnowledgeBase) => {
@@ -1527,10 +1579,10 @@ export function Notebook() {
                       onUnarchiveDocument={handleUnarchiveDocument}
                       onViewDocument={handleViewDocument}
                       onSelectDocument={(doc) =>
-                        setSelectedDocuments((prev) =>
-                          prev.some((d) => d.id === doc.id)
-                            ? prev.filter((d) => d.id !== doc.id)
-                            : [...prev, doc]
+                        setSelectedDocumentsWithScope(
+                          selectedDocuments.some((d) => d.id === doc.id)
+                            ? selectedDocuments.filter((d) => d.id !== doc.id)
+                            : [...selectedDocuments, doc]
                         )
                       }
                       selectedDocuments={selectedDocuments}
@@ -1542,7 +1594,7 @@ export function Notebook() {
                         const allSelected = kbDocuments.every((d) =>
                           selectedDocuments.some((s) => s.id === d.id)
                         );
-                        setSelectedDocuments(allSelected ? [] : [...kbDocuments]);
+                        setSelectedDocumentsWithScope(allSelected ? [] : [...kbDocuments]);
                       }}
                     />
                   </div>
@@ -1837,7 +1889,9 @@ export function Notebook() {
             projectName={projects.find((project) => project.id === atlasProjectId)?.name}
             documents={kbDocuments}
             selectedDocuments={selectedDocuments}
-            onDocumentsChange={setSelectedDocuments}
+            sourceScope={atlasSourceScope}
+            onSourceScopeChange={handleSourceScopeChange}
+            onDocumentsChange={setSelectedDocumentsWithScope}
             openArtifactId={openArtifactId}
             openArtifactTitle={openArtifactTitle}
             templateQuery={templateQuery}
