@@ -1,5 +1,9 @@
 # ONE ATLAS professional file tools — builder acceptance (2026-11-10)
 
+**Build source:** commit `94c9155a0d532b2f9cb1e838733c78f731cee431`, tree
+`72f294b44b7ecdcb1c32ca0bbf83b9920c0fc9ce` (the feature commit; no production source changed after
+the build).
+
 **Verdict: implementation and live acceptance passed. The integrated installer is built and
 NOT installed. This is a builder acceptance, not an independent review or production
 certification.**

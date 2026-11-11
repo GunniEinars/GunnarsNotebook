@@ -25,13 +25,15 @@
     "packaging": "PyInstaller onedir; Tauri resource resources/file-tools"
   },
   "builderNotes": {
-    "source": "the 3.79.44-rc.1 increment committed on feat/atlas-b2-project-intelligence; see git log",
+    "source": "feature commit 94c9155 (tree 72f294b); no production source changed after the build",
     "buildInputsClean": true,
     "generatedWorkerFolderCommitted": false,
     "schema": 45,
     "migration": "none",
     "installAndUpgradeTested": false,
-    "reason": "no disposable Windows environment and no owner authorization to modify production"
+    "reason": "no disposable Windows environment and no owner authorization to modify production",
+    "sourceCommit": "94c9155a0d532b2f9cb1e838733c78f731cee431",
+    "sourceTree": "72f294b44b7ecdcb1c32ca0bbf83b9920c0fc9ce"
   },
   "productionPreservation": {
     "installedExecutableSha256": "E58291E66A4E742FB18CE46BA00520533287E08A34B7AF10A29FEC398FB6F0B7",
