@@ -273,3 +273,24 @@ The installer is a prepared corrected release candidate. Do not install it over 
 - The first turn made 2 provider requests (one interpretation plus one accepted structured retry path); model quality remains variable, so the application keeps the deterministic evidence base and the citation/claim validators as the authoritative layer.
 - The 57 historical communications rows remain pending association; this pass did not retry them.
 - No installation or first-launch acceptance was performed.
+
+---
+
+## 11. Final rebuild from the committed source (authoritative artifacts)
+
+After the first acceptance, one over-broad intent pattern was removed (it made a negated *partial*
+object — “Ekki búa til gátlista ennþá” — a blanket no-write, which broke an existing artifact test).
+The committed source was rebuilt and the exact owner request was re-run on that final binary.
+
+- **Source:** `HEAD daf8f3567add36f96bad04e327830a89c7d268fb`, tree `8842eea6ef837600eef1872c0502d6c0bc0eb5a2`
+- **Final acceptance:** [`final-3.79.47-rc.1.json`](final-3.79.47-rc.1.json) — **27/27 PASS**
+- **Model response:** 18 statements, **0 withheld**, **0 rejected citations**
+- **Document citations:** **8** real documents across **all 5** linked Notebooks
+- **Read-only:** 0 applied writes; 0 business-row changes; 0 communications delta; production DB
+  and 378 managed files byte-identical
+- **Final executable:** 29,112,949 bytes, SHA-256 `2F0C7669D0C6A367FE424FD95F4400494AA0568FD5C737E13D653E13C2C5D8A9`
+- **Final NSIS installer:** 44,415,861 bytes, SHA-256 `0B27F6563BE2438B8FB4048AC7B2517B069E9DFCA4C8A651FA65FE5D1E9276C3`
+- **Full first-turn answer:** [`first-turn-answer.md`](first-turn-answer.md) is the earlier accepted
+  run; the final run's complete answer is preserved verbatim inside `final-3.79.47-rc.1.json`
+  (`turns[0].answer`).
+- Installed production remains `3.79.46-rc.1`; the final installer was **not** executed or installed.
