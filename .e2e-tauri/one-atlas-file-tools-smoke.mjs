@@ -175,6 +175,10 @@ async function main() {
       mountTimeoutMs: 180000,
     });
     const driver = session.driver;
+    // Excel/PowerPoint COM recalculation can exceed WebDriver's 30 s default
+    // script timeout on a busy machine. The app itself has no such timeout;
+    // this only stops the harness from reporting a false product failure.
+    await driver.manage().setTimeouts({ script: 300000 });
     await waitForMount(driver);
     await sleep(1000);
 

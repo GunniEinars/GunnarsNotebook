@@ -1,7 +1,7 @@
 {
   "kind": "one-atlas-file-tools-smoke",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_smoke_4184_1794389170763",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_smoke_33408_1794394215880",
   "checks": [
     {
       "name": "packaged worker detected",
@@ -11,32 +11,32 @@
     {
       "name": "upload pdf",
       "ok": true,
-      "detail": "7db64c2a-8f31-47ee-86a2-70695bbf27e5"
+      "detail": "7b38b977-96ce-437b-b5c7-d595f66095ae"
     },
     {
       "name": "upload pdf2",
       "ok": true,
-      "detail": "6fcae059-ce11-44e2-8420-b904c97cc13e"
+      "detail": "7b9dadcf-d544-44f3-9ef5-12ab15cb096b"
     },
     {
       "name": "upload docx",
       "ok": true,
-      "detail": "1aecdfe6-c3d6-45a9-9ddd-57d9f559dda4"
+      "detail": "2ea9355d-526d-4180-bb73-08a3d955ffaf"
     },
     {
       "name": "upload xlsx",
       "ok": true,
-      "detail": "d5520f84-7e91-470b-adac-aa5b44f63e10"
+      "detail": "cb8fd2dd-1a18-4841-a8a7-667fc9d3a5b9"
     },
     {
       "name": "upload pptx",
       "ok": true,
-      "detail": "aa3ac838-dee1-4165-96e3-e8c5a7ff6949"
+      "detail": "2d792852-b581-4b54-9f27-23fbc5b612f8"
     },
     {
       "name": "upload image",
       "ok": true,
-      "detail": "c81c1682-92c8-4371-b2cb-5e129331d825"
+      "detail": "ecef8fa5-ce09-4dca-aa9b-f6421a5231dc"
     },
     {
       "name": "pdf.annotate produced a file",
@@ -71,12 +71,12 @@
     {
       "name": "xlsx.create produced a file",
       "ok": true,
-      "detail": "Ný kostnaðaráætlun.xlsx 8989b"
+      "detail": "Ný kostnaðaráætlun.xlsx 8988b"
     },
     {
       "name": "xlsx.edit produced a file",
       "ok": true,
-      "detail": "Breytt kostnaðaráætlun.xlsx 8871b"
+      "detail": "Breytt kostnaðaráætlun.xlsx 8868b"
     },
     {
       "name": "pptx.create produced a file",
@@ -188,7 +188,7 @@
     "pdf.annotate": {
       "name": "Merkt teikning.pdf",
       "bytes": 2072,
-      "sha256": "15efa519aca7de19b261b4e92281716f3df3509bc989f1ac8e41bfe8aa6e4e82",
+      "sha256": "ea6f646d60f5f2465db27454bc095c6c7751f171d11e3d7bef32bde16fdddf06",
       "facts": {
         "annotationCount": 2,
         "annotationRect": {
@@ -221,7 +221,7 @@
             "text": "Svaði"
           }
         ],
-        "outputSha256": "15efa519aca7de19b261b4e92281716f3df3509bc989f1ac8e41bfe8aa6e4e82",
+        "outputSha256": "ea6f646d60f5f2465db27454bc095c6c7751f171d11e3d7bef32bde16fdddf06",
         "page": 1,
         "pageCount": 2,
         "pageRect": {
@@ -241,7 +241,7 @@
             "width": 1190
           }
         ],
-        "sourceSha256": "0302906b9512ce72fc0ec3001a888a35390b4c7b2358a9fa231aa9747b0e6a85"
+        "sourceSha256": "70362ef360ad626df2a240dfd389eda25b0b1c0071596c8d81e374c89bfca2f0"
       },
       "checks": {
         "annotationInsidePage": true,
@@ -264,7 +264,7 @@
     "pdf.create": {
       "name": "Skýrsla.pdf",
       "bytes": 2800,
-      "sha256": "7efbb474bb6479e669a2174e633bed4c8a1383cabd29b13eb95df0a4163f115e",
+      "sha256": "5975a3ca81c6d504b0cbbb598bfa08c0f67dc8a2d247dafbcbfcc185dfb3990f",
       "facts": {
         "missingTokens": [],
         "pageCount": 1,
@@ -340,8 +340,8 @@
       "ok": true,
       "operation": "pdf.compare",
       "sourceSha256": {
-        "6fcae059-ce11-44e2-8420-b904c97cc13e": "2a34a3467bc1fbbbf10a214b821d89eb62856b0e24e8223aa5ecf609ffec6ec5",
-        "7db64c2a-8f31-47ee-86a2-70695bbf27e5": "0302906b9512ce72fc0ec3001a888a35390b4c7b2358a9fa231aa9747b0e6a85"
+        "7b38b977-96ce-437b-b5c7-d595f66095ae": "70362ef360ad626df2a240dfd389eda25b0b1c0071596c8d81e374c89bfca2f0",
+        "7b9dadcf-d544-44f3-9ef5-12ab15cb096b": "52d1b859bd40f9c34bb38638a55433b85fcf10ef5a642ff23d483becaaf9297f"
       },
       "warnings": [],
       "worker": {
@@ -352,7 +352,7 @@
     "docx.create": {
       "name": "Ný stöðuskýrsla.docx",
       "bytes": 40366,
-      "sha256": "67492c3ae9e4a1525b76021579bb2a7378b1eff015a88fbbc6a2bcf7cd3884dc",
+      "sha256": "901da7afd8f057d09998e2dfaf64d104055448f337937b49662e01a3ec3de71b",
       "facts": {
         "footer": "Stöðuskýrsla   ·   1 / 1",
         "header": "ONE ATLAS",
@@ -384,7 +384,7 @@
     "docx.edit": {
       "name": "Breytt stöðuskýrsla.docx",
       "bytes": 36724,
-      "sha256": "21824bf2890339808b9d45c5bc8c8f6aae7607c88ea335a164bb3309c17060fe",
+      "sha256": "16ae8aec4a3d6c4a4d83d9e1f263354b7d4cd4cbd339acb4f5b63483130fdac7",
       "facts": {
         "footer": "",
         "header": "",
@@ -422,7 +422,7 @@
     "docx.to_pdf": {
       "name": "Stöðuskýrsla PDF.pdf",
       "bytes": 121462,
-      "sha256": "0a53b0a7422d9c85bef7843d337eeede39527856272956830a12e7d17435faef",
+      "sha256": "b647637a50333f601abfaf1eb40418fd8228477dd361394f5456ce61269be609",
       "facts": {
         "pageCount": 1,
         "renderingEngine": "Microsoft Word"
@@ -439,8 +439,8 @@
     },
     "xlsx.create": {
       "name": "Ný kostnaðaráætlun.xlsx",
-      "bytes": 8989,
-      "sha256": "5d40ab063cd3a52e24b223ed4ebed3c274828a72088da6a33608eb4f0c988555",
+      "bytes": 8988,
+      "sha256": "4da1861619d05c609e219659a02b238606210e54afbbf93b28d01b847b920a7b",
       "facts": {
         "calculatedSamples": {
           "Kostnaður!A1": "Verkþáttur",
@@ -498,8 +498,8 @@
     },
     "xlsx.edit": {
       "name": "Breytt kostnaðaráætlun.xlsx",
-      "bytes": 8871,
-      "sha256": "43354e3720c601fb994b09ab4201664c67257e0cfe9d6d2331c0e8e3d991009a",
+      "bytes": 8868,
+      "sha256": "66147ea4cace244172dd0e5f3ed98161176c4d8208f78e8769f7b0ff904f250a",
       "facts": {
         "calculatedSamples": {
           "Kostnaður!A1": "Verkþáttur",
@@ -572,7 +572,7 @@
     "pptx.create": {
       "name": "Ný kynning.pptx",
       "bytes": 31665,
-      "sha256": "6d71564512baf52ecd64896c0d0908cca622e4f8b7b35f6b3e9054be834f1f37",
+      "sha256": "073e2323810bd411e057e26e7734e55e18a01e08dd56e60dfe31caf16036ef81",
       "facts": {
         "heightInches": 7.5,
         "missingTokens": [],
@@ -668,6 +668,7 @@
         ],
         "requestedFrameAugmented": false,
         "requestedVisual": {
+          "colorFamilies": [],
           "colors": [
             "#C00000"
           ],
