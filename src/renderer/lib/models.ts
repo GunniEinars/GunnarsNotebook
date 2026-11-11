@@ -622,6 +622,17 @@ export interface RequestMetrics {
   totalLatencyMs: number;
   tokensPerSecond?: number;
   isJob: boolean;
+  /**
+   * What KIND of request this was, when `isJob` is not specific enough.
+   *
+   * `warmup` exists because the local foreground model is loaded and pinged on
+   * startup, and that generation was recorded as `request_type: 'chat'`. A
+   * cloud-acceptance harness reading the ledger therefore saw a local
+   * `llamacpp/qwen3.5:4b` "chat" row in a run where no local chat turn ever
+   * happened, and could mis-classify a readiness warmup as a silent cloud
+   * fallback. It is a real local generation, but it is not a chat request.
+   */
+  requestType?: 'chat' | 'background' | 'warmup';
   timestamp: string;
   /**
    * The request's real outcome. Omitted means SUCCESS — every caller that
@@ -659,6 +670,12 @@ export interface RequestMetrics {
  *
  * Recording is fire-and-forget: observability must never break generation.
  */
+export function requestTypeOf(
+  metrics: Pick<RequestMetrics, 'isJob' | 'requestType'>
+): 'chat' | 'background' | 'warmup' {
+  return metrics.requestType ?? (metrics.isJob ? 'background' : 'chat');
+}
+
 export function logRequestMetrics(metrics: RequestMetrics): void {
   // Dynamic import avoids circular dependency (models ← ollamaService ← logStore)
   // useLogStore is a Zustand store so getState() is always synchronous.
@@ -704,7 +721,7 @@ export function logRequestMetrics(metrics: RequestMetrics): void {
         // cancellation or empty response must never be a successful completion.
         success: metrics.success ?? true,
         ...(metrics.errorMessage ? { error_message: metrics.errorMessage } : {}),
-        request_type: metrics.isJob ? 'background' : 'chat',
+        request_type: requestTypeOf(metrics),
       });
     } catch {
       // Observability must never break generation.

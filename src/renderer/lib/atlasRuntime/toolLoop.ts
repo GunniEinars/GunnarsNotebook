@@ -27,6 +27,33 @@ export const MAX_TOOL_ITERATIONS = 3;
 export const TOOL_LOOP_TIME_BUDGET_MS = 90_000;
 
 /**
+ * Should the tool-follow-up loop take another step?
+ *
+ * This is the ONE decision behind the loop's `break`, extracted so the compound
+ * file case is testable. The live 2026-11-10 failure: a Word+PDF+Excel request
+ * produced a prose answer and NO tool call on the first leg; the loop's
+ * `executedToolCalls.length > 0` entry guard then ended the turn and the files
+ * were never produced. An outstanding FILE request is its own reason to enter
+ * the loop, and a completed Word document does not satisfy an outstanding PDF or
+ * workbook.
+ */
+export interface ToolLoopNeedsFollowUpInput {
+  executedToolCount: number;
+  hasOutstandingFileRequest: boolean;
+  retrievalNeedsFollowUp: boolean;
+  hasCreateResult: boolean;
+}
+
+export function toolLoopNeedsFollowUp(input: ToolLoopNeedsFollowUpInput): boolean {
+  const canEnter = input.executedToolCount > 0 || input.hasOutstandingFileRequest;
+  if (!canEnter) return false;
+  // A read needs a synthesis/next action; a create normally ends the loop. An
+  // outstanding requested file is the exception that keeps it open.
+  if (input.hasCreateResult && !input.hasOutstandingFileRequest) return false;
+  return input.retrievalNeedsFollowUp || input.hasOutstandingFileRequest;
+}
+
+/**
  * The PROPOSAL obligation for the tool follow-up loop (2026-11-07).
  *
  * The capability router can settle that a turn asks for a reviewable PLAN, but

@@ -123,7 +123,17 @@ beforeEach(() => {
       case 'knowledgebase:writeLibraryFile':
         return { success: true, path: `/lib/kb-1/${args?.fileName}`, fileName: args?.fileName, bytes: 1200 };
       case 'knowledgebase:addDocument':
-        documentRows.push({ id: OUTPUT_DOC, name: args?.name ?? OUTPUT_NAME, knowledgeBaseId: KB });
+        documentRows.push({
+          id: OUTPUT_DOC,
+          name: args?.name ?? OUTPUT_NAME,
+          knowledgeBaseId: KB,
+          metadata: {
+            libraryPath: `/lib/kb-1/${args?.name ?? OUTPUT_NAME}`,
+            bytes: 1200,
+            format: 'pdf',
+            sha256: 'abc',
+          },
+        });
         return { id: OUTPUT_DOC };
       case 'knowledgebase:listDocuments':
         listDocumentCalls += 1;

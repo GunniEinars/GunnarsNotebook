@@ -275,10 +275,14 @@ describe('the artifact grounding loop runs production\'s OWN model-call budget',
     const runner = readLib('atlasCapability/runner.ts');
     expect(runner).toContain("import { MAX_TOOL_ITERATIONS } from '../atlasRuntime/toolLoop'");
     expect(runner).toContain('const MAX_ARTIFACT_GROUNDING_LEGS = MAX_TOOL_ITERATIONS;');
-    // …and production's own loop reads the SAME constant.
+    // …and production's own loop reads the SAME constant (a compound FILE turn
+    // may raise the bound to one step per requested file, but the base is still
+    // MAX_TOOL_ITERATIONS and an outstanding file is its own entry reason).
     const controller = readLib('agentController.ts');
     expect(controller).toContain("from './atlasRuntime/toolLoop'");
-    expect(controller).toContain('iteration < MAX_TOOL_ITERATIONS');
+    expect(controller).toContain('Math.max(MAX_TOOL_ITERATIONS, fileWriteCount + 2)');
+    expect(controller).toContain('iteration < maxToolIterations');
+    expect(controller).toContain('hasOutstandingFileRequest()');
   });
 
   it('12. production-maximum read→read→read→edit PASSES (the workflow parity restores)', async () => {

@@ -77,6 +77,13 @@ export type {
 // It decides whether the operator asked for a meeting's proposed tasks; the
 // controller resolves the project + meeting and hands them to the EXISTING P-11
 // surface. The route executes nothing and authorises nothing.
+export {
+  isAnnotatePdfRequest,
+  annotateFollowUpObligation,
+} from './fileRequest';
+export { parseAnnotationRequest } from './pdfAnnotationRequest';
+export type { ParsedAnnotationRequest } from './pdfAnnotationRequest';
+
 export { classifyMeetingTaskReviewRequest } from './meetingTaskRoute';
 export type { MeetingTaskRoute, MeetingTaskRouteInput } from './meetingTaskRoute';
 

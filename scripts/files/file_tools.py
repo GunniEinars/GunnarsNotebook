@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from collections import Counter
 
 # ── Bounds ───────────────────────────────────────────────────────────────────
@@ -2451,6 +2452,436 @@ def _pptx_overflow_check(box, lines, warnings):
 
 
 # ── Images ───────────────────────────────────────────────────────────────────
+#
+# Every geometric annotation is VALIDATED, APPLIED and VERIFIED. Before
+# 2026-11-11 this section read only one spelling of a shape, silently skipped an
+# annotation it did not understand, reused `width` as BOTH the rectangle size and
+# the stroke thickness, and reported success for an image with zero changed
+# pixels. The owner's red frame therefore came back as a text label, and then as
+# a byte-identical copy Atlas claimed was marked. The rules now:
+#   • a shape is read from kind/shape/type and from op-level OR nested fields;
+#   • `width`/`height` size the box; `lineWidth`/`strokeWidth` set the stroke;
+#   • an unknown shape, missing geometry or invisible annotation is a REFUSAL;
+#   • every annotation is compared before/after and its colour and region proved;
+#   • an annotate/text operation that changed no pixels is a FAILURE, not success.
+
+_IMAGE_COLOR_ALIASES = {
+    "red": (192, 0, 0, 255),
+    "rauður": (192, 0, 0, 255),
+    "rauð": (192, 0, 0, 255),
+    "rautt": (192, 0, 0, 255),
+    "blue": (0, 85, 170, 255),
+    "blár": (0, 85, 170, 255),
+    "blá": (0, 85, 170, 255),
+    "blátt": (0, 85, 170, 255),
+    "green": (0, 128, 0, 255),
+    "grænn": (0, 128, 0, 255),
+    "græn": (0, 128, 0, 255),
+    "grænt": (0, 128, 0, 255),
+    "yellow": (255, 204, 0, 255),
+    "gulur": (255, 204, 0, 255),
+    "gul": (255, 204, 0, 255),
+    "gult": (255, 204, 0, 255),
+    "orange": (237, 125, 49, 255),
+    "appelsínugulur": (237, 125, 49, 255),
+    "black": (0, 0, 0, 255),
+    "svartur": (0, 0, 0, 255),
+    "svart": (0, 0, 0, 255),
+    "white": (255, 255, 255, 255),
+    "hvítur": (255, 255, 255, 255),
+    "hvít": (255, 255, 255, 255),
+    "hvítt": (255, 255, 255, 255),
+    "gray": (128, 128, 128, 255),
+    "grey": (128, 128, 128, 255),
+    "grár": (128, 128, 128, 255),
+    "purple": (112, 48, 160, 255),
+    "fjólublár": (112, 48, 160, 255),
+}
+
+_IMAGE_SHAPE_ALIASES = {
+    "rectangle": "rect",
+    "rect": "rect",
+    "box": "rect",
+    "square": "rect",
+    "frame": "frame",
+    "border": "frame",
+    "outline": "frame",
+    "rammi": "frame",
+    "ramma": "frame",
+    "circle": "circle",
+    "ellipse": "circle",
+    "oval": "circle",
+    "hringur": "circle",
+    "line": "line",
+    "lína": "line",
+    "lina": "line",
+    "arrow": "arrow",
+    "ör": "arrow",
+    "or": "arrow",
+    "highlight": "highlight",
+    "highlighter": "highlight",
+    "marker": "highlight",
+    "text": "text",
+    "label": "text",
+    "texti": "text",
+    "letur": "text",
+}
+
+_IMAGE_GEOMETRY_KEYS = ("x", "y", "x2", "y2", "width", "height", "inset", "margin", "text", "radius")
+
+
+def _image_number(value, field, default=None):
+    if value is None or value == "":
+        if default is None:
+            raise ValueError(f"{field} is required")
+        return default
+    try:
+        number = float(str(value).replace(",", "."))
+    except Exception:
+        raise ValueError(f"{field} must be a number")
+    if not math.isfinite(number):
+        raise ValueError(f"{field} must be a finite number")
+    return number
+
+
+def _image_int(value, field, default=None):
+    return int(round(_image_number(value, field, default)))
+
+
+def _image_color(value, default=(192, 0, 0, 255)):
+    if value is None or value == "":
+        return default
+    if isinstance(value, (list, tuple)):
+        parts = list(value)
+        if len(parts) in (3, 4) and all(isinstance(p, (int, float)) for p in parts):
+            rgba = tuple(max(0, min(255, int(round(float(p))))) for p in parts[:3])
+            alpha = max(0, min(255, int(round(float(parts[3]))))) if len(parts) == 4 else 255
+            return rgba + (alpha,)
+        raise ValueError("colour array must contain 3 or 4 numbers")
+    text = str(value).strip()
+    hex_match = re.fullmatch(r"#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})", text)
+    if hex_match:
+        digits = hex_match.group(1)
+        if len(digits) == 3:
+            digits = "".join(ch * 2 for ch in digits)
+        if len(digits) == 6:
+            digits += "ff"
+        return tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4, 6))
+    # Foreign-language and named colours, normalised for Unicode accents.
+    key = unicodedata.normalize("NFC", text).strip().lower()
+    if key in _IMAGE_COLOR_ALIASES:
+        return _IMAGE_COLOR_ALIASES[key]
+    raise ValueError(f"colour '{text}' is not supported (use #RRGGBB or a named colour)")
+
+
+def _image_shape(value):
+    raw = unicodedata.normalize("NFC", str(value or "").strip().lower())
+    return _IMAGE_SHAPE_ALIASES.get(raw, raw)
+
+
+def _image_rgba_for_draw(color, alpha=None):
+    if alpha is None:
+        return color
+    return (color[0], color[1], color[2], max(0, min(255, int(alpha))))
+
+
+def _image_color_family(rgb):
+    """A human colour name is a FAMILY, not one exact hex value.
+
+    The operator says "red"; a model may paint #FF0000, #C00000 or #E53935, and
+    all of them are red. Requiring one exact value was the live failure on
+    2026-11-11. An explicitly typed hex still uses the exact comparison.
+    """
+    r, g, b = (max(0, min(255, int(round(float(v))))) for v in rgb[:3])
+    if max(r, g, b) < 55:
+        return "black"
+    if min(r, g, b) > 205:
+        return "white"
+    if max(r, g, b) - min(r, g, b) < 35:
+        return "gray"
+    if r > 150 and r > g * 1.55 and r > b * 1.55:
+        return "red"
+    if b > 120 and b > r * 1.2 and b > g * 1.15:
+        return "blue"
+    if g > 90 and g > r * 1.2 and g > b * 1.15:
+        return "green"
+    if r > 175 and g > 150 and b < 130:
+        return "yellow"
+    if r > 175 and 55 < g < 175 and b < 115:
+        return "orange"
+    if r > 70 and b > 100 and b > g * 1.15:
+        return "purple"
+    return "other"
+
+
+def _image_annotation_item(op):
+    """Read ONE annotation from a nested item OR from the operation itself.
+
+    A model that puts the geometry on the `annotate` operation (rather than in a
+    nested `annotations` array) is expressing one annotation; both shapes mean the
+    same thing and both are accepted. Unknown keys are not guessed at.
+    """
+    merged = dict(op)
+    # Nested fields win only where the operation itself carries no value.
+    for key, value in op.items():
+        merged.setdefault(key, value)
+    return merged
+
+
+def _image_annotations(op):
+    raw = op.get("annotations")
+    if isinstance(raw, list) and raw:
+        items = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ValueError("an annotation entry is not an object")
+            merged = dict(item)
+            # A shape nested in `annotate` may inherit the operation's geometry
+            # only when it supplies none of its own.
+            for key in _IMAGE_GEOMETRY_KEYS:
+                if key not in merged and key in op:
+                    merged[key] = op[key]
+            items.append(merged)
+        return items
+    shape = _image_shape(op.get("kind") or op.get("shape") or op.get("type"))
+    if shape in ("annotate", "annotation"):
+        # A model that puts the geometry directly on the `annotate` operation is
+        # expressing ONE annotation. Infer only from fields that settle it; an
+        # ambiguous op is refused rather than guessed at.
+        if op.get("x2") is not None and op.get("y2") is not None:
+            shape = "line"
+        elif op.get("inset") is not None or op.get("margin") is not None:
+            shape = "frame"
+        elif op.get("width") is not None or op.get("height") is not None:
+            shape = "rect"
+        elif op.get("text"):
+            shape = "text"
+        else:
+            raise ValueError("annotate needs annotations or explicit geometry")
+        op = {**op, "kind": shape}
+    if shape not in ("rect", "frame", "circle", "line", "arrow", "highlight", "text"):
+        raise ValueError(f"annotation kind '{shape}' is not supported")
+    return [_image_annotation_item(op)]
+
+
+def _image_box(item, width, height, shape):
+    if shape == "frame":
+        inset = _image_int(item.get("inset", item.get("margin")), "inset", 0)
+        if "x" in item or "y" in item or "width" in item or "height" in item:
+            x = _image_int(item.get("x"), "x", 0)
+            y = _image_int(item.get("y"), "y", 0)
+            w = _image_int(item.get("width"), "width", width - 2 * x)
+            h = _image_int(item.get("height"), "height", height - 2 * y)
+            box = (x, y, x + w - 1, y + h - 1)
+        else:
+            inset = max(0, min(inset, max(0, min(width, height) // 2 - 1)))
+            box = (inset, inset, width - 1 - inset, height - 1 - inset)
+        return box
+    x = _image_int(item.get("x"), "x", 0)
+    y = _image_int(item.get("y"), "y", 0)
+    x2_raw = item.get("x2")
+    y2_raw = item.get("y2")
+    if x2_raw is not None and y2_raw is not None:
+        x2 = _image_int(x2_raw, "x2")
+        y2 = _image_int(y2_raw, "y2")
+        return (min(x, x2), min(y, y2), max(x, x2), max(y, y2))
+    w = _image_int(item.get("width"), "width")
+    h = _image_int(item.get("height"), "height")
+    return (x, y, x + w, y + h)
+
+
+def _image_validate_box(box, width, height, label):
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError(f"{label} has no visible area")
+    if x0 < 0 or y0 < 0 or x1 > width - 1 or y1 > height - 1:
+        # A frame may sit exactly on the final pixel; tolerate one pixel.
+        if x0 < -1 or y0 < -1 or x1 > width or y1 > height:
+            raise ValueError(f"{label} is outside the image")
+    return (
+        max(0, min(width - 1, x0)),
+        max(0, min(height - 1, y0)),
+        max(0, min(width - 1, x1)),
+        max(0, min(height - 1, y1)),
+    )
+
+
+def _image_diff(before, after, threshold=0):
+    """(mask, changedPixelCount, ratio, changedBBox) for two same-size images."""
+    from PIL import ImageChops
+
+    if before.size != after.size:
+        return None, 0, 0.0, None
+    a = before.convert("RGB") if before.mode != "RGB" else before
+    b = after.convert("RGB") if after.mode != "RGB" else after
+    diff = ImageChops.difference(a, b).convert("L")
+    if threshold > 0:
+        diff = diff.point(lambda p: 255 if p > threshold else 0)
+    hist = diff.histogram()
+    changed = int(sum(hist[1:]))
+    total = max(1, a.size[0] * a.size[1])
+    return diff, changed, changed / total, diff.getbbox()
+
+
+def _image_color_pixels(image, color, box, tolerance=24):
+    from PIL import Image, ImageChops
+
+    crop = image.crop(box).convert("RGB")
+    target = Image.new("RGB", crop.size, (color[0], color[1], color[2]))
+    diff = ImageChops.difference(crop, target).convert("L")
+    mask = diff.point(lambda p: 255 if p <= tolerance else 0)
+    return int(mask.histogram()[255])
+
+
+def _image_band_pixels(mask, width, height, thickness):
+    if mask is None:
+        return [0, 0, 0, 0]
+    binary = mask.point(lambda p: 255 if p > 0 else 0)
+    t = max(1, min(int(thickness), max(1, min(width, height) // 2)))
+    bands = [
+        (0, 0, width, t),
+        (0, height - t, width, height),
+        (0, 0, t, height),
+        (width - t, 0, width, height),
+    ]
+    return [int(binary.crop(band).histogram()[255]) for band in bands]
+
+
+def _image_font(size):
+    from PIL import ImageFont
+
+    size = max(6, min(int(size), 400))
+    for name in ("arial.ttf", "Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _image_draw_annotation(image, item):
+    """Draw ONE validated annotation. Returns the verified annotation record."""
+    from PIL import ImageDraw
+
+    width, height = image.size
+    shape = _image_shape(item.get("kind") or item.get("shape") or item.get("type"))
+    if shape == "rect" and (
+        item.get("inset") is not None or item.get("margin") is not None
+    ) and item.get("width") is None and item.get("height") is None and item.get("x2") is None:
+        # A model may use `rect` with an inset for the same frame. The inset is
+        # the unambiguous geometry; a rect with no box size and no inset is
+        # refused by `_image_box` below.
+        shape = "frame"
+    if shape not in ("rect", "frame", "circle", "line", "arrow", "highlight", "text"):
+        raise ValueError(f"annotation kind '{shape}' is not supported")
+    color = _image_color(item.get("color") or item.get("stroke") or item.get("fill"))
+    line_width = _image_int(
+        item.get("lineWidth", item.get("strokeWidth", item.get("borderWidth", item.get("thickness")))),
+        "lineWidth",
+        4,
+    )
+    if not (1 <= line_width <= max(1, min(width, height) // 2)):
+        raise ValueError("lineWidth must be between 1 and half the image")
+    before = image.copy()
+    draw = ImageDraw.Draw(image, "RGBA")
+    expected_box = None
+    if shape in ("rect", "frame", "circle", "highlight"):
+        box = _image_validate_box(_image_box(item, width, height, shape), width, height, f"{shape} box")
+        expected_box = box
+        if shape == "circle":
+            draw.ellipse(box, outline=color, width=line_width)
+        elif shape == "highlight":
+            alpha = color[3] if color[3] < 255 else 90
+            draw.rectangle(box, fill=_image_rgba_for_draw(color, alpha))
+        else:
+            draw.rectangle(box, outline=color, width=line_width)
+        # A shape may carry its own label ("rammi + ATH"). It is drawn inside the
+        # shape and included in the verified region; it is not a substitute for
+        # the shape, which is drawn first and verified on its own pixels.
+        label = str(item.get("text") or "").strip()
+        if label:
+            font = _image_font(item.get("fontSize", item.get("size")) or 16)
+            tx, ty = box[0] + 4, box[1] + 2
+            tbbox = draw.textbbox((tx, ty), label, font=font)
+            draw.text((tx, ty), label, fill=color, font=font)
+            expected_box = (
+                min(expected_box[0], tbbox[0] - 2),
+                min(expected_box[1], tbbox[1] - 2),
+                max(expected_box[2], tbbox[2] + 2),
+                max(expected_box[3], tbbox[3] + 2),
+            )
+    elif shape in ("line", "arrow"):
+        x = _image_int(item.get("x"), "x")
+        y = _image_int(item.get("y"), "y")
+        x2 = _image_int(item.get("x2"), "x2")
+        y2 = _image_int(item.get("y2"), "y2")
+        pad = line_width + 2
+        if min(x, x2) < -pad or min(y, y2) < -pad or max(x, x2) > width + pad or max(y, y2) > height + pad:
+            raise ValueError("the line is outside the image")
+        expected_box = _image_validate_box(
+            (min(x, x2) - pad, min(y, y2) - pad, max(x, x2) + pad, max(y, y2) + pad),
+            width,
+            height,
+            "line",
+        )
+        draw.line((x, y, x2, y2), fill=color, width=line_width)
+        if shape == "arrow":
+            head = max(10, line_width * 4)
+            angle = math.atan2(y2 - y, x2 - x)
+            left = (x2 - head * math.cos(angle - math.pi / 6), y2 - head * math.sin(angle - math.pi / 6))
+            right = (x2 - head * math.cos(angle + math.pi / 6), y2 - head * math.sin(angle + math.pi / 6))
+            draw.polygon([(x2, y2), left, right], fill=color)
+    else:  # text
+        text = str(item.get("text") or "").strip()
+        if not text:
+            raise ValueError("text annotation has no text")
+        x = _image_int(item.get("x"), "x", 0)
+        y = _image_int(item.get("y"), "y", 0)
+        font = _image_font(item.get("fontSize", item.get("size")) or 24)
+        try:
+            bbox = draw.textbbox((x, y), text, font=font)
+        except Exception:
+            bbox = (x, y, x + len(text) * 8, y + 20)
+        expected_box = _image_validate_box(
+            (bbox[0] - 2, bbox[1] - 2, bbox[2] + 2, bbox[3] + 2),
+            width,
+            height,
+            "text",
+        )
+        draw.text((x, y), text, fill=color, font=font)
+    diff, changed, ratio, bbox = _image_diff(before, image, 0)
+    if changed == 0:
+        raise ValueError(f"the {shape} annotation produced no visible pixels")
+    if expected_box is not None and bbox is not None:
+        tolerance = line_width + 2 if shape != "text" else 3
+        if (
+            bbox[0] < expected_box[0] - tolerance
+            or bbox[1] < expected_box[1] - tolerance
+            or bbox[2] > expected_box[2] + tolerance
+            or bbox[3] > expected_box[3] + tolerance
+        ):
+            raise ValueError(f"the {shape} annotation changed pixels outside its requested region")
+    color_verified = True
+    if shape != "highlight" and color[3] >= 128 and expected_box is not None:
+        color_verified = _image_color_pixels(image, color, expected_box, 24 if shape != "text" else 64) > 0
+        if not color_verified:
+            raise ValueError(f"the requested {shape} colour was not found in the produced image")
+    return {
+        "kind": shape,
+        "box": expected_box,
+        "lineWidth": line_width,
+        "color": "#%02X%02X%02X" % (color[0], color[1], color[2]),
+        "changedPixels": changed,
+        "changedRatio": round(ratio, 6),
+        "changedRegion": bbox,
+        "colorVerified": color_verified,
+        "diffMask": diff,
+    }
+
+
 def image_edit(workdir, sources, params, req):
     Image, ImageChops, ImageDraw, ImageFont, ImageStat = _pil()
     if not sources:
@@ -2459,9 +2890,11 @@ def image_edit(workdir, sources, params, req):
     source_hash = sha256_file(source_path)
     output_name = req.get("outputName") or params.get("outputName")
     fmt = str(params.get("format") or os.path.splitext(source_path)[1].lstrip(".") or "png").lower()
-    mimes = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff"}
+    if fmt == "jpeg":
+        fmt = "jpg"
+    mimes = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff"}
     mime = mimes.get(fmt, "image/png")
-    ext = ".jpg" if fmt == "jpeg" else "." + fmt
+    ext = ".jpg" if fmt == "jpg" else "." + fmt
     output_path = resolve_output(workdir, output_name, "image", ext)
     warnings = []
     image = Image.open(source_path)
@@ -2470,65 +2903,159 @@ def image_edit(workdir, sources, params, req):
     ops = params.get("operations") or []
     if not isinstance(ops, list) or not ops:
         return refuse("ops_required", "Provide at least one image operation.")
+    applied_annotations = []
+    visual_change_required = False
+    expected_size = image.size
+    format_explicit = bool(params.get("format"))
     for index, op in enumerate(ops):
         if not isinstance(op, dict):
             return refuse("ops_invalid", f"Operation {index + 1} is not an object.")
-        kind = str(op.get("kind") or "").lower()
-        if kind == "resize":
-            width = int(op.get("width") or image.size[0])
-            height = int(op.get("height") or image.size[1])
-            if not (1 <= width <= 12000 and 1 <= height <= 12000):
-                return refuse("size_invalid", "Resize dimensions must be between 1 and 12000 pixels.")
-            image = image.resize((width, height), Image.LANCZOS)
-        elif kind in ("crop", "cropping"):
-            x = int(op.get("x") or 0)
-            y = int(op.get("y") or 0)
-            w = int(op.get("width") or image.size[0] - x)
-            h = int(op.get("height") or image.size[1] - y)
-            if w <= 0 or h <= 0 or x + w > image.size[0] or y + h > image.size[1]:
-                return refuse("crop_invalid", "The crop rectangle is outside the image.")
-            image = image.crop((x, y, x + w, y + h))
-        elif kind == "rotate":
-            degrees = float(op.get("degrees") or 0)
-            image = image.rotate(-degrees, expand=bool(op.get("expand", True)))
-        elif kind in ("annotate", "annotation"):
-            draw = ImageDraw.Draw(image, "RGBA")
-            for ann in op.get("annotations") or []:
-                try:
-                    color = _hex_rgba(ann.get("color") or "#C00000")
-                    width = max(1, int(ann.get("width") or 4))
-                    if ann.get("kind") in ("rect", "rectangle", "highlight", "circle", "ellipse"):
-                        box = (int(ann.get("x")), int(ann.get("y")), int(ann.get("x")) + int(ann.get("width") or 10), int(ann.get("y")) + int(ann.get("height") or 10))
-                        if ann.get("kind") in ("circle", "ellipse"):
-                            draw.ellipse(box, outline=color, width=width)
-                        elif ann.get("kind") == "highlight":
-                            draw.rectangle(box, fill=color[:3] + (90,))
-                        else:
-                            draw.rectangle(box, outline=color, width=width)
-                    elif ann.get("kind") == "line":
-                        draw.line((int(ann.get("x")), int(ann.get("y")), int(ann.get("x2")), int(ann.get("y2"))), fill=color, width=width)
-                    elif ann.get("kind") == "arrow":
-                        draw.line((int(ann.get("x")), int(ann.get("y")), int(ann.get("x2")), int(ann.get("y2"))), fill=color, width=width)
-                        draw.polygon([(int(ann.get("x2")), int(ann.get("y2"))), (int(ann.get("x2")) - 10, int(ann.get("y2")) - 4), (int(ann.get("x2")) - 4, int(ann.get("y2")) - 10)], fill=color)
-                    if ann.get("text"):
-                        draw.text((int(ann.get("x")) + 4, int(ann.get("y")) + 2), str(ann.get("text")), fill=color)
-                except Exception as exc:  # noqa: BLE001
-                    warn(warnings, f"Annotation skipped: {type(exc).__name__}")
-        elif kind in ("text", "label"):
-            draw = ImageDraw.Draw(image, "RGBA")
-            x = int(op.get("x") or 0)
-            y = int(op.get("y") or 0)
-            size = int(op.get("fontSize") or 24)
-            try:
-                font = ImageFont.truetype("arial.ttf", size)
-            except Exception:
-                font = ImageFont.load_default()
-            draw.text((x, y), str(op.get("text") or ""), fill=_hex_rgba(op.get("color") or "#C00000"), font=font)
-        elif kind == "convert":
-            fmt = str(op.get("format") or fmt).lower()
-            mime = mimes.get(fmt, mime)
-        else:
-            return refuse("operation_unsupported", f"Operation {index + 1} '{kind}' is not supported by this worker.")
+        kind = _image_shape(op.get("kind") or op.get("shape") or op.get("type"))
+        try:
+            if kind == "resize":
+                width = _image_int(op.get("width"), "width", image.size[0])
+                height = _image_int(op.get("height"), "height", image.size[1])
+                if not (1 <= width <= 12000 and 1 <= height <= 12000):
+                    return refuse("size_invalid", "Resize dimensions must be between 1 and 12000 pixels.")
+                if (width, height) != image.size:
+                    visual_change_required = True
+                image = image.resize((width, height), Image.LANCZOS)
+                expected_size = image.size
+            elif kind in ("crop", "cropping"):
+                x = _image_int(op.get("x"), "x", 0)
+                y = _image_int(op.get("y"), "y", 0)
+                w = _image_int(op.get("width"), "width", image.size[0] - x)
+                h = _image_int(op.get("height"), "height", image.size[1] - y)
+                if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > image.size[0] or y + h > image.size[1]:
+                    return refuse("crop_invalid", "The crop rectangle is outside the image.")
+                visual_change_required = True
+                image = image.crop((x, y, x + w, y + h))
+                expected_size = image.size
+            elif kind == "rotate":
+                degrees = _image_number(op.get("degrees"), "degrees", 0)
+                if degrees % 360:
+                    visual_change_required = True
+                image = image.rotate(-degrees, expand=bool(op.get("expand", True)))
+                expected_size = image.size if bool(op.get("expand", True)) else image.size
+            elif kind in ("annotate", "annotation", "rect", "frame", "rectangle", "circle", "ellipse", "line", "arrow", "highlight", "text", "label"):
+                items = _image_annotations(op)
+                for item in items:
+                    record = _image_draw_annotation(image, item)
+                    applied_annotations.append(record)
+                visual_change_required = True
+            elif kind == "convert":
+                next_fmt = str(op.get("format") or fmt).lower()
+                if next_fmt == "jpeg":
+                    next_fmt = "jpg"
+                if next_fmt not in mimes:
+                    return refuse("format_unsupported", f"Image format '{next_fmt}' is not supported.")
+                format_explicit = True
+                if next_fmt != fmt:
+                    fmt = next_fmt
+                    mime = mimes.get(fmt, mime)
+                    ext = ".jpg" if fmt == "jpg" else "." + fmt
+                    output_path = resolve_output(workdir, output_name, "image", ext)
+            else:
+                return refuse("operation_unsupported", f"Operation {index + 1} '{kind}' is not supported by this worker.")
+        except ValueError as exc:
+            return refuse("annotation_invalid", f"Operation {index + 1}: {exc}. Nothing was saved.")
+    if image.size != expected_size:
+        return refuse("size_invalid", "The produced image does not have the expected dimensions.")
+    # The operator's own request is app-owned (`requestedVisual`); the worker
+    # verifies it against the actual pixels rather than trusting the model's
+    # operations. This is what makes a text label an unacceptable substitute for
+    # a requested frame.
+    requested = params.get("requestedVisual") if isinstance(params.get("requestedVisual"), dict) else {}
+    requested_shapes = {_image_shape(s) for s in requested.get("shapes", []) if str(s or "").strip()}
+    requested_colors = []
+    for value in requested.get("colors", []) or []:
+        try:
+            requested_colors.append(_image_color(value))
+        except ValueError:
+            pass
+    requested_families = [
+        unicodedata.normalize("NFC", str(value).strip().lower())
+        for value in (requested.get("colorFamilies", []) or [])
+        if str(value or "").strip()
+    ]
+    frame_inset = requested.get("frameInset")
+    frame_inset = None if frame_inset is None else _image_int(frame_inset, "frameInset", 0)
+    no_text = requested.get("noText") is True
+    text_requested = requested.get("textRequested") is True
+    applied_kinds = {record["kind"] for record in applied_annotations}
+    applied_colors = {record["color"] for record in applied_annotations}
+    if ("rect" in requested_shapes or "frame" in requested_shapes) and not ({"rect", "frame"} & applied_kinds):
+        return refuse("requested_shape_missing", "The request asked for a rectangle/frame, but no frame was drawn. Nothing was saved.")
+    for shape in requested_shapes:
+        if shape in ("rect", "frame", "circle", "line", "arrow", "highlight", "text"):
+            if shape == "rect":
+                matched = bool({"rect", "frame"} & applied_kinds)
+            elif shape == "frame":
+                matched = "frame" in applied_kinds or "rect" in applied_kinds
+            else:
+                matched = shape in applied_kinds
+            if not matched:
+                return refuse("requested_shape_missing", f"The request asked for a {shape}, but it is missing from the produced image. Nothing was saved.")
+    if text_requested and "text" not in applied_kinds:
+        return refuse("requested_shape_missing", "The request asked for a text annotation, but none was applied. Nothing was saved.")
+    if no_text and "text" in applied_kinds:
+        return refuse("unrequested_text", "The request explicitly asked for NO text, but a text annotation was applied. Nothing was saved.")
+    if requested_families:
+        # The colour request is tied to the requested shape when there is one.
+        shape_records = [
+            record
+            for record in applied_annotations
+            if not ({"rect", "frame"} & requested_shapes)
+            or record["kind"] in ("rect", "frame")
+        ]
+        applied_families = {
+            _image_color_family(_image_color(record["color"])) for record in shape_records
+        }
+        if not set(requested_families) & applied_families:
+            applied = ", ".join(sorted({record["color"] for record in shape_records})) or "none"
+            return refuse(
+                "requested_color_missing",
+                f"The requested annotation colour was not applied (applied: {applied}). Nothing was saved.",
+            )
+    elif requested_colors:
+        wanted = {"#%02X%02X%02X" % (c[0], c[1], c[2]) for c in requested_colors}
+        applied_colors = {record["color"] for record in applied_annotations}
+        if not (wanted & applied_colors):
+            applied = ", ".join(sorted(applied_colors)) or "none"
+            return refuse(
+                "requested_color_missing",
+                f"The requested annotation colour was not applied (applied: {applied}). Nothing was saved.",
+            )
+    frame_verified = None
+    if frame_inset is not None and ({"rect", "frame"} & applied_kinds):
+        # Any rectangle/frame MAY be the requested border; the inner rectangle of
+        # a callout is not. A frame is verified when at least ONE applied box
+        # changes pixels in all four outer bands. (The earlier version checked
+        # only the LAST rect/frame record, so a small callout drawn after a real
+        # border made a correct frame fail.)
+        candidates = [r for r in applied_annotations if r["kind"] in ("rect", "frame")]
+        frame_verified = False
+        for record in candidates:
+            thickness = max(6, frame_inset + record["lineWidth"] + 2)
+            band_counts = _image_band_pixels(
+                record["diffMask"], image.size[0], image.size[1], thickness
+            )
+            if all(count > 0 for count in band_counts):
+                frame_verified = True
+                break
+        if not frame_verified:
+            applied = "; ".join(
+                f"{r['kind']} {tuple(r['box'] or ())}" for r in candidates
+            ) or "none"
+            return refuse(
+                "requested_frame_missing",
+                f"The requested frame is not present near all four image edges (applied: {applied}). Nothing was saved.",
+            )
+    # A requested visual edit that changed nothing is a FAILURE. Geometry-only
+    # operations are verified by their dimensions; annotations by their pixels.
+    final_diff, final_changed, final_ratio, final_bbox = _image_diff(Image.open(source_path), image, 0)
+    if visual_change_required and final_changed == 0 and image.size == original_size:
+        return refuse("no_visual_change", "The requested edit produced no visible pixel change. Nothing was saved.")
     if image.mode in ("RGBA", "P", "LA") and fmt in ("jpg", "jpeg", "bmp"):
         background = Image.new("RGB", image.size, (255, 255, 255))
         background.paste(image, mask=image.split()[-1] if image.mode in ("RGBA", "LA") else None)
@@ -2539,20 +3066,63 @@ def image_edit(workdir, sources, params, req):
         return refuse("source_modified", "The source image changed during processing; nothing was saved.")
     check = Image.open(output_path)
     check.load()
+    check_diff, check_changed, check_ratio, check_bbox = _image_diff(
+        Image.open(source_path).convert("RGB") if image.size == original_size else Image.open(source_path).resize(image.size).convert("RGB"),
+        check.convert("RGB"),
+        0,
+    )
     checks = {
         "opens": True,
+        "sourceUnchanged": sha256_file(source_path) == source_hash,
+        "contentChanged": check_changed > 0 or image.size != original_size,
+        "annotationApplied": bool(applied_annotations),
+        "regionVerified": all(record.get("changedPixels", 0) > 0 for record in applied_annotations) if applied_annotations else True,
+        "colorVerified": all(record.get("colorVerified", True) for record in applied_annotations),
+        "frameVerified": frame_verified,
+        "textApplied": "text" in applied_kinds if text_requested else None,
         "width": check.size[0],
         "height": check.size[1],
         "format": check.format,
-        "sourceUnchanged": sha256_file(source_path) == source_hash,
+    }
+    checks = {key: value for key, value in checks.items() if value is not None}
+    facts = {
+        "width": check.size[0],
+        "height": check.size[1],
+        "format": check.format,
         "sourceWidth": original_size[0],
         "sourceHeight": original_size[1],
+        "operations": [str(op.get("kind")) for op in ops],
+        "annotations": [
+            {
+                "kind": record["kind"],
+                "box": record["box"],
+                "lineWidth": record["lineWidth"],
+                "color": record["color"],
+                "changedPixels": record["changedPixels"],
+                "changedRatio": record["changedRatio"],
+            }
+            for record in applied_annotations
+        ],
+        "changedPixels": check_changed,
+        "changedRatio": round(check_ratio, 6),
+        "changedRegion": check_bbox,
+        "requestedVisual": {
+            "shapes": sorted(requested_shapes),
+            "colors": ["#%02X%02X%02X" % (c[0], c[1], c[2]) for c in requested_colors],
+            "colorFamilies": requested_families,
+            "frameInset": frame_inset,
+            "noText": no_text,
+            "textRequested": text_requested,
+        },
+        "requestedFrameAugmented": params.get("augmentedRequestedFrame") is True,
     }
+    if params.get("augmentedRequestedFrame") is True:
+        warn(warnings, "The requested frame was completed by the application from the operator's explicit inset and colour.")
     return ok_result(
         "image.edit",
         workdir,
         [(output_path, mime)],
-        facts={"width": check.size[0], "height": check.size[1], "format": check.format, "sourceWidth": original_size[0], "sourceHeight": original_size[1], "operations": [str(op.get("kind")) for op in ops]},
+        facts=facts,
         checks=checks,
         warnings=warnings,
         source_hashes={str(sources[0].get("documentId") or "source"): source_hash},
@@ -2560,10 +3130,7 @@ def image_edit(workdir, sources, params, req):
 
 
 def _hex_rgba(value):
-    text = str(value or "#C00000").strip()
-    if re.match(r"^#[0-9a-fA-F]{6}$", text):
-        return tuple(int(text[i : i + 2], 16) for i in (1, 3, 5)) + (255,)
-    return (192, 0, 0, 255)
+    return _image_color(value)
 
 
 def image_compare(workdir, sources, params, req):

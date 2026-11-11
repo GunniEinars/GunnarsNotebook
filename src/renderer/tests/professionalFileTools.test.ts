@@ -28,6 +28,9 @@ const documents = [
 let outputs: any[] = [];
 let workerResult: any;
 let workerCalls = 0;
+let libraryWrites = 0;
+let documentAdds = 0;
+let writeNames: string[] = [];
 
 const invoke = vi.hoisted(() => vi.fn());
 const renderMock = vi.hoisted(() => vi.fn());
@@ -40,7 +43,12 @@ vi.mock('../lib/vision/render', () => ({ renderPdfPages: renderMock }));
 
 import { toolExecutor } from '../lib/toolExecutor';
 import { createChatMutationAuthority, createSystemAuthority } from '../lib/atlasRuntime/mutationAuthority';
-import { detectFileToolRequests } from '../lib/atlasRuntime/fileRequest';
+import {
+  buildFileOperationManifest,
+  describeIncompleteFileOperations,
+  detectFileToolRequests,
+  fileFollowUpObligation,
+} from '../lib/atlasRuntime/fileRequest';
 import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
 import { wasApplied } from '../lib/toolOutcome';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
@@ -63,9 +71,24 @@ function run(tool: string, args: Record<string, unknown>) {
   );
 }
 
+function runWithMessage(tool: string, args: Record<string, unknown>, message: string) {
+  return toolExecutor.execute(
+    { name: tool, args } as any,
+    {
+      ...EMPTY_CTX,
+      trustedUserMessage: message,
+      rawUserMessage: message,
+      mutationAuthority: authority([tool]),
+    } as any
+  );
+}
+
 beforeEach(() => {
   calls.length = 0;
   workerCalls = 0;
+  libraryWrites = 0;
+  documentAdds = 0;
+  writeNames = [];
   outputs = [];
   invoke.mockReset();
   renderMock.mockReset();
@@ -102,11 +125,20 @@ beforeEach(() => {
       case 'file_tools_execute':
         workerCalls += 1;
         return workerResult;
-      case 'knowledgebase:writeLibraryFile':
-        return { success: true, path: `/lib/${KB}/${args?.fileName}`, fileName: args?.fileName, bytes: 2048 };
+      case 'knowledgebase:writeLibraryFile': {
+        libraryWrites += 1;
+        const stored = writeNames[libraryWrites - 1] ?? args?.fileName;
+        return { success: true, path: `/lib/${KB}/${stored}`, fileName: stored, bytes: 2048 };
+      }
       case 'knowledgebase:addDocument':
-        outputs.push({ id: 'out-1', name: args?.name, knowledgeBaseId: KB });
-        return { id: 'out-1' };
+        documentAdds += 1;
+        outputs.push({
+          id: `out-${outputs.length + 1}`,
+          name: args?.name,
+          knowledgeBaseId: KB,
+          metadata: args?.metadata,
+        });
+        return { id: `out-${outputs.length}` };
       case 'artifact_list':
         return [];
       case 'artifact_get':
@@ -380,5 +412,214 @@ describe('the executor produces and files each format', () => {
     const res = await run('create_docx', { blocks: [{ type: 'paragraph', text: 'X' }] });
     expect(res.metadata?.notApplied).toBe(true);
     expect(workerCalls).toBe(0);
+  });
+});
+
+describe('2026-11-11 — compound file authority and revisions', () => {
+  it('authorises export_docx_pdf for a PDF copy whose Word source is only in the quoted filename', () => {
+    const message = 'Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“ og vistaðu það í verkefninu.';
+    expect(detectFileToolRequests(message).map((request) => request.tool)).toEqual(['export_docx_pdf']);
+    const grants = resolveChatMutationAuthority({
+      userMessage: message,
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    expect(grants.map((g) => g.family)).toContain('export_docx_pdf');
+    expect(grants.map((g) => g.family)).not.toContain('pdf');
+    expect(grants.map((g) => g.family)).not.toContain('docx');
+  });
+
+  it('executes the PDF copy through the real chat grant resolved from that request', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'Stöðuskýrsla – samantekt.pdf', bytes: 4096, sha256: 'pdfsha', mime: 'application/pdf', base64: 'JVBERi0xLjQK' }],
+      facts: { pageCount: 1 },
+      checks: { opened: true, textPresent: true },
+    };
+    const message = 'Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“ og vistaðu það í verkefninu.';
+    const grants = resolveChatMutationAuthority({
+      userMessage: message,
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    const auth = createChatMutationAuthority({ projectBinding: P1, projectBindingName: 'Alpha', grants });
+    const res = await toolExecutor.execute(
+      { name: 'export_docx_pdf', args: { sourceDocumentId: DOCX_DOC, outputName: 'Stöðuskýrsla – samantekt.pdf' } } as any,
+      { ...EMPTY_CTX, mutationAuthority: auth } as any
+    );
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('docx.to_pdf');
+    expect(call?.args.data.sourceDocumentIds).toEqual([DOCX_DOC]);
+  });
+
+  it('keeps every outstanding file write in the follow-up obligation', () => {
+    const message = 'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.';
+    const intent = classifyTurn(message);
+    const none = fileFollowUpObligation(message, intent, []);
+    expect(none).toContain('create_docx');
+    expect(none).toContain('export_docx_pdf');
+    expect(none).toContain('create_xlsx');
+    const afterWord = fileFollowUpObligation(message, intent, ['create_docx']);
+    expect(afterWord).toContain('export_docx_pdf');
+    expect(afterWord).toContain('create_xlsx');
+    expect(afterWord).not.toContain('`create_docx`');
+    expect(fileFollowUpObligation(message, intent, ['create_docx', 'export_docx_pdf', 'create_xlsx'])).toBe('');
+  });
+
+  it('adds an explicitly requested frame when the model supplied only text, and passes the request to the worker', async () => {
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Ljósmynd - merkt.png', bytes: 5000, sha256: 'imghash', mime: 'image/png', base64: 'iVBORw0KGgo=' }],
+      facts: { width: 800, height: 600, changedPixels: 9856 },
+      checks: {
+        opens: true,
+        sourceUnchanged: true,
+        contentChanged: true,
+        annotationApplied: true,
+        regionVerified: true,
+        colorVerified: true,
+        frameVerified: true,
+      },
+      worker: { kind: 'bundled', packaged: true },
+    };
+    const message =
+      'Merktu myndina „Ljósmynd.png“ með rauðum ramma 40 pixlum innan við jaðar hennar og textanum „ATH“ efst í vinstra horni. Vistaðu merktu myndina í verkefninu.';
+    const res = await runWithMessage(
+      'edit_image',
+      {
+        sourceDocumentId: IMG_DOC,
+        outputName: 'Ljósmynd - merkt.png',
+        operations: [{ kind: 'text', x: 10, y: 10, text: 'ATH', color: '#C00000' }],
+      },
+      message
+    );
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    const operations = call?.args.data.params.operations as any[];
+    expect(operations.some((op) => op.kind === 'frame' && op.inset === 40 && op.color === '#C00000')).toBe(true);
+    expect(call?.args.data.params.augmentedRequestedFrame).toBe(true);
+    expect(call?.args.data.params.requestedVisual).toMatchObject({ frameInset: 40, noText: false });
+    expect(call?.args.data.params.requestedVisual.shapes).toEqual(expect.arrayContaining(['rect', 'text']));
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    expect(String(res.content)).toMatch(/rammi á réttum stað/);
+    expect(String(res.content)).toMatch(/sjáanleg breyting/);
+  });
+
+  it('does not duplicate a frame the model already supplied', async () => {
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Merkt.png', bytes: 4000, sha256: 'imghash', mime: 'image/png', base64: 'iVBORw0KGgo=' }],
+      facts: { width: 800, height: 600, changedPixels: 9856 },
+      checks: { opens: true, sourceUnchanged: true, contentChanged: true, frameVerified: true },
+      worker: { kind: 'bundled', packaged: true },
+    };
+    const message = 'Merktu myndina með rauðum ramma 40 pixlum innan við jaðar hennar.';
+    await runWithMessage(
+      'edit_image',
+      {
+        sourceDocumentId: IMG_DOC,
+        operations: [{ kind: 'frame', inset: 40, color: '#C00000', lineWidth: 4 }],
+      },
+      message
+    );
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect((call?.args.data.params.operations as any[]).filter((op) => op.kind === 'frame')).toHaveLength(1);
+    expect(call?.args.data.params.augmentedRequestedFrame).toBeUndefined();
+  });
+
+  it('keeps two same-display-name revisions on distinct storage paths and reuses an identical replay', async () => {
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Merkt.png', bytes: 4000, sha256: 'imghash', mime: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUg==' }],
+      facts: { width: 800, height: 600, changedPixels: 100 },
+      checks: { opens: true, sourceUnchanged: true, contentChanged: true },
+      worker: { kind: 'bundled', packaged: true },
+    };
+    writeNames = ['Merkt.png', 'Merkt (2).png'];
+
+    const first = await run('edit_image', {
+      sourceDocumentId: IMG_DOC,
+      outputName: 'Merkt.png',
+      operations: [{ kind: 'text', x: 10, y: 10, text: 'ATH' }],
+    });
+    const second = await run('edit_image', {
+      sourceDocumentId: IMG_DOC,
+      outputName: 'Merkt.png',
+      operations: [{ kind: 'frame', inset: 20, color: '#C00000' }],
+    });
+    expect(wasApplied(first.content, first.metadata)).toBe(true);
+    expect(wasApplied(second.content, second.metadata)).toBe(true);
+    expect(outputs).toHaveLength(2);
+    expect(outputs[0].name).toBe('Merkt.png');
+    expect(outputs[1].name).toBe('Merkt.png');
+    expect(outputs[0].metadata.libraryPath).not.toBe(outputs[1].metadata.libraryPath);
+    expect(outputs[0].metadata.storedFileName).toBe('Merkt.png');
+    expect(outputs[1].metadata.storedFileName).toBe('Merkt (2).png');
+
+    const writesBeforeReplay = libraryWrites;
+    const addsBeforeReplay = documentAdds;
+    const replay = await run('edit_image', {
+      sourceDocumentId: IMG_DOC,
+      outputName: 'Merkt.png',
+      operations: [{ kind: 'frame', inset: 20, color: '#C00000' }],
+    });
+    expect(libraryWrites).toBe(writesBeforeReplay);
+    expect(documentAdds).toBe(addsBeforeReplay);
+    expect(replay.metadata?.idempotent).toBe(true);
+    expect(String(replay.content)).toMatch(/sama beiðni/);
+  });
+});
+
+describe('2026-11-11 — the app-owned file-operation manifest', () => {
+  it('separates completed, failed and pending outputs and preserves the successful files', () => {
+    const message = 'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.';
+    const requests = detectFileToolRequests(message);
+    const manifest = buildFileOperationManifest(requests, [
+      {
+        name: 'create_docx',
+        resultMetadata: {
+          documentId: 'doc-word',
+          documentIds: ['doc-word'],
+          outputName: 'Staða.docx',
+          outputNames: ['Staða.docx'],
+          storedFileNames: ['Staða.docx'],
+          workProductId: 'wp-1',
+          workProductRevision: 1,
+        },
+        resultContent: 'Búið til "Staða.docx". Staðfest: opnast.',
+      },
+      {
+        name: 'export_docx_pdf',
+        resultMetadata: { notApplied: true, isError: true },
+        resultContent: 'The source document was not found. Nothing was changed.',
+      },
+    ]);
+    expect(manifest.completed.map((entry) => entry.tool)).toEqual(['create_docx']);
+    expect(manifest.failed.map((entry) => entry.tool)).toEqual(['export_docx_pdf']);
+    expect(manifest.pending.map((entry) => entry.tool)).toEqual(['create_xlsx']);
+    expect(manifest.artifacts).toEqual([
+      { tool: 'create_docx', documentId: 'doc-word', workProductId: 'wp-1', revision: 1 },
+    ]);
+    const notice = describeIncompleteFileOperations(manifest, 'en');
+    expect(notice).toMatch(/export_docx_pdf: failed/);
+    expect(notice).toMatch(/create_xlsx: not run/);
+    expect(notice).toMatch(/The files that did succeed are saved: Staða\.docx/);
+    expect(notice).not.toMatch(/Everything|all requested files were completed/i);
+  });
+
+  it('says nothing when every requested output completed', () => {
+    const requests = detectFileToolRequests('Gerðu Word-skýrslu og vistaðu í verkefninu.');
+    const manifest = buildFileOperationManifest(requests, [
+      {
+        name: 'create_docx',
+        resultMetadata: {
+          documentId: 'doc-word',
+          documentIds: ['doc-word'],
+          outputNames: ['Staða.docx'],
+        },
+        resultContent: 'Búið til.',
+      },
+    ]);
+    expect(manifest.failed).toHaveLength(0);
+    expect(manifest.pending).toHaveLength(0);
+    expect(describeIncompleteFileOperations(manifest, 'en')).toBe('');
   });
 });

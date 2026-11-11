@@ -92,6 +92,23 @@ export function detectFileToolRequests(message: string, intent?: TurnIntent): Fi
   const formats = FORMAT_PATTERNS.filter((entry) => entry.pattern.test(own)).map((entry) => entry.format);
   if (formats.length === 0) return [];
 
+  // A SOURCE document named in quotes is not a requested OUTPUT format. The live
+  // failure: "Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“" lost the
+  // `docx` signal because `ownWords` (correctly) strips the quoted filename, so
+  // the app issued a `create_pdf` grant while the model correctly chose
+  // `export_docx_pdf` and was refused. The quoted document's extension settles
+  // that the PDF is a copy OF a Word file.
+  const sourceFormats = new Set<FileToolRequestIntent['format']>();
+  for (const value of quotedValues(text)) {
+    if (!looksLikeDocumentReference(value)) continue;
+    const ext = (/\.([a-z0-9]{2,6})$/iu.exec(value)?.[1] ?? '').toLowerCase();
+    if (ext === 'pdf') sourceFormats.add('pdf');
+    else if (ext === 'docx' || ext === 'doc') sourceFormats.add('docx');
+    else if (ext === 'xlsx' || ext === 'xls') sourceFormats.add('xlsx');
+    else if (ext === 'pptx' || ext === 'ppt') sourceFormats.add('pptx');
+    else if (['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff'].includes(ext)) sourceFormats.add('image');
+  }
+
   const wantsEdit = EDIT_VERB.test(own);
   const wantsCreate = CREATE_VERB.test(own);
   const wantsAnnotate = ANNOTATE_ANY.test(own);
@@ -146,11 +163,12 @@ export function detectFileToolRequests(message: string, intent?: TurnIntent): Fi
   }
 
   // A requested PDF copy OF a Word deliverable is a Word export, not a second
-  // independent document generation. When the operator says "copy"/"afrit"/
-  // "af henni", offer ONLY the export: a `create_pdf` beside it invites the
-  // model to build an unrelated PDF from the same text, which is not a copy of
-  // the Word file. A separate "create a PDF" request still gets create_pdf.
-  if (formats.includes('docx') && formats.includes('pdf')) {
+  // independent document generation. The Word source may be named in the
+  // operator's prose ("Word-samantekt") OR only in a quoted filename
+  // („Stöðuskýrsla.docx“), which `ownWords` removes from the instruction text.
+  // Both mean the same operation; a separate "create a PDF" request still gets
+  // create_pdf.
+  if (formats.includes('pdf') && (formats.includes('docx') || sourceFormats.has('docx'))) {
     const copyPhrase = /(?<!\p{L})(?:afrit|copy|af\s+henni|of\s+it|af\s+því)(?!\p{L})/iu.test(own);
     if (copyPhrase) {
       for (let index = requests.length - 1; index >= 0; index -= 1) {
@@ -183,14 +201,23 @@ export function fileFollowUpObligation(
   if (requests.length === 0) return '';
   const writes = requests.filter((request) => request.operation !== 'read');
   if (writes.length === 0) return '';
-  if (writes.some((request) => executedToolNames.includes(request.tool))) return '';
-  const names = writes.map((request) => `\`${request.tool}\``).join(', ');
+  // A COMPOUND request is only satisfied when EVERY requested file tool ran.
+  // Returning '' after the first create was the other half of the cross-format
+  // failure: the Word document existed, so the obligation to produce the PDF and
+  // the workbook disappeared from the follow-up.
+  const outstanding = writes.filter((request) => !executedToolNames.includes(request.tool));
+  if (outstanding.length === 0) return '';
+  const names = outstanding.map((request) => `\`${request.tool}\``).join(', ');
+  const callClause =
+    outstanding.length === 1
+      ? `Call ${names} NOW`
+      : `Call the outstanding tool(s) NOW (${names})`;
   return (
-    '\n\nThe user asked you to produce a REAL professional file, and no file has been produced yet. ' +
-    `Listing notebooks or documents is NOT the task. Call ${names} NOW with the source document ids, ` +
-    'the exact format, and the content the user supplied. If a required source, page or value is ' +
-    'genuinely missing, ask ONE focused question instead. Never guess a measurement or a position. ' +
-    'A text answer is not a file deliverable.'
+    '\n\nThe user asked you to produce REAL professional files, and these are still outstanding: ' +
+    `${names}. Listing notebooks or documents is NOT the task. ${callClause} ` +
+    'with the source document ids, the exact format, and the content the user supplied. If a ' +
+    'required source, page or value is genuinely missing, ask ONE focused question instead. ' +
+    'Never guess a measurement or a position. A text answer is not a file deliverable.'
   );
 }
 
@@ -201,4 +228,161 @@ export function annotateFollowUpObligation(
   executedToolNames: readonly string[] = []
 ): string {
   return fileFollowUpObligation(message, intent, executedToolNames);
+}
+
+// ── The app-owned operation manifest (2026-11-11) ──────────────────────────
+//
+// A compound file request is several operations. The tool results are the
+// evidence, but the final answer needs one app-owned record of what was
+// requested, what was produced, what failed and what is still pending. This is
+// bookkeeping, not a second executor: every status is read from the ONE
+// executor's metadata.
+
+export interface FileOperationExecutedCall {
+  name: string;
+  resultMetadata?: Record<string, any>;
+  resultContent?: string;
+}
+
+export type FileOperationStatus = 'completed' | 'failed' | 'pending';
+
+export interface FileOperationManifestEntry {
+  tool: string;
+  operation: string;
+  format: string;
+  status: FileOperationStatus;
+  documentIds: string[];
+  outputNames: string[];
+  storedFileNames: string[];
+  workProductId?: string;
+  workProductRevision?: number;
+  reason?: string;
+}
+
+export interface FileOperationManifest {
+  requested: Array<{ tool: string; operation: string; format: string }>;
+  completed: FileOperationManifestEntry[];
+  failed: FileOperationManifestEntry[];
+  pending: FileOperationManifestEntry[];
+  artifacts: Array<{ tool: string; documentId: string; workProductId?: string; revision?: number }>;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item ?? '')).filter(Boolean);
+}
+
+export function buildFileOperationManifest(
+  requests: readonly FileToolRequestIntent[],
+  executed: readonly FileOperationExecutedCall[]
+): FileOperationManifest {
+  const writes = requests.filter((request) => request.operation !== 'read');
+  const requested = writes.map((request) => ({
+    tool: request.tool,
+    operation: request.operation,
+    format: request.format,
+  }));
+  const entries: FileOperationManifestEntry[] = [];
+  for (const request of writes) {
+    const calls = executed.filter((call) => call.name === request.tool);
+    const call = calls[calls.length - 1];
+    const base = {
+      tool: request.tool,
+      operation: request.operation,
+      format: request.format,
+    };
+    if (!call) {
+      entries.push({ ...base, status: 'pending', documentIds: [], outputNames: [], storedFileNames: [] });
+      continue;
+    }
+    const metadata = call.resultMetadata ?? {};
+    const refused =
+      metadata.notApplied === true ||
+      metadata.isError === true ||
+      metadata.partial === true;
+    const documentIds = stringList(metadata.documentIds).length
+      ? stringList(metadata.documentIds)
+      : stringList([metadata.documentId]);
+    const outputNames = stringList(metadata.outputNames).length
+      ? stringList(metadata.outputNames)
+      : stringList([metadata.outputName]);
+    const storedFileNames = stringList(metadata.storedFileNames);
+    if (refused) {
+      entries.push({
+        ...base,
+        status: 'failed',
+        documentIds,
+        outputNames,
+        storedFileNames,
+        reason: String(call.resultContent ?? metadata.error ?? 'the operation was refused'),
+      });
+    } else {
+      entries.push({
+        ...base,
+        status: 'completed',
+        documentIds,
+        outputNames,
+        storedFileNames,
+        ...(metadata.workProductId ? { workProductId: String(metadata.workProductId) } : {}),
+        ...(Number.isFinite(Number(metadata.workProductRevision))
+          ? { workProductRevision: Number(metadata.workProductRevision) }
+          : {}),
+      });
+    }
+  }
+  return {
+    requested,
+    completed: entries.filter((entry) => entry.status === 'completed'),
+    failed: entries.filter((entry) => entry.status === 'failed'),
+    pending: entries.filter((entry) => entry.status === 'pending'),
+    artifacts: entries
+      .filter((entry) => entry.status === 'completed' && entry.documentIds.length > 0)
+      .map((entry) => ({
+        tool: entry.tool,
+        documentId: entry.documentIds[0],
+        ...(entry.workProductId ? { workProductId: entry.workProductId } : {}),
+        ...(entry.workProductRevision ? { revision: entry.workProductRevision } : {}),
+      })),
+  };
+}
+
+/** A short app-authored incomplete notice; never claims the failed step happened. */
+export function describeIncompleteFileOperations(
+  manifest: FileOperationManifest,
+  language: 'is' | 'en' = 'en'
+): string {
+  const problems = [...manifest.failed, ...manifest.pending];
+  if (problems.length === 0) return '';
+  const shortReason = (reason?: string) => {
+    const text = String(reason ?? '').replace(/\s+/g, ' ').trim();
+    return text.length > 220 ? `${text.slice(0, 220)}…` : text;
+  };
+  const produced = manifest.completed
+    .flatMap((entry) => entry.outputNames)
+    .filter(Boolean);
+  if (language === 'is') {
+    const lines = problems.map((entry) =>
+      entry.status === 'failed'
+        ? `- ${entry.tool}: mistókst${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
+        : `- ${entry.tool}: ekki búið að keyra.`
+    );
+
+    return (
+      `\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n${lines.join('\n')}\n` +
+      (produced.length
+        ? `Þær skrár sem tókust eru vistaðar: ${produced.join(', ')}.`
+        : 'Engin skrá var búin til.')
+    );
+  }
+  const lines = problems.map((entry) =>
+    entry.status === 'failed'
+      ? `- ${entry.tool}: failed${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
+      : `- ${entry.tool}: not run.`
+  );
+  return (
+    `\n\n⚠️ Not every requested file was completed:\n${lines.join('\n')}\n` +
+    (produced.length
+      ? `The files that did succeed are saved: ${produced.join(', ')}.`
+      : 'No file was created.')
+  );
 }

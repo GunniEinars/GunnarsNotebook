@@ -1,7 +1,7 @@
 {
   "kind": "one-atlas-file-tools-smoke",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
-  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_smoke_20956_1794360814067",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_smoke_4184_1794389170763",
   "checks": [
     {
       "name": "packaged worker detected",
@@ -11,32 +11,32 @@
     {
       "name": "upload pdf",
       "ok": true,
-      "detail": "ffb99ee3-0eaf-4f69-b344-afaec6f91d88"
+      "detail": "7db64c2a-8f31-47ee-86a2-70695bbf27e5"
     },
     {
       "name": "upload pdf2",
       "ok": true,
-      "detail": "ed21bdc5-01ca-4c37-bb90-72d6829da616"
+      "detail": "6fcae059-ce11-44e2-8420-b904c97cc13e"
     },
     {
       "name": "upload docx",
       "ok": true,
-      "detail": "baead2b2-57ca-4350-a3bf-71c5f8518a8a"
+      "detail": "1aecdfe6-c3d6-45a9-9ddd-57d9f559dda4"
     },
     {
       "name": "upload xlsx",
       "ok": true,
-      "detail": "8a1f8058-f879-451e-99f5-1eec52c9da70"
+      "detail": "d5520f84-7e91-470b-adac-aa5b44f63e10"
     },
     {
       "name": "upload pptx",
       "ok": true,
-      "detail": "755744cd-f3dd-4a34-ab88-fdd9cafeda9c"
+      "detail": "aa3ac838-dee1-4165-96e3-e8c5a7ff6949"
     },
     {
       "name": "upload image",
       "ok": true,
-      "detail": "2a84fbd5-8260-433d-bdfd-6e03014da0f8"
+      "detail": "c81c1682-92c8-4371-b2cb-5e129331d825"
     },
     {
       "name": "pdf.annotate produced a file",
@@ -71,12 +71,12 @@
     {
       "name": "xlsx.create produced a file",
       "ok": true,
-      "detail": "Ný kostnaðaráætlun.xlsx 8987b"
+      "detail": "Ný kostnaðaráætlun.xlsx 8989b"
     },
     {
       "name": "xlsx.edit produced a file",
       "ok": true,
-      "detail": "Breytt kostnaðaráætlun.xlsx 8870b"
+      "detail": "Breytt kostnaðaráætlun.xlsx 8871b"
     },
     {
       "name": "pptx.create produced a file",
@@ -86,7 +86,12 @@
     {
       "name": "image.edit produced a file",
       "ok": true,
-      "detail": "Merkt mynd.png 2284b"
+      "detail": "Merkt mynd.png 8680b"
+    },
+    {
+      "name": "image.edit changed real pixels and verified the frame",
+      "ok": true,
+      "detail": "{\"annotationApplied\":true,\"colorVerified\":true,\"contentChanged\":true,\"format\":\"PNG\",\"frameVerified\":true,\"height\":480,\"opens\":true,\"regionVerified\":true,\"sourceUnchanged\":true,\"width\":640}"
     },
     {
       "name": "source pdf unchanged",
@@ -176,14 +181,14 @@
     {
       "name": "production database untouched",
       "ok": true,
-      "detail": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b -> bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b"
+      "detail": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69 -> 31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
     }
   ],
   "outputs": {
     "pdf.annotate": {
       "name": "Merkt teikning.pdf",
       "bytes": 2072,
-      "sha256": "92fe1131e55d3dd13eecdaf82eda14e81fd02e2e9fb87e102558d4aa6e82fc98",
+      "sha256": "15efa519aca7de19b261b4e92281716f3df3509bc989f1ac8e41bfe8aa6e4e82",
       "facts": {
         "annotationCount": 2,
         "annotationRect": {
@@ -216,7 +221,7 @@
             "text": "Svaði"
           }
         ],
-        "outputSha256": "92fe1131e55d3dd13eecdaf82eda14e81fd02e2e9fb87e102558d4aa6e82fc98",
+        "outputSha256": "15efa519aca7de19b261b4e92281716f3df3509bc989f1ac8e41bfe8aa6e4e82",
         "page": 1,
         "pageCount": 2,
         "pageRect": {
@@ -236,7 +241,7 @@
             "width": 1190
           }
         ],
-        "sourceSha256": "6cfa95e53acb6fab95d3e8f9974a9d53c15aaba1db98406b2011768854e4821b"
+        "sourceSha256": "0302906b9512ce72fc0ec3001a888a35390b4c7b2358a9fa231aa9747b0e6a85"
       },
       "checks": {
         "annotationInsidePage": true,
@@ -259,7 +264,7 @@
     "pdf.create": {
       "name": "Skýrsla.pdf",
       "bytes": 2800,
-      "sha256": "63f0271c561d7e1d0d5cea69d8d5bf6697d7b54e481849a822bc659805cb8263",
+      "sha256": "7efbb474bb6479e669a2174e633bed4c8a1383cabd29b13eb95df0a4163f115e",
       "facts": {
         "missingTokens": [],
         "pageCount": 1,
@@ -297,7 +302,7 @@
         "samePageCount": true,
         "textCompared": true
       },
-      "elapsedMs": 580,
+      "elapsedMs": 494,
       "facts": {
         "addedPages": 0,
         "afterPageCount": 2,
@@ -335,8 +340,8 @@
       "ok": true,
       "operation": "pdf.compare",
       "sourceSha256": {
-        "ed21bdc5-01ca-4c37-bb90-72d6829da616": "3a10c4cd56f01fe5dd2d5b42a813cff53f6605a44cbb563b28ad578587752ab5",
-        "ffb99ee3-0eaf-4f69-b344-afaec6f91d88": "6cfa95e53acb6fab95d3e8f9974a9d53c15aaba1db98406b2011768854e4821b"
+        "6fcae059-ce11-44e2-8420-b904c97cc13e": "2a34a3467bc1fbbbf10a214b821d89eb62856b0e24e8223aa5ecf609ffec6ec5",
+        "7db64c2a-8f31-47ee-86a2-70695bbf27e5": "0302906b9512ce72fc0ec3001a888a35390b4c7b2358a9fa231aa9747b0e6a85"
       },
       "warnings": [],
       "worker": {
@@ -347,7 +352,7 @@
     "docx.create": {
       "name": "Ný stöðuskýrsla.docx",
       "bytes": 40366,
-      "sha256": "024d34ceb02a29de95ba2c3797189e2b33109c1aa20f47d320a58744f57e28aa",
+      "sha256": "67492c3ae9e4a1525b76021579bb2a7378b1eff015a88fbbc6a2bcf7cd3884dc",
       "facts": {
         "footer": "Stöðuskýrsla   ·   1 / 1",
         "header": "ONE ATLAS",
@@ -379,7 +384,7 @@
     "docx.edit": {
       "name": "Breytt stöðuskýrsla.docx",
       "bytes": 36724,
-      "sha256": "f93ffa9675a5c7e3a83473524ccf98ce2bb5f10eef53eb50693505d0002b438d",
+      "sha256": "21824bf2890339808b9d45c5bc8c8f6aae7607c88ea335a164bb3309c17060fe",
       "facts": {
         "footer": "",
         "header": "",
@@ -417,7 +422,7 @@
     "docx.to_pdf": {
       "name": "Stöðuskýrsla PDF.pdf",
       "bytes": 121462,
-      "sha256": "7dc55fbac2db116b3db796ece0915a93d8ee1e19e711aa1ab55c866f6cc964b1",
+      "sha256": "0a53b0a7422d9c85bef7843d337eeede39527856272956830a12e7d17435faef",
       "facts": {
         "pageCount": 1,
         "renderingEngine": "Microsoft Word"
@@ -434,8 +439,8 @@
     },
     "xlsx.create": {
       "name": "Ný kostnaðaráætlun.xlsx",
-      "bytes": 8987,
-      "sha256": "a7470c35557f02f79f0d9184d97f96797df8a88f2eca982f804647f0305789e2",
+      "bytes": 8989,
+      "sha256": "5d40ab063cd3a52e24b223ed4ebed3c274828a72088da6a33608eb4f0c988555",
       "facts": {
         "calculatedSamples": {
           "Kostnaður!A1": "Verkþáttur",
@@ -493,8 +498,8 @@
     },
     "xlsx.edit": {
       "name": "Breytt kostnaðaráætlun.xlsx",
-      "bytes": 8870,
-      "sha256": "f483b8341ac211ff9773fc6064593b4421ac8cf693b20480fc4c61c8c3009d4a",
+      "bytes": 8871,
+      "sha256": "43354e3720c601fb994b09ab4201664c67257e0cfe9d6d2331c0e8e3d991009a",
       "facts": {
         "calculatedSamples": {
           "Kostnaður!A1": "Verkþáttur",
@@ -567,7 +572,7 @@
     "pptx.create": {
       "name": "Ný kynning.pptx",
       "bytes": 31665,
-      "sha256": "0f54b58f01e7dae338af26acf2b853d337ad89a9183678ac85ae995c41213f12",
+      "sha256": "6d71564512baf52ecd64896c0d0908cca622e4f8b7b35f6b3e9054be834f1f37",
       "facts": {
         "heightInches": 7.5,
         "missingTokens": [],
@@ -601,27 +606,92 @@
     },
     "image.edit": {
       "name": "Merkt mynd.png",
-      "bytes": 2284,
-      "sha256": "6ee6110dd3863bcc55e9c8f3c9f46ce79b73cc65e5c99a7d54cb7908432ff422",
+      "bytes": 8680,
+      "sha256": "ee7cdf89411c2814a7cc76f0773bbff9e950ce8af886c2dedced1b0d174b8a00",
       "facts": {
+        "annotations": [
+          {
+            "box": [
+              24,
+              24,
+              615,
+              455
+            ],
+            "changedPixels": 12144,
+            "changedRatio": 0.039531,
+            "color": "#C00000",
+            "kind": "frame",
+            "lineWidth": 6
+          },
+          {
+            "box": [
+              40,
+              40,
+              240,
+              160
+            ],
+            "changedPixels": 2674,
+            "changedRatio": 0.008704,
+            "color": "#0055AA",
+            "kind": "rect",
+            "lineWidth": 4
+          },
+          {
+            "box": [
+              28,
+              433,
+              261,
+              454
+            ],
+            "changedPixels": 1479,
+            "changedRatio": 0.004814,
+            "color": "#C00000",
+            "kind": "text",
+            "lineWidth": 4
+          }
+        ],
+        "changedPixels": 19886,
+        "changedRatio": 0.064733,
+        "changedRegion": [
+          24,
+          24,
+          616,
+          456
+        ],
         "format": "PNG",
         "height": 480,
         "operations": [
           "resize",
+          "frame",
           "annotate",
           "text"
         ],
+        "requestedFrameAugmented": false,
+        "requestedVisual": {
+          "colors": [
+            "#C00000"
+          ],
+          "frameInset": 24,
+          "noText": false,
+          "shapes": [
+            "rect"
+          ],
+          "textRequested": false
+        },
         "sourceHeight": 600,
         "sourceWidth": 800,
         "width": 640
       },
       "checks": {
+        "annotationApplied": true,
+        "colorVerified": true,
+        "contentChanged": true,
         "format": "PNG",
+        "frameVerified": true,
         "height": 480,
         "opens": true,
-        "sourceHeight": 600,
+        "regionVerified": true,
         "sourceUnchanged": true,
-        "sourceWidth": 800,
         "width": 640
       },
       "worker": {
@@ -632,8 +702,8 @@
   },
   "production": {
     "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
-    "before": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b",
-    "after": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b"
+    "before": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69",
+    "after": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
   },
   "verified": {
     "Breytt kostnaðaráætlun.xlsx": {

@@ -96,7 +96,17 @@ function installAdapter() {
       case 'knowledgebase:listDocuments':
         return [
           { id: SOURCE, name: 'G9 - BurÃ°arveggur - teikning 001.pdf', knowledgeBaseId: KB },
-          { id: OUTPUT, name: 'Annotated - G9.pdf', knowledgeBaseId: KB },
+          {
+            id: OUTPUT,
+            name: 'Annotated - G9.pdf',
+            knowledgeBaseId: KB,
+            metadata: {
+              libraryPath: `/lib/${KB}/Annotated.pdf`,
+              bytes: 1200,
+              format: 'pdf',
+              sha256: 'abc',
+            },
+          },
         ];
       case 'file_tools_execute':
         state.workerCalls++;

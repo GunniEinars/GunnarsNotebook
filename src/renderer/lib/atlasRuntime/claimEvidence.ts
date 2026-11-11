@@ -73,6 +73,10 @@ const REF_ARG_KEYS = [
   'name',
   'subject',
   'estimateName',
+  // 2026-11-10 — a file operation names its SOURCE by id; the read-back names
+  // the new document. Both are application-resolved identities, so a claim
+  // about either can be matched to the verified write.
+  'sourceDocumentId',
 ] as const;
 
 /**
@@ -84,7 +88,8 @@ const REF_ARG_KEYS = [
  */
 export function claimRefsFromArgs(
   args: Record<string, any> | undefined,
-  resultText: string
+  resultText: string,
+  resultMetadata?: Record<string, any>
 ): string[] {
   const refs = new Set<string>();
   for (const key of REF_ARG_KEYS) {
@@ -95,6 +100,22 @@ export function claimRefsFromArgs(
     .slice(0, 400)
     .matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
     refs.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
+  }
+  // File-producing writes: the read-back carries the new document id/name and
+  // the source identity. A claim naming either is about THIS verified write.
+  for (const key of ['documentId', 'sourceDocumentId', 'sourceName']) {
+    const v = resultMetadata?.[key];
+    if (typeof v === 'string' && v.trim() && v.trim().length <= 200) refs.add(v.trim());
+  }
+  const libraryPath = resultMetadata?.libraryPath;
+  if (typeof libraryPath === 'string' && libraryPath.trim()) {
+    const base = libraryPath.split(/[\\/]/).pop();
+    if (base && base.length <= 200) refs.add(base);
+  }
+  // The composed result is app-authored and quotes the new file name first:
+  // `Created "Annotated - drawing.pdf" (PDF, …)`. Keep it bounded.
+  for (const m of String(resultText ?? '').slice(0, 400).matchAll(/"([^"\n]{3,120})"/gu)) {
+    refs.add(m[1].trim());
   }
   return [...refs];
 }

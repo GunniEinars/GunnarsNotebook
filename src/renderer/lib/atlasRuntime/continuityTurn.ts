@@ -98,9 +98,31 @@ export function isClearCue(message: string): boolean {
  */
 export function isDenialCue(message: string): boolean {
   const t = message ?? '';
-  const negated = /(?<!\p{L})(ekki|do\s+not|don['’]t|dont|never|engu\s+sinni|ekki\s+ennþá|biddu|bíð|wait)(?!\p{L})/iu.test(t);
-  if (!negated) return false;
-  return /(?<!\p{L})(framkvæm\p{L}*|framkvaem\p{L}*|apply\p{L}*|execute\p{L}*|samþykk\p{L}*|stadfest\p{L}*|staðfest\p{L}*|breyt\p{L}*|change\p{L}*|update\p{L}*|tillög\p{L}*|breyting\p{L}*)(?!\p{L})/iu.test(t);
+  const negation = /(?<!\p{L})(ekki|do\s+not|don['’]t|dont|never|engu\s+sinni|ekki\s+ennþá|biddu|bíð|wait)(?!\p{L})/iu.exec(t);
+  if (!negation) return false;
+  // Proximity matters. A word in the ANNOTATION TEXT ("ATH: Staðfesting …") or
+  // in an earlier sentence is not governed by this negation; the old whole-
+  // message scan read "Ekki breyta upprunalega skjalinu" as a denial because the
+  // quoted annotation contained "Staðfesting". Only the clause around the
+  // negation can be a denial.
+  const start = Math.max(0, (negation.index ?? 0) - 40);
+  const window = t.slice(start, (negation.index ?? 0) + 140);
+  // An EXECUTION / APPROVAL prohibition is always a denial ("ekki framkvæma
+  // breytingarnar", "do not apply it").
+  const applyVerb =
+    /(?<!\p{L})(framkvæm\p{L}*|framkvaem\p{L}*|apply\p{L}*|execute\p{L}*|samþykk\p{L}*|stadfest\p{L}*|staðfest\p{L}*)(?!\p{L})/iu;
+  if (applyVerb.test(window)) return true;
+  // 2026-11-10 — a prohibition on changing the ORIGINAL/SOURCE file is a
+  // PRESERVATION constraint, not a refusal of the requested operation. "Merktu
+  // teikninguna ... Ekki breyta upprunalega skjalinu" asks for an annotated
+  // COPY; the old rule read the trailing clause as a blanket denial and
+  // suppressed the whole turn (live DeepSeek, twice). A change prohibition is a
+  // denial only when it does not protect the original/source.
+  const changeVerb =
+    /(?<!\p{L})(breyt\p{L}*|change\p{L}*|update\p{L}*)(?!\p{L})/iu;
+  if (!changeVerb.test(window)) return false;
+  if (/(?:upprunaleg|original|source|frumeintak)/iu.test(window)) return false;
+  return true;
 }
 
 /** "forget the second item" — only when it clearly refers to proposal/draft state. */

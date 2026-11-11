@@ -145,6 +145,12 @@ function checkLine(checks: Record<string, any> | undefined): string {
     ['renderVerified', 'frágangur staðfestur skoðaður'],
     ['titleTextPresent', 'titlar á kynningu'],
     ['sourceUnchanged', 'upprunaleg skrá óbreytt'],
+    ['contentChanged', 'sjáanleg breyting'],
+    ['annotationApplied', 'merking beitt'],
+    ['regionVerified', 'merking á réttum stað'],
+    ['colorVerified', 'litur staðfestur'],
+    ['frameVerified', 'rammi á réttum stað'],
+    ['textApplied', 'texti staðfestur'],
   ];
   const passed = labels
     .filter(([key]) => checks[key] === true)
@@ -177,6 +183,9 @@ export function describeFileFacts(format: string, facts: Record<string, any> = {
   }
   if (format === 'png' || format === 'jpg' || format === 'jpeg' || format === 'webp') {
     if (Number(facts.width) && Number(facts.height)) bits.push(`${Math.round(Number(facts.width))} × ${Math.round(Number(facts.height))} px`);
+    if (Number.isFinite(Number(facts.changedPixels)) && Number(facts.changedPixels) > 0) {
+      bits.push(`${Math.round(Number(facts.changedPixels))} breyttir punktar`);
+    }
   }
   const verification = checkLine(checks);
   if (verification) bits.push(verification);
@@ -337,6 +346,10 @@ export interface FiledFile {
   mime: string;
   format: string;
   sha256: string;
+  /** The physical file name chosen by the storage writer (unique). */
+  storedFileName?: string;
+  /** An identical earlier request already produced this file. */
+  reused?: boolean;
 }
 
 interface FileOneOutputArgs {
@@ -347,15 +360,109 @@ interface FileOneOutputArgs {
   sources: ProjectFileSource[];
   facts: Record<string, any>;
   checks?: Record<string, any>;
+  /** Deterministic identity of the whole operation; a replay reuses the row. */
+  operationKey: string;
+}
+
+/** Stable JSON (object keys sorted) so a retry fingerprints the same request. */
+function stableStringify(value: unknown): string {
+  try {
+    return (
+      JSON.stringify(value, (_key, v) => {
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          const source = v as Record<string, unknown>;
+          const ordered: Record<string, unknown> = {};
+          for (const key of Object.keys(source).sort()) ordered[key] = source[key];
+          return ordered;
+        }
+        return v;
+      }) ?? ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/**
+ * The deterministic identity of a file operation.
+ *
+ * It covers the operation, the project, the ordered source documents AND their
+ * content hashes, the parameters and the requested output. A genuine replay of
+ * an unchanged source reuses the earlier document; a changed source or a changed
+ * request is a new version. Neither creates a duplicate by accident.
+ */
+export function fileOperationKey(args: {
+  operation: string;
+  projectId: string;
+  sources: ProjectFileSource[];
+  params: Record<string, unknown>;
+  outputName?: string;
+  sourceSha256?: Record<string, string>;
+}): string {
+  const sourceHashes = args.sourceSha256 ?? {};
+  const payload = stableStringify({
+    operation: args.operation,
+    projectId: args.projectId,
+    sources: args.sources.map((source) => ({
+      id: source.documentId,
+      sha256: String(sourceHashes[source.documentId] ?? ''),
+    })),
+    params: args.params,
+    outputName: String(args.outputName ?? ''),
+  });
+  return `file-op-v1:${fnv1a(payload)}`;
 }
 
 async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { error: string; partial?: string }> {
   const format = extOf(args.output.name);
+  // The requested name is the DISPLAY name. The storage writer chooses a unique
+  // physical name, so a second revision with the same display name cannot
+  // overwrite the bytes an earlier document still references.
+  const displayName = String(args.output.name ?? '').trim() || 'output';
+  let rowsBefore: any[] = [];
+  try {
+    rowsBefore = (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', args.knowledgeBaseId)) || [];
+  } catch {
+    // The read is an optimisation for replay detection. The write below still
+    // performs its own read-back; an unreadable list is not a refusal by itself.
+    rowsBefore = [];
+  }
+  const existing = rowsBefore.find((row: any) => {
+    const metadata = row?.metadata;
+    return (
+      String(metadata?.fileOperationKey ?? '') === args.operationKey &&
+      String(metadata?.projectId ?? '') === args.projectId &&
+      typeof metadata?.libraryPath === 'string' &&
+      metadata.libraryPath.trim().length > 0
+    );
+  });
+  if (existing) {
+    return {
+      name: String(existing.name ?? displayName),
+      documentId: String(existing.id ?? ''),
+      libraryPath: String(existing.metadata.libraryPath),
+      bytes: Number(existing.metadata.bytes ?? args.output.bytes),
+      mime: String(existing.metadata.mime ?? args.output.mime),
+      format: String(existing.metadata.format ?? format),
+      sha256: String(existing.metadata.sha256 ?? args.output.sha256),
+      storedFileName: String(existing.metadata.storedFileName ?? ''),
+      reused: true,
+    };
+  }
   let written: any;
   try {
     written = await ipc.knowledgebase.writeLibraryFile(
       args.knowledgeBaseId,
-      args.output.name,
+      displayName,
       args.output.base64
     );
   } catch (e: any) {
@@ -370,9 +477,9 @@ async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { err
   try {
     doc = await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
       knowledgeBaseId: args.knowledgeBaseId,
-      name: written.fileName,
+      name: displayName,
       content:
-        `${formatLabel(format)} file "${written.fileName}".\n` +
+        `${formatLabel(format)} file "${displayName}" (stored as "${written.fileName}").\n` +
         `Operation: ${args.operation}. Sources: ${sourcesLine || 'none'}.\n` +
         (factsText ? `Verified: ${factsText}.\n` : '') +
         `Source bytes: ${args.output.sha256}.`,
@@ -380,10 +487,15 @@ async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { err
       metadata: {
         generated: true,
         format,
+        displayName,
+        storedFileName: written.fileName,
         libraryPath: written.path,
         bytes: written.bytes,
         sha256: args.output.sha256,
+        mime: args.output.mime,
         operation: args.operation,
+        projectId: args.projectId,
+        fileOperationKey: args.operationKey,
         sourceDocumentIds: args.sources.map((s) => s.documentId),
         fileFacts: args.facts,
         checks: args.checks,
@@ -405,9 +517,17 @@ async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { err
   }
   try {
     const rows = (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', args.knowledgeBaseId)) || [];
-    if (!rows.some((row: any) => String(row?.id ?? '') === documentId)) {
+    const row = rows.find((candidate: any) => String(candidate?.id ?? '') === documentId);
+    if (!row) {
       return {
         error: `The file was written, but its document row was not found on read-back, so the association is NOT confirmed.`,
+        partial: written.path,
+      };
+    }
+    const recordedPath = String(row?.metadata?.libraryPath ?? '');
+    if (recordedPath !== String(written.path)) {
+      return {
+        error: `The file was written, but its document row points to "${recordedPath || 'nothing'}" instead of the new file, so the association is NOT confirmed.`,
         partial: written.path,
       };
     }
@@ -419,13 +539,15 @@ async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { err
   }
   announceKnowledgeBaseChange(documentId);
   return {
-    name: written.fileName,
+    name: displayName,
     documentId,
     libraryPath: written.path,
     bytes: Number(written.bytes ?? args.output.bytes),
     mime: args.output.mime,
     format,
     sha256: args.output.sha256,
+    storedFileName: written.fileName,
+    reused: false,
   };
 }
 
@@ -487,6 +609,14 @@ export async function runProfessionalFileOperation(
   }
   const facts = result.facts ?? {};
   const checks = result.checks ?? {};
+  const operationKey = fileOperationKey({
+    operation: args.operation,
+    projectId: args.projectId,
+    sources: args.sources,
+    params: args.params,
+    outputName: args.outputName,
+    sourceSha256: result.sourceSha256,
+  });
 
   // Independent render QA for a PDF: the worker verified the bytes, and the
   // app renders the OUTPUT back with the same pdfjs pipeline the vision layer
@@ -525,6 +655,7 @@ export async function runProfessionalFileOperation(
       sources: args.sources,
       facts,
       checks,
+      operationKey,
     });
     if ('error' in saved) {
       return {
@@ -578,8 +709,15 @@ export async function runProfessionalFileOperation(
   const sizeText = filed
     .map((f) => `"${f.name}" (${formatLabel(f.format)}, ${kbOf(f.bytes)} KB)`)
     .join(', ');
+  const reusedCount = filed.filter((f) => f.reused).length;
+  const reusedAll = reusedCount > 0 && reusedCount === filed.length;
+  const openingText = reusedAll
+    ? 'Þegar búið til (sama beiðni; engin tvítekning var stofnuð):'
+    : reusedCount > 0
+      ? 'Búið til/endurnýtt:'
+      : 'Búið til';
   const content =
-    `Búið til ${sizeText}. ` +
+    `${openingText} ${sizeText}. ` +
     (factsText ? `Staðfest: ${factsText}. ` : '') +
     `Vistað í skjalasafn verkefnisins (Document ID: ${filed
       .map((f) => f.documentId)
@@ -595,6 +733,7 @@ export async function runProfessionalFileOperation(
       documentIds: filed.map((f) => f.documentId),
       outputName: filed[0]?.name,
       outputNames: filed.map((f) => f.name),
+      storedFileNames: filed.map((f) => f.storedFileName),
       format: primaryFormat,
       libraryPath: filed[0]?.libraryPath,
       bytes: filed.reduce((sum, f) => sum + f.bytes, 0),
@@ -602,6 +741,9 @@ export async function runProfessionalFileOperation(
       fileFacts: facts,
       checks,
       operation: args.operation,
+      fileOperationKey: operationKey,
+      idempotent: reusedAll,
+      reusedDocumentIds: filed.filter((f) => f.reused).map((f) => f.documentId),
       worker: result.worker,
       ...('artifactId' in workProduct
         ? {

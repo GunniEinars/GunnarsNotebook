@@ -1,8 +1,11 @@
-# ONE ATLAS professional file tools (2026-11-10)
+# ONE ATLAS professional file tools (2026-11-10; corrected 2026-11-11)
 
-**Status:** implemented, native-accepted and live DeepSeek-accepted on an isolated data root.
-Installed production remains `3.79.42-rc.1`; the integrated candidate is `3.79.44-rc.1` and is
-**not installed**. This is a builder acceptance, not an independent review.
+**Status:** implemented and native/live DeepSeek-accepted on an isolated data root. The integrated
+candidate `3.79.44-rc.1` was installed by the owner on 2026-11-11 and the cross-page acceptance
+passed. Real installed-app acceptance then exposed three file-workflow defects — image annotation
+with no pixel change, same-name output overwrite, and a compound Word+PDF+Excel request that
+produced nothing — which are corrected in the development tree described at the end of this
+document. This is a builder acceptance, not an independent review.
 
 ## The contract
 
@@ -184,6 +187,100 @@ node .e2e-tauri/one-atlas-file-tools-live.mjs
   byte-identical.
 - `live-deepseek-file-tools.json` — 39/39, real `deepseek-flash`, five-turn file matrix plus
   cross-format, Work Products, restart persistence.
+
+## 2026-11-11 — post-install file-workflow corrections
+
+Installed-app acceptance exposed three real defects. They are corrected here without a second
+worker, store, executor or authority system.
+
+### Image annotation — actual pixels, requested geometry
+
+**Root cause.** The worker read one spelling of an annotation (`annotations[]` with `kind`), silently
+skipped an item it did not understand, and used the same `width` field as BOTH the rectangle size
+and the stroke thickness. A model that put the geometry on the `annotate` operation (or used
+`type`/`shape`, `frame`, or a missing field) drew nothing, and the worker still returned
+`ok: true`; a rectangle with `width: 720` also became a 720-pixel-thick stroke. The app had no
+pixel verification, so the failure surfaced as "the red frame is missing" or a byte-identical copy
+Atlas narrated as marked.
+
+**Correction.**
+
+- `image.edit` reads a shape from `kind`/`shape`/`type`, from nested `annotations[]` OR from the
+  operation's own geometry, and accepts `frame`/`border`/`box`/`rect`, `circle`/`ellipse`,
+  `line`, `arrow`, `highlight`, `text`/`label`.
+- `width`/`height` size the box; `lineWidth`/`strokeWidth`/`borderWidth` set the stroke (default 4).
+  `frame` uses `inset` from each image edge; explicit x/y/width/height are also accepted.
+- Unknown shapes, missing geometry, an invisible annotation, a colour that cannot be parsed, a
+  changed pixel outside the annotation's own region, and an annotate/text operation that changed
+  no pixels are **refusals** (`annotation_invalid`, `no_visual_change`), never success.
+- The operator's own request is read by `atlasRuntime/imageEditRequest.ts` into a bounded
+  `requestedVisual` (shape families, colours, explicit inset, NO-text), passed to the worker as
+  app-owned verification input. The worker refuses a text label as a substitute for a requested
+  frame, refuses a frame that does not reach all four requested edges, and verifies the requested
+  colour exists in the produced pixels. When the operator specified a frame and inset but the model
+  omitted it, the app completes that explicit frame deterministically and reports it.
+- Verified facts now include `contentChanged`, `annotationApplied`, `regionVerified`,
+  `colorVerified`, `frameVerified`, changed pixels and the changed region; the app-written receipt
+  prints them.
+
+### Same-display-name revisions — unique storage identity
+
+**Root cause.** `knowledgebase_write_library_file` wrote `library/<kbId>/<sanitised name>` with
+`std::fs::write`, which overwrites. Two image revisions both requested
+"Ljósmynd - merkt.png"; the second replaced the bytes the first document row and its Work Product
+revision still referenced. The display name was being used as the storage identity.
+
+**Correction.** `write_unique_library_file` reserves a name with `create_new(true)` and writes the
+bytes there: `name.ext`, then `name (2).ext`, and so on. It never overwrites, and the returned
+`fileName` is the actual stored name. The requested name remains the document's DISPLAY name; the
+document row records `displayName`, `storedFileName` and the real `libraryPath`, and the filing path
+reads the row back and refuses to claim an association if the path does not match. File operations
+also carry a deterministic `fileOperationKey` (operation + project + ordered source ids and hashes +
+parameters + output name); an identical replay reuses the existing document and creates no duplicate
+row or revision.
+
+### Compound Word + PDF + Excel — one turn, one grant per output
+
+**Root cause (two defects).**
+
+1. **Authority.** `detectFileToolRequests` strips quoted spans from the instruction (correctly — a
+   quoted document is not an instruction). The live request
+   `Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“` therefore lost the `.docx` signal,
+   authorised `create_pdf`, and the model's correct `export_docx_pdf` call was refused with
+   `NO_MATCHING_GRANT`. A Word source named only in a quoted filename now counts as the SOURCE of
+   the PDF copy: the request earns an `export_docx_pdf` grant and does not earn a `create_docx`
+   grant merely because the source file is a `.docx`.
+2. **Loop entry and obligation.** The tool follow-up loop only ran when the first model leg had
+   executed a tool. A prose answer therefore ended the turn and the follow-up — the step that
+   actually creates files — never ran. The obligation also disappeared after the first create, so
+   the PDF and workbook were dropped. `toolLoopNeedsFollowUp()` now enters on an outstanding file
+   request even with zero executed tools, the compound request gets one step per requested file
+   (bounded to six), and the follow-up always names the still-outstanding tools. A created DOCX is
+   offered to the export follow-up by id.
+
+The turn now records an app-owned `fileOperationManifest` (requested / completed / failed / pending
+/ artifact references) from the executor's metadata. A partial turn appends a notice naming the
+exact failed and unrun steps while stating which produced files are saved; it never reports the
+whole request as successful.
+
+### Verification status for this correction
+
+- Real worker tests (`imageEditWorker.test.ts`) prove: red frame at 40 px inset changes the pixels
+  on all four edges, the requested colour is present, a text label alone is refused, a central
+  rectangle is refused for a requested border, a no-op/invalid annotation is refused, `width` is no
+  longer a stroke, and the source hash is unchanged.
+- Unit tests prove the quoted-source grant, the compound obligation, the loop-entry decision, the
+  manifest split and the same-name revision/replay storage contract.
+- Rust tests prove the storage writer never overwrites an existing name and stays inside its folder.
+- Schema reconciliation: the production database and the verified pre-3.79.44 backup both report
+  **82 `sqlite_master` tables = 81 user tables + `sqlite_sequence`**, schema 45, `integrity_check`
+  ok and 0 foreign-key violations. The earlier "81 vs 82" difference was this counting convention,
+  not a structural change.
+- Native + genuine DeepSeek acceptance is recorded in
+  `docs/acceptance-evidence/2026-11-11-file-workflow-corrections/`: live file tools **39/39**
+  (including the verified red-frame image and the one-turn Word+PDF+Excel request), packaged-worker
+  smoke **36/36**, artifact-version integrity **17/17** across a restart, full renderer
+  **9,761 passed / 0 failed**, Rust **848 passed / 0 failed / 13 ignored**, production DB unchanged.
 
 ## Limitations
 

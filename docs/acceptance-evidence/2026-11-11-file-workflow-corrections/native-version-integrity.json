@@ -1,0 +1,118 @@
+{
+  "kind": "one-atlas-file-version-integrity",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_versions_39664_1794390847030",
+  "checks": [
+    {
+      "name": "first and second writes have distinct paths",
+      "pass": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_versions_39664_1794390847030\\library\\0460d026-6e62-4e63-9127-b65d64065ca4\\Merkt.png | C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_versions_39664_1794390847030\\library\\0460d026-6e62-4e63-9127-b65d64065ca4\\Merkt (2).png"
+    },
+    {
+      "name": "the stored names are unique while the display name is constant",
+      "pass": true,
+      "detail": "Merkt.png | Merkt (2).png"
+    },
+    {
+      "name": "first bytes are intact",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "second bytes are intact",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "two document rows exist with the same display name",
+      "pass": true,
+      "detail": "82443816-ccc1-43ed-9984-ffb4dcccdf5c | 9242badc-6d99-4803-952f-0caf79ce56ec"
+    },
+    {
+      "name": "each document row points at its own physical file",
+      "pass": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_versions_39664_1794390847030\\library\\0460d026-6e62-4e63-9127-b65d64065ca4\\Merkt.png | C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_versions_39664_1794390847030\\library\\0460d026-6e62-4e63-9127-b65d64065ca4\\Merkt (2).png"
+    },
+    {
+      "name": "neither referenced file is missing",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "the Work Product has two revisions",
+      "pass": true,
+      "detail": "2"
+    },
+    {
+      "name": "revision 1 still cites document 1",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "revision 2 cites document 2",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "both document rows survive the restart",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "both stored files survive the restart with their original bytes",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "the Work Product and both revisions survive the restart",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "the first revision still cites the first document after restart",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "schema table inventory is 82 total / 81 user + sqlite_sequence",
+      "pass": true,
+      "detail": "{\"totalTables\":82,\"userTables\":81,\"internal\":[\"sqlite_sequence\"],\"userVersion\":45,\"integrity\":\"ok\"}"
+    },
+    {
+      "name": "isolated database integrity is ok",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "production database untouched",
+      "pass": true,
+      "detail": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69 -> 31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
+    }
+  ],
+  "artifact": {
+    "id": "art_3edf9de5-d186-4884-a2c1-1a80218c7887",
+    "revisions": [
+      "rev_db2c59da-b054-4a38-b072-3c71ff1ffdb5",
+      "rev_d33cc41b-1994-49ee-9a22-0879fcc7a4a3"
+    ]
+  },
+  "schema": {
+    "totalTables": 82,
+    "userTables": 81,
+    "internal": [
+      "sqlite_sequence"
+    ],
+    "userVersion": 45,
+    "integrity": "ok"
+  },
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69",
+    "after": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
+  },
+  "finishedAt": "2026-11-11T09:54:19.733Z",
+  "assertions": {
+    "total": 17,
+    "failed": 0
+  }
+}

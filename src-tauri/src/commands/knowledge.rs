@@ -3939,6 +3939,35 @@ pub async fn knowledgebase_semantic_search(
 mod tests {
     use super::*;
 
+    /// 2026-11-11 — repeated same-name outputs must not overwrite earlier bytes.
+    /// The reported failure: two image revisions both stored as
+    /// "Ljósmynd - merkt.png"; the second replaced the first while both document
+    /// rows pointed at that path. The display name is not a storage identity.
+    #[test]
+    fn library_write_never_overwrites_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("gn-library-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = write_unique_library_file(&dir, "Ljósmynd - merkt.png", b"first").unwrap();
+        let second = write_unique_library_file(&dir, "Ljósmynd - merkt.png", b"second").unwrap();
+        assert_ne!(first.0, second.0);
+        assert_eq!(std::fs::read(&first.0).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second.0).unwrap(), b"second");
+        assert_eq!(first.1, "Ljósmynd - merkt.png");
+        assert_eq!(second.1, "Ljósmynd - merkt (2).png");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn library_write_stays_inside_its_own_folder() {
+        let dir = std::env::temp_dir().join(format!("gn-library-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, name) = write_unique_library_file(&dir, "../../escape.png", b"x").unwrap();
+        assert_eq!(path.parent(), Some(dir.as_path()));
+        assert!(!name.contains('/') && !name.contains('\\'));
+        assert!(path.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The Notebook DOCX extractor used to scan for `"<w:t"`, which also matches
     /// `<w:tblPr>`, `<w:tblStyle>`, `<w:tcPr>` and `<w:rPr>`. On a table-bearing
     /// document the stored text was the visible paragraph plus raw OOXML, and
@@ -6494,15 +6523,60 @@ pub(crate) fn sanitize_library_file_name(raw: &str) -> String {
     }
 }
 
+/// Choose a UNIQUE file name and write the bytes there.
+///
+/// A library file is referenced by a document row and by Work Product revisions.
+/// Overwriting `name.ext` because a later operation used the same display name
+/// silently changed the bytes an earlier revision still points at. The display
+/// name is not a storage identity: the first writer gets `name.ext`, the next
+/// `name (2).ext`, and so on. `create_new(true)` reserves the name atomically, so
+/// two concurrent writers cannot both choose it.
+fn write_unique_library_file(
+    dir: &std::path::Path,
+    requested_name: &str,
+    bytes: &[u8],
+) -> Result<(std::path::PathBuf, String), String> {
+    use std::io::Write;
+
+    let base = sanitize_library_file_name(requested_name);
+    let (stem, ext) = match base.rfind('.') {
+        Some(index) if index > 0 => (&base[..index], &base[index..]),
+        _ => (base.as_str(), ""),
+    };
+    for index in 1..=999u32 {
+        let suffix = if index == 1 { String::new() } else { format!(" ({})", index) };
+        let available = 120usize.saturating_sub(ext.chars().count() + suffix.chars().count());
+        let safe_stem: String = stem.chars().take(available.max(1)).collect();
+        let name = format!("{}{}{}", safe_stem, suffix, ext);
+        let path = dir.join(&name);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Failed to reserve the document file: {}", error)),
+        };
+        if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("Failed to write document: {}", error));
+        }
+        return Ok((path, name));
+    }
+    Err("Too many files with this name already exist in the notebook library.".to_string())
+}
+
 /// Write a generated document (PDF/DOCX/XLSX/MD) into the notebook's managed
 /// library folder and return its absolute path.
 ///
-/// Layout: `{app_data_dir}/library/{knowledge_base_id}/{file_name}`
+/// Layout: `{app_data_dir}/library/{knowledge_base_id}/{unique_file_name}`
 ///
 /// Bytes arrive base64-encoded because the IPC boundary is JSON — the same
 /// approach `extract_file_content_base64` already uses for uploads. The caller
 /// is expected to follow up with `knowledgebase_add_document` so the document is
-/// searchable; this command only owns the file on disk.
+/// searchable; this command only owns the file on disk. It NEVER overwrites an
+/// existing file: a distinct document/revision keeps a distinct storage identity.
 #[command]
 pub fn knowledgebase_write_library_file(
     app: tauri::AppHandle,
@@ -6531,15 +6605,12 @@ pub fn knowledgebase_write_library_file(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create library folder: {}", e))?;
 
-    let safe_name = sanitize_library_file_name(&file_name);
-    let path = dir.join(&safe_name);
-
-    std::fs::write(&path, &bytes).map_err(|e| format!("Failed to write document: {}", e))?;
+    let (path, stored_name) = write_unique_library_file(&dir, &file_name, &bytes)?;
 
     Ok(serde_json::json!({
         "success": true,
         "path": path.to_string_lossy(),
-        "fileName": safe_name,
+        "fileName": stored_name,
         "bytes": bytes.len(),
     }))
 }

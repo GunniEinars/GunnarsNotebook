@@ -306,13 +306,22 @@ async function main() {
       ],
     }, 'Ný kynning.pptx');
 
-    await run('image.edit', ['image'], {
+    const imageEdit = await run('image.edit', ['image'], {
+      requestedVisual: { shapes: ['rect'], colors: ['#C00000'], frameInset: 24 },
       operations: [
         { kind: 'resize', width: 640, height: 480 },
-        { kind: 'annotate', annotations: [{ kind: 'rect', x: 40, y: 40, width: 200, height: 120, color: '#C00000', text: 'ATH' }] },
-        { kind: 'text', x: 30, y: 500, text: 'Merkt af ONE ATLAS', fontSize: 28 },
+        { kind: 'frame', inset: 24, color: '#C00000', lineWidth: 6 },
+        { kind: 'annotate', annotations: [{ kind: 'rect', x: 40, y: 40, width: 200, height: 120, color: '#0055AA', lineWidth: 4, text: 'ATH' }] },
+        { kind: 'text', x: 30, y: 430, text: 'Merkt af ONE ATLAS', fontSize: 24 },
       ],
     }, 'Merkt mynd.png');
+    check(
+      'image.edit changed real pixels and verified the frame',
+      imageEdit?.res?.checks?.contentChanged === true &&
+        imageEdit?.res?.checks?.frameVerified === true &&
+        Number(imageEdit?.res?.facts?.changedPixels ?? 0) > 0,
+      JSON.stringify(imageEdit?.res?.checks),
+    );
 
     // Source preservation.
     for (const [key, path] of Object.entries(fixtures)) {

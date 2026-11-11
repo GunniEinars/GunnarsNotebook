@@ -337,6 +337,10 @@ import {
   readRequestedTaskFields,
 } from './atlasRuntime/taskRequestedFields';
 import { projectWriteAuthorityOf, verdictForProjectTarget } from './atlasRuntime/projectWriteAuthority';
+import {
+  augmentImageOperations,
+  parseImageEditExpectation,
+} from './atlasRuntime/imageEditRequest';
 import { appLog, appWarn } from '../store/useLogStore';
 // Phase B — start a supervised workflow without creating a dependency cycle:
 // the engine imports the executor; this bridge only holds a registered handler.
@@ -881,6 +885,26 @@ async function handleProfessionalFileTool(
   } else if (toolName === 'edit_image') {
     params.format = args.format;
     params.operations = args.operations ?? [];
+    // The operator's own request is the verification target. It is app-owned,
+    // never a model argument: a model that responds to "red frame" with only a
+    // text label must not be able to satisfy the request.
+    const userMessage = String(context?.trustedUserMessage ?? context?.rawUserMessage ?? '').trim();
+    if (userMessage) {
+      const expectation = parseImageEditExpectation(userMessage);
+      if (expectation.matched) {
+        const completed = augmentImageOperations(params.operations, expectation);
+        params.operations = completed.operations;
+        params.requestedVisual = {
+          shapes: expectation.shapes,
+          colors: expectation.colors,
+          colorFamilies: expectation.colorFamilies,
+          ...(expectation.frameInset !== undefined ? { frameInset: expectation.frameInset } : {}),
+          noText: expectation.noText,
+          textRequested: expectation.textRequested,
+        };
+        if (completed.augmented) params.augmentedRequestedFrame = true;
+      }
+    }
   } else {
     return fileRefusal('That file operation is not supported.', 'operation_unsupported');
   }
@@ -10265,14 +10289,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
             // File the Markdown as the searchable source so RAG can still read it,
             // with the real file path in metadata for the library panel to open.
+            // `written.fileName` is a UNIQUE storage identity; the requested
+            // `fileName` remains the display name, so a repeat never overwrites
+            // the bytes an earlier document/revision still references.
             const doc = await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
               knowledgeBaseId: kbId,
-              name: written.fileName,
+              name: fileName,
               content: docBody,
               type: 'text/markdown',
               metadata: {
                 generated: true,
                 format,
+                displayName: fileName,
+                storedFileName: written.fileName,
                 libraryPath: written.path,
                 bytes: written.bytes,
                 createdAt: Date.now(),
@@ -10286,8 +10315,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             });
 
             const kb = Math.max(1, Math.round(written.bytes / 1024));
+            const storedNote =
+              written.fileName && written.fileName !== fileName
+                ? ` (stored as ${written.fileName})`
+                : '';
             return {
-              content: `Created ${written.fileName} (${format.toUpperCase()}, ${kb} KB) in the notebook library.`,
+              content: `Created ${fileName}${storedNote} (${format.toUpperCase()}, ${kb} KB) in the notebook library.`,
               metadata: { libraryPath: written.path, format, documentId: (doc as any)?.id },
             };
           } catch (e: any) {

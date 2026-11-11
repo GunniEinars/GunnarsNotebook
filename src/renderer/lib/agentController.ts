@@ -206,7 +206,11 @@ import {
   confirmedExecutionArgs,
   type PendingDestructiveProposal,
 } from './atlasRuntime/confirmationTarget';
-import { detectFileToolRequests } from './atlasRuntime/fileRequest';
+import {
+  buildFileOperationManifest,
+  describeIncompleteFileOperations,
+  detectFileToolRequests,
+} from './atlasRuntime/fileRequest';
 import { fileIntakeInstruction, parseFileIntake } from './atlasRuntime/fileIntake';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation authority. ONE chat-origin
 // authority is created per user turn (with EMPTY grants at 2b-1, so every
@@ -356,6 +360,7 @@ import {
   TOOL_LOOP_TIME_BUDGET_MS,
   proposalFollowUpObligation,
   proposalToolChoiceForFollowUp,
+  toolLoopNeedsFollowUp,
   toolsForProposalFollowUp,
 } from './atlasRuntime/toolLoop';
 import {
@@ -6134,7 +6139,20 @@ export class AgentController {
       // this only allows the app to ISSUE the remaining file steps.
       const fileWriteCount = fileWorkRequests.filter((request) => request.operation !== 'read').length;
       const LOOP_TIME_BUDGET_MS =
-        fileWriteCount > 1 ? 240_000 : TOOL_LOOP_TIME_BUDGET_MS;
+        fileWriteCount > 1 ? 360_000 : TOOL_LOOP_TIME_BUDGET_MS;
+      // A compound request needs one step per requested file, plus room for a
+      // listing/corrective step. Keep the loop bounded, but do not let the
+      // three-step default starve the third file.
+      const maxToolIterations = Math.min(
+        6,
+        Math.max(MAX_TOOL_ITERATIONS, fileWriteCount + 2)
+      );
+      const hasOutstandingFileRequest = () =>
+        fileWorkRequests.some(
+          (request) =>
+            request.operation !== 'read' &&
+            !executedToolCalls.some((call) => call.name === request.tool)
+        );
       const loopStartedAt = Date.now();
       let iteration = 0;
       // ONE bounded corrective attempt when a task-plan turn returns neither the
@@ -6147,7 +6165,16 @@ export class AgentController {
       let fileFollowUpRetried = false;
       const toolResultsForLoop = confirmParts; // Results from the initial execution
 
-      while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0 && !signal?.aborted) {
+      // A compound FILE request is owed its files even when the first model leg
+      // produced NO tool call at all. The old `executedToolCalls.length > 0`
+      // guard meant a prose answer ended the turn and the follow-up (the step
+      // that actually creates the files) never ran — measured live 2026-11-10,
+      // the Word+PDF+Excel turn created nothing.
+      while (
+        iteration < maxToolIterations &&
+        (executedToolCalls.length > 0 || hasOutstandingFileRequest()) &&
+        !signal?.aborted
+      ) {
         if (Date.now() - loopStartedAt > LOOP_TIME_BUDGET_MS) {
           appWarn('[Atlas]', 'Tool follow-up loop reached its time budget', {
             iteration,
@@ -6232,7 +6259,14 @@ export class AgentController {
         );
         const retrievalNeedsFollowUp =
           hasListResult || hasEvidenceRead || insufficientEvidence || outstandingProposal || reconciliationNeedsFollowUp;
-        if ((!retrievalNeedsFollowUp && !outstandingFileWrite) || (hasCreateResult && !outstandingFileWrite)) break;
+        if (
+          !toolLoopNeedsFollowUp({
+            executedToolCount: executedToolCalls.length,
+            hasOutstandingFileRequest: outstandingFileWrite,
+            retrievalNeedsFollowUp,
+            hasCreateResult,
+          })
+        ) break;
 
         iteration++;
         console.log(`[AgentController] Tool iteration ${iteration}: checking for follow-up`);
@@ -6392,9 +6426,14 @@ User's original request: "${message}"`;
           // every source, project, lifecycle and verification check.
           const fileFollowUpTools =
             outstandingFileTools.length > 0
-              ? cloudNativeTools.filter((tool) =>
-                  outstandingFileTools.includes(tool.function?.name ?? '')
-                )
+              ? cloudNativeTools.filter((tool) => {
+                  const name = tool.function?.name ?? '';
+                  // The outstanding file tools, plus the read-only document
+                  // listing a follow-up may need to resolve a source name. The
+                  // listing cannot satisfy the obligation, so the loop keeps the
+                  // requested writes outstanding.
+                  return outstandingFileTools.includes(name) || name === 'list_project_documents';
+                })
               : [];
           const followUpNativeTools =
             fileFollowUpTools.length > 0
@@ -7302,6 +7341,37 @@ User's original request: "${message}"`;
       correctionNotes.push(note);
     }
 
+    // ── App-owned file-operation manifest ────────────────────────────────────
+    //
+    // A compound request is several operations. Each tool result is evidence,
+    // but the turn needs one honest record of what was requested, produced,
+    // refused and left pending. It is built from the executor's metadata only:
+    // model prose cannot add a completed file, and a failed step keeps the
+    // successful artifacts visible instead of hiding them behind a blanket
+    // success. Built AFTER the claim check so its own app-authored notice is not
+    // mistaken for a model claim.
+    const fileOperationManifest =
+      fileWorkRequests.length > 0
+        ? buildFileOperationManifest(
+            fileWorkRequests,
+            executedToolCalls.map((call) => ({
+              name: call.name,
+              resultMetadata: call.resultMetadata as Record<string, any> | undefined,
+              resultContent: call.resultContent,
+            }))
+          )
+        : undefined;
+    if (fileOperationManifest) {
+      const incompleteNotice = describeIncompleteFileOperations(
+        fileOperationManifest,
+        turnIntent.language === 'is' ? 'is' : 'en'
+      );
+      if (incompleteNotice) {
+        yield incompleteNotice;
+        fullContent += incompleteNotice;
+      }
+    }
+
     const response: AgentResponse = {
       content: fullContent,
       agentName: 'Atlas',
@@ -7357,6 +7427,9 @@ User's original request: "${message}"`;
           : {}),
         // What the app verified, so a later turn can check a claim against it.
         ...(appliedWrites.length ? { appliedWrites } : {}),
+        // The requested/produced/failed/pending file operations for this turn.
+        // It is application truth, never parsed from model prose.
+        ...(fileOperationManifest ? { fileOperationManifest } : {}),
         // Verified file facts are carried from the applied tool result, never
         // parsed from model prose. The chat and a later turn can rely on them.
         ...(verifiedFileFacts.length ? { verifiedFileFacts } : {}),

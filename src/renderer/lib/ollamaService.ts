@@ -638,13 +638,18 @@ export class OllamaService {
       const duration = Date.now() - startTime;
       console.log(`[OllamaService] Model ${model} is now warm and ready (${duration}ms)`);
 
-      // Log warmup metrics
+      // Log warmup metrics. A startup warmup is a real local generation, but it
+      // is NOT a chat request: recording it as `request_type: 'chat'` made a
+      // cloud-only acceptance run show a local `llamacpp/qwen3.5:4b` row and
+      // look like a silent cloud-to-local fallback. `warmup` keeps the ledger
+      // truthful without hiding the call.
       logRequestMetrics({
         model,
         numCtx: STANDARD_NUM_CTX,
         ttftMs: duration,
         totalLatencyMs: duration,
-        isJob: false,
+        isJob: true,
+        requestType: 'warmup',
         timestamp: new Date().toISOString(),
       });
 

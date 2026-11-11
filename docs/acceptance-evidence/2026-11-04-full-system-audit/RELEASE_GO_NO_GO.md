@@ -119,7 +119,7 @@ Only then can a candidate be built. Even a GO does **not** authorise installing 
 
 ## P1-01 closeout addendum (2026-11-04)
 
-**P1-01 status: CLOSED LOCALLY.** The local commit ix(atlas): bind Telegram approvals to
+**P1-01 status: CLOSED LOCALLY.** The local commit  ix(atlas): bind Telegram approvals to
 authorized identities fixes the finding and is **not installed, tagged or pushed**. Original audit
 text above is preserved.
 

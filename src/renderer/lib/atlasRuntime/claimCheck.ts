@@ -135,6 +135,13 @@ export function isWriteTool(name: string): boolean {
 export function writeFamilyOf(toolName: string): ClaimFamily {
   const n = String(toolName ?? '').toLowerCase();
   if (n.startsWith('publish_')) return 'publish';
+  // 2026-11-10 — `annotate_pdf` writes the annotated pages AND a NEW document.
+  // Its mutation operation is `create`; claims describe both shapes ("created
+  // the annotated file" and "marked the drawing"), so it is accepted for both
+  // by `claimHasEvidence` below. Without this it fell to `update`, and a
+  // truthful "created the annotated PDF" was replaced by a false correction on
+  // the accepted native run.
+  if (n.startsWith('annotate_')) return 'create';
   if (n.startsWith('generate_') || n.startsWith('render_')) return 'generate';
   if (n.startsWith('send_')) return 'send';
   if (n.startsWith('link_') || n.startsWith('unlink_')) return 'link';
@@ -548,6 +555,17 @@ function effectProvesAction(action: ClaimAction, effects: ClaimOperationEffects 
   return action === 'reopened' ? REOPEN_LIKE_STATUS.has(status) : CLOSE_LIKE_STATUS.has(status);
 }
 
+function claimAcceptsToolFamily(claim: DetectedClaim, tool: string): boolean {
+  if (claim.accepts.includes(writeFamilyOf(tool))) return true;
+  // A file-producing annotation is BOTH a create (a new document) and an update
+  // (the page was marked). Accept either claim shape; the write itself is
+  // verified and persisted by the handler.
+  if (tool === 'annotate_pdf') {
+    return claim.accepts.includes('create') || claim.accepts.includes('update') || claim.accepts.includes('generate');
+  }
+  return false;
+}
+
 /** Do two evidence records provably concern the same row? */
 function sameTargetIdentity(a: EvidenceRecord, b: EvidenceRecord): boolean {
   if (a.targetId && b.targetId) return normaliseRef(a.targetId) === normaliseRef(b.targetId);
@@ -684,7 +702,7 @@ function claimHasEvidence(
   const candidates = evidence.filter(
     (r) =>
       isWriteTool(r.tool) &&
-      claim.accepts.includes(writeFamilyOf(r.tool)) &&
+      claimAcceptsToolFamily(claim, r.tool) &&
       sameObject(r) &&
       effectProvesAction(claim.action, r.effects)
   );
@@ -734,7 +752,7 @@ function claimHasEvidence(
     const contradictory = refusedWrites.some(
       (r) =>
         !sameTargetIdentity(r, record) &&
-        claim.accepts.includes(writeFamilyOf(r.tool)) &&
+        claimAcceptsToolFamily(claim, r.tool) &&
         sameObject(r) &&
         effectProvesAction(claim.action, r.effects)
     );

@@ -1562,7 +1562,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'edit_image',
       description:
-        'Create a NEW edited copy of an existing project image: resize, crop, rotate, convert, draw rectangles/circles/lines/arrows/highlights and add text labels. The source is never modified. Use for site photos, marked-up drawings or report illustrations.',
+        'Create a NEW edited copy of an existing project image: resize, crop, rotate, convert, draw rectangles/frames/circles/lines/arrows/highlights and add text labels. The source is never modified. A requested frame MUST be drawn with kind "frame" (inset) or "rect" (x/y/width/height) in the requested colour — a text label alone is not accepted. The app verifies the produced pixels, colour and region and refuses a no-op.',
       parameters: {
         type: 'object',
         properties: {
@@ -1572,22 +1572,38 @@ const CHAT_TOOLS: ToolSchema[] = [
           format: { type: 'string', enum: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff'] },
           operations: {
             type: 'array',
+            description:
+              'Ordered edits. For a frame/border use kind "frame" with inset (pixels from the image edge), color and lineWidth. For a rectangle/circle/line/arrow/highlight use the matching kind with x/y and width+height (or x2+y2 for a line). width/height size the SHAPE; lineWidth (or strokeWidth) sets the stroke thickness. A text label is not a substitute for a requested frame: a red frame needs a frame/rect operation. The app verifies the produced pixels and refuses an edit that changed nothing or omitted an explicitly requested shape/colour.',
             items: {
               type: 'object',
               properties: {
-                kind: { type: 'string', enum: ['resize', 'crop', 'rotate', 'annotate', 'text', 'convert'] },
-                width: { type: 'integer' },
-                height: { type: 'integer' },
-                x: { type: 'integer' },
-                y: { type: 'integer' },
-                x2: { type: 'integer' },
-                y2: { type: 'integer' },
+                kind: {
+                  type: 'string',
+                  enum: [
+                    'resize', 'crop', 'rotate', 'convert',
+                    'annotate', 'frame', 'rect', 'rectangle', 'circle', 'ellipse',
+                    'line', 'arrow', 'highlight', 'text', 'label',
+                  ],
+                },
+                x: { type: 'integer', description: 'Left edge in pixels (or the start point for a line).' },
+                y: { type: 'integer', description: 'Top edge in pixels (or the start point for a line).' },
+                x2: { type: 'integer', description: 'End point X for a line/arrow (or the bottom-right X of a shape).' },
+                y2: { type: 'integer', description: 'End point Y for a line/arrow (or the bottom-right Y of a shape).' },
+                width: { type: 'integer', description: 'Shape width in pixels. Not the stroke thickness.' },
+                height: { type: 'integer', description: 'Shape height in pixels.' },
+                inset: { type: 'integer', description: 'For kind "frame": pixels from each image edge (e.g. 40).' },
+                lineWidth: { type: 'integer', description: 'Stroke thickness in pixels (default 4).' },
+                strokeWidth: { type: 'integer', description: 'Alias for lineWidth.' },
                 degrees: { type: 'number' },
-                text: { type: 'string' },
+                text: { type: 'string', description: 'Text annotation, or a label drawn inside a shape.' },
                 fontSize: { type: 'integer' },
-                color: { type: 'string' },
-                format: { type: 'string' },
-                annotations: { type: 'array', items: { type: 'object' } },
+                color: { type: 'string', description: 'Stroke/text colour: #RRGGBB or red, blue, green, yellow, black, white, orange, purple.' },
+                format: { type: 'string', description: 'For convert: png, jpg, jpeg, webp, bmp, tiff.' },
+                annotations: {
+                  type: 'array',
+                  description: 'Optional list of annotations for one annotate operation; each item accepts the same shape fields above (kind/shape/type).',
+                  items: { type: 'object' },
+                },
               },
               required: ['kind'],
             },

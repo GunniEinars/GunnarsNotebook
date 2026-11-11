@@ -592,6 +592,24 @@ export function checkWriteAuthority(
     }
   }
 
+  // `annotate_pdf` produces a NEW annotated document from an existing source.
+  // It belongs to the DOCUMENT family (like `create_document`), so a document
+  // turn's `artifact` scope authorises it; on a plain notebook turn the
+  // notebook register's own `annotate_pdf` group key authorises it. Both are
+  // the user's request for this file, and the handler proves the source and
+  // placement. The write-kind rule is skipped because "merktu" classifies as
+  // UPDATE while the tool necessarily CREATES the new copy.
+  if (tool === 'annotate_pdf') {
+    if (envelope.groupKeys.has('artifact') || envelope.groupKeys.has('annotate_pdf')) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      rule: 'register',
+      reason: `the request did not ask to change a document (it named ${describeRegisters(envelope)})`,
+    };
+  }
+
   // A group key no register claims (alerts, output, the daily plan) is not a
   // register row, and refusing it would block capability the envelope never
   // had an opinion about. The atlasRuntime coverage guard is what keeps the
