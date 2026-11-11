@@ -138,6 +138,9 @@ vi.mock('../lib/ollamaService', () => ({
     executeChatRequest: vi.fn(async () => {
       throw new Error('LOCAL MODEL WAS CALLED');
     }),
+    // The shape is the point: a local stream must EXIST so the test proves the
+    // app refused to call it. It throws before a yield by design.
+    // eslint-disable-next-line require-yield
     async *streamChatResponse() {
       state.localStreams++;
       throw new Error('LOCAL MODEL WAS CALLED');

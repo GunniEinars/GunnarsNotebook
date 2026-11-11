@@ -107,6 +107,11 @@ const PROJECT_READ: ReadonlySet<string> = new Set([
   'list_artifacts',
   'read_artifact',
   'extract_artifact_actions',
+  // 2026-11-10 — professional file reads. Each resolves the source through the
+  // project's linked Notebooks only; none can enumerate another project.
+  'list_project_documents',
+  'inspect_pdf',
+  'compare_pdf_revisions',
 ]);
 
 /** Writes whose handler resolves a project and changes rows of that project. */
@@ -153,6 +158,27 @@ const PROJECT_WRITE: ReadonlySet<string> = new Set([
   'update_coordination_milestone',
   'create_change_order',
   'create_artifact',
+  // 2026-11-10 — `annotate_pdf` writes ONE new annotated document into a
+  // Notebook linked to ONE project, and its source must belong to that same
+  // project (the Rust resolver proves it). It is a project write, not a global
+  // Notebook write like `create_document`. Leaving it unclassified FAILS CLOSED
+  // in the egress gate, which removed it from the cloud request entirely — the
+  // live model then reported it had no annotation tool.
+  'annotate_pdf',
+  // 2026-11-10 — the rest of the professional file toolset. Every one produces
+  // a file from sources proved to belong to ONE project and files it into that
+  // project's Notebook.
+  'create_pdf',
+  'merge_pdfs',
+  'split_pdf',
+  'rotate_pdf',
+  'create_docx',
+  'edit_docx',
+  'export_docx_pdf',
+  'create_xlsx',
+  'edit_xlsx',
+  'create_pptx',
+  'edit_image',
   'edit_artifact',
   'publish_artifact',
   'create_artifact_tasks',

@@ -1,0 +1,45 @@
+{
+  "product": "ONE ATLAS / Gunnars Notebook",
+  "version": "3.79.44-rc.1",
+  "candidateBuiltAt": "2026-11-10",
+  "installedProductionAtBuild": "3.79.42-rc.1",
+  "installer": {
+    "file": "Gunnars Notebook_3.79.44-rc.1_x64-setup.exe",
+    "bytes": 44401883,
+    "sha256": "405EF7AE705DE35C1774F856B9F774BEF33F228038C2EE39933C4810385B631C",
+    "signed": false,
+    "executed": false
+  },
+  "standalone": {
+    "file": "gunnars-notebook-3.79.44-rc.1.exe",
+    "bytes": 29061730,
+    "sha256": "03AE321453B7305528A1737C69EDFF4E7B4ADF6021370653FDC7B643BC615AC6",
+    "fileVersion": "3.79.44-rc.1"
+  },
+  "worker": {
+    "file": "src-tauri/resources/file-tools/file-tools.exe",
+    "bytes": 8668058,
+    "sha256": "67151CDBAAC8FCBECB9041CF4F367DCA7BE36A042ABADBF37684BC1606C101FE",
+    "payloadFiles": 941,
+    "payloadBytes": 97846411,
+    "packaging": "PyInstaller onedir; Tauri resource resources/file-tools"
+  },
+  "builderNotes": {
+    "source": "the 3.79.44-rc.1 increment committed on feat/atlas-b2-project-intelligence; see git log",
+    "buildInputsClean": true,
+    "generatedWorkerFolderCommitted": false,
+    "schema": 45,
+    "migration": "none",
+    "installAndUpgradeTested": false,
+    "reason": "no disposable Windows environment and no owner authorization to modify production"
+  },
+  "productionPreservation": {
+    "installedExecutableSha256": "E58291E66A4E742FB18CE46BA00520533287E08A34B7AF10A29FEC398FB6F0B7",
+    "databaseSchema": 45,
+    "databaseIntegrity": "ok",
+    "foreignKeyViolations": 0,
+    "databaseSha256DuringLiveAcceptance": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b",
+    "backup": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.42-rc.1-20261110-191246"
+  },
+  "evidence": "docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md"
+}

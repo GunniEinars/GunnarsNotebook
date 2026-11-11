@@ -7223,8 +7223,10 @@ pub(crate) fn document_source_in(
             "The document belongs to a notebook that is not linked to this project.",
         ));
     }
-    let asset_id = metadata_raw
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+    let metadata_value = metadata_raw
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let asset_id = metadata_value
+        .as_ref()
         .and_then(|v| {
             v.get("assetId")
                 .and_then(|a| a.as_str())
@@ -7232,6 +7234,59 @@ pub(crate) fn document_source_in(
         })
         .unwrap_or_default();
     if asset_id.is_empty() {
+        // 2026-11-10 — a file produced by the professional file tools is an
+        // APP-OWNED library file, not an uploaded asset. Its canonical location
+        // is `metadata.libraryPath`, written by the app when it filed the
+        // document. Editing such a file must read THAT copy, or a generated
+        // Word/Excel/PowerPoint deliverable could never be revised.
+        //
+        // The path is app state, but app state travels in a backup and can be
+        // edited, so it is confined to this document's own Notebook library
+        // directory and verified to exist. No caller-supplied path is used.
+        let library_path = metadata_value
+            .as_ref()
+            .and_then(|v| v.get("libraryPath"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(library_path) = library_path {
+            let root = crate::paths::resolve_data_dir(app_data).join("library");
+            let document_root = root.join(&kb_id);
+            let path = std::path::Path::new(&library_path);
+            if !path.is_file() {
+                return Ok(refuse(
+                    "missing_file",
+                    "The app's stored copy of the generated document is missing.",
+                ));
+            }
+            if !path_within_root(path, &document_root) {
+                return Ok(refuse(
+                    "unsafe_path",
+                    "The generated document's stored path does not stay inside this Notebook's library.",
+                ));
+            }
+            let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
+            // Hash the app-owned copy for the receipt; a generated deliverable is
+            // small, and the 200 MB cap keeps a pathological file from being read
+            // whole into memory. An empty hash is honest (not a guessed one).
+            let sha = if size > 0 && size <= 200 * 1024 * 1024 {
+                std::fs::read(path).map(|bytes| sha256_hex(&bytes)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            return Ok(serde_json::json!({
+                "found": true,
+                "documentId": doc_id,
+                "assetId": serde_json::Value::Null,
+                "knowledgeBaseId": kb_id,
+                "projectId": project_id,
+                "name": name,
+                "path": library_path,
+                "sourceKind": "generated",
+                "sha256": sha,
+                "sizeBytes": size,
+            }));
+        }
         return Ok(refuse(
             "no_source_copy",
             "The document has no stored source file - only its record exists.",

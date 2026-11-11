@@ -110,6 +110,17 @@ export function isWriteOperationName(name: string): boolean {
     // this line, so the sandbox, the review-turn veto, the lifecycle gate and
     // the mutation-authority boundary all let it through.
     n.startsWith('attach_') ||
+    // 2026-11-10 — `annotate_pdf` creates a NEW annotated document in the
+    // project library. It writes a real file and a document row, so it is a
+    // write like `create_document`; every gate must see it as one.
+    n.startsWith('annotate_') ||
+    // 2026-11-10 — `merge_pdfs`, `split_pdf` and `rotate_pdf` each produce a
+    // NEW document; `export_docx_pdf` writes one. A state-changing verb with no
+    // recognised prefix must never read as a read.
+    n.startsWith('merge_') ||
+    n.startsWith('split_') ||
+    n.startsWith('rotate_') ||
+    n.startsWith('export_') ||
     n.startsWith('log_') ||
     n.startsWith('reschedule_') ||
     n.startsWith('save_') ||

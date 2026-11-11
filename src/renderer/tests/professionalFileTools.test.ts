@@ -1,0 +1,384 @@
+/**
+ * 2026-11-10 — the professional file toolset through the REAL executor.
+ *
+ * These cases prove the app half of every format: the project and every source
+ * are resolved through the project's linked Notebooks, image blocks are turned
+ * into authorized source indices, the worker is called with the fixed operation,
+ * the output is filed and read back, and a Work Product revision is linked.
+ *
+ * The file bytes themselves are proven separately by the real worker drill
+ * (`scripts/files/_selftest.py` and `pdfAnnotationWorker.test.ts`).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const P1 = 'aaaaaaaa-1111-4111-8111-111111111111';
+const KB = 'kb-files';
+const PDF_DOC = 'doc-pdf';
+const DOCX_DOC = 'doc-docx';
+const XLSX_DOC = 'doc-xlsx';
+const IMG_DOC = 'doc-image';
+
+const calls: Array<{ command: string; args: any }> = [];
+const documents = [
+  { id: PDF_DOC, name: 'Teikning 001.pdf', knowledgeBaseId: KB },
+  { id: DOCX_DOC, name: 'Stöðuskýrsla.docx', knowledgeBaseId: KB },
+  { id: XLSX_DOC, name: 'Kostnaðaráætlun.xlsx', knowledgeBaseId: KB },
+  { id: IMG_DOC, name: 'Ljósmynd.png', knowledgeBaseId: KB },
+];
+let outputs: any[] = [];
+let workerResult: any;
+let workerCalls = 0;
+
+const invoke = vi.hoisted(() => vi.fn());
+const renderMock = vi.hoisted(() => vi.fn());
+
+vi.mock('../lib/tauriAdapter', () => ({
+  tauriAdapter: { invoke, listen: async () => () => {} },
+}));
+
+vi.mock('../lib/vision/render', () => ({ renderPdfPages: renderMock }));
+
+import { toolExecutor } from '../lib/toolExecutor';
+import { createChatMutationAuthority, createSystemAuthority } from '../lib/atlasRuntime/mutationAuthority';
+import { detectFileToolRequests } from '../lib/atlasRuntime/fileRequest';
+import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
+import { wasApplied } from '../lib/toolOutcome';
+import { classifyTurn } from '../lib/atlasRuntime/intent';
+import { checkWriteAuthority, deriveWriteEnvelope } from '../lib/atlasRuntime/writeEnvelope';
+import { parseFileIntake } from '../lib/atlasRuntime/fileIntake';
+
+const EMPTY_CTX = {
+  projectId: P1,
+  projectScope: { kind: 'trusted' as const, projectId: P1, projectName: 'Alpha' },
+};
+
+function authority(tools: string[]) {
+  return createSystemAuthority({ subsystem: 'scaffold', tools });
+}
+
+function run(tool: string, args: Record<string, unknown>) {
+  return toolExecutor.execute(
+    { name: tool, args } as any,
+    { ...EMPTY_CTX, mutationAuthority: authority([tool]) } as any
+  );
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  workerCalls = 0;
+  outputs = [];
+  invoke.mockReset();
+  renderMock.mockReset();
+  renderMock.mockResolvedValue({
+    pages: [{ pageNumber: 1, imageBase64: 'x'.repeat(2000) }],
+    failures: [],
+  });
+  workerResult = {
+    ok: true,
+    files: [
+      {
+        name: 'output.pdf',
+        bytes: 2048,
+        sha256: 'sha',
+        mime: 'application/pdf',
+        base64: 'JVBERi0xLjQK',
+      },
+    ],
+    facts: { pageCount: 2, pageSizes: [{ page: 1, width: 595, height: 842 }] },
+    checks: { opened: true, textPresent: true },
+    worker: { kind: 'bundled', packaged: true },
+  };
+  invoke.mockImplementation(async (command: string, args: any) => {
+    calls.push({ command, args });
+    switch (command) {
+      case 'project:list':
+        return [{ id: P1, name: 'Alpha', lifecycle: 'active', status: 'active' }];
+      case 'project:get':
+        return { id: P1, name: 'Alpha', lifecycle: 'active', status: 'active', metadata: {} };
+      case 'project:getLinkedKnowledgeBases':
+        return [{ id: KB, name: 'Files' }];
+      case 'knowledgebase:listDocuments':
+        return [...documents, ...outputs];
+      case 'file_tools_execute':
+        workerCalls += 1;
+        return workerResult;
+      case 'knowledgebase:writeLibraryFile':
+        return { success: true, path: `/lib/${KB}/${args?.fileName}`, fileName: args?.fileName, bytes: 2048 };
+      case 'knowledgebase:addDocument':
+        outputs.push({ id: 'out-1', name: args?.name, knowledgeBaseId: KB });
+        return { id: 'out-1' };
+      case 'artifact_list':
+        return [];
+      case 'artifact_get':
+        return null;
+      case 'artifact_create':
+        return {
+          summary: { id: 'artifact-1', templateKey: args?.data?.templateKey },
+          revision: { id: 'rev-1', revisionNumber: 1, sourceManifest: args?.data?.sourceManifest },
+          publications: [],
+        };
+      default:
+        return null;
+    }
+  });
+});
+
+describe('file request detection', () => {
+  it('recognises a Word report, an Excel estimate and a PowerPoint deck', () => {
+    expect(detectFileToolRequests('Gerðu mér Word-skýrslu um stöðuna.')[0]?.tool).toBe('create_docx');
+    expect(detectFileToolRequests('Búðu til Excel-kostnaðaráætlun.')[0]?.tool).toBe('create_xlsx');
+    expect(detectFileToolRequests('Búðu til PowerPoint-kynningu.')[0]?.tool).toBe('create_pptx');
+  });
+
+  it('recognises a compound Word + PDF + Excel request as separate tools', () => {
+    const tools = detectFileToolRequests(
+      'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.'
+    ).map((request) => request.tool);
+    expect(tools).toContain('create_docx');
+    expect(tools).toContain('export_docx_pdf');
+    expect(tools).toContain('create_xlsx');
+  });
+
+  it('recognises edit, merge, compare and annotation requests', () => {
+    expect(detectFileToolRequests('Breyttu Word-skjalinu og bættu við kafla.').map((r) => r.tool)).toContain('edit_docx');
+    expect(detectFileToolRequests('Sameinaðu þessi tvö PDF.').map((r) => r.tool)).toContain('merge_pdfs');
+    expect(detectFileToolRequests('Berðu saman þessar tvær PDF-útgáfur.').map((r) => r.tool)).toContain('compare_pdf_revisions');
+    expect(detectFileToolRequests('Merktu teikninguna á blaðsíðu 1.').map((r) => r.tool)).toContain('annotate_pdf');
+  });
+
+  it('recognises the exact live Excel and Word requests', () => {
+    const excel = 'Búðu til Excel-vinnubók með kostnaðaráætlun: steypa 12 einingar á 25.000 kr. og járn 40 einingar á 3.500 kr. Notaðu formúlur fyrir línusamtölur og samtals, og vistaðu í verkefninu.';
+    const word = 'Búðu til editbert Word-skjal sem heitir „Stöðuskýrsla nóvember“. Það á að hafa inngang, stutta töflu um stöðu verkþátta og eina mynd úr verkefninu. Vistaðu skjalið í verkefninu.';
+    expect(detectFileToolRequests(excel).map((r) => r.tool)).toContain('create_xlsx');
+    expect(detectFileToolRequests(word).map((r) => r.tool)).toContain('create_docx');
+    const excelGrants = resolveChatMutationAuthority({
+      userMessage: excel,
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    expect(excelGrants.map((g) => g.family)).toContain('xlsx');
+    const wordGrants = resolveChatMutationAuthority({
+      userMessage: word,
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    expect(wordGrants.map((g) => g.family)).toContain('docx');
+    expect(wordGrants.some((g) => g.register === 'artifact' || g.family === 'artifact')).toBe(false);
+    expect(excelGrants.some((g) => g.register === 'artifact' || g.family === 'artifact')).toBe(false);
+    console.log('PROPOSAL_FLAGS', JSON.stringify({
+      word: classifyTurn(word).proposal,
+      excel: classifyTurn(excel).proposal,
+      pptx: classifyTurn('Búðu til PowerPoint-kynningu um stöðu verkefnisins með þremur skyggnum: forsíðu, stöðu og næstu skref. Vistaðu í verkefninu.').proposal,
+      image: classifyTurn('Merktu myndina „Ljósmynd.png“ með rauðum ramma 40 pixlum innan við jaðar hennar og textanum „ATH“ efst í vinstra horni. Vistaðu merktu myndina í verkefninu.').proposal,
+      cross: classifyTurn('Gerðu Word-samantekt um stöðuna byggða á „Upprunaleg skýrsla.docx“ og „Upprunaleg kostnaðaráætlun.xlsx“, PDF-afrit af henni og Excel-töflu með kostnaðarliðunum úr „Upprunaleg kostnaðaráætlun.xlsx“. Vistaðu öll skjölin í verkefninu.').proposal,
+    }));
+    const excelEnvelope = deriveWriteEnvelope(excel, classifyTurn(excel));
+    expect(checkWriteAuthority('create_xlsx', excelEnvelope).allowed).toBe(true);
+    const wordEnvelope = deriveWriteEnvelope(word, classifyTurn(word));
+    expect(checkWriteAuthority('create_docx', wordEnvelope).allowed).toBe(true);
+  });
+
+  it('treats a PDF copy of a Word deliverable as a Word export, not a second PDF', () => {
+    const tools = detectFileToolRequests(
+      'Gerðu Word-samantekt og PDF-afrit af henni og vistaðu í verkefninu.'
+    ).map((r) => r.tool);
+    expect(tools).toContain('create_docx');
+    expect(tools).toContain('export_docx_pdf');
+    expect(tools).not.toContain('create_pdf');
+  });
+
+  it('does not turn a question into a file grant', () => {
+    expect(detectFileToolRequests('Hvað segir Word-skjalið?')).toEqual([]);
+  });
+
+  it('issues one grant per requested file tool', () => {
+    const grants = resolveChatMutationAuthority({
+      userMessage: 'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt.',
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    expect(grants.map((g) => g.family)).toEqual(
+      expect.arrayContaining(['docx', 'export_docx_pdf', 'xlsx'])
+    );
+  });
+});
+
+describe('provider-independent file intake', () => {
+  const block = (payload: unknown) => '```atlas-file-json\n' + JSON.stringify(payload) + '\n```';
+
+  it('accepts one complete Word file block', () => {
+    const result = parseFileIntake(
+      block({
+        tool: 'create_docx',
+        args: {
+          title: 'Staða',
+          blocks: [
+            { type: 'paragraph', text: 'Efni' },
+            { type: 'image', documentId: IMG_DOC },
+          ],
+        },
+      }),
+      ['create_docx']
+    );
+    expect(result.ok).toBe(true);
+    expect(result.tool).toBe('create_docx');
+  });
+
+  it('refuses prose around the block, an unauthorised tool, and app-owned authority', () => {
+    expect(parseFileIntake('Here is the file\n' + block({ tool: 'create_docx', args: { blocks: [{ type: 'paragraph', text: 'x' }] } }), ['create_docx']).code).toBe('prose_outside');
+    expect(parseFileIntake(block({ tool: 'create_xlsx', args: { sheets: [{ name: 'S', rows: [] }] } }), ['create_docx']).code).toBe('tool_not_authorized');
+    expect(parseFileIntake(block({ tool: 'create_docx', args: { projectId: P1, blocks: [{ type: 'paragraph', text: 'x' }] } }), ['create_docx']).code).toBe('app_owned_authority');
+    expect(parseFileIntake(block({ tool: 'create_docx', args: { outputPath: 'C:\\x.docx', blocks: [{ type: 'paragraph', text: 'x' }] } }), ['create_docx']).code).toBe('app_owned_authority');
+  });
+
+  it('refuses a file block with no content', () => {
+    expect(parseFileIntake(block({ tool: 'create_docx', args: { title: 'Empty' } }), ['create_docx']).code).toBe('content_required');
+  });
+});
+
+describe('the real chat grant authorises each create tool', () => {
+  it('executes create_docx with the grant resolved from the live Word request', async () => {
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Stöðuskýrsla.docx', bytes: 4096, sha256: 'sha', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', base64: 'UEsDBBQ=' }],
+      facts: { pageCount: 2 },
+      checks: { opens: true, textPresent: true, renderVerified: true },
+    };
+    const message = 'Búðu til editbert Word-skjal sem heitir „Stöðuskýrsla nóvember“. Notaðu þetta efni: Inngangur — verkefnið er á framkvæmdastigi. Tafla um stöðu: verkþáttur Steypa, staða Í vinnslu, ábyrgð Anna Jónsdóttir. Setja á inn myndina „Ljósmynd.png“ úr verkefninu. Vistaðu skjalið í verkefninu.';
+    const grants = resolveChatMutationAuthority({
+      userMessage: message,
+      establishedProjectContext: { projectId: P1, projectName: 'Alpha' },
+    });
+    const auth = createChatMutationAuthority({ projectBinding: P1, projectBindingName: 'Alpha', grants });
+    const res = await toolExecutor.execute(
+      { name: 'create_docx', args: { title: 'Stöðuskýrsla', blocks: [{ type: 'paragraph', text: 'Efni' }] } } as any,
+      { ...EMPTY_CTX, mutationAuthority: auth } as any
+    );
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    expect(calls.some((c) => c.command === 'file_tools_execute')).toBe(true);
+  });
+});
+
+describe('the executor produces and files each format', () => {
+  it('creates a Word document and resolves an embedded project image', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'Stöðuskýrsla.docx', bytes: 4096, sha256: 'sha', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', base64: 'UEsDBBQ=' }],
+      facts: { pageCount: 2, rendering: { rendered: true, pageCount: 2, textPresent: true } },
+      checks: { opens: true, textPresent: true, renderVerified: true },
+    };
+    const res = await run('create_docx', {
+      title: 'Stöðuskýrsla',
+      blocks: [
+        { type: 'paragraph', text: 'Staða verkefnisins.' },
+        { type: 'image', documentId: IMG_DOC, caption: 'Mynd 1' },
+      ],
+    });
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('docx.create');
+    expect(call?.args.data.sourceDocumentIds).toEqual([IMG_DOC]);
+    expect(call?.args.data.params.blocks[1].sourceIndex).toBe(0);
+    expect(call?.args.data.params.blocks[1].documentId).toBeUndefined();
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    expect(res.metadata?.documentId).toBe('out-1');
+    expect(res.metadata?.workProductId).toBe('artifact-1');
+  });
+
+  it('creates an Excel workbook with no source and files it in the project Notebook', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'Kostnaðaráætlun.xlsx', bytes: 5000, sha256: 'sha', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: 'UEsDBBQ=' }],
+      facts: { sheetNames: ['Kostnaður'], calculationEngine: 'Microsoft Excel' },
+      checks: { opens: true, formulasValid: true, recalculated: true },
+    };
+    const res = await run('create_xlsx', {
+      sheets: [{ name: 'Kostnaður', rows: [['Verkþáttur', 'Magn'], ['Steypa', 12]] }],
+    });
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('xlsx.create');
+    expect(call?.args.data.sourceDocumentIds).toEqual([]);
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    expect(String(res.content)).toMatch(/Microsoft Excel/);
+  });
+
+  it('creates a PowerPoint deck with an authorized image source', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'Kynning.pptx', bytes: 6000, sha256: 'sha', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', base64: 'UEsDBBQ=' }],
+      facts: { slideCount: 3, rendering: { engine: 'Microsoft PowerPoint', pageCount: 3 } },
+      checks: { opens: true, slideCount: 3, titleTextPresent: true, renderVerified: true },
+    };
+    const res = await run('create_pptx', {
+      slides: [
+        { title: 'Staða', bullets: ['Eitt', 'Tvö'] },
+        { title: 'Mynd', image: { documentId: IMG_DOC } },
+      ],
+    });
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('pptx.create');
+    expect(call?.args.data.sourceDocumentIds).toEqual([IMG_DOC]);
+    expect(call?.args.data.params.slides[1].image.sourceIndex).toBe(0);
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+  });
+
+  it('edits an existing image without modifying the source', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'Merkt.png', bytes: 3000, sha256: 'sha', mime: 'image/png', base64: 'iVBORw0KGgo=' }],
+      facts: { width: 640, height: 480, format: 'PNG' },
+      checks: { opens: true, sourceUnchanged: true },
+    };
+    const res = await run('edit_image', {
+      sourceDocumentId: IMG_DOC,
+      operations: [{ kind: 'resize', width: 640, height: 480 }],
+    });
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('image.edit');
+    expect(call?.args.data.sourceDocumentIds).toEqual([IMG_DOC]);
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    expect(String(res.content)).toMatch(/640 × 480 px/);
+  });
+
+  it('creates a PDF with no source', async () => {
+    const res = await run('create_pdf', {
+      title: 'Skýrsla',
+      blocks: [{ type: 'paragraph', text: 'Efni' }],
+    });
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('pdf.create');
+    expect(call?.args.data.sourceDocumentIds).toEqual([]);
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+  });
+
+  it('merges only authorized PDFs and refuses a missing one', async () => {
+    workerResult = {
+      ...workerResult,
+      files: [{ name: 'merged.pdf', bytes: 4000, sha256: 'sha', mime: 'application/pdf', base64: 'JVBERi0xLjQK' }],
+      facts: { pageCount: 4, pageSizes: [{ page: 1, width: 595, height: 842 }] },
+      checks: { opened: true, pageCount: 4 },
+    };
+    const res = await run('merge_pdfs', { sourceDocumentIds: [PDF_DOC, DOCX_DOC] });
+    // DOCX is not a PDF: the source resolver must refuse before the worker.
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(workerCalls).toBe(0);
+  });
+
+  it('leaves the frozen project untouched', async () => {
+    invoke.mockImplementationOnce(async (command: string) => {
+      if (command === 'project:get') {
+        return { id: P1, name: 'Alpha', lifecycle: 'frozen', status: 'active', metadata: {} };
+      }
+      return null;
+    });
+    // The lifecycle check reads the project through its own call.
+    invoke.mockImplementation(async (command: string, args: any) => {
+      calls.push({ command, args });
+      if (command === 'project:get') {
+        return { id: P1, name: 'Alpha', lifecycle: 'frozen', status: 'active', metadata: {} };
+      }
+      if (command === 'project:getLinkedKnowledgeBases') return [{ id: KB, name: 'Files' }];
+      if (command === 'knowledgebase:listDocuments') return documents;
+      return null;
+    });
+    const res = await run('create_docx', { blocks: [{ type: 'paragraph', text: 'X' }] });
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(workerCalls).toBe(0);
+  });
+});

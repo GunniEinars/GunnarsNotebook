@@ -293,7 +293,9 @@ describe('the follow-up loop can actually act', () => {
   // adds the proposal obligation and the proposal-only follow-up tool subset beside
   // the document obligation, then the provider-independent structured plan intake.
   // It is a window, not a position.
-  const LOOP_WINDOW = 18000;
+  // 2026-11-10 — the annotation follow-up obligation is inside this same loop;
+  // the window is a bound on the loop source, not a byte-budget for changes.
+  const LOOP_WINDOW = 22000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at
@@ -309,7 +311,7 @@ describe('the follow-up loop can actually act', () => {
     // B2 final closure: the follow-up is a NEW provider request carrying NEW
     // tool results. It runs the SAME gate against its exact payload; a
     // one-request grant does not silently expand to it.
-    expect(loop.slice(0, LOOP_WINDOW)).toContain("authorizeTurnCloudDispatch('follow_up'");
+    expect(loop).toContain("authorizeTurnCloudDispatch('follow_up'");
     expect(loop).toContain('followUpAuthorization');
     expect(loop).toContain('allowedRecipients: followUpAuthorization.recipients');
   });

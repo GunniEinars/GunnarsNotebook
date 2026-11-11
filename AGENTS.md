@@ -7607,3 +7607,59 @@ and was not installed, launched or modified; no push, no tag.
 - Evidence: `docs/acceptance-evidence/2026-11-08-one-atlas-3.79.41-rc.1/REPORT.md`; archive:
   `release-archive/v3.79.41-rc.1/` (provenance, packaged-payload verification, rollback, owner
   upgrade runbook).
+
+---
+
+## 2026-11-10 — ONE integrated professional file toolset (3.79.44-rc.1 candidate)
+
+This release completes the pending PDF increment and extends it into ONE file workflow across
+PDF, Word, Excel, PowerPoint and images. **Installed production remains 3.79.42-rc.1; the
+integrated installer is built and NOT installed.** Canonical detail:
+[`docs/ONE_ATLAS_FILE_TOOLS.md`](docs/ONE_ATLAS_FILE_TOOLS.md).
+
+- **ONE worker:** `scripts/files/file_tools.py` (PyMuPDF, python-docx, openpyxl, python-pptx,
+  Pillow, Office COM for rendering/recalculation). It replaced the narrow
+  `scripts/pdf/annotate_source.py`; there is no second file worker. The `pdf_annotate_source`
+  command was replaced by `file_tools_execute`.
+- **ONE native boundary:** `src-tauri/src/commands/file_tools.rs`. It accepts a fixed operation
+  allowlist, resolves EVERY source through `document_source_in` (project-linked Notebooks only),
+  runs the packaged `resources/file-tools/file-tools.exe` first (Python only as a development
+  fallback), bounds time/bytes and returns verified bytes + facts + checks. No path, project or
+  arbitrary script comes from the model.
+- **ONE renderer filing path:** `src/renderer/lib/files/fileTools.ts` writes the output with
+  `knowledgebase:writeLibraryFile`, adds the document row, reads it back, renders a PDF back
+  through pdfjs, and links a Work Product revision with a source manifest. A refusal ends with
+  the `wasApplied()` sentence; a model claim is still checked by `claimCheck`.
+- **Tools:** `list_project_documents`, `inspect_pdf`, `annotate_pdf` (multi-page text/rect/circle/
+  line/arrow/highlight), `create_pdf`, `merge_pdfs`, `split_pdf`, `rotate_pdf`,
+  `compare_pdf_revisions`, `create_docx`, `edit_docx`, `export_docx_pdf`, `create_xlsx`,
+  `edit_xlsx`, `create_pptx`, `edit_image`.
+- **A generated file is a later source:** `document_source_in` resolves the app-owned
+  `metadata.libraryPath`, confined to that document's own Notebook library, so a produced Word or
+  Excel file can be edited. An uploaded source is still reused by reference and never modified.
+- **Routing/authority:** a real file request is detected in the operator's own words; grants use
+  the tool's derived group key (`docx`, `xlsx`, `pptx`, `pdf`, `edit_docx`, …) and the
+  single-record authority set. A file turn withholds artifact authoring tools and adds the file
+  tools. A PDF copy of a Word deliverable is `export_docx_pdf`, not a second PDF. A compound
+  request may produce several files in one turn.
+- **Provider independence:** if a provider ignores tool choice and answers in prose, ONE
+  `atlas-file-json` block is accepted by `atlasRuntime/fileIntake.ts`, validated and executed by
+  the same tool. Prose around it, an unauthorised tool, a project/path, or missing content is
+  refused; after one corrective attempt the app says the file was NOT produced.
+- **Packaging:** `scripts/files/build_worker.ps1` + `file_tools.spec` build the PyInstaller onedir
+  runtime; `tauri.conf.json` includes `resources/file-tools`; `build.ps1` refuses to package
+  without it. The generated folder is git-ignored.
+- **Gates:** tsc 0; full renderer **9,734 passed / 25 skipped / 1 pre-existing U+000C Markdown
+  evidence failure**; Rust **846 passed / 0 failed / 13 ignored**; ESLint 0 errors; frozen worker
+  self-test 16/16; native smoke **35/35**; live DeepSeek Direct **39/39** (PDF annotate, Word
+  create/edit, Excel create with Excel-calculated 440,000, PowerPoint, image annotate, PDF compare,
+  Word+PDF+Excel in one turn, 9 Work Products, restart persistence, production DB hash unchanged).
+- **Candidate:** `3.79.44-rc.1` installer 44,401,883 bytes SHA-256
+  `405EF7AE705DE35C1774F856B9F774BEF33F228038C2EE39933C4810385B631C`, NotSigned; executable
+  29,061,730 bytes SHA-256 `03AE321453B7305528A1737C69EDFF4E7B4ADF6021370653FDC7B643BC615AC6`;
+  worker 8,668,058 bytes SHA-256
+  `67151CDBAAC8FCBECB9041CF4F367DCA7BE36A042ABADBF37684BC1606C101FE`. NSIS includes the worker
+  and its `_internal` folder. **Installer execution / fresh-install / upgrade NOT RUN** (no
+  disposable environment); no install was performed.
+- **Evidence:** [`docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md`](docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md)
+  and its `native-smoke.json` / `live-deepseek-file-tools.json`.

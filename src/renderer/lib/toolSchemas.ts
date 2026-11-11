@@ -1176,8 +1176,428 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
-  // ── Document classification (Stage 5) ─────────────────────────────────────
-  //
+  // 2026-11-10 — source-preserving PDF annotation. The model supplies the
+  // placement; the app resolves the project-linked source, the file worker
+  // preserves the original and the handler refuses anything it cannot verify.
+  {
+    type: 'function',
+    function: {
+      name: 'annotate_pdf',
+      description:
+        'Create a NEW annotated copy of an existing project PDF (drawing, plan or report) by placing one visible text callout on a page. The original file and all its existing content are preserved; the result is filed in the project Notebook library as a new document. Requires the source Notebook document id, the exact 1-based page, and an explicit x/y position in points from the page TOP-LEFT corner (or unit="mm"). NEVER guess a measurement, page or position: if the user has not given one, ask instead of calling this tool. The tool returns the new document id, the page size it used and verification checks.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: {
+            type: 'string',
+            description:
+              'Notebook document id of the EXISTING PDF. Resolve it from the project notebook; never invent one.',
+          },
+          page: { type: 'integer', description: '1-based page number to annotate.' },
+          x: {
+            type: 'number',
+            description:
+              'Distance from the page LEFT edge to the annotation top-left, in points (or mm when unit="mm").',
+          },
+          y: {
+            type: 'number',
+            description:
+              'Distance from the page TOP edge to the annotation top-left, in points (or mm when unit="mm").',
+          },
+          unit: {
+            type: 'string',
+            enum: ['pt', 'mm'],
+            description: 'Coordinate unit. Default pt (PDF points).',
+          },
+          text: {
+            type: 'string',
+            description: 'Annotation text, at most 500 characters. Preserve Icelandic spelling exactly.',
+          },
+          fontSize: { type: 'number', description: 'Font size in points. Default 12.' },
+          color: { type: 'string', description: 'Text colour as #RRGGBB. Default #C00000.' },
+          annotations: {
+            type: 'array',
+            description:
+              'Optional FULL annotation list for one or more pages. When present, use this instead of the single page/x/y/text fields. Each entry needs kind, page, x, y and (for text) text; rect/circle need width+height or x2+y2; line/arrow need x2+y2.',
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: ['text', 'rect', 'circle', 'line', 'arrow', 'highlight'] },
+                page: { type: 'integer' },
+                x: { type: 'number' },
+                y: { type: 'number' },
+                x2: { type: 'number' },
+                y2: { type: 'number' },
+                width: { type: 'number' },
+                height: { type: 'number' },
+                unit: { type: 'string', enum: ['pt', 'mm'] },
+                text: { type: 'string' },
+                fontSize: { type: 'number' },
+                color: { type: 'string' },
+                fill: { type: 'string' },
+                strokeWidth: { type: 'number' },
+              },
+              required: ['kind', 'page', 'x', 'y'],
+            },
+          },
+          outputName: {
+            type: 'string',
+            description: 'Optional file name for the new copy. The app always writes a NEW document.',
+          },
+        },
+        required: ['sourceDocumentId'],
+      },
+    },
+  },
+  // ── 2026-11-10 — the professional file toolset ───────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'list_project_documents',
+      description:
+        'List the files in THIS project\'s linked Notebooks with their canonical document ids and file names. Call this before a file operation when you do not already hold the source document id. Read-only.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Optional; defaults to the project in scope.' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'inspect_pdf',
+      description:
+        'Read the structure of an existing project PDF: page count, each page width/height/rotation, and the extracted text. Read-only; use it before annotating or comparing a drawing so you never guess geometry.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string', description: 'Canonical Notebook document id of the PDF.' },
+          sourceName: { type: 'string', description: 'Exact file name (alternative to the id).' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_pdf',
+      description:
+        'Create a NEW PDF document from structured content (headings, paragraphs, bullets, tables, images) with A4/A3 page sizing. Use for a professional report or drawing sheet. The file is verified and filed in the project Notebook as a Work Product. Do NOT invent measurements.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          pageSize: { type: 'string', enum: ['A4', 'A3', 'A2', 'A5', 'Letter', 'Legal', 'Tabloid'] },
+          orientation: { type: 'string', enum: ['portrait', 'landscape'] },
+          marginMm: { type: 'number' },
+          blocks: { type: 'array', description: 'Ordered content blocks.', items: { type: 'object' } },
+          outputName: { type: 'string' },
+        },
+        required: ['blocks'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'merge_pdfs',
+      description:
+        'Merge two or more existing project PDFs into a NEW PDF, in the order given. The sources are never modified. Verified and filed as a Work Product.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentIds: { type: 'array', items: { type: 'string' }, description: 'Two or more canonical document ids, in merge order.' },
+          outputName: { type: 'string' },
+        },
+        required: ['sourceDocumentIds'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'split_pdf',
+      description:
+        'Extract a chosen set of pages from an existing project PDF into a NEW PDF. The source is never modified. Page numbers are 1-based.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          pages: { type: 'array', items: { type: 'integer' }, description: '1-based pages to keep, in order.' },
+          outputName: { type: 'string' },
+        },
+        required: ['pages'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'rotate_pdf',
+      description:
+        'Rotate pages of an existing project PDF into a NEW PDF. The source is never modified. Degrees must be a multiple of 90.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          degrees: { type: 'integer', description: 'Rotate every page by this many degrees (multiple of 90).' },
+          rotations: {
+            type: 'array',
+            description: 'Optional per-page rotations instead of a uniform angle.',
+            items: {
+              type: 'object',
+              properties: { page: { type: 'integer' }, degrees: { type: 'integer' } },
+              required: ['page', 'degrees'],
+            },
+          },
+          outputName: { type: 'string' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'compare_pdf_revisions',
+      description:
+        'Compare two revisions of a project PDF and report verified differences: page count added/removed, pages with changed text (added/removed tokens) and pages with a visible rendered change. Read-only. The report is computed from the files, never inferred visually alone.',
+      parameters: {
+        type: 'object',
+        properties: {
+          beforeDocumentId: { type: 'string', description: 'The older revision document id.' },
+          afterDocumentId: { type: 'string', description: 'The newer revision document id.' },
+          beforeName: { type: 'string' },
+          afterName: { type: 'string' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_docx',
+      description:
+        'Create a professional, fully EDITABLE Word (.docx) document from structured content: title, subtitle, headings, paragraphs, bullets, tables and project images, with a header, footer and page numbers. The app renders the document and verifies its content, then files it as a Work Product. A chat answer is not a Word deliverable — use this tool.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          subtitle: { type: 'string' },
+          header: { type: 'string' },
+          footer: { type: 'string' },
+          pageNumbers: { type: 'boolean' },
+          blocks: { type: 'array', description: 'Ordered content blocks.', items: { type: 'object' } },
+          outputName: { type: 'string' },
+        },
+        required: ['blocks'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_docx',
+      description:
+        'Edit an EXISTING project Word document into a NEW .docx while preserving every other paragraph, table, image and style. Operations: append_heading, append_paragraph, append_bullets, append_table, append_image, replace_section (replaces only that heading\'s body until the next heading of the same or higher level), set_header, set_footer. The source is never modified.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          outputName: { type: 'string' },
+          ops: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['append_heading', 'append_paragraph', 'append_bullets', 'append_table', 'append_image', 'replace_section', 'set_header', 'set_footer'],
+                },
+                text: { type: 'string' },
+                level: { type: 'integer' },
+                items: { type: 'array', items: { type: 'string' } },
+                headers: { type: 'array', items: { type: 'string' } },
+                rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+                heading: { type: 'string', description: 'For replace_section: the exact existing heading text.' },
+                blocks: { type: 'array', items: { type: 'object' }, description: 'For replace_section: the new section content.' },
+                sourceIndex: { type: 'integer', description: 'For append_image: index in sourceDocumentIds.' },
+                documentId: { type: 'string', description: 'For append_image: the project image document id.' },
+                widthMm: { type: 'number' },
+                pageNumbers: { type: 'boolean' },
+              },
+              required: ['kind'],
+            },
+          },
+        },
+        required: ['ops'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'export_docx_pdf',
+      description:
+        'Render an existing project Word document to a NEW PDF using the installed Word engine, then verify and file it. Use when the user asks for a PDF copy of a Word document.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          outputName: { type: 'string' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_xlsx',
+      description:
+        'Create a real, editable Excel (.xlsx) workbook from worksheets of rows, formulas, number formats and charts. Formulas are recalculated by Microsoft Excel when installed and every formula is validated; the app never invents a cached value. Filed as a Work Product.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          sheets: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                rows: { type: 'array', items: { type: 'array' }, description: 'Rows of values. A cell may be a primitive or {v|value, formula, numberFormat, bold, fill, align}.' },
+                columns: { type: 'array', items: { type: 'object' }, description: 'Optional per-column {width, numberFormat}.' },
+                charts: { type: 'array', items: { type: 'object' }, description: 'Optional charts: {type:bar|line|pie, title, dataRange, categoriesRange, anchor}.' },
+              },
+              required: ['name', 'rows'],
+            },
+          },
+          outputName: { type: 'string' },
+        },
+        required: ['sheets'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_xlsx',
+      description:
+        'Modify an EXISTING project Excel workbook into a NEW .xlsx without replacing unrelated sheets or cells. Operations: set_cells, append_rows, add_sheet, add_chart. Formulas are validated and recalculated by Excel when installed; an error value is refused. The source is never modified.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          outputName: { type: 'string' },
+          ops: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: ['set_cells', 'append_rows', 'add_sheet', 'add_chart'] },
+                sheet: { type: 'string' },
+                name: { type: 'string' },
+                cells: { type: 'array', items: { type: 'object' } },
+                rows: { type: 'array', items: { type: 'array' } },
+                columns: { type: 'array', items: { type: 'object' } },
+                type: { type: 'string' },
+                title: { type: 'string' },
+                dataRange: { type: 'string' },
+                categoriesRange: { type: 'string' },
+                anchor: { type: 'string' },
+              },
+              required: ['kind'],
+            },
+          },
+        },
+        required: ['ops'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_pptx',
+      description:
+        'Create a real, editable PowerPoint (.pptx) presentation: titled slides with bullets, tables, project images and charts at 16:9. The app exports the deck through PowerPoint when installed, verifies slide count/content and reports possible text overflow. Filed as a Work Product.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          slides: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                subtitle: { type: 'string' },
+                footer: { type: 'string' },
+                bullets: { type: 'array', items: { type: 'string' } },
+                table: { type: 'object', description: '{headers:[...], rows:[[...]]}' },
+                image: { type: 'object', description: '{documentId} or {sourceIndex}' },
+                chart: { type: 'object', description: '{type:bar|line|pie, categories:[...], series:[{name, values:[...]}]}' },
+              },
+              required: ['title'],
+            },
+          },
+          outputName: { type: 'string' },
+        },
+        required: ['slides'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_image',
+      description:
+        'Create a NEW edited copy of an existing project image: resize, crop, rotate, convert, draw rectangles/circles/lines/arrows/highlights and add text labels. The source is never modified. Use for site photos, marked-up drawings or report illustrations.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceDocumentId: { type: 'string' },
+          sourceName: { type: 'string' },
+          outputName: { type: 'string' },
+          format: { type: 'string', enum: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff'] },
+          operations: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: ['resize', 'crop', 'rotate', 'annotate', 'text', 'convert'] },
+                width: { type: 'integer' },
+                height: { type: 'integer' },
+                x: { type: 'integer' },
+                y: { type: 'integer' },
+                x2: { type: 'integer' },
+                y2: { type: 'integer' },
+                degrees: { type: 'number' },
+                text: { type: 'string' },
+                fontSize: { type: 'integer' },
+                color: { type: 'string' },
+                format: { type: 'string' },
+                annotations: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['kind'],
+            },
+          },
+        },
+        required: ['operations'],
+      },
+    },
+  },
+  // ── Document classification (Stage 5) ─────────────────────────────────────  //
   // The trusted writer for a source document's durable semantic metadata. A
   // generic PDF/DOCX/XLSX is NOT automatically a drawing/specification/
   // calculation — only a trusted writer may assign a role, class or basis, and

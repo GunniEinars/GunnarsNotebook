@@ -68,6 +68,17 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+# 4b. Build the packaged professional file worker (2026-11-10)
+# The installer must carry its own file-processing runtime. The app resolves
+# resources/file-tools/file-tools.exe first and only falls back to Python in a
+# development checkout.
+Write-Host "Building professional file worker..." -ForegroundColor Cyan
+powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/files/build_worker.ps1
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[FAIL] The packaged file worker could not be built; refusing to ship an incomplete installer." -ForegroundColor Red
+    exit 1
+}
+
 # 5. Launch Tauri Build
 Write-Host "Building Native App (Tauri)..." -ForegroundColor Cyan
 Write-Host "Using MSYS2 toolchain for x86_64-pc-windows-gnu target." -ForegroundColor Gray

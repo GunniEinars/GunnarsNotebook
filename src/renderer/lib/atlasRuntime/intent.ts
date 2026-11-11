@@ -416,13 +416,28 @@ export const REGISTERS: RegisterSpec[] = [
   ),
   R(
     'notebook',
-    ['knowledge_base', 'document', 'generate_document', 'project_from_document', 'link_notebook_to_project'],
+    [
+      'knowledge_base', 'document', 'generate_document', 'project_from_document', 'link_notebook_to_project',
+      // 2026-11-10 — the ONE professional file toolset. Their derived group keys
+      // are listed so `selectTools` keeps them when this register is claimed.
+      'annotate_pdf', 'inspect_pdf', 'pdf', 'create_pdf', 'merge_pdf', 'split_pdf', 'rotate_pdf',
+      'compare_pdf_revision', 'docx', 'edit_docx', 'export_docx_pdf', 'xlsx', 'edit_xlsx',
+      'pptx', 'edit_image', 'project_document',
+    ],
     [
       /skjal/iu, /skjöl/iu, /gögn/iu, /gagna/iu, /útboðsgögn/iu, /teikning/iu,
       /\bdocuments?\b/i, /\bnotebooks?\b/i, /\bsources?\b/i,
       // "spec" / "specification" / "drawing" name the documents without using
       // the word "document" — the commonest way an English user asks.
       /\bspecs?\b/i, /\bspecifications?\b/i, /\bdrawings?\b/i,
+      // Explicit professional file formats. A request for a Word/Excel/
+      // PowerPoint/PDF deliverable belongs to the document register even when
+      // the words "report" or "plan" would otherwise claim the artifact
+      // register: the product must produce a real editable file.
+      /\bpdf\b/i, /\bword\b/i, /\bdocx\b/i, /\bexcel\b/i, /\bxlsx\b/i,
+      /\bpowerpoint\b/i, /\bpptx\b/i, /\bspreadsheets?\b/i, /\bworkbooks?\b/i,
+      /(?<!\p{L})kynning\p{L}*/iu, /(?<!\p{L})töflureikni\p{L}*/iu,
+      /(?<!\p{L})vinnubók\p{L}*/iu, /(?<!\p{L})mynd\p{L}*/iu, /\bimages?\b/i,
     ]
   ),
   R('photo', ['photo'], [/ljósmynd/iu, /myndir\b/iu, /\bphotos?\b/i]),

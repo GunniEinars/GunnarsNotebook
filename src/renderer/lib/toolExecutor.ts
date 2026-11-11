@@ -320,6 +320,15 @@ import {
 import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
+import {
+  readProjectFileIndex,
+  primaryFolder,
+  resolveOneSource,
+  resolveSources,
+  describeProjectDocuments,
+  type ProjectFileSource,
+} from './files/projectDocuments';
+import { runProfessionalFileOperation, runFileInspection } from './files/fileTools';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
 import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, userNamedPerson, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
 import {
@@ -583,6 +592,315 @@ function resolveSourceNamesInOps(
       next = { ...next, block: resolveSourceNameInBlock(op.block as ArtifactBlock, names) };
     }
     return next;
+  });
+}
+
+// ── Professional file tools (2026-11-10) ────────────────────────────────────
+//
+// ONE handler for every professional file operation. The tool name selects the
+// bounded worker operation; this function resolves the project, the lifecycle,
+// every source document (through the project's linked Notebooks only) and the
+// output folder, then calls the ONE filing path in `files/fileTools.ts`.
+//
+// It never accepts a model-supplied project id: the turn's project is the only
+// authority. A source named by the model is resolved to a canonical document id
+// or refused with candidates; it is never guessed.
+type ProfessionalFileToolResult = { content: string; metadata: Record<string, unknown> };
+
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff'];
+
+function fileRefusal(reason: string, code = 'file_refused'): ProfessionalFileToolResult {
+  return {
+    content: `${reason} Nothing was changed.`,
+    metadata: { notApplied: true, code },
+  };
+}
+
+/** Resolve every image block/op/slide that names a project document. */
+function embedImageSources(
+  value: any,
+  sources: ProjectFileSource[],
+  resolve: (reference: string) => { ok: boolean; sources: ProjectFileSource[]; reason?: string; candidates?: string[] }
+): { ok: boolean; value: any; reason?: string; candidates?: string[] } {
+  if (Array.isArray(value)) {
+    const rows: any[] = [];
+    for (const item of value) {
+      const next = embedImageSources(item, sources, resolve);
+      if (!next.ok) return next;
+      rows.push(next.value);
+    }
+    return { ok: true, value: rows };
+  }
+  if (!value || typeof value !== 'object') return { ok: true, value };
+  const copy: Record<string, any> = { ...value };
+  if (typeof copy.documentId === 'string' && copy.documentId.trim()) {
+    const resolved = resolve(copy.documentId.trim());
+    if (!resolved.ok) {
+      return { ok: false, value: null, reason: resolved.reason, candidates: resolved.candidates };
+    }
+    const source = resolved.sources[0];
+    if (!source) {
+      return { ok: false, value: null, reason: 'The image document could not be resolved.' };
+    }
+    let sourceIndex = sources.findIndex((s) => s.documentId === source.documentId);
+    if (sourceIndex < 0) {
+      sources.push(source);
+      sourceIndex = sources.length - 1;
+    }
+    copy.sourceIndex = sourceIndex;
+    delete copy.documentId;
+  }
+  for (const key of Object.keys(copy)) {
+    if (key === 'documentId') continue;
+    const child = copy[key];
+    if (child && typeof child === 'object') {
+      const next = embedImageSources(child, sources, resolve);
+      if (!next.ok) return next;
+      copy[key] = next.value;
+    }
+  }
+  return { ok: true, value: copy };
+}
+
+async function handleProfessionalFileTool(
+  toolName: string,
+  operation: string,
+  args: Record<string, any>,
+  context?: ExecutionContext
+): Promise<ProfessionalFileToolResult> {
+  const projectId = String(context?.namedProjectId ?? context?.projectId ?? '').trim();
+  if (!projectId) {
+    return fileRefusal(
+      'I could not establish which project this file belongs to, so nothing was processed.',
+      'no_project'
+    );
+  }
+  const read = await readProjectFileIndex(projectId);
+  if (!read.ok) return fileRefusal(read.reason ?? 'The project documents could not be read.');
+
+  if (toolName === 'list_project_documents') {
+    const summary = describeProjectDocuments(read.index);
+    return {
+      content: `Documents in this project's linked Notebooks:\n${summary}`,
+      metadata: {
+        inspection: true,
+        documents: read.index.documents.slice(0, 80).map((doc) => ({
+          id: doc.id,
+          name: doc.name,
+          knowledgeBaseId: (doc as any).knowledgeBaseId,
+        })),
+      },
+    };
+  }
+
+  const primary = (
+    reference: string,
+    extensions?: string[]
+  ): { error: string } | { source: ProjectFileSource } => {
+    const resolved = resolveOneSource(read.index, reference, extensions);
+    if (!resolved.ok) {
+      const candidates = resolved.candidates?.length
+        ? ` Candidates: ${resolved.candidates.join(', ')}.`
+        : '';
+      return { error: `${resolved.reason}${candidates}` };
+    }
+    const source = resolved.sources[0];
+    if (!source) return { error: 'The source document could not be resolved.' };
+    return { source };
+  };
+
+  const refOf = (value: unknown) => String(value ?? '').trim();
+
+  if (toolName === 'inspect_pdf' || operation === 'pdf.inspect') {
+    const ref = refOf(args.sourceDocumentId) || refOf(args.sourceName);
+    if (!ref) return fileRefusal('Which project PDF should I inspect?');
+    const picked = primary(ref, ['pdf']);
+    if ('error' in picked) return fileRefusal(picked.error);
+    const outcome = await runFileInspection('pdf.inspect', projectId, [picked.source.documentId], {});
+    if (!outcome.ok) return outcome;
+    const facts = (outcome.metadata.fileFacts ?? {}) as Record<string, any>;
+    const pages = Array.isArray(facts.pages) ? facts.pages : [];
+    const lines = pages.slice(0, 20).map((page: any) =>
+      `- page ${page.page}: ${page.width} × ${page.height} pt, rotation ${page.rotation}, ${page.textChars} text chars`
+    );
+    const sample = pages[0]?.textSample ? `\n\nText sample:\n${String(pages[0].textSample).slice(0, 1500)}` : '';
+    return {
+      content: `PDF "${picked.source.name}": ${facts.pageCount} page(s).\n${lines.join('\n')}${sample}`,
+      metadata: { inspection: true, sourceDocumentId: picked.source.documentId, fileFacts: facts },
+    };
+  }
+
+  if (toolName === 'compare_pdf_revisions' || operation === 'pdf.compare') {
+    const beforeRef = refOf(args.beforeDocumentId) || refOf(args.beforeName);
+    const afterRef = refOf(args.afterDocumentId) || refOf(args.afterName);
+    if (!beforeRef || !afterRef) {
+      return fileRefusal('I need BOTH PDF revisions (the older and the newer document) to compare.');
+    }
+    const before = primary(beforeRef, ['pdf']);
+    if ('error' in before) return fileRefusal(before.error);
+    const after = primary(afterRef, ['pdf']);
+    if ('error' in after) return fileRefusal(after.error);
+    const outcome = await runFileInspection(
+      'pdf.compare',
+      projectId,
+      [before.source.documentId, after.source.documentId],
+      {}
+    );
+    if (!outcome.ok) return outcome;
+    const facts = (outcome.metadata.fileFacts ?? {}) as Record<string, any>;
+    const pages = Array.isArray(facts.pages) ? facts.pages : [];
+    const changedText = Array.isArray(facts.changedTextPages) ? facts.changedTextPages : [];
+    const changedVisual = Array.isArray(facts.changedVisualPages) ? facts.changedVisualPages : [];
+    const detail = pages
+      .slice(0, 30)
+      .filter((page: any) => page.textChanged || page.visualChanged)
+      .map((page: any) => {
+        const added = (page.textAdded ?? []).slice(0, 8).join(', ');
+        const removed = (page.textRemoved ?? []).slice(0, 8).join(', ');
+        return `- page ${page.page}: text ${page.textChanged ? 'changed' : 'unchanged'}, visual difference ${Math.round(Number(page.visualChangeRatio || 0) * 1000) / 10}%${added ? `; added words: ${added}` : ''}${removed ? `; removed words: ${removed}` : ''}`;
+      })
+      .join('\n');
+    return {
+      content:
+        `Compared "${before.source.name}" (${facts.beforePageCount} pages) with "${after.source.name}" (${facts.afterPageCount} pages).\n` +
+        `Added pages: ${facts.addedPages}; removed pages: ${facts.removedPages}. ` +
+        `Pages with changed text: ${changedText.length ? changedText.join(', ') : 'none'}. ` +
+        `Pages with a visible rendered change: ${changedVisual.length ? changedVisual.join(', ') : 'none'}.\n` +
+        (detail || 'No textual or visual difference was measured.') +
+        '\n\nThis is a deterministic file comparison; it does not infer design intent.',
+      metadata: { inspection: true, fileFacts: facts, checks: outcome.metadata.checks },
+    };
+  }
+
+  // ── Every remaining operation produces a file ─────────────────────────────
+  const lifecycleBlock = await blockMutationForProjectId(projectId);
+  if (lifecycleBlock) return lifecycleBlock;
+
+  const sources: ProjectFileSource[] = [];
+  const requireOne = (extensions: string[]) => {
+    const ref = refOf(args.sourceDocumentId) || refOf(args.sourceName);
+    if (!ref) return fileRefusal('Which existing project document should this operation use?');
+    const picked = primary(ref, extensions);
+    if ('error' in picked) return fileRefusal(picked.error);
+    sources.push(picked.source);
+    return null;
+  };
+
+  if (toolName === 'annotate_pdf' || toolName === 'split_pdf' || toolName === 'rotate_pdf') {
+    const refusal = requireOne(['pdf']);
+    if (refusal) return refusal;
+  } else if (toolName === 'merge_pdfs') {
+    const refs = Array.isArray(args.sourceDocumentIds)
+      ? args.sourceDocumentIds.map((v: unknown) => String(v ?? '').trim()).filter(Boolean)
+      : [];
+    if (refs.length < 2) return fileRefusal('Merging needs at least two project PDFs, in order.');
+    const resolved = resolveSources(read.index, refs, ['pdf']);
+    if (!resolved.ok) {
+      const candidates = resolved.candidates?.length ? ` Candidates: ${resolved.candidates.join(', ')}.` : '';
+      return fileRefusal(`${resolved.reason}${candidates}`);
+    }
+    sources.push(...resolved.sources);
+  } else if (toolName === 'edit_docx') {
+    const refusal = requireOne(['docx']);
+    if (refusal) return refusal;
+  } else if (toolName === 'export_docx_pdf') {
+    const refusal = requireOne(['docx']);
+    if (refusal) return refusal;
+  } else if (toolName === 'edit_xlsx') {
+    const refusal = requireOne(['xlsx']);
+    if (refusal) return refusal;
+  } else if (toolName === 'edit_image') {
+    const refusal = requireOne(IMAGE_EXTENSIONS);
+    if (refusal) return refusal;
+  }
+
+  const params: Record<string, unknown> = {};
+  const embed = (value: any): { error: string } | { value: any } => {
+    const resolved = embedImageSources(value, sources, (reference) =>
+      resolveOneSource(read.index, reference, IMAGE_EXTENSIONS)
+    );
+    if (!resolved.ok) {
+      const candidates = resolved.candidates?.length ? ` Candidates: ${resolved.candidates.join(', ')}.` : '';
+      return { error: `${resolved.reason ?? 'An image source could not be resolved.'}${candidates}` };
+    }
+    return { value: resolved.value };
+  };
+
+  if (toolName === 'annotate_pdf') {
+    if (Array.isArray(args.annotations) && args.annotations.length) {
+      params.annotations = args.annotations;
+    } else {
+      params.page = Number(args.page);
+      params.x = Number(args.x);
+      params.y = Number(args.y);
+      params.text = String(args.text ?? '');
+      if (args.unit) params.unit = args.unit;
+      if (args.fontSize !== undefined) params.fontSize = Number(args.fontSize);
+      if (args.color) params.color = args.color;
+    }
+  } else if (toolName === 'create_pdf') {
+    params.title = args.title;
+    params.pageSize = args.pageSize ?? 'A4';
+    params.orientation = args.orientation ?? 'portrait';
+    if (args.marginMm !== undefined) params.marginMm = Number(args.marginMm);
+    const embedded = embed(args.blocks ?? []);
+    if ('error' in embedded) return fileRefusal(embedded.error);
+    params.blocks = embedded.value;
+  } else if (toolName === 'merge_pdfs') {
+    // sources are resolved above; no params
+  } else if (toolName === 'split_pdf') {
+    params.pages = args.pages;
+  } else if (toolName === 'rotate_pdf') {
+    if (Array.isArray(args.rotations)) params.rotations = args.rotations;
+    else params.degrees = Number(args.degrees ?? 90);
+  } else if (toolName === 'create_docx') {
+    params.title = args.title;
+    params.subtitle = args.subtitle;
+    params.header = args.header;
+    params.footer = args.footer;
+    params.pageNumbers = args.pageNumbers !== false;
+    const embedded = embed(args.blocks ?? []);
+    if ('error' in embedded) return fileRefusal(embedded.error);
+    params.blocks = embedded.value;
+  } else if (toolName === 'edit_docx') {
+    const embedded = embed(args.ops ?? []);
+    if ('error' in embedded) return fileRefusal(embedded.error);
+    params.ops = embedded.value;
+  } else if (toolName === 'export_docx_pdf') {
+    // no params
+  } else if (toolName === 'create_xlsx') {
+    params.title = args.title;
+    params.sheets = args.sheets ?? [];
+  } else if (toolName === 'edit_xlsx') {
+    params.ops = args.ops ?? [];
+  } else if (toolName === 'create_pptx') {
+    params.title = args.title;
+    const embedded = embed(args.slides ?? []);
+    if ('error' in embedded) return fileRefusal(embedded.error);
+    params.slides = embedded.value;
+  } else if (toolName === 'edit_image') {
+    params.format = args.format;
+    params.operations = args.operations ?? [];
+  } else {
+    return fileRefusal('That file operation is not supported.', 'operation_unsupported');
+  }
+
+  const knowledgeBaseId =
+    sources[0]?.knowledgeBaseId || String(primaryFolder(read.index)?.id ?? '');
+  if (!knowledgeBaseId) {
+    return fileRefusal(
+      'This project has no linked Notebook, so there is nowhere to file the output. Link a Notebook to the project first.',
+      'no_notebook'
+    );
+  }
+
+  return runProfessionalFileOperation({
+    operation,
+    projectId,
+    knowledgeBaseId,
+    sources,
+    params,
+    outputName: refOf(args.outputName) || undefined,
   });
 }
 
@@ -9977,6 +10295,41 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `Error generating the document: ${e?.message || String(e)}` };
           }
         }
+
+        // ── 2026-11-10 — the professional file toolset ───────────────────────
+        // Every operation below resolves the project and every source through
+        // the project's linked Notebooks, produces a real file with the ONE
+        // bounded worker, verifies it, files it and links a Work Product.
+        case 'annotate_pdf':
+          return handleProfessionalFileTool('annotate_pdf', 'pdf.annotate', toolCall.args as Record<string, any>, context);
+        case 'inspect_pdf':
+          return handleProfessionalFileTool('inspect_pdf', 'pdf.inspect', toolCall.args as Record<string, any>, context);
+        case 'list_project_documents':
+          return handleProfessionalFileTool('list_project_documents', 'list', toolCall.args as Record<string, any>, context);
+        case 'create_pdf':
+          return handleProfessionalFileTool('create_pdf', 'pdf.create', toolCall.args as Record<string, any>, context);
+        case 'merge_pdfs':
+          return handleProfessionalFileTool('merge_pdfs', 'pdf.merge', toolCall.args as Record<string, any>, context);
+        case 'split_pdf':
+          return handleProfessionalFileTool('split_pdf', 'pdf.extract_pages', toolCall.args as Record<string, any>, context);
+        case 'rotate_pdf':
+          return handleProfessionalFileTool('rotate_pdf', 'pdf.rotate', toolCall.args as Record<string, any>, context);
+        case 'compare_pdf_revisions':
+          return handleProfessionalFileTool('compare_pdf_revisions', 'pdf.compare', toolCall.args as Record<string, any>, context);
+        case 'create_docx':
+          return handleProfessionalFileTool('create_docx', 'docx.create', toolCall.args as Record<string, any>, context);
+        case 'edit_docx':
+          return handleProfessionalFileTool('edit_docx', 'docx.edit', toolCall.args as Record<string, any>, context);
+        case 'export_docx_pdf':
+          return handleProfessionalFileTool('export_docx_pdf', 'docx.to_pdf', toolCall.args as Record<string, any>, context);
+        case 'create_xlsx':
+          return handleProfessionalFileTool('create_xlsx', 'xlsx.create', toolCall.args as Record<string, any>, context);
+        case 'edit_xlsx':
+          return handleProfessionalFileTool('edit_xlsx', 'xlsx.edit', toolCall.args as Record<string, any>, context);
+        case 'create_pptx':
+          return handleProfessionalFileTool('create_pptx', 'pptx.create', toolCall.args as Record<string, any>, context);
+        case 'edit_image':
+          return handleProfessionalFileTool('edit_image', 'image.edit', toolCall.args as Record<string, any>, context);
 
         // ── Stage 3 — structured working continuity ─────────────────────────
         //

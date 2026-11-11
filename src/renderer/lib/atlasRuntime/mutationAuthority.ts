@@ -450,6 +450,22 @@ export function mutationOperationOf(name: string): MutationOperation {
   // grant covers it. Classified as 'update' before this, which no chat grant
   // could match.
   if (n.startsWith('attach_')) return 'create';
+  // 2026-11-10 — `annotate_pdf` produces ONE new annotated document. It is a
+  // create, not an update; without this it fell to the default `update` and a
+  // create grant could never match it (NO_MATCHING_GRANT on a legitimate turn).
+  if (n.startsWith('annotate_')) return 'create';
+  // 2026-11-10 — the rest of the file toolset. `merge_pdfs`, `split_pdf`,
+  // `rotate_pdf` and `export_docx_pdf` each produce a NEW file, so their
+  // authority operation is create; without this they fell to the default
+  // `update` and a create grant could never match (NO_MATCHING_GRANT).
+  if (
+    n.startsWith('merge_') ||
+    n.startsWith('split_') ||
+    n.startsWith('rotate_') ||
+    n.startsWith('export_')
+  ) {
+    return 'create';
+  }
   if (n === 'folder_write_file' || n === 'folder_create_directory') return 'create';
   if (
     n.startsWith('update_') ||
@@ -733,6 +749,28 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // edit/publish grants come from `chatAuthority.resolveArtifactMutationGrants`.
   'create_artifact',
   'create_document',
+  // 2026-11-10 — `annotate_pdf` produces ONE new annotated PDF document from
+  // ONE project-linked source. It is a file-producing write like
+  // `create_document`; without this membership the grant above could never
+  // match and a legitimate request would be refused as unauthorised.
+  'annotate_pdf',
+  // 2026-11-10 — the rest of the professional file set. Each produces exactly
+  // ONE new file from ONE verified project source (or from app-authorized
+  // content), so a single-cardinality grant is its correct identity. Without
+  // this membership a legitimate `create_docx` / `create_xlsx` / `create_pptx`
+  // / `edit_image` was refused as "not covered by the request's authority" —
+  // measured live, despite the grant family and operation matching.
+  'create_pdf',
+  'merge_pdfs',
+  'split_pdf',
+  'rotate_pdf',
+  'create_docx',
+  'edit_docx',
+  'export_docx_pdf',
+  'create_xlsx',
+  'edit_xlsx',
+  'create_pptx',
+  'edit_image',
   'edit_artifact',
   'publish_artifact',
   // Delivery 6 — a Mission. `create_mission` persists exactly ONE commitment row

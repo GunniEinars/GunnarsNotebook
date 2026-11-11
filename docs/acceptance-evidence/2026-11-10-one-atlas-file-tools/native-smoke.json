@@ -1,0 +1,682 @@
+{
+  "kind": "one-atlas-file-tools-smoke",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_smoke_20956_1794360814067",
+  "checks": [
+    {
+      "name": "packaged worker detected",
+      "ok": true,
+      "detail": "{\"code\":\"ready\",\"office\":{\"excel\":true,\"powerpoint\":true,\"word\":true},\"ok\":true,\"packaged\":true,\"python\":null,\"reason\":\"\"}"
+    },
+    {
+      "name": "upload pdf",
+      "ok": true,
+      "detail": "ffb99ee3-0eaf-4f69-b344-afaec6f91d88"
+    },
+    {
+      "name": "upload pdf2",
+      "ok": true,
+      "detail": "ed21bdc5-01ca-4c37-bb90-72d6829da616"
+    },
+    {
+      "name": "upload docx",
+      "ok": true,
+      "detail": "baead2b2-57ca-4350-a3bf-71c5f8518a8a"
+    },
+    {
+      "name": "upload xlsx",
+      "ok": true,
+      "detail": "8a1f8058-f879-451e-99f5-1eec52c9da70"
+    },
+    {
+      "name": "upload pptx",
+      "ok": true,
+      "detail": "755744cd-f3dd-4a34-ab88-fdd9cafeda9c"
+    },
+    {
+      "name": "upload image",
+      "ok": true,
+      "detail": "2a84fbd5-8260-433d-bdfd-6e03014da0f8"
+    },
+    {
+      "name": "pdf.annotate produced a file",
+      "ok": true,
+      "detail": "Merkt teikning.pdf 2072b"
+    },
+    {
+      "name": "pdf.create produced a file",
+      "ok": true,
+      "detail": "Skýrsla.pdf 2800b"
+    },
+    {
+      "name": "pdf.compare reports a change",
+      "ok": true,
+      "detail": "[1]"
+    },
+    {
+      "name": "docx.create produced a file",
+      "ok": true,
+      "detail": "Ný stöðuskýrsla.docx 40366b"
+    },
+    {
+      "name": "docx.edit produced a file",
+      "ok": true,
+      "detail": "Breytt stöðuskýrsla.docx 36724b"
+    },
+    {
+      "name": "docx.to_pdf produced a file",
+      "ok": true,
+      "detail": "Stöðuskýrsla PDF.pdf 121462b"
+    },
+    {
+      "name": "xlsx.create produced a file",
+      "ok": true,
+      "detail": "Ný kostnaðaráætlun.xlsx 8987b"
+    },
+    {
+      "name": "xlsx.edit produced a file",
+      "ok": true,
+      "detail": "Breytt kostnaðaráætlun.xlsx 8870b"
+    },
+    {
+      "name": "pptx.create produced a file",
+      "ok": true,
+      "detail": "Ný kynning.pptx 31665b"
+    },
+    {
+      "name": "image.edit produced a file",
+      "ok": true,
+      "detail": "Merkt mynd.png 2284b"
+    },
+    {
+      "name": "source pdf unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source pdf2 unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source docx unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source xlsx unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source pptx unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source image unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "output Breytt kostnaðaráætlun.xlsx opens",
+      "ok": true,
+      "detail": "{\"sheets\":[\"Kostnaður\"],\"D4\":515000}"
+    },
+    {
+      "name": "output Breytt stöðuskýrsla.docx opens",
+      "ok": true,
+      "detail": "{\"paragraphs\":6,\"tables\":0,\"images\":0}"
+    },
+    {
+      "name": "output Merkt mynd.png opens",
+      "ok": true,
+      "detail": "{\"width\":640,\"height\":480}"
+    },
+    {
+      "name": "output Merkt teikning.pdf opens",
+      "ok": true,
+      "detail": "{\"pages\":2,\"text\":122}"
+    },
+    {
+      "name": "output Ný kostnaðaráætlun.xlsx opens",
+      "ok": true,
+      "detail": "{\"sheets\":[\"Kostnaður\"],\"D4\":440000}"
+    },
+    {
+      "name": "output Ný kynning.pptx opens",
+      "ok": true,
+      "detail": "{\"slides\":2}"
+    },
+    {
+      "name": "output Ný stöðuskýrsla.docx opens",
+      "ok": true,
+      "detail": "{\"paragraphs\":7,\"tables\":1,\"images\":1}"
+    },
+    {
+      "name": "output Skýrsla.pdf opens",
+      "ok": true,
+      "detail": "{\"pages\":1,\"text\":86}"
+    },
+    {
+      "name": "output Stöðuskýrsla PDF.pdf opens",
+      "ok": true,
+      "detail": "{\"pages\":1,\"text\":100}"
+    },
+    {
+      "name": "Excel total recalculated to 440000",
+      "ok": true,
+      "detail": "440000"
+    },
+    {
+      "name": "PowerPoint has two slides",
+      "ok": true,
+      "detail": "{\"slides\":2}"
+    },
+    {
+      "name": "production database untouched",
+      "ok": true,
+      "detail": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b -> bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b"
+    }
+  ],
+  "outputs": {
+    "pdf.annotate": {
+      "name": "Merkt teikning.pdf",
+      "bytes": 2072,
+      "sha256": "92fe1131e55d3dd13eecdaf82eda14e81fd02e2e9fb87e102558d4aa6e82fc98",
+      "facts": {
+        "annotationCount": 2,
+        "annotationRect": {
+          "x0": 80,
+          "x1": 243.962,
+          "y0": 200,
+          "y1": 222.4
+        },
+        "annotations": [
+          {
+            "kind": "text",
+            "page": 1,
+            "rect": {
+              "x0": 80,
+              "x1": 243.962,
+              "y0": 200,
+              "y1": 222.4
+            },
+            "text": "ATH: Staðfesta burðarvegg"
+          },
+          {
+            "kind": "rect",
+            "page": 1,
+            "rect": {
+              "x0": 200,
+              "x1": 500,
+              "y0": 300,
+              "y1": 440
+            },
+            "text": "Svaði"
+          }
+        ],
+        "outputSha256": "92fe1131e55d3dd13eecdaf82eda14e81fd02e2e9fb87e102558d4aa6e82fc98",
+        "page": 1,
+        "pageCount": 2,
+        "pageRect": {
+          "height": 842,
+          "page": 1,
+          "width": 1190
+        },
+        "pageSizes": [
+          {
+            "height": 842,
+            "page": 1,
+            "width": 1190
+          },
+          {
+            "height": 842,
+            "page": 2,
+            "width": 1190
+          }
+        ],
+        "sourceSha256": "6cfa95e53acb6fab95d3e8f9974a9d53c15aaba1db98406b2011768854e4821b"
+      },
+      "checks": {
+        "annotationInsidePage": true,
+        "annotationTextPresent": true,
+        "opened": true,
+        "originalTextPreserved": true,
+        "pageCountPreserved": true,
+        "pageSizePreserved": true,
+        "renderChanged": true,
+        "renderChangedRatio": {
+          "1": 0.002535
+        },
+        "sourceUnchanged": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "pdf.create": {
+      "name": "Skýrsla.pdf",
+      "bytes": 2800,
+      "sha256": "63f0271c561d7e1d0d5cea69d8d5bf6697d7b54e481849a822bc659805cb8263",
+      "facts": {
+        "missingTokens": [],
+        "pageCount": 1,
+        "pageSizes": [
+          {
+            "height": 841.89,
+            "page": 1,
+            "width": 1190.551
+          }
+        ],
+        "title": "Skýrsla"
+      },
+      "checks": {
+        "opened": true,
+        "pageCount": 1,
+        "pageSizes": [
+          {
+            "height": 841.89,
+            "page": 1,
+            "width": 1190.551
+          }
+        ],
+        "renderNonBlank": true,
+        "textPresent": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "pdf.compare": {
+      "checks": {
+        "openedBoth": true,
+        "renderCompared": true,
+        "samePageCount": true,
+        "textCompared": true
+      },
+      "elapsedMs": 580,
+      "facts": {
+        "addedPages": 0,
+        "afterPageCount": 2,
+        "beforePageCount": 2,
+        "changedTextPages": [
+          1
+        ],
+        "changedVisualPages": [],
+        "identical": false,
+        "pages": [
+          {
+            "page": 1,
+            "textAdded": [
+              "b",
+              "breyting",
+              "rev"
+            ],
+            "textChanged": true,
+            "textRemoved": [],
+            "visualChangeRatio": 0.000524,
+            "visualChanged": false
+          },
+          {
+            "page": 2,
+            "textAdded": [],
+            "textChanged": false,
+            "textRemoved": [],
+            "visualChangeRatio": 0,
+            "visualChanged": false
+          }
+        ],
+        "removedPages": 0
+      },
+      "files": [],
+      "ok": true,
+      "operation": "pdf.compare",
+      "sourceSha256": {
+        "ed21bdc5-01ca-4c37-bb90-72d6829da616": "3a10c4cd56f01fe5dd2d5b42a813cff53f6605a44cbb563b28ad578587752ab5",
+        "ffb99ee3-0eaf-4f69-b344-afaec6f91d88": "6cfa95e53acb6fab95d3e8f9974a9d53c15aaba1db98406b2011768854e4821b"
+      },
+      "warnings": [],
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "docx.create": {
+      "name": "Ný stöðuskýrsla.docx",
+      "bytes": 40366,
+      "sha256": "024d34ceb02a29de95ba2c3797189e2b33109c1aa20f47d320a58744f57e28aa",
+      "facts": {
+        "footer": "Stöðuskýrsla   ·   1 / 1",
+        "header": "ONE ATLAS",
+        "inlineShapes": 1,
+        "missingTokens": [],
+        "pageCount": 1,
+        "paragraphs": 7,
+        "rendering": {
+          "firstPageNonBlank": true,
+          "missingTokens": [],
+          "pageCount": 1,
+          "rendered": true,
+          "textPresent": true
+        },
+        "tables": 1,
+        "title": "Stöðuskýrsla"
+      },
+      "checks": {
+        "opens": true,
+        "renderVerified": true,
+        "renderedTextPresent": true,
+        "textPresent": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "docx.edit": {
+      "name": "Breytt stöðuskýrsla.docx",
+      "bytes": 36724,
+      "sha256": "f93ffa9675a5c7e3a83473524ccf98ce2bb5f10eef53eb50693505d0002b438d",
+      "facts": {
+        "footer": "",
+        "header": "",
+        "inlineShapes": 0,
+        "missingTokens": [],
+        "operations": [
+          "append_heading",
+          "append_paragraph",
+          "replace_section"
+        ],
+        "pageCount": 1,
+        "paragraphs": 6,
+        "rendering": {
+          "firstPageNonBlank": true,
+          "missingTokens": [],
+          "pageCount": 1,
+          "rendered": true,
+          "textPresent": true
+        },
+        "tables": 0
+      },
+      "checks": {
+        "opens": true,
+        "originalContentPreserved": true,
+        "renderVerified": true,
+        "renderedTextPresent": true,
+        "sourceUnchanged": true,
+        "textPresent": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "docx.to_pdf": {
+      "name": "Stöðuskýrsla PDF.pdf",
+      "bytes": 121462,
+      "sha256": "7dc55fbac2db116b3db796ece0915a93d8ee1e19e711aa1ab55c866f6cc964b1",
+      "facts": {
+        "pageCount": 1,
+        "renderingEngine": "Microsoft Word"
+      },
+      "checks": {
+        "nonBlank": true,
+        "pageCount": 1,
+        "rendered": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "xlsx.create": {
+      "name": "Ný kostnaðaráætlun.xlsx",
+      "bytes": 8987,
+      "sha256": "a7470c35557f02f79f0d9184d97f96797df8a88f2eca982f804647f0305789e2",
+      "facts": {
+        "calculatedSamples": {
+          "Kostnaður!A1": "Verkþáttur",
+          "Kostnaður!A2": "Steypa",
+          "Kostnaður!A3": "Járn",
+          "Kostnaður!A4": "Samtals",
+          "Kostnaður!B1": "Magn",
+          "Kostnaður!B2": 12,
+          "Kostnaður!B3": 40,
+          "Kostnaður!B4": null,
+          "Kostnaður!C1": "Einingaverð",
+          "Kostnaður!C2": 25000,
+          "Kostnaður!C3": 3500,
+          "Kostnaður!C4": null,
+          "Kostnaður!D1": "Samtals",
+          "Kostnaður!D2": 300000,
+          "Kostnaður!D3": 140000,
+          "Kostnaður!D4": 440000
+        },
+        "calculationEngine": "Microsoft Excel",
+        "formulaCount": 3,
+        "formulas": [
+          {
+            "cell": "D2",
+            "formula": "=B2*C2",
+            "sheet": "Kostnaður"
+          },
+          {
+            "cell": "D3",
+            "formula": "=B3*C3",
+            "sheet": "Kostnaður"
+          },
+          {
+            "cell": "D4",
+            "formula": "=SUM(D2:D3)",
+            "sheet": "Kostnaður"
+          }
+        ],
+        "invalidReferences": [],
+        "sheetNames": [
+          "Kostnaður"
+        ]
+      },
+      "checks": {
+        "formulaErrors": 0,
+        "formulasValid": true,
+        "opens": true,
+        "recalculated": true,
+        "sheetCount": 1
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "xlsx.edit": {
+      "name": "Breytt kostnaðaráætlun.xlsx",
+      "bytes": 8870,
+      "sha256": "f483b8341ac211ff9773fc6064593b4421ac8cf693b20480fc4c61c8c3009d4a",
+      "facts": {
+        "calculatedSamples": {
+          "Kostnaður!A1": "Verkþáttur",
+          "Kostnaður!A2": "Steypa",
+          "Kostnaður!A3": "Járn",
+          "Kostnaður!A4": "Samtals",
+          "Kostnaður!A5": "Vinna",
+          "Kostnaður!B1": "Magn",
+          "Kostnaður!B2": 15,
+          "Kostnaður!B3": 40,
+          "Kostnaður!B4": null,
+          "Kostnaður!B5": 10,
+          "Kostnaður!C1": "Einingaverð",
+          "Kostnaður!C2": 25000,
+          "Kostnaður!C3": 3500,
+          "Kostnaður!C4": null,
+          "Kostnaður!C5": 12000,
+          "Kostnaður!D1": "Samtals",
+          "Kostnaður!D2": 375000,
+          "Kostnaður!D3": 140000,
+          "Kostnaður!D4": 515000,
+          "Kostnaður!D5": 120000
+        },
+        "calculationEngine": "Microsoft Excel",
+        "formulaCount": 4,
+        "formulas": [
+          {
+            "cell": "D2",
+            "formula": "=B2*C2",
+            "sheet": "Kostnaður"
+          },
+          {
+            "cell": "D3",
+            "formula": "=B3*C3",
+            "sheet": "Kostnaður"
+          },
+          {
+            "cell": "D4",
+            "formula": "=SUM(D2:D3)",
+            "sheet": "Kostnaður"
+          },
+          {
+            "cell": "D5",
+            "formula": "=B5*C5",
+            "sheet": "Kostnaður"
+          }
+        ],
+        "invalidReferences": [],
+        "operations": [
+          "set_cells",
+          "append_rows"
+        ],
+        "sheetNames": [
+          "Kostnaður"
+        ]
+      },
+      "checks": {
+        "formulaErrors": 0,
+        "formulasValid": true,
+        "opens": true,
+        "recalculated": true,
+        "sheetCount": 1,
+        "sourceUnchanged": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "pptx.create": {
+      "name": "Ný kynning.pptx",
+      "bytes": 31665,
+      "sha256": "0f54b58f01e7dae338af26acf2b853d337ad89a9183678ac85ae995c41213f12",
+      "facts": {
+        "heightInches": 7.5,
+        "missingTokens": [],
+        "rendering": {
+          "engine": "Microsoft PowerPoint",
+          "firstSlideNonBlank": true,
+          "missingTokens": [],
+          "pageCount": 2,
+          "textPresent": true
+        },
+        "slideCount": 2,
+        "titles": [
+          "Staða verkefnis",
+          "Mynd"
+        ],
+        "widthInches": 13.333
+      },
+      "checks": {
+        "opens": true,
+        "renderVerified": true,
+        "renderedSlideCount": 2,
+        "renderedSlideCountMatches": true,
+        "renderedTextPresent": true,
+        "slideCount": 2,
+        "titleTextPresent": true
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    },
+    "image.edit": {
+      "name": "Merkt mynd.png",
+      "bytes": 2284,
+      "sha256": "6ee6110dd3863bcc55e9c8f3c9f46ce79b73cc65e5c99a7d54cb7908432ff422",
+      "facts": {
+        "format": "PNG",
+        "height": 480,
+        "operations": [
+          "resize",
+          "annotate",
+          "text"
+        ],
+        "sourceHeight": 600,
+        "sourceWidth": 800,
+        "width": 640
+      },
+      "checks": {
+        "format": "PNG",
+        "height": 480,
+        "opens": true,
+        "sourceHeight": 600,
+        "sourceUnchanged": true,
+        "sourceWidth": 800,
+        "width": 640
+      },
+      "worker": {
+        "kind": "bundled",
+        "packaged": true
+      }
+    }
+  },
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b",
+    "after": "bc9911ea0b9c332d327db3b046f7e4bc080e98796497a6a1dd4c17356eb93f9b"
+  },
+  "verified": {
+    "Breytt kostnaðaráætlun.xlsx": {
+      "sheets": [
+        "Kostnaður"
+      ],
+      "D4": 515000
+    },
+    "Breytt stöðuskýrsla.docx": {
+      "paragraphs": 6,
+      "tables": 0,
+      "images": 0
+    },
+    "Merkt mynd.png": {
+      "width": 640,
+      "height": 480
+    },
+    "Merkt teikning.pdf": {
+      "pages": 2,
+      "text": 122
+    },
+    "Ný kostnaðaráætlun.xlsx": {
+      "sheets": [
+        "Kostnaður"
+      ],
+      "D4": 440000
+    },
+    "Ný kynning.pptx": {
+      "slides": 2
+    },
+    "Ný stöðuskýrsla.docx": {
+      "paragraphs": 7,
+      "tables": 1,
+      "images": 1
+    },
+    "Skýrsla.pdf": {
+      "pages": 1,
+      "text": 86
+    },
+    "Stöðuskýrsla PDF.pdf": {
+      "pages": 1,
+      "text": 100
+    }
+  },
+  "verdict": "PASS"
+}

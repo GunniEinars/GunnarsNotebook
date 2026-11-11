@@ -234,6 +234,12 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // typed read half of a discovery result. Neither writes anything; the
       // artifact/register writes they might inform are separately classified.
       'read_meeting_minutes', 'read_communication',
+      // 2026-11-10 — the professional file READS. They resolve a source through
+      // the project's linked Notebooks and produce no file: list, inspect and
+      // compare are classification-free. Every file-PRODUCING tool is a write
+      // classified in `writePredicate.ts` (create_/edit_/annotate_/merge_/
+      // split_/rotate_/export_).
+      'list_project_documents', 'inspect_pdf', 'compare_pdf_revisions',
       // 3.79.34: starting a JARVIS workflow creates a durable RUN, then runs
       // read-only workers. It changes no register row, artifact or file at call
       // time. Every action the run later proposes is an ordinary write executed

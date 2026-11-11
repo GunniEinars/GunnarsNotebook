@@ -113,6 +113,29 @@ const PROJECT_SCOPED_GROUP_KEYS: ReadonlySet<string> = new Set(
 const PREFIXLESS_PROJECT_WRITES: ReadonlySet<string> = new Set(['reschedule_project', 'sync_calendar']);
 
 /**
+ * Writes whose register is deliberately NOT project-scoped (`notebook`, see
+ * above) but whose EFFECT is still one project's document. `annotate_pdf`
+ * produces a new document in a project-linked Notebook from a source that must
+ * belong to that project, so a review-only turn must refuse it exactly like
+ * `create_rfi`. Listing the tool name keeps the register rule (a knowledge base
+ * is not a project row) intact.
+ */
+const PROJECT_SCOPED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'annotate_pdf',
+  'create_pdf',
+  'merge_pdfs',
+  'split_pdf',
+  'rotate_pdf',
+  'create_docx',
+  'edit_docx',
+  'export_docx_pdf',
+  'create_xlsx',
+  'edit_xlsx',
+  'create_pptx',
+  'edit_image',
+]);
+
+/**
  * Is this tool an effect on ONE project's rows?
  *
  * Both halves are required. Group membership alone is not enough: `list_tasks`
@@ -128,6 +151,7 @@ const PREFIXLESS_PROJECT_WRITES: ReadonlySet<string> = new Set(['reschedule_proj
 export function isProjectScopedTool(name: string): boolean {
   if (!name) return false;
   if (!isWriteOperationName(name) && !PREFIXLESS_PROJECT_WRITES.has(name)) return false;
+  if (PROJECT_SCOPED_TOOL_NAMES.has(name)) return true;
   return PROJECT_SCOPED_GROUP_KEYS.has(toolGroupKey(name));
 }
 

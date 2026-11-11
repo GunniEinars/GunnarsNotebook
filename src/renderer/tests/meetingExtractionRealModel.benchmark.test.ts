@@ -144,7 +144,7 @@ liveDescribe('DeepSeek V4.1 Flash — real meeting extraction', () => {
     expect(window.candidates.length).toBe(corpus.items.length);
 
     const upserted: Array<Record<string, any>> = [];
-    let createTaskCalls = 0;
+    const createTaskCalls = 0;
     let rawReply = '';
     let providerMetadata: Record<string, unknown> = {};
     let consentOutcome = '';

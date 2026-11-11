@@ -952,6 +952,25 @@ const EXEMPT_WRITE_GROUPS: Record<string, string> = {
   // reachable). Exempted here with the reason, not omitted.
   finance_row: 'finance rows are matrix-covered (register "finance") but deliberately not advertised as a chat write',
   time_entry: 'time entries are matrix-covered (register "timeEntry") but deliberately not advertised as a chat write',
+  // 2026-11-10 — the professional file toolset. Every one produces a NEW file
+  // (or an edited copy) in the project Notebook and a Work Product revision; it
+  // is not a register row. professionalFileTools.test.ts drives the real chat
+  // grant, source resolution, handler, filing and read-back; the native smoke
+  // and live DeepSeek harnesses produce and independently open every format.
+  pdf: 'professional file write (create_pdf); covered by professionalFileTools.test.ts and the native/live file-tool acceptance',
+  merge_pdf: 'professional file write (merge_pdfs); covered by professionalFileTools.test.ts and the file-worker drill',
+  split_pdf: 'professional file write (split_pdf); covered by professionalFileTools.test.ts and the file-worker drill',
+  rotate_pdf: 'professional file write (rotate_pdf); covered by professionalFileTools.test.ts and the file-worker drill',
+  docx: 'professional file write (create_docx); covered by professionalFileTools.test.ts and the live DeepSeek acceptance',
+  edit_docx: 'professional file write (edit_docx); covered by professionalFileTools.test.ts and the live DeepSeek acceptance',
+  export_docx_pdf: 'professional file write (export_docx_pdf); covered by professionalFileTools.test.ts and the live DeepSeek cross-format acceptance',
+  xlsx: 'professional file write (create_xlsx); covered by professionalFileTools.test.ts and the live DeepSeek acceptance',
+  edit_xlsx: 'professional file write (edit_xlsx); covered by professionalFileTools.test.ts and the file-worker drill',
+  pptx: 'professional file write (create_pptx); covered by professionalFileTools.test.ts and the live DeepSeek acceptance',
+  edit_image: 'professional file write (edit_image); covered by professionalFileTools.test.ts and the live DeepSeek acceptance',
+  // 2026-11-10 — a file-producing write, not a register row.
+  annotate_pdf:
+    'source-preserving PDF annotation writes ONE new Notebook document; annotatePdf.test.ts, pdfAnnotationController.test.ts and pdfAnnotationWorker.test.ts drive the real grant, handler, worker, storage and read-back',
 };
 
 describe('every advertised write register is in the matrix or exempt', () => {

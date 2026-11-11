@@ -87,3 +87,6 @@ src-tauri/resources/models/*.gguf
 
 # Needle 3 ladder builds download a 230 MB base checkpoint here
 checkpoints/
+
+# 2026-11-10 - generated professional file worker (built by build.ps1; never committed)
+src-tauri/resources/file-tools/

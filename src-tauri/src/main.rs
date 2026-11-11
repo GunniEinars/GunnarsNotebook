@@ -678,6 +678,12 @@ fn main() {
             commands::knowledgebase_document_scope,
             commands::knowledgebase_document_source,
             commands::knowledgebase_open_document_source,
+            // 2026-11-10 — the ONE bounded professional file worker. The
+            // renderer chooses the tool; this command resolves every
+            // project-linked source, runs the packaged/embedded worker and
+            // returns verified bytes, facts and checks.
+            commands::file_tools_execute,
+            commands::file_tools_environment,
             // Time Tracking commands (Phase 1.2)
             commands::time_entry_create,
             commands::time_entry_list,

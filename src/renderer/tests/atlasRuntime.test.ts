@@ -787,9 +787,12 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     // A proposal follow-up may narrow the authorized set to the ONE proposal
     // schema (measured live: the model kept choosing searches), but it must be
     // derived FROM `cloudNativeTools`, never a hand-written list.
-    expect(src).toMatch(
-      /const followUpNativeTools = toolsForProposalFollowUp\(\s*capability\.target,\s*cloudNativeTools,?\s*\)/,
-    );
+    // 2026-11-10 — an outstanding FILE tool is offered first and alone (a
+    // provider may ignore tool_choice); the proposal subset remains the
+    // fallback. Both are derived FROM `cloudNativeTools`, never a hand list.
+    expect(src).toMatch(/const followUpNativeTools =/);
+    expect(src).toMatch(/fileFollowUpTools\.length > 0/);
+    expect(src).toMatch(/toolsForProposalFollowUp\(capability\.target, cloudNativeTools\)/);
   });
 
   it('routes the turn through routeTurn rather than the CatchUp document rule', () => {

@@ -48,6 +48,8 @@ import {
   writableFieldSpan,
 } from './directActionAuthority';
 import { parseTaskBatchRequest } from './taskBatchRequest';
+import { detectFileToolRequests } from './fileRequest';
+import { toolGroupKey } from '../toolCatalog';
 import { analyzeWriteBasisClauses } from './writeBasis';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
 import type { GrantClauseProvenance, MutationOperation, ResolvedWriteGrant } from './mutationAuthority';
@@ -751,6 +753,50 @@ function costEstimateSaveGrants(input: ChatAuthorityResolutionInput): ResolvedWr
 }
 
 /**
+ * A PDF ANNOTATION (2026-11-10).
+ *
+ * `annotate_pdf` produces a NEW annotated copy of an existing project PDF. Like
+ * `create_document`, it is a file-producing write with no existing row to bind:
+ * the app settles the PROJECT and the FILE WORKER from the user's own words,
+ * the Rust resolver proves the source document belongs to that project, and the
+ * handler refuses a missing page or placement. The grant is CREATE-ONLY and
+ * single-use, so one request authorises one annotation and nothing else.
+ *
+ * Deliberately narrow: an annotation verb AND a file noun. A question about a
+ * drawing, or a request that forbids changes, issues nothing.
+ */
+function fileToolGrants(input: ChatAuthorityResolutionInput): ResolvedWriteGrant[] {
+  const message = String(input.userMessage ?? '');
+  const requests = detectFileToolRequests(message, classifyTurn(message));
+  if (requests.length === 0) return [];
+  if (!input.establishedProjectContext?.projectId) return [];
+  const text = message.trim();
+  const grants: ResolvedWriteGrant[] = [];
+  for (const request of requests) {
+    if (request.operation === 'read') continue;
+    if (grants.some((grant) => grant.family === request.tool)) continue;
+    grants.push({
+      operation: request.operation,
+      // The grant family must be the tool's DERIVED group key, exactly as
+      // `mutationFamilyOf` reads it: `create_docx` → `docx`, `create_xlsx` →
+      // `xlsx`, `create_pdf` → `pdf`. Using the tool name here matched
+      // `annotate_pdf`/`edit_image` (whose group key IS the name) but refused
+      // every `create_*` file tool with NO_MATCHING_GRANT — measured live.
+      family: toolGroupKey(request.tool),
+      register: 'notebook',
+      cardinality: 'single',
+      clauseProvenance: {
+        clause: request.reason,
+        instruction: text,
+        start: 0,
+        end: text.length,
+      },
+    });
+  }
+  return grants;
+}
+
+/**
  * Resolve the user's explicit instructions into enforceable grants.
  *
  * Returns `[]` when nothing can be safely authorised — there is NO permissive
@@ -1172,6 +1218,28 @@ export function resolveChatMutationAuthority(
   // advertised tool could never be reached from chat.
   if (!grants.some((g) => g.family === 'save_cost_estimate_to_notebook')) {
     grants.push(...costEstimateSaveGrants(auxiliaryInput));
+  }
+  // 2026-11-10 — every professional file operation is a file-producing write.
+  // The user asks for it in their own words ("merktu teikninguna …", "gerðu mér
+  // Word-skýrslu", "búðu til Excel-áætlun"). ONE grant per requested tool, so a
+  // compound request (Word + PDF + Excel) authorises exactly those three and
+  // nothing else. The handler still proves the project, every source document
+  // and every output.
+  const fileGrants = fileToolGrants(auxiliaryInput);
+  for (const grant of fileGrants) {
+    if (!grants.some((g) => g.family === grant.family)) grants.push(grant);
+  }
+  // A REAL FILE request is not a work-product request. When the operator's own
+  // words name a concrete format and a file verb, the artifact grants that the
+  // incidental noun ("skýrsla", "report") produced must not compete with the
+  // file tool: live 2026-11-10 created a weekly_report artifact instead of the
+  // requested Word document, and the artifact grant is what let it.
+  if (fileGrants.length > 0) {
+    for (let i = grants.length - 1; i >= 0; i -= 1) {
+      if (grants[i].register === 'artifact' || grants[i].family === 'artifact') {
+        grants.splice(i, 1);
+      }
+    }
   }
 
   return grants;

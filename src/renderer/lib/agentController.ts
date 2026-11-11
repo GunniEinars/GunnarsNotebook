@@ -122,6 +122,15 @@ import {
   documentsNamedInMessage,
   meetingsNamedInMessage,
   isMeetingDocumentName,
+  // 2026-11-10 — a file request is answered by a FILE, not by a listing. A live
+  // DeepSeek turn listed the project's notebooks and stopped; the follow-up now
+  // states the outstanding file obligation (the executor still proves everything).
+  annotateFollowUpObligation,
+  // 2026-11-10 — a FULLY specified annotation request (source, page, x/y, text)
+  // is settled in software. Two live runs answered "I have no tool that
+  // annotates a PDF" and completed nothing; a fully specified file operation
+  // must not depend on the model finding one obscure schema.
+  parseAnnotationRequest,
   // `project_pulse` is a project-page Skill, not a chat tool. This names the
   // specific fabricated execution claim when the generic claim taxonomy would
   // otherwise pass it.
@@ -197,6 +206,8 @@ import {
   confirmedExecutionArgs,
   type PendingDestructiveProposal,
 } from './atlasRuntime/confirmationTarget';
+import { detectFileToolRequests } from './atlasRuntime/fileRequest';
+import { fileIntakeInstruction, parseFileIntake } from './atlasRuntime/fileIntake';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation authority. ONE chat-origin
 // authority is created per user turn (with EMPTY grants at 2b-1, so every
 // chat-origin write refuses) and threaded into every toolExecutor context this
@@ -359,6 +370,12 @@ import {
   type AttributedProvider,
   type TurnAttribution,
 } from './atlasRuntime/turnAttribution';
+import {
+  describeVerifiedFileFact,
+  reconcileVerifiedFileMeasurements,
+  verifiedFileFactsFromCalls,
+  type FileFactCorrection,
+} from './atlasRuntime/verifiedFileFacts';
 import type { CloudChatMessage } from './cloudMessages';
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
@@ -669,6 +686,9 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   // meeting-source route calls it, and only after the app has resolved exactly
   // one document and one meeting.
   ATTACH_MEETING_MINUTES: { tool: 'attach_meeting_minutes', isWrite: true },
+  // 2026-11-10 — a fully specified PDF annotation, executed by the deterministic
+  // route through the SAME tool handler, grant, lifecycle gate and verification.
+  ANNOTATE_PDF: { tool: 'annotate_pdf', isWrite: true },
 
   // ── Lists: Read operations ────────────────────────────────────────────────
   LIST_PROJECTS: { tool: 'list_projects' },
@@ -880,6 +900,46 @@ export function activeProjectLine(
     return `ACTIVE PROJECT: id ${activeProjectId} (not present in the list below).\n`;
   }
   return `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: "${match.name}" (id:${match.id}).\n`;
+}
+
+
+/** The artifact authoring tools that must not compete with a REAL file request. */
+const ARTIFACT_AUTHORING_TOOLS = new Set([
+  'create_artifact',
+  'edit_artifact',
+  'publish_artifact',
+  'create_artifact_tasks',
+  'list_artifacts',
+  'read_artifact',
+  'extract_artifact_actions',
+]);
+
+/**
+ * A file request gets the file tools and NOT the artifact workspace.
+ *
+ * `selectTools` may include artifact tools because the request's incidental
+ * noun ("skýrsla", "report") claims that register. When the operator named a
+ * concrete format and a file verb, the artifact authoring tools are removed and
+ * the requested file tools are guaranteed present. The executor and the grants
+ * still prove every source and every output; this only stops the model choosing
+ * the wrong destination.
+ */
+function restrictToolsForFileWork(
+  tools: ToolSchema[],
+  requests: ReadonlyArray<{ tool: string }>
+): ToolSchema[] {
+  const kept = tools.filter((tool) => !ARTIFACT_AUTHORING_TOOLS.has(tool.function?.name ?? ''));
+  const available = getChatTools();
+  const wanted = new Set([
+    'list_project_documents',
+    ...requests.map((request) => request.tool),
+  ]);
+  for (const name of wanted) {
+    if (kept.some((tool) => tool.function?.name === name)) continue;
+    const schema = available.find((tool) => tool.function?.name === name);
+    if (schema) kept.push(schema);
+  }
+  return kept;
 }
 
 export class AgentController {
@@ -2721,7 +2781,7 @@ export class AgentController {
         // Read every Notebook linked to the project and every meeting in the
         // same two-year window the handler uses. A failed read is NOT an empty
         // list: linking against a partial view could pick the wrong source.
-        let documents: Array<{ id: string; name?: string; knowledgeBaseId?: string }> = [];
+        const documents: Array<{ id: string; name?: string; knowledgeBaseId?: string }> = [];
         let documentsReadFailed = false;
         try {
           const linkedKbs =
@@ -2942,6 +3002,154 @@ export class AgentController {
       await this.updateContext(context, cleanMessage, response);
       yield response;
       return response;
+    }
+
+    // ── 2026-11-10 — a FULLY specified PDF annotation is settled in software ─
+    //
+    // The tool, the grant, the handler and the worker existed, but two live
+    // DeepSeek runs answered "I have no tool that writes an annotation onto a
+    // PDF" (with 127 schemas the one obscure file tool was not found) and the
+    // owner's request completed nothing. When the operator has supplied the
+    // source, the page, BOTH coordinates and the text, there is nothing for a
+    // model to decide. This route executes the SAME `annotate_pdf` handler
+    // through the turn's grant, the project/lifecycle gate and every check; a
+    // request missing any field falls through to the ordinary model path, which
+    // may ask. It never guesses a position.
+    const annotationRequest =
+      hasTrustedUserMessage && !turnOperation
+        ? parseAnnotationRequest(authorityMessage, turnIntent)
+        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    if (annotationRequest.matched) {
+      const annotationProjectId = String(authorityProjectBinding ?? '').trim();
+      const annotationResponse = (content: string, metadata: Record<string, unknown>): AgentResponse => ({
+        content,
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: { model: 'System', tier: 'ultraFast', deterministic: true, annotationRequest: true, ...metadata },
+      });
+      let annotationSourceId = String(annotationRequest.sourceDocumentId ?? '').trim();
+      let annotationRefusal: AgentResponse | null = null;
+
+      if (!annotationProjectId) {
+        annotationRefusal = annotationResponse(
+          'I could not establish which project the PDF belongs to, so nothing was annotated. Name the project and ask again. Nothing was changed.',
+          { notApplied: true }
+        );
+      } else if (!annotationSourceId && annotationRequest.sourceNameHint) {
+        // Resolve a PDF filename against every Notebook linked to the project.
+        // Exactly one match may be used; two are ambiguous; none is a refusal.
+        const docs: Array<{ id: string; name?: string | null }> = [];
+        let readFailed = false;
+        try {
+          const linkedKbs =
+            (await tauriAdapter.invoke<any[]>('project:getLinkedKnowledgeBases', { id: annotationProjectId })) || [];
+          for (const kb of linkedKbs.slice(0, 50)) {
+            const kbId = typeof kb?.id === 'string' ? kb.id : '';
+            if (!kbId) continue;
+            try {
+              const rows = (await tauriAdapter.invoke<any[]>('knowledgebase:listDocuments', kbId)) || [];
+              for (const row of rows) {
+                if (typeof row?.id === 'string' && row.id && /\.pdf$/i.test(String(row.name ?? ''))) {
+                  docs.push({ id: row.id, name: row.name });
+                }
+              }
+            } catch {
+              readFailed = true;
+            }
+          }
+        } catch {
+          readFailed = true;
+        }
+        const hint = String(annotationRequest.sourceNameHint).trim().toLowerCase();
+        const matches = docs.filter((doc) => {
+          const name = String(doc.name ?? '').trim().toLowerCase();
+          return !!name && (name === hint || name.includes(hint) || hint.includes(name));
+        });
+        if (readFailed) {
+          annotationRefusal = annotationResponse(
+            'I could not read every Notebook linked to this project, so I did not choose a source PDF. Nothing was changed.',
+            { notApplied: true }
+          );
+        } else if (matches.length === 1) {
+          annotationSourceId = matches[0].id;
+        } else if (matches.length > 1) {
+          annotationRefusal = annotationResponse(
+            `More than one PDF in this project matches "${annotationRequest.sourceNameHint}" (${matches
+              .slice(0, 5)
+              .map((doc) => `"${doc.name}"`)
+              .join(', ')}), so I did not choose one. Name the exact document. Nothing was changed.`,
+            { notApplied: true }
+          );
+        } else {
+          annotationRefusal = annotationResponse(
+            `No PDF in this project's linked Notebooks matches "${annotationRequest.sourceNameHint}", so nothing was annotated. Nothing was changed.`,
+            { notApplied: true }
+          );
+        }
+      }
+
+      if (annotationRefusal) {
+        if (signal?.aborted) {
+          return {
+            content: '',
+            agentName: 'Atlas',
+            toolCalls: [],
+            metadata: { model: 'System', tier: 'ultraFast', cancelled: true, notApplied: true },
+          };
+        }
+        await this.updateContext(context, cleanMessage, annotationRefusal);
+        yield annotationRefusal;
+        return annotationRefusal;
+      }
+
+      if (signal?.aborted) {
+        return {
+          content: '',
+          agentName: 'Atlas',
+          toolCalls: [],
+          metadata: { model: 'System', tier: 'ultraFast', cancelled: true, notApplied: true },
+        };
+      }
+
+      if (!annotationSourceId) {
+        const ask: AgentResponse = annotationResponse(
+          'Which existing PDF should be annotated? Give the document (or its exact filename), the page and the x/y position. Nothing was changed.',
+          { notApplied: true }
+        );
+        await this.updateContext(context, cleanMessage, ask);
+        yield ask;
+        return ask;
+      }
+
+      const executed = await this.executeAction(
+        'ANNOTATE_PDF',
+        {
+          sourceDocumentId: annotationSourceId,
+          page: annotationRequest.page,
+          x: annotationRequest.x,
+          y: annotationRequest.y,
+          unit: annotationRequest.unit,
+          text: annotationRequest.text,
+        },
+        context,
+        authorityMessage,
+        signal,
+        conversationId,
+        turnId,
+        chatMutationAuthority,
+        {
+          deterministic: true,
+          annotationRequest: {
+            sourceDocumentId: annotationSourceId,
+            page: annotationRequest.page,
+            x: annotationRequest.x,
+            y: annotationRequest.y,
+            unit: annotationRequest.unit,
+          },
+        }
+      );
+      yield executed;
+      return executed;
     }
 
     // ── ONE ATLAS 1D — the deterministic meeting→task-proposal handoff ───────
@@ -3439,8 +3647,19 @@ export class AgentController {
     // The capability decided above informs it: an artifact operation is inside
     // the request's authority, and "tasks from the document" means TASKS (never
     // a project, whatever "verkefni" reads as on its own).
+    // A REAL FILE request is settled by the file tools, not by the artifact
+    // workspace. Live 2026-11-10: "Búðu til Word-skjal" became a weekly_report
+    // artifact, and "Búðu til Excel-vinnubók" was refused by the envelope as
+    // "not covered by the request's authority", because the artifact capability
+    // replaced the notebook scope the file tools belong to.
+    const fileWorkRequests = detectFileToolRequests(authorityMessage, turnIntent);
+    const fileWorkWrite = fileWorkRequests.some((request) => request.operation !== 'read');
     let writeEnvelope = applyProvenanceToWriteEnvelope(
-      deriveWriteEnvelope(authorityMessage, turnIntent, envelopeHintFor(capability)),
+      deriveWriteEnvelope(
+        authorityMessage,
+        turnIntent,
+        fileWorkWrite ? undefined : envelopeHintFor(capability)
+      ),
       hasTrustedUserMessage
     );
     // A bare "yes" confirms the previous request and carries ITS scope — found
@@ -3506,6 +3725,7 @@ export class AgentController {
       // to cloud; an explicit local-only choice is never overridden — that turn
       // says plainly that it cannot author the document.
       forceCloud:
+        fileWorkWrite ||
         capability.target === 'create_artifact' ||
         capability.target === 'edit_artifact' ||
         capability.target === 'publish_artifact',
@@ -3561,7 +3781,7 @@ export class AgentController {
     // because its output is a rendered analysis, not a tool call.
     const heavyDocAnalysisTurn = hasInlineDocContext && !documentWriteTurn;
     // An artifact create/edit/publish is the document capability of this turn.
-    const documentCapabilityTurn = isDocumentWriteCapability(capability);
+    const documentCapabilityTurn = isDocumentWriteCapability(capability) && !fileWorkWrite;
     // A PURE document turn (no instruction clause that also asks for a canonical
     // register write) is the one that gets the targeted document set. When the
     // turn ALSO asks for a canonical change ("…and update the task deadlines"),
@@ -3608,7 +3828,7 @@ export class AgentController {
     // rather than the whole catalogue: a targeted, coherent choice is what makes
     // a model create the document instead of narrating it. The narrowing can only
     // REMOVE tools the authorization already allowed.
-    const authorizedCloudTools: ToolSchema[] = nativeToolsEnabled
+    let authorizedCloudTools: ToolSchema[] = nativeToolsEnabled
       ? selectTools({
           target: 'cloud',
           intent: turnIntent,
@@ -3617,6 +3837,9 @@ export class AgentController {
           documentTurn: documentCapabilityTurn,
         }).tools
       : [];
+    if (fileWorkWrite) {
+      authorizedCloudTools = restrictToolsForFileWork(authorizedCloudTools, fileWorkRequests);
+    }
     const cloudNativeTools: ToolSchema[] = pureDocumentTurn
       ? selectDocumentTools(authorizedCloudTools)
       : authorizedCloudTools;
@@ -3657,7 +3880,13 @@ export class AgentController {
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
       nativeTools: nativeToolsEnabled,
-      capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local', nativeToolsEnabled) || undefined,
+      capability: renderCapabilityForPrompt(
+        fileWorkWrite
+          ? { ...capability, target: 'answer_in_chat', artifact: undefined, documentOps: [], canonicalAsks: [] }
+          : capability,
+        useCloud ? 'cloud' : 'local',
+        nativeToolsEnabled
+      ) || undefined,
       // 3.79.23 P3 — keep the artifact tools in the turn's subset even when the
       // request's incidental noun names another register (see `SelectionOptions`).
       documentTurn: documentCapabilityTurn,
@@ -3789,6 +4018,7 @@ export class AgentController {
     // records it cannot use.
     const wantsGrounding =
       useCloud &&
+      !fileWorkWrite &&
       (capability.target === 'create_artifact' ||
         capability.target === 'edit_artifact' ||
         (capability.target === 'review_source_material' && !!surfaceArtifactId));
@@ -4125,7 +4355,7 @@ export class AgentController {
     // `freeform_professional` and stored as `checklist` because the model wrote
     // its own type and the executor honoured it.
     const turnArtifactType =
-      capability.target === 'create_artifact'
+      !fileWorkWrite && capability.target === 'create_artifact'
         ? capability.artifact?.type ?? 'freeform_professional'
         : undefined;
 
@@ -4151,7 +4381,7 @@ export class AgentController {
     // The deterministic sub-paths (direct CRUD, a confirmed proposal) also use
     // the original authority and never reach here.
     let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
-    if (!turnOperation && (capability.documentOps?.length ?? 0) > 0) {
+    if (!turnOperation && !fileWorkWrite && (capability.documentOps?.length ?? 0) > 0) {
       const documentGrants = gateWriteGrants(
         resolveDocumentTurnAuthority({
           userMessage: authorityMessage,
@@ -5897,7 +6127,14 @@ export class AgentController {
       // The bound is ONE definition imported from `atlasRuntime/toolLoop.ts`
       // (value UNCHANGED: 3 iterations / 90 s) so the capability runner measures
       // the SAME budget production runs — see the import site above.
-      const LOOP_TIME_BUDGET_MS = TOOL_LOOP_TIME_BUDGET_MS;
+      // A compound FILE request legitimately needs SEVERAL Office generations
+      // (Word + its PDF + Excel). The 90 s budget was sized for text summaries;
+      // measured live 2026-11-10, a Word + Excel cross-format turn ran out of
+      // budget before the PDF step. Each worker call keeps its own 300 s bound;
+      // this only allows the app to ISSUE the remaining file steps.
+      const fileWriteCount = fileWorkRequests.filter((request) => request.operation !== 'read').length;
+      const LOOP_TIME_BUDGET_MS =
+        fileWriteCount > 1 ? 240_000 : TOOL_LOOP_TIME_BUDGET_MS;
       const loopStartedAt = Date.now();
       let iteration = 0;
       // ONE bounded corrective attempt when a task-plan turn returns neither the
@@ -5907,6 +6144,7 @@ export class AgentController {
       // budget, so it can never loop. After it, the app says truthfully that the
       // plan was not produced.
       let proposalFollowUpRetried = false;
+      let fileFollowUpRetried = false;
       const toolResultsForLoop = confirmParts; // Results from the initial execution
 
       while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0 && !signal?.aborted) {
@@ -5982,9 +6220,19 @@ export class AgentController {
         // Iterate after a read (the user might act on the results, or the
         // results need composing into an answer). Never after a create/update —
         // those are terminal actions.
+        // A compound FILE request (Word + PDF + Excel) legitimately produces
+        // several files in one turn. A completed create normally ends the loop,
+        // but an outstanding requested file keeps it open: measured live, the
+        // cross-format request stopped after the Word document because
+        // `hasCreateResult` was true and the other two were never produced.
+        const outstandingFileWrite = fileWorkRequests.some(
+          (request) =>
+            request.operation !== 'read' &&
+            !executedToolCalls.some((tc) => tc.name === request.tool)
+        );
         const retrievalNeedsFollowUp =
           hasListResult || hasEvidenceRead || insufficientEvidence || outstandingProposal || reconciliationNeedsFollowUp;
-        if (!retrievalNeedsFollowUp || hasCreateResult) break;
+        if ((!retrievalNeedsFollowUp && !outstandingFileWrite) || (hasCreateResult && !outstandingFileWrite)) break;
 
         iteration++;
         console.log(`[AgentController] Tool iteration ${iteration}: checking for follow-up`);
@@ -6008,6 +6256,17 @@ export class AgentController {
                 ? '\n\nThe requested document has NOT been published yet. Do NOT answer with a summary. Call `publish_artifact` NOW with the document id you were shown.'
                 : ''
           : '';
+        // 2026-11-10 — a FILE request is owed a FILE. A live DeepSeek turn ran
+        // `list_knowledge_bases`, answered with the listing, and never called
+        // `annotate_pdf`, so the operator's request completed nothing. This is
+        // the same obligation shape as the document turn above: the app states
+        // what is still missing and grants nothing — the executor still checks
+        // the grant, project, lifecycle, source proof and every verification.
+        const outstandingAnnotateObligation = annotateFollowUpObligation(
+          authorityMessage,
+          turnIntent,
+          executedToolCalls.map((tc) => tc.name)
+        );
         // A proposal turn is the same shape: the router settled that the user
         // wants a reviewable plan, and a grounding read has not produced it.
         // Without this, the follow-up answered with raw search blocks and
@@ -6049,12 +6308,37 @@ export class AgentController {
         // create. A tool-turn bound of 1,200 tokens truncated exactly the
         // document this loop exists to produce.
         const followUpTaskProfile: 'tool_use' | 'document_generation' =
-          capability.target === 'create_artifact' ? 'document_generation' : 'tool_use';
+          !fileWorkWrite && capability.target === 'create_artifact' ? 'document_generation' : 'tool_use';
         // A structured plan is visible JSON, not reasoning: the whole task set
         // (titles, owners, dates, dependencies) must fit, and 1,200 tokens
         // truncated exactly the plan this loop exists to produce. Reasoning is
         // disabled for the forced proposal request, so this is all visible.
         const followUpMaxTokens = structuredTaskPlanEligible ? 2400 : 1200;
+        // A requested file that has not been produced yet. Read live: a
+        // provider may list the documents and then answer in prose while the
+        // correct tool is available and forced, so the follow-up also offers
+        // the provider-independent structured intake below.
+        const outstandingFileTools = fileWorkRequests
+          .filter((request) => request.operation !== 'read')
+          .map((request) => request.tool)
+          .filter((tool) => !executedToolCalls.some((call) => call.name === tool));
+        // The document this turn just created is app state, not a guess. When the
+        // operator asked for a PDF COPY of the Word deliverable, tell the model
+        // the exact canonical source it created, so `export_docx_pdf` does not
+        // have to re-discover (or invent) it.
+        const createdDocx = executedToolCalls.find(
+          (tc) =>
+            tc.name === 'create_docx' &&
+            (tc.resultMetadata as Record<string, unknown> | undefined)?.notApplied !== true
+        );
+        const createdDocxMetadata = (createdDocx?.resultMetadata ?? {}) as Record<string, unknown>;
+        const createdDocxId = String(createdDocxMetadata.documentId ?? '').trim();
+        const createdDocxName = String(createdDocxMetadata.outputName ?? '').trim();
+        const createdDocxHint =
+          createdDocxId && outstandingFileTools.includes('export_docx_pdf')
+            ? `\n\nThe Word document created in this turn is "${createdDocxName}" (Document ID: ${createdDocxId}). ` +
+              `For the requested PDF copy, call \`export_docx_pdf\` with sourceDocumentId "${createdDocxId}".`
+            : '';
         // Build a follow-up prompt asking the model what to do with the results
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
@@ -6066,7 +6350,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}${outstandingDocumentObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}
+}${outstandingDocumentObligation}${outstandingAnnotateObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}${createdDocxHint}${outstandingFileTools.length > 0 ? fileIntakeInstruction(outstandingFileTools) : ''}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -6098,19 +6382,35 @@ User's original request: "${message}"`;
           // A plan turn has already grounded itself; the only action the app
           // still needs is the proposal. Offer that ONE native schema so a
           // provider cannot keep choosing searches forever (measured live).
-          const followUpNativeTools = toolsForProposalFollowUp(
-            capability.target,
-            cloudNativeTools,
-          );
-          // A prompt obligation is advisory; naming the proposal function is the
-          // mechanism a provider honours. Measured live: the proposal-only
-          // schema was offered and the model still answered a plan request with
-          // prose, so the plan needed a second turn. The named tool is a READ and
-          // applying its set is still a separate, explicit approval.
-          const followUpToolChoice = proposalToolChoiceForFollowUp(
-            capability.target,
-            followUpNativeTools,
-          );
+          // A requested file that has not been produced is offered ALONE, and
+          // the provider is required to call it. Measured live 2026-11-10: after
+          // listing the project's documents, DeepSeek answered the file request
+          // with prose three times while the correct schema was available. The
+          // proposal path had already learned that a prompt obligation is
+          // advisory and a forced tool_choice is the mechanism the provider
+          // honours; the same mechanism applies here. The tool still performs
+          // every source, project, lifecycle and verification check.
+          const fileFollowUpTools =
+            outstandingFileTools.length > 0
+              ? cloudNativeTools.filter((tool) =>
+                  outstandingFileTools.includes(tool.function?.name ?? '')
+                )
+              : [];
+          const followUpNativeTools =
+            fileFollowUpTools.length > 0
+              ? fileFollowUpTools
+              : toolsForProposalFollowUp(capability.target, cloudNativeTools);
+          // A prompt obligation is advisory; naming the tool is the mechanism a
+          // provider honours. Measured live: the proposal-only schema was
+          // offered and the model still answered a plan request with prose, so
+          // the plan needed a second turn. The named tool is a READ and applying
+          // its set is still a separate, explicit approval. A file tool WRITES a
+          // new document, and its chat grant + the executor's checks already
+          // authorise exactly that one file.
+          const followUpToolChoice =
+            fileFollowUpTools.length > 0
+              ? 'required'
+              : proposalToolChoiceForFollowUp(capability.target, followUpNativeTools);
 
           // ...and it runs on the SAME model the turn was routed to. This was
           // hardcoded to `ollamaService`, so a cloud turn silently handed its
@@ -6300,6 +6600,53 @@ User's original request: "${message}"`;
           }
 
           if (followUpToolCalls.length === 0) {
+            // ── Provider-independent professional FILE intake (2026-11-10) ──
+            //
+            // A provider may ignore a forced tool_choice and answer a file
+            // request in prose. The SAME file is then accepted from ONE
+            // explicitly delimited block, validated here and executed by the
+            // ONE executor — every grant, source, lifecycle and verification
+            // check still applies. The model authors content; the app owns
+            // projects, paths, sources and the output.
+            if (outstandingFileTools.length > 0) {
+              const intake = parseFileIntake(followUpContent, outstandingFileTools);
+              if (intake.ok && intake.tool && intake.args) {
+                appLog('[Atlas]', 'Structured file intake accepted', {
+                  iteration,
+                  target: useCloud ? 'cloud' : 'local',
+                  tool: intake.tool,
+                });
+                followUpToolCalls = [
+                  {
+                    id: `structured-file-${Date.now()}-${iteration}`,
+                    name: intake.tool,
+                    args: intake.args,
+                    source: 'structured',
+                  },
+                ];
+              } else if (!fileFollowUpRetried) {
+                fileFollowUpRetried = true;
+                appWarn(
+                  '[Atlas]',
+                  'Structured file intake was not accepted; making ONE corrective attempt',
+                  { iteration, target: useCloud ? 'cloud' : 'local', code: intake.code }
+                );
+                continue;
+              } else {
+                const notProduced =
+                  `The file was NOT produced: ${intake.reason ?? 'the model did not return usable file content.'} ` +
+                  'Nothing was changed and no document was invented. Ask me again, or attach the source you want used.';
+                appWarn('[Atlas]', 'Structured file intake refused after one corrective attempt', {
+                  iteration,
+                  target: useCloud ? 'cloud' : 'local',
+                  code: intake.code,
+                });
+                yield `\n\n${notProduced}`;
+                fullContent += '\n\n' + notProduced;
+                noteAppOwned(notProduced);
+                break;
+              }
+            }
             // ── Provider-independent structured task-plan intake ────────────
             //
             // A provider may ignore `tool_choice: 'required'` entirely. The SAME
@@ -6663,6 +7010,44 @@ User's original request: "${message}"`;
       );
     }
 
+    // ── Authoritative file facts ─────────────────────────────────────────────
+    //
+    // A PDF annotation's page size, page count and output identity are proven by
+    // the worker and the app's own receipt. The live 2026-11-10 run had the
+    // receipt say 1190 × 842 pt while the model's prose guessed 190 × 842 pt in
+    // the same answer. A verified file result must not be contradicted by model
+    // prose: the contradictory measurement is replaced with the verified value
+    // and the authoritative line is appended. Prompt wording is not the guard —
+    // the tool result is.
+    const verifiedFileFacts = verifiedFileFactsFromCalls(executedToolCalls);
+    let verifiedFileFactNotes: string[] = [];
+    let verifiedFileFactCorrections: FileFactCorrection[] = [];
+    if (verifiedFileFacts.length) {
+      const reconciled = reconcileVerifiedFileMeasurements(
+        fullContent,
+        verifiedFileFacts,
+        turnIntent.language === 'is' ? 'is' : 'en'
+      );
+      if (reconciled.changed) {
+        fullContent = reconciled.text;
+        verifiedFileFactCorrections = reconciled.corrections;
+      }
+      // The app's receipt is authoritative for every generated format, not just
+      // a corrected PDF page size. Append the verified facts on every applied
+      // file result so a model can never be the only source of a page count,
+      // slide count, sheet list or calculation engine.
+      verifiedFileFactNotes = verifiedFileFacts.map((fact) =>
+        describeVerifiedFileFact(fact, turnIntent.language === 'is')
+      );
+      fullContent = `${fullContent.trim()}\n\n${verifiedFileFactNotes.join('\n')}`;
+      if (reconciled.changed) {
+        appWarn('[Atlas]', 'Model prose contradicted verified file metadata; corrected from the app receipt', {
+          turnId,
+          corrections: reconciled.corrections,
+        });
+      }
+    }
+
     // ── Did Atlas CLAIM a change it never made? ──────────────────────────────
     //
     // Reported live: asked to close a real RFI, Atlas answered "Done — updated
@@ -6731,7 +7116,7 @@ User's original request: "${message}"`;
       return {
         tool: t.name,
         applied: outcome.status === 'success',
-        refs: claimRefsFromArgs(t.args, ''),
+        refs: claimRefsFromArgs(t.args, '', t.resultMetadata as Record<string, any> | undefined),
         ...(isWriteOperationName(t.name)
           ? { effects: claimEffectsFromArgs(t.args) ?? {} }
           : {}),
@@ -6972,6 +7357,12 @@ User's original request: "${message}"`;
           : {}),
         // What the app verified, so a later turn can check a claim against it.
         ...(appliedWrites.length ? { appliedWrites } : {}),
+        // Verified file facts are carried from the applied tool result, never
+        // parsed from model prose. The chat and a later turn can rely on them.
+        ...(verifiedFileFacts.length ? { verifiedFileFacts } : {}),
+        ...(verifiedFileFactCorrections.length
+          ? { verifiedFileFactCorrections }
+          : {}),
         // The correction is stored as its own typed history entry:
         // user-visible, persisted and auditable, never replayed to a later model
         // (see `atlasRuntime/historySemantics.ts`). `answerWithoutCorrection` is
@@ -7188,7 +7579,7 @@ User's original request: "${message}"`;
     });
     sink.appliedWrites.push({
       tool: toolName,
-      refs: claimRefsFromArgs(args, resultContent),
+      refs: claimRefsFromArgs(args, resultContent, resultMetadata),
       at: Date.now(),
       source: 'turn',
       outcome,
@@ -9597,6 +9988,26 @@ User's original request: "${message}"`;
       // Document tools
       'analyze_file',
       'generate_document',
+      // 2026-11-10 — source-preserving PDF annotation. A file worker, not a
+      // second document generator; the executor proves the project, the source
+      // document and the output before anything is filed.
+      'annotate_pdf',
+      // 2026-11-10 — the rest of the professional file toolset. Every one is
+      // advertised, gated here and implemented in the ONE executor.
+      'list_project_documents',
+      'inspect_pdf',
+      'create_pdf',
+      'merge_pdfs',
+      'split_pdf',
+      'rotate_pdf',
+      'compare_pdf_revisions',
+      'create_docx',
+      'edit_docx',
+      'export_docx_pdf',
+      'create_xlsx',
+      'edit_xlsx',
+      'create_pptx',
+      'edit_image',
       'export_project_document',
       'generate_stakeholder_report',
       // Stage 5 — the trusted document-classification writer.

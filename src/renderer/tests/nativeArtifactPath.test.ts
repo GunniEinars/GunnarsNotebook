@@ -119,7 +119,7 @@ describe('agentController wires the native artifact path, capability-driven', ()
 
   it('enables native tools for a document WRITE turn, excluding only the heavy <RESULT> road', () => {
     expect(src).toContain('const heavyDocAnalysisTurn = hasInlineDocContext && !documentWriteTurn;');
-    expect(src).toContain('const documentCapabilityTurn = isDocumentWriteCapability(capability);');
+    expect(src).toContain('const documentCapabilityTurn = isDocumentWriteCapability(capability) && !fileWorkWrite;');
     // The pre-3.79.23 blanket exclusion of every document turn is gone.
     expect(src).not.toContain('nativeRouteCapability === \'supported\' && !hasInlineDocContext');
   });
