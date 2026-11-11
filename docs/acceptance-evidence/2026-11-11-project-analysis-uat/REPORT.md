@@ -290,7 +290,8 @@ The committed source was rebuilt and the exact owner request was re-run on that 
   and 378 managed files byte-identical
 - **Final executable:** 29,112,949 bytes, SHA-256 `2F0C7669D0C6A367FE424FD95F4400494AA0568FD5C737E13D653E13C2C5D8A9`
 - **Final NSIS installer:** 44,415,861 bytes, SHA-256 `0B27F6563BE2438B8FB4048AC7B2517B069E9DFCA4C8A651FA65FE5D1E9276C3`
-- **Full first-turn answer:** [`first-turn-answer.md`](first-turn-answer.md) is the earlier accepted
-  run; the final run's complete answer is preserved verbatim inside `final-3.79.47-rc.1.json`
-  (`turns[0].answer`).
+- **Full first-turn answer:** [`final-first-turn-answer.md`](final-first-turn-answer.md) is the exact
+  33,671-character answer from this final run, preserved verbatim; it is also inside
+  `final-3.79.47-rc.1.json` (`turns[0].answer`). [`first-turn-answer.md`](first-turn-answer.md) is
+  the earlier accepted run, kept for comparison.
 - Installed production remains `3.79.46-rc.1`; the final installer was **not** executed or installed.
