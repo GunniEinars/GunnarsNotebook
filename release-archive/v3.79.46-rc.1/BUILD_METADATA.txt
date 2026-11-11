@@ -1,0 +1,26 @@
+Gunnars Notebook 3.79.46-rc.1
+=============================
+
+Built: 2026-11-11 (builder acceptance complete; NOT installed)
+Source: feat/atlas-b2-project-intelligence
+HEAD:   a8c9a3457fd76e4382999ce959565b3b10ecb5e2
+Tree:   0fe9eae4cffbd71505848e3e62f9c6e0d5d7fbd9
+
+Build:  powershell -File build.ps1
+        (tauri build --target x86_64-pc-windows-gnu; release + NSIS)
+Toolchain: Node v24.12.0; rustc 1.97.1; cargo 1.97.1; target x86_64-pc-windows-gnu
+
+Artifacts:
+  Gunnars Notebook_3.79.46-rc.1_x64-setup.exe  44449592 bytes
+    SHA-256 D0F1A9F72236BA83A0AE645F4BF105C8180F7B3E3B50309DD87F7488ECA5B278
+  gunnars-notebook-3.79.46-rc.1.exe            29100246 bytes
+    SHA-256 5D52DC28EA3E50ECDB278CB38C0B5A69BA4E08BEDE335FD6AD415AC1EABC086C
+  resources/file-tools/file-tools.exe           8686344 bytes
+    SHA-256 3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE
+
+FileVersion / ProductVersion: 3.79.46-rc.1
+Schema: 45 (no migration)
+Installer: unsigned; execution / installation / first launch NOT RUN.
+
+Production at build time: 3.79.44-rc.1, unchanged.
+Production database SHA-256: 31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69

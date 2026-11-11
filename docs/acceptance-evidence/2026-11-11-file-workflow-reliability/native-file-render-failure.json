@@ -1,12 +1,12 @@
 {
   "kind": "one-atlas-file-reliability-deterministic",
-  "startedAt": "2026-11-11T14:26:36.904Z",
+  "startedAt": "2026-11-11T15:11:05.728Z",
   "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
   "model": {
     "transport": "deterministic fake OpenAI-compatible server",
     "model": "fixture-file-model"
   },
-  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_reliability_5900_1794407196903",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_reliability_34740_1794409865728",
   "stall": {
     "stallMs": 6000,
     "renderTimeoutSeconds": 2
@@ -15,29 +15,29 @@
     {
       "text": "Búðu til Word-skýrslu sem heitir „Ný stöðuskýrsla“ um stöðuna: Inngangur og stutt tafla. Gerðu líka PDF-afrit af henni og Excel-töflu með kostnaðarliðum. Vistaðu öll skjölin í verkefninu.",
       "consents": 1,
-      "answer": "Búið til \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: staðfest: skrá opnast, efni staðfest, skrá og efni staðfest; sjónræn frágangur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 02ce42e9-44ac-4368-ba44-5c1aa3519865). Tengt við Work Product (art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5, útgáfa 1, stofnað). Athugasemdir: Word rendering was unavailable; the document itself was generated and verified structurally: Office rendering exceeded 2s and was stopped; the generated file was kept.\nWord is required to export a DOCX to PDF and did not complete: Office rendering exceeded 2s and was stopped; the generated file was kept. Nothing was changed.\nBúið til \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af excel_required, staðfest: skrá opnast, formúlur gildar, formúlur vistaðar; Excel endurreikningur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 3be260ce-3d66-45bc-8b1b-8657e99243c5). Tengt við Work Product (art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9, útgáfa 1, stofnað). Athugasemdir: Excel recalculation was unavailable (Office rendering exceeded 2s and was stopped; the generated file was kept.); the workbook was kept and its formulas open in Excel.\n\nStaðfest skrá: Ný stöðuskýrsla.docx. Upprunalega skjalið er óbreytt.\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af excel_required. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- export_docx_pdf: mistókst (Word is required to export a DOCX to PDF and did not complete: Office rendering exceeded 2s and was stopped; the generated file was kept.).\nÞær skrár sem tókust eru vistaðar: Ný stöðuskýrsla.docx, Kostnadarlidir - Ny stoduskýrsla.xlsx."
+      "answer": "Búið til \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: staðfest: skrá opnast, efni staðfest, skrá og efni staðfest; sjónræn frágangur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 913ef54c-e8d4-4616-a8f2-8066f8fe11e5). Tengt við Work Product (art_f883f981-4bff-4dd6-a851-7e05f3ad75e7, útgáfa 1, stofnað). Athugasemdir: Word rendering was unavailable; the document itself was generated and verified structurally: Office rendering exceeded 2s and was stopped; the generated file was kept.\nWord is required to export a DOCX to PDF and did not complete: Office rendering exceeded 2s and was stopped; the generated file was kept. Nothing was changed.\nBúið til \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af excel_required, staðfest: skrá opnast, formúlur gildar, formúlur vistaðar; Excel endurreikningur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf). Tengt við Work Product (art_b95e5e76-6617-4a4e-bd3a-f84e32483713, útgáfa 1, stofnað). Athugasemdir: Excel recalculation was unavailable (Office rendering exceeded 2s and was stopped; the generated file was kept.); the workbook was kept and its formulas open in Excel.\n\nStaðfest skrá: Ný stöðuskýrsla.docx. Upprunalega skjalið er óbreytt.\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af excel_required. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- export_docx_pdf: mistókst (Word is required to export a DOCX to PDF and did not complete: Office rendering exceeded 2s and was stopped; the generated file was kept.).\nÞær skrár sem tókust eru vistaðar: Ný stöðuskýrsla.docx, Kostnadarlidir - Ny stoduskýrsla.xlsx."
     },
     {
       "text": "Búðu til Word-skýrsluna „Ný stöðuskýrsla“, PDF-afrit af henni og Excel-töflu. Vistaðu í verkefninu.",
       "consents": 0,
-      "answer": "Provide blocks with document content. Nothing was changed.\nÞegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af excel_required, staðfest: skrá opnast, formúlur gildar, formúlur vistaðar; Excel endurreikningur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 3be260ce-3d66-45bc-8b1b-8657e99243c5). Tengt við Work Product (art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9, útgáfa 1). Athugasemdir: Excel recalculation was unavailable (Office rendering exceeded 2s and was stopped; the generated file was kept.); the workbook was kept and its formulas open in Excel.\n\nWord-skjalið mistókst; PDF-afritið bíður þess. Excel-skjalið var vistað.\n\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af excel_required. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- create_docx: mistókst (Provide blocks with document content.).\n- export_docx_pdf: lokað þar til undanfari klárast (the Word report it must copy was not created in this turn).\nÞær skrár sem tókust eru vistaðar: Kostnadarlidir - Ny stoduskýrsla.xlsx."
+      "answer": "Provide blocks with document content. Nothing was changed.\nÞegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af excel_required, staðfest: skrá opnast, formúlur gildar, formúlur vistaðar; Excel endurreikningur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf). Tengt við Work Product (art_b95e5e76-6617-4a4e-bd3a-f84e32483713, útgáfa 1). Athugasemdir: Excel recalculation was unavailable (Office rendering exceeded 2s and was stopped; the generated file was kept.); the workbook was kept and its formulas open in Excel.\n\nWord-skjalið mistókst; PDF-afritið bíður þess. Excel-skjalið var vistað.\n\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af excel_required. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- create_docx: mistókst (Provide blocks with document content.).\n- export_docx_pdf: lokað þar til undanfari klárast (the Word report it must copy was not created in this turn).\nÞær skrár sem tókust eru vistaðar: Kostnadarlidir - Ny stoduskýrsla.xlsx."
     },
     {
       "text": "Búðu núna til Word-skýrsluna og PDF-afritið sem vantaði.",
       "consents": 1,
-      "answer": "Þegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: 1 síða/síður, staðfest: skrá opnast, efni staðfest, frágangur staðfestur skoðaður. Vistað í skjalasafn verkefnisins (Document ID: 02ce42e9-44ac-4368-ba44-5c1aa3519865). Tengt við Work Product (art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5, útgáfa 1).\nBúið til \"Ný stöðuskýrsla.pdf\" (PDF, 159 KB). Staðfest: 1 síða/síður. Vistað í skjalasafn verkefnisins (Document ID: b5dc4b16-fbf2-453e-9786-df449068c954). Tengt við Work Product (art_6e11165c-e720-45e6-ac44-b6fc044c08f2, útgáfa 1, stofnað).\n\nThe file was NOT produced: The reply did not contain exactly one atlas-file-json block. Nothing was changed and no document was invented. Ask me again, or attach the source you want used.\n\nStaðfest skrá: Ný stöðuskýrsla.docx — 1 síða/síður. Upprunalega skjalið er óbreytt.\nStaðfest skrá: Ný stöðuskýrsla.pdf — 1 síða/síður. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- create_pdf: ekki búið að keyra.\nÞær skrár sem tókust eru vistaðar: Ný stöðuskýrsla.docx, Ný stöðuskýrsla.pdf."
+      "answer": "Þegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: 1 síða/síður, staðfest: skrá opnast, efni staðfest, frágangur staðfestur skoðaður. Vistað í skjalasafn verkefnisins (Document ID: 913ef54c-e8d4-4616-a8f2-8066f8fe11e5). Tengt við Work Product (art_f883f981-4bff-4dd6-a851-7e05f3ad75e7, útgáfa 1).\nBúið til \"Ný stöðuskýrsla.pdf\" (PDF, 159 KB). Staðfest: 1 síða/síður. Vistað í skjalasafn verkefnisins (Document ID: ddc392a3-e3fd-4eab-93e1-bad1406031fe). Tengt við Work Product (art_fe615ceb-d5d0-4858-87b7-5822af7e3bb5, útgáfa 1, stofnað).\n\nThe file was NOT produced: The reply did not contain exactly one atlas-file-json block. Nothing was changed and no document was invented. Ask me again, or attach the source you want used.\n\nStaðfest skrá: Ný stöðuskýrsla.docx — 1 síða/síður. Upprunalega skjalið er óbreytt.\nStaðfest skrá: Ný stöðuskýrsla.pdf — 1 síða/síður. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- create_pdf: ekki búið að keyra.\nÞær skrár sem tókust eru vistaðar: Ný stöðuskýrsla.docx, Ný stöðuskýrsla.pdf."
     },
     {
       "text": "Búðu aftur til sömu Excel-töfluna með sömu kostnaðarliðum.",
       "consents": 0,
-      "answer": "Þegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af Microsoft Excel, staðfest: skrá opnast, formúlur gildar, endurreiknað. Vistað í skjalasafn verkefnisins (Document ID: 3be260ce-3d66-45bc-8b1b-8657e99243c5). Tengt við Work Product (art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9, útgáfa 1).\n\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af Microsoft Excel. Upprunalega skjalið er óbreytt."
+      "answer": "Þegar búið til (sama beiðni; engin tvítekning var stofnuð): \"Kostnadarlidir - Ny stoduskýrsla.xlsx\" (Excel, 5 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af Microsoft Excel, staðfest: skrá opnast, formúlur gildar, endurreiknað. Vistað í skjalasafn verkefnisins (Document ID: 234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf). Tengt við Work Product (art_b95e5e76-6617-4a4e-bd3a-f84e32483713, útgáfa 1).\n\nStaðfest skrá: Kostnadarlidir - Ny stoduskýrsla.xlsx — Kostnaðaráætlun, reiknað af Microsoft Excel. Upprunalega skjalið er óbreytt."
     }
   ],
   "checks": [
     {
       "name": "setup: project, notebook and an older same-name Word source",
       "ok": true,
-      "detail": "{\"older\":\"9fb80aa3-58a4-4c5e-9050-9e3a0046ae4f\",\"xlsx\":\"1551b6a2-5c08-48f0-a020-084201be3215\"}"
+      "detail": "{\"older\":\"5b7a847b-4e4e-40d1-acbf-ec3bcd2db5e8\",\"xlsx\":\"29b463bb-5812-4b94-8852-ed470d6c919f\"}"
     },
     {
       "name": "packaged worker present",
@@ -57,12 +57,12 @@
     {
       "name": "A stalled render: the result is STRUCTURAL, not falsely visual",
       "ok": true,
-      "detail": "{\"verificationLevel\":\"structurally_verified\",\"renderVerified\":false,\"rendering\":{\"elapsedMs\":2036,\"engine\":\"Microsoft Word\",\"reason\":\"Office rendering exceeded 2s and was stopped; the generated file was kept.\",\"rendered\":false,\"state\":\"render_timeout\"}}"
+      "detail": "{\"verificationLevel\":\"structurally_verified\",\"renderVerified\":false,\"rendering\":{\"elapsedMs\":2032,\"engine\":\"Microsoft Word\",\"reason\":\"Office rendering exceeded 2s and was stopped; the generated file was kept.\",\"rendered\":false,\"state\":\"render_timeout\"}}"
     },
     {
       "name": "A stalled render: the failure is classified as a render timeout",
       "ok": true,
-      "detail": "{\"elapsedMs\":2036,\"engine\":\"Microsoft Word\",\"reason\":\"Office rendering exceeded 2s and was stopped; the generated file was kept.\",\"rendered\":false,\"state\":\"render_timeout\"}"
+      "detail": "{\"elapsedMs\":2032,\"engine\":\"Microsoft Word\",\"reason\":\"Office rendering exceeded 2s and was stopped; the generated file was kept.\",\"rendered\":false,\"state\":\"render_timeout\"}"
     },
     {
       "name": "A stalled render: the dependent PDF did NOT claim success",
@@ -77,7 +77,7 @@
     {
       "name": "A stalled render: bounded, not a 300 s block",
       "ok": true,
-      "detail": "19307ms"
+      "detail": "17207ms"
     },
     {
       "name": "A stalled render: the older same-name Word source was not modified",
@@ -92,7 +92,7 @@
     {
       "name": "A partial report: the answer is NOT a read-only overview after files were created",
       "ok": true,
-      "detail": "Búið til \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: staðfest: skrá opnast, efni staðfest, skrá og efni staðfest; sjónræn frágangur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 02ce42e9-44ac-4368-b"
+      "detail": "Búið til \"Ný stöðuskýrsla.docx\" (Word, 37 KB). Staðfest: staðfest: skrá opnast, efni staðfest, skrá og efni staðfest; sjónræn frágangur ekki staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 913ef54c-e8d4-4616-a"
     },
     {
       "name": "B failed DOCX: no PDF was produced",
@@ -112,7 +112,7 @@
     {
       "name": "B failed DOCX: the PDF is recorded BLOCKED, not completed or substituted",
       "ok": true,
-      "detail": "{\"artifacts\":[{\"documentId\":\"3be260ce-3d66-45bc-8b1b-8657e99243c5\",\"revision\":1,\"tool\":\"create_xlsx\",\"workProductId\":\"art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9\"}],\"blocked\":[{\"documentIds\":[],\"format\":\"pdf\",\"operation\":\"create\",\"outputNames\":[],\"reason\":\"the Word report it must copy was not created in this turn\",\"status\":\"blocked\",\"storedFileNames\":[],\"tool\":\"export_docx_pdf\"}],\"completed\":[{\"documentIds\":[\"3be260ce-3d66-45bc-8b1b-8657e99243c5\"],\"format\":\"xlsx\",\"operation\":\"create\",\"outputNames\":[\"Kostnadarlidir - Ny stoduskýrsla.xlsx\"],\"status\":\"completed\",\"storedFileNames\":[\"Kostnadarlidir - Ny stoduskýrsla.xlsx\"],\"tool\":\"create_xlsx\",\"workProductId\":\"art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9\",\"workProductRevision\":1}],\"failed\":[{\"documentIds\":[],\"format\":\"docx\",\"operation\":\"create\",\"outputNames\":[],\"reason\":\"Provide blocks with document content.\",\"status\":\"failed\",\"storedFileNames\":[],\"tool\":\"create_docx\"}],\"pending\":[],\"requested\":[{\"format\":\"docx\",\"operation\":\"create\",\"tool\":\"create_docx\"},{\"format\":\"xlsx\",\"operation\":\"create\",\"tool\":\"create_xlsx\"},{\"format\":\"pdf\",\"operation\":\"create\",\"tool\":\"export_docx_pdf\"}]}"
+      "detail": "{\"artifacts\":[{\"documentId\":\"234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf\",\"revision\":1,\"tool\":\"create_xlsx\",\"workProductId\":\"art_b95e5e76-6617-4a4e-bd3a-f84e32483713\"}],\"blocked\":[{\"documentIds\":[],\"format\":\"pdf\",\"operation\":\"create\",\"outputNames\":[],\"reason\":\"the Word report it must copy was not created in this turn\",\"status\":\"blocked\",\"storedFileNames\":[],\"tool\":\"export_docx_pdf\"}],\"completed\":[{\"documentIds\":[\"234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf\"],\"format\":\"xlsx\",\"operation\":\"create\",\"outputNames\":[\"Kostnadarlidir - Ny stoduskýrsla.xlsx\"],\"status\":\"completed\",\"storedFileNames\":[\"Kostnadarlidir - Ny stoduskýrsla.xlsx\"],\"tool\":\"create_xlsx\",\"workProductId\":\"art_b95e5e76-6617-4a4e-bd3a-f84e32483713\",\"workProductRevision\":1}],\"failed\":[{\"documentIds\":[],\"format\":\"docx\",\"operation\":\"create\",\"outputNames\":[],\"reason\":\"Provide blocks with document content.\",\"status\":\"failed\",\"storedFileNames\":[],\"tool\":\"create_docx\"}],\"pending\":[],\"requested\":[{\"format\":\"docx\",\"operation\":\"create\",\"tool\":\"create_docx\"},{\"format\":\"xlsx\",\"operation\":\"create\",\"tool\":\"create_xlsx\"},{\"format\":\"pdf\",\"operation\":\"create\",\"tool\":\"export_docx_pdf\"}]}"
     },
     {
       "name": "B failed DOCX: the Word failure is reported",
@@ -122,7 +122,7 @@
     {
       "name": "C continuation: the Word document exists exactly once (reused, not duplicated)",
       "ok": true,
-      "detail": "{\"canonical\":\"02ce42e9-44ac-4368-ba44-5c1aa3519865\",\"count\":1}"
+      "detail": "{\"canonical\":\"913ef54c-e8d4-4616-a8f2-8066f8fe11e5\",\"count\":1}"
     },
     {
       "name": "C continuation: the missing PDF was created",
@@ -132,7 +132,7 @@
     {
       "name": "C continuation: the PDF is bound to that Word document and its hash",
       "ok": true,
-      "detail": "{\"pdfSources\":[\"02ce42e9-44ac-4368-ba44-5c1aa3519865\"],\"bound\":{\"boundByApp\":true,\"dependencyTool\":\"create_docx\",\"sourceDocumentId\":\"02ce42e9-44ac-4368-ba44-5c1aa3519865\"},\"pdfHash\":{\"02ce42e9-44ac-4368-ba44-5c1aa3519865\":\"68e7fe2c515b9a9d2995c2d040747622d2ba458561aecbba78eaf01e5c826b0d\"},\"docxHash\":\"68e7fe2c515b9a9d2995c2d040747622d2ba458561aecbba78eaf01e5c826b0d\"}"
+      "detail": "{\"pdfSources\":[\"913ef54c-e8d4-4616-a8f2-8066f8fe11e5\"],\"bound\":{\"boundByApp\":true,\"dependencyTool\":\"create_docx\",\"sourceDocumentId\":\"913ef54c-e8d4-4616-a8f2-8066f8fe11e5\"},\"pdfHash\":{\"913ef54c-e8d4-4616-a8f2-8066f8fe11e5\":\"31acbe4a2b1246550654ac37db29f4b660dd91093114193aa2c908e5b512d731\"},\"docxHash\":\"31acbe4a2b1246550654ac37db29f4b660dd91093114193aa2c908e5b512d731\"}"
     },
     {
       "name": "C continuation: the already-completed Excel work was NOT duplicated",
@@ -164,12 +164,12 @@
     "phaseA": [
       {
         "name": "Ný stöðuskýrsla.docx",
-        "documentId": "02ce42e9-44ac-4368-ba44-5c1aa3519865",
+        "documentId": "913ef54c-e8d4-4616-a8f2-8066f8fe11e5",
         "operation": "docx.create",
         "sourceDocumentIds": [],
         "verificationLevel": "structurally_verified",
         "rendering": {
-          "elapsedMs": 2036,
+          "elapsedMs": 2032,
           "engine": "Microsoft Word",
           "reason": "Office rendering exceeded 2s and was stopped; the generated file was kept.",
           "rendered": false,
@@ -184,7 +184,7 @@
       },
       {
         "name": "Kostnadarlidir - Ny stoduskýrsla.xlsx",
-        "documentId": "3be260ce-3d66-45bc-8b1b-8657e99243c5",
+        "documentId": "234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf",
         "operation": "xlsx.create",
         "sourceDocumentIds": [],
         "verificationLevel": "structurally_verified",
@@ -199,20 +199,20 @@
     "phaseC": [
       {
         "name": "Ný stöðuskýrsla.pdf",
-        "documentId": "b5dc4b16-fbf2-453e-9786-df449068c954",
+        "documentId": "ddc392a3-e3fd-4eab-93e1-bad1406031fe",
         "operation": "docx.to_pdf",
         "sourceDocumentIds": [
-          "02ce42e9-44ac-4368-ba44-5c1aa3519865"
+          "913ef54c-e8d4-4616-a8f2-8066f8fe11e5"
         ],
         "sourceProvenance": {
           "boundByApp": true,
           "dependencyTool": "create_docx",
-          "sourceDocumentId": "02ce42e9-44ac-4368-ba44-5c1aa3519865"
+          "sourceDocumentId": "913ef54c-e8d4-4616-a8f2-8066f8fe11e5"
         },
         "sourceSha256": {
-          "02ce42e9-44ac-4368-ba44-5c1aa3519865": "68e7fe2c515b9a9d2995c2d040747622d2ba458561aecbba78eaf01e5c826b0d"
+          "913ef54c-e8d4-4616-a8f2-8066f8fe11e5": "31acbe4a2b1246550654ac37db29f4b660dd91093114193aa2c908e5b512d731"
         },
-        "sha256": "c5f8c519fcde07697237eb2c9efa088d0d0277293082a0c7cc61fa8cfc8b3c37"
+        "sha256": "b3b0ead55f0604164c2c028311378d092aa726d8ac9b14f160485d03606f9886"
       }
     ]
   },
@@ -222,27 +222,27 @@
     "before": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69",
     "after": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
   },
-  "phaseAElapsedMs": 19307,
+  "phaseAElapsedMs": 17207,
   "phaseAManifest": {
     "artifacts": [
       {
-        "documentId": "02ce42e9-44ac-4368-ba44-5c1aa3519865",
+        "documentId": "913ef54c-e8d4-4616-a8f2-8066f8fe11e5",
         "revision": 1,
         "tool": "create_docx",
-        "workProductId": "art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5"
+        "workProductId": "art_f883f981-4bff-4dd6-a851-7e05f3ad75e7"
       },
       {
-        "documentId": "3be260ce-3d66-45bc-8b1b-8657e99243c5",
+        "documentId": "234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf",
         "revision": 1,
         "tool": "create_xlsx",
-        "workProductId": "art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9"
+        "workProductId": "art_b95e5e76-6617-4a4e-bd3a-f84e32483713"
       }
     ],
     "blocked": [],
     "completed": [
       {
         "documentIds": [
-          "02ce42e9-44ac-4368-ba44-5c1aa3519865"
+          "913ef54c-e8d4-4616-a8f2-8066f8fe11e5"
         ],
         "format": "docx",
         "operation": "create",
@@ -254,12 +254,12 @@
           "Ný stöðuskýrsla.docx"
         ],
         "tool": "create_docx",
-        "workProductId": "art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5",
+        "workProductId": "art_f883f981-4bff-4dd6-a851-7e05f3ad75e7",
         "workProductRevision": 1
       },
       {
         "documentIds": [
-          "3be260ce-3d66-45bc-8b1b-8657e99243c5"
+          "234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf"
         ],
         "format": "xlsx",
         "operation": "create",
@@ -271,7 +271,7 @@
           "Kostnadarlidir - Ny stoduskýrsla.xlsx"
         ],
         "tool": "create_xlsx",
-        "workProductId": "art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9",
+        "workProductId": "art_b95e5e76-6617-4a4e-bd3a-f84e32483713",
         "workProductRevision": 1
       }
     ],
@@ -306,14 +306,14 @@
       }
     ]
   },
-  "phaseBElapsedMs": 9775,
+  "phaseBElapsedMs": 8850,
   "phaseBManifest": {
     "artifacts": [
       {
-        "documentId": "3be260ce-3d66-45bc-8b1b-8657e99243c5",
+        "documentId": "234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf",
         "revision": 1,
         "tool": "create_xlsx",
-        "workProductId": "art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9"
+        "workProductId": "art_b95e5e76-6617-4a4e-bd3a-f84e32483713"
       }
     ],
     "blocked": [
@@ -331,7 +331,7 @@
     "completed": [
       {
         "documentIds": [
-          "3be260ce-3d66-45bc-8b1b-8657e99243c5"
+          "234ee2e6-cc2f-4194-bd60-4dbddb0e0ebf"
         ],
         "format": "xlsx",
         "operation": "create",
@@ -343,7 +343,7 @@
           "Kostnadarlidir - Ny stoduskýrsla.xlsx"
         ],
         "tool": "create_xlsx",
-        "workProductId": "art_6298dbe5-507d-4d41-8599-cc0c3e4bdfb9",
+        "workProductId": "art_b95e5e76-6617-4a4e-bd3a-f84e32483713",
         "workProductRevision": 1
       }
     ],
@@ -379,29 +379,29 @@
     ]
   },
   "canonicalDocx": {
-    "id": "02ce42e9-44ac-4368-ba44-5c1aa3519865",
-    "sha256": "68e7fe2c515b9a9d2995c2d040747622d2ba458561aecbba78eaf01e5c826b0d"
+    "id": "913ef54c-e8d4-4616-a8f2-8066f8fe11e5",
+    "sha256": "31acbe4a2b1246550654ac37db29f4b660dd91093114193aa2c908e5b512d731"
   },
   "phaseCManifest": {
     "artifacts": [
       {
-        "documentId": "02ce42e9-44ac-4368-ba44-5c1aa3519865",
+        "documentId": "913ef54c-e8d4-4616-a8f2-8066f8fe11e5",
         "revision": 1,
         "tool": "create_docx",
-        "workProductId": "art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5"
+        "workProductId": "art_f883f981-4bff-4dd6-a851-7e05f3ad75e7"
       },
       {
-        "documentId": "b5dc4b16-fbf2-453e-9786-df449068c954",
+        "documentId": "ddc392a3-e3fd-4eab-93e1-bad1406031fe",
         "revision": 1,
         "tool": "export_docx_pdf",
-        "workProductId": "art_6e11165c-e720-45e6-ac44-b6fc044c08f2"
+        "workProductId": "art_fe615ceb-d5d0-4858-87b7-5822af7e3bb5"
       }
     ],
     "blocked": [],
     "completed": [
       {
         "documentIds": [
-          "02ce42e9-44ac-4368-ba44-5c1aa3519865"
+          "913ef54c-e8d4-4616-a8f2-8066f8fe11e5"
         ],
         "format": "docx",
         "operation": "create",
@@ -413,12 +413,12 @@
           "Ný stöðuskýrsla.docx"
         ],
         "tool": "create_docx",
-        "workProductId": "art_be0fe1aa-18bc-4a57-a7cf-ca0f921291b5",
+        "workProductId": "art_f883f981-4bff-4dd6-a851-7e05f3ad75e7",
         "workProductRevision": 1
       },
       {
         "documentIds": [
-          "b5dc4b16-fbf2-453e-9786-df449068c954"
+          "ddc392a3-e3fd-4eab-93e1-bad1406031fe"
         ],
         "format": "pdf",
         "operation": "create",
@@ -430,7 +430,7 @@
           "Ný stöðuskýrsla.pdf"
         ],
         "tool": "export_docx_pdf",
-        "workProductId": "art_6e11165c-e720-45e6-ac44-b6fc044c08f2",
+        "workProductId": "art_fe615ceb-d5d0-4858-87b7-5822af7e3bb5",
         "workProductRevision": 1
       }
     ],
