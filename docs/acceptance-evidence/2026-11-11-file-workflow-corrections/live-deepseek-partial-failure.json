@@ -1,0 +1,692 @@
+{
+  "kind": "one-atlas-file-tools-live",
+  "startedAt": "2026-11-11T10:52:45.907Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "provider": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "configured": true,
+    "credential": "configured route: encrypted credential and salt copied as ciphertext; never read or printed"
+  },
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907",
+  "turns": [
+    {
+      "text": "Atlas, merktu PDF-teikninguna „Teikning 001.pdf“ á blaðsíðu 1. Settu textann „ATH: Staðfesta burðarvegg“ við x=80 og y=200 punkta frá efra vinstra horni. Ekki breyta upprunalega skjalinu.",
+      "consents": 0,
+      "answer": "Búið til \"annotated.pdf\" (PDF, 2 KB). Staðfest: 2 síða/síður, síðustærð 1190 × 842 pt, staðfest: skrá opnast, síðufjöldi varðveittur, síðustærð varðveitt, upprunalegt efni varðveitt, merking á síðu, sjáanleg breyting, upprunaleg skrá óbreytt. Vistað í skjalasafn verkefnisins (Document ID: 3991ecef-f430-470a-99c9-2a2c0110effb). Tengt við Work Product (art_74faef64-4f39-4165-b95d-ea384025259f, útgáfa 1, stofnað)."
+    },
+    {
+      "text": "Búðu til editbert Word-skjal sem heitir „Stöðuskýrsla nóvember“. Notaðu þetta efni: Inngangur — verkefnið er á framkvæmdastigi. Tafla um stöðu: verkþáttur Steypa, staða Í vinnslu, ábyrgð Anna Jónsdóttir. Setja á inn myndina „Ljósmynd.png“ úr verkefninu. Vistaðu skjalið í verkefninu.",
+      "consents": 1,
+      "answer": "Documents in this project's linked Notebooks:\n- annotated.pdf — G10 - Skjöl (synthetic) (ID: 3991ecef-f430-470a-99c9-2a2c0110effb)\n- Ljósmynd.png — G10 - Skjöl (synthetic) (ID: 920c7e7c-80b7-49a7-b84d-3dff4e6f75cd)\n- Upprunaleg kostnaðaráætlun.xlsx — G10 - Skjöl (synthetic) (ID: cfb93705-282d-43cc-a854-05394d8930e8)\n- Upprunaleg skýrsla.docx — G10 - Skjöl (synthetic) (ID: 4b3e2d04-54cd-4895-9abf-30da3f3752ab)\n- Teikning 001 - rev B.pdf — G10 - Skjöl (synthetic) (ID: d15f9bca-e460-49fd-aba5-4f3ed403d1a6)\n- Teikning 001.pdf — G10 - Skjöl (synthetic) (ID: dd4941a9-d693-4a58-9d63-083adb20e15b)\nBúið til \"Stöðuskýrsla nóvember.docx\" (Word, 40 KB). Staðfest: 1 síða/síður, staðfest: skrá opnast, efni staðfest, frágangur staðfestur skoðaður. Vistað í skjalasafn verkefnisins (Document ID: 56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe). Tengt við Work Product (art_d651f61e-277d-49d1-819d-8337b5d0d62d, útgáfa 1, stofnað).\n\nStaðfest skrá: Stöðuskýrsla nóvember.docx — 1 síða/síður. Upprunalega skjalið er óbreytt."
+    },
+    {
+      "text": "Breyttu Word-skalinu „Stöðuskýrsla nóvember.docx“: bættu við kaflanum „Næstu skref“ með tveimur punktum og vistaðu sem nýja skrá í verkefninu.",
+      "consents": 0,
+      "answer": "Búið til \"Stöðuskýrsla nóvember - með næstu skrefum.docx\" (Word, 40 KB). Staðfest: 1 síða/síður, staðfest: skrá opnast, efni staðfest, upprunalegu efni haldið, frágangur staðfestur skoðaður, upprunaleg skrá óbreytt. Vistað í skjalasafn verkefnisins (Document ID: d535bdb6-5729-4ff4-a378-6746c4c4dca5). Tengt við Work Product (art_6863f7be-07de-4229-9270-dc9aea725103, útgáfa 1, stofnað).\n\nStaðfest skrá: Stöðuskýrsla nóvember - með næstu skrefum.docx — 1 síða/síður. Upprunalega skjalið er óbreytt."
+    },
+    {
+      "text": "Búðu til Excel-vinnubók með kostnaðaráætlun: steypa 12 einingar á 25.000 kr. og járn 40 einingar á 3.500 kr. Notaðu formúlur fyrir línusamtölur og samtals, og vistaðu í verkefninu.",
+      "consents": 0,
+      "answer": "Búið til \"Kostnaðaráætlun - steypa og járn.xlsx\" (Excel, 9 KB). Staðfest: vinnublöð: Kostnaðaráætlun, reiknað af Microsoft Excel, staðfest: skrá opnast, formúlur gildar, endurreiknað. Vistað í skjalasafn verkefnisins (Document ID: c3c6f83c-72d3-4d35-a0f0-18c8a2aadb6a). Tengt við Work Product (art_c08b2e1f-68f3-402a-9626-200e949ee5c1, útgáfa 1, stofnað).\n\nStaðfest skrá: Kostnaðaráætlun - steypa og járn.xlsx — Kostnaðaráætlun, reiknað af Microsoft Excel. Upprunalega skjalið er óbreytt."
+    },
+    {
+      "text": "Búðu til PowerPoint-kynningu með þremur skyggnum: forsíðu „Stöðufundur“, stöðu með punktunum „Steypa í vinnslu“ og „Járn eftir“, og næstu skref með punktinum „Klára járn fyrir 20. nóvember“. Vistaðu í verkefninu.",
+      "consents": 0,
+      "answer": "Búið til \"Stöðufundur.pptx\" (PowerPoint, 30 KB). Staðfest: 3 skyggnur, staðfest: skrá opnast, frágangur staðfestur skoðaður, titlar á kynningu. Vistað í skjalasafn verkefnisins (Document ID: 07de853e-cc81-4a46-9ed9-358e7d102c49). Tengt við Work Product (art_f03be04f-369c-4dc8-a92b-48620c4a8e9e, útgáfa 1, stofnað).\n\nStaðfest skrá: Stöðufundur.pptx — 3 skyggnur. Upprunalega skjalið er óbreytt."
+    },
+    {
+      "text": "Merktu myndina „Ljósmynd.png“ með rauðum ramma 40 pixlum innan við jaðar hennar og textanum „ATH“ efst í vinstra horni. Vistaðu merktu myndina í verkefninu.",
+      "consents": 0,
+      "answer": "Búið til \"Ljósmynd - merkt.png\" (mynd, 5 KB). Staðfest: 800 × 600 px, 15445 breyttir punktar, staðfest: skrá opnast, upprunaleg skrá óbreytt, sjáanleg breyting, merking beitt, merking á réttum stað, litur staðfestur, rammi á réttum stað, texti staðfestur. Vistað í skjalasafn verkefnisins (Document ID: 9a007ee3-f549-4f65-9bb7-95d57cb955e2). Tengt við Work Product (art_f42c851c-3dd4-45c4-9a65-c84cb373a95d, útgáfa 1, stofnað).\n\nStaðfest skrá: Ljósmynd - merkt.png — 800 × 600 px. Upprunalega skjalið er óbreytt."
+    },
+    {
+      "text": "Berðu saman „Teikning 001.pdf“ og „Teikning 001 - rev B.pdf“ og segðu mér hvað breyttist. Ekki breyta neinu.",
+      "consents": 0,
+      "answer": "Compared \"Teikning 001.pdf\" (2 pages) with \"Teikning 001 - rev B.pdf\" (2 pages).\nAdded pages: 0; removed pages: 0. Pages with changed text: 1. Pages with a visible rendered change: none.\n- page 1: text changed, visual difference 0.1%; added words: b, breyting, rev\n\nThis is a deterministic file comparison; it does not infer design intent."
+    },
+    {
+      "text": "Gerðu Word-samantekt um stöðuna byggða á „Upprunaleg skýrsla.docx“ og „Upprunaleg kostnaðaráætlun.xlsx“, PDF-afrit af henni og Excel-töflu með kostnaðarliðunum úr „Upprunaleg kostnaðaráætlun.xlsx“. Vistaðu öll skjölin í verkefninu.",
+      "consents": 0,
+      "answer": "Documents in this project's linked Notebooks:\n- Ljósmynd - merkt.png — G10 - Skjöl (synthetic) (ID: 9a007ee3-f549-4f65-9bb7-95d57cb955e2)\n- Stöðufundur.pptx — G10 - Skjöl (synthetic) (ID: 07de853e-cc81-4a46-9ed9-358e7d102c49)\n- Kostnaðaráætlun - steypa og járn.xlsx — G10 - Skjöl (synthetic) (ID: c3c6f83c-72d3-4d35-a0f0-18c8a2aadb6a)\n- Stöðuskýrsla nóvember - með næstu skrefum.docx — G10 - Skjöl (synthetic) (ID: d535bdb6-5729-4ff4-a378-6746c4c4dca5)\n- Stöðuskýrsla nóvember.docx — G10 - Skjöl (synthetic) (ID: 56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe)\n- annotated.pdf — G10 - Skjöl (synthetic) (ID: 3991ecef-f430-470a-99c9-2a2c0110effb)\n- Ljósmynd.png — G10 - Skjöl (synthetic) (ID: 920c7e7c-80b7-49a7-b84d-3dff4e6f75cd)\n- Upprunaleg kostnaðaráætlun.xlsx — G10 - Skjöl (synthetic) (ID: cfb93705-282d-43cc-a854-05394d8930e8)\n- Upprunaleg skýrsla.docx — G10 - Skjöl (synthetic) (ID: 4b3e2d04-54cd-4895-9abf-30da3f3752ab)\n- Teikning 001 - rev B.pdf — G10 - Skjöl (synthetic) (ID: d15f9bca-e460-49fd-aba5-4f3ed403d1a6)\n- Teikning 001.pdf — G10 - Skjöl (synthetic) (ID: dd4941a9-d693-4a58-9d63-083adb20e15b)\nFound 8 matching document(s) across 1 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**Document: Stöðuskýrsla nóvember - með næstu skrefum.docx**\nDocument ID: d535bdb6-5729-4ff4-a378-6746c4c4dca5\n**Stöðuskýrsla nóvember - með næstu skrefum.docx** (relevance: 5.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nWord file \"Stöðuskýrsla nóvember - með næstu skrefum.docx\" (stored as \"Stöðuskýrsla nóvember - með næstu skrefum.docx\").\nOperation: docx.edit. Sources: Stöðuskýrsla nóvember.docx (56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe).\nVerified: 1 síða/síður, staðfest: skrá opnast, efni staðfest, upprunalegu ef…\n\n**Document: Stöðuskýrsla nóvember.docx**\nDocument ID: 56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe\n**Stöðuskýrsla nóvember.docx** (relevance: 4.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nWord file \"Stöðuskýrsla nóvember.docx\" (stored as \"Stöðuskýrsla nóvember.docx\").\nOperation: docx.create. Sources: Ljósmynd.png (920c7e7c-80b7-49a7-b84d-3dff4e6f75cd).\nVerified: 1 síða/síður, staðfest: skrá opnast, efni staðfest, frágangur staðfestur skoðaður.\nSource bytes: 319637d81c600347bd636855…\n\n**Document: annotated.pdf**\nDocument ID: 3991ecef-f430-470a-99c9-2a2c0110effb\n**annotated.pdf** (relevance: 2.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nPDF file \"annotated.pdf\" (stored as \"annotated.pdf\").\nOperation: pdf.annotate. Sources: Teikning 001.pdf (dd4941a9-d693-4a58-9d63-083adb20e15b).\nVerified: 2 síða/síður, síðustærð 1190 × 842 pt, staðfest: skrá opnast, síðufjöldi varðveittur, síðustærð varðveitt, upprunalegt efni varðveitt, merking á síðu, sjáanleg breyting, upprunaleg skrá óbreytt.\nSource bytes: 7511d64a45c3401f73079da12742f1a5a6bea274a9a4c8dd4099226fe6829be3.\n\n**Document: Ljósmynd - merkt.png**\nDocument ID: 9a007ee3-f549-4f65-9bb7-95d57cb955e2\n**Ljósmynd - merkt.png** (relevance: 1.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nmynd file \"Ljósmynd - merkt.png\" (stored as \"Ljósmynd - merkt.png\").\nOperation: image.edit. Sources: Ljósmynd.png (920c7e7c-80b7-49a7-b84d-3dff4e6f75cd).\nVerified: 800 × 600 px, 15445 breyttir punktar, staðfest: skrá opnast, upprunaleg skrá óbreytt, sjáanleg breyting, merking beitt, merking á réttum stað, litur staðfestur, rammi á réttum stað, texti staðfestur.\nSource bytes: 2db22dbfb5fb7888a9e3255827d6925176d8a5676bb8146b46038b095a51e43b.\n\n**Document: Upprunaleg skýrsla.docx**\nDocument ID: 4b3e2d04-54cd-4895-9abf-30da3f3752ab\n**Document Section** (relevance: 0.88, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nUpprunaleg skýrsla\nUpprunalegt efni sem á að varðveitast.\nKafli 2\nEfni í kafla 2.\n\n**Document: Upprunaleg kostnaðaráætlun.xlsx**\nDocument ID: cfb93705-282d-43cc-a854-05394d8930e8\n**Kostnaður** (relevance: 0.66, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n## Kostnaður\n\n| Verk&#254;&#225;ttur | Magn | Einingaver&#240; | Samtals |\n| --- | --- | --- | --- |\n| Steypa | 12 | 25000 |  |\n| J&#225;rn | 40 | 3500 |  |\n| Samtals |  |  |  |\n\n**Document: Teikning 001.pdf**\nDocument ID: dd4941a9-d693-4a58-9d63-083adb20e15b\n**Document Section** (relevance: 0.60, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n--- Page 1 ---\nG9 - Burðarveggur - teikning 001 \nVerkís hf. - gerviteikning\n\n--- Page 2 ---\nBlaðsíða 2 - upprunalegt efni\n\n**Document: Teikning 001 - rev B.pdf**\nDocument ID: d15f9bca-e460-49fd-aba5-4f3ed403d1a6\n**Document Section** (relevance: 0.60, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\n--- Page 1 ---\nG9 - Burðarveggur - teikning 001 \nVerkís hf. - gerviteikning \nREV B - breyting\n\n--- Page 2 ---\nBlaðsíða 2 - upprunalegt efni\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nThe file worker did not finish within 300 seconds; nothing was saved. Nothing was changed.\nBúið til \"Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx\" (Excel, 9 KB). Staðfest: vinnublöð: Kostnaður, reiknað af Microsoft Excel, staðfest: skrá opnast, formúlur gildar, endurreiknað. Vistað í skjalasafn verkefnisins (Document ID: 5ed5eeae-547f-4cab-9b15-ef0ff264885c). Tengt við Work Product (art_11a25160-bbd5-4e24-bf7e-026dceef8e39, útgáfa 1, stofnað).\nBúið til \"Stöðuskýrsla nóvember - með næstu skrefum.pdf\" (PDF, 248 KB). Staðfest: 1 síða/síður. Vistað í skjalasafn verkefnisins (Document ID: ce9e62ca-39f0-469d-a456-ed21350c26a9). Tengt við Work Product (art_089dbd88-3165-46d8-8f89-a5044880fd11, útgáfa 1, stofnað).\n\nStaðfest skrá: Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx — Kostnaður, reiknað af Microsoft Excel. Upprunalega skjalið er óbreytt.\nStaðfest skrá: Stöðuskýrsla nóvember - með næstu skrefum.pdf — 1 síða/síður. Upprunalega skjalið er óbreytt.\n\n⚠️ Ekki tókst að ljúka öllum skrám: \n- create_docx: mistókst (the operation was refused).\nÞær skrár sem tókust eru vistaðar: Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx, Stöðuskýrsla nóvember - með næstu skrefum.pdf."
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup: project, notebook and five sources",
+      "ok": true,
+      "detail": "{\"pdf\":\"dd4941a9-d693-4a58-9d63-083adb20e15b\",\"pdf2\":\"d15f9bca-e460-49fd-aba5-4f3ed403d1a6\",\"docx\":\"4b3e2d04-54cd-4895-9abf-30da3f3752ab\",\"xlsx\":\"cfb93705-282d-43cc-a854-05394d8930e8\",\"image\":\"920c7e7c-80b7-49a7-b84d-3dff4e6f75cd\"}"
+    },
+    {
+      "name": "packaged worker present",
+      "ok": true,
+      "detail": "{\"code\":\"ready\",\"office\":{\"excel\":true,\"powerpoint\":true,\"word\":true},\"ok\":true,\"packaged\":true,\"python\":null,\"reason\":\"\"}"
+    },
+    {
+      "name": "pdf annotation: a new pdf document was filed",
+      "ok": true,
+      "detail": "annotated.pdf"
+    },
+    {
+      "name": "pdf annotation: the filed pdf exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\annotated.pdf"
+    },
+    {
+      "name": "pdf annotation: the filed pdf opens and is valid",
+      "ok": true,
+      "detail": "{\"pages\":2,\"text\":116}"
+    },
+    {
+      "name": "word creation: a new docx document was filed",
+      "ok": true,
+      "detail": "Stöðuskýrsla nóvember.docx"
+    },
+    {
+      "name": "word creation: the filed docx exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember.docx"
+    },
+    {
+      "name": "word creation: the filed docx opens and is valid",
+      "ok": true,
+      "detail": "{\"paragraphs\":9,\"tables\":1,\"images\":1}"
+    },
+    {
+      "name": "word creation: table and image present",
+      "ok": true,
+      "detail": "{\"paragraphs\":9,\"tables\":1,\"images\":1}"
+    },
+    {
+      "name": "word edit: a new docx document was filed",
+      "ok": true,
+      "detail": "Stöðuskýrsla nóvember - með næstu skrefum.docx"
+    },
+    {
+      "name": "word edit: the filed docx exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember - með næstu skrefum.docx"
+    },
+    {
+      "name": "word edit: the filed docx opens and is valid",
+      "ok": true,
+      "detail": "{\"paragraphs\":12,\"tables\":1,\"images\":1}"
+    },
+    {
+      "name": "excel creation: a new xlsx document was filed",
+      "ok": true,
+      "detail": "Kostnaðaráætlun - steypa og járn.xlsx"
+    },
+    {
+      "name": "excel creation: the filed xlsx exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Kostnaðaráætlun - steypa og járn.xlsx"
+    },
+    {
+      "name": "excel creation: the filed xlsx opens and is valid",
+      "ok": true,
+      "detail": "{\"sheets\":[\"Kostnaðaráætlun\"],\"values\":[12,25000,300000,40,3500,140000,440000],\"D4\":null}"
+    },
+    {
+      "name": "excel creation: total is calculated",
+      "ok": true,
+      "detail": "{\"D4\":null,\"values\":[12,25000,300000,40,3500,140000,440000]}"
+    },
+    {
+      "name": "powerpoint creation: a new pptx document was filed",
+      "ok": true,
+      "detail": "Stöðufundur.pptx"
+    },
+    {
+      "name": "powerpoint creation: the filed pptx exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðufundur.pptx"
+    },
+    {
+      "name": "powerpoint creation: the filed pptx opens and is valid",
+      "ok": true,
+      "detail": "{\"slides\":3}"
+    },
+    {
+      "name": "powerpoint creation: three slides",
+      "ok": true,
+      "detail": "{\"slides\":3}"
+    },
+    {
+      "name": "image annotation: a new png document was filed",
+      "ok": true,
+      "detail": "Ljósmynd - merkt.png"
+    },
+    {
+      "name": "image annotation: the filed png exists on disk",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Ljósmynd - merkt.png"
+    },
+    {
+      "name": "image annotation: the filed png opens and is valid",
+      "ok": true,
+      "detail": "{\"width\":800,\"height\":600}"
+    },
+    {
+      "name": "image annotation: dimensions preserved or resized",
+      "ok": true,
+      "detail": "{\"width\":800,\"height\":600}"
+    },
+    {
+      "name": "pdf compare: answer names the change",
+      "ok": true,
+      "detail": "Compared \"Teikning 001.pdf\" (2 pages) with \"Teikning 001 - rev B.pdf\" (2 pages).\nAdded pages: 0; removed pages: 0. Pages with changed text: 1. Pages with a visible rendered change: none.\n- page 1: text changed, visual difference 0.1%; added"
+    },
+    {
+      "name": "pdf compare: no file was created",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cross-format: Word produced",
+      "ok": false,
+      "detail": "Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx, Stöðuskýrsla nóvember - með næstu skrefum.pdf"
+    },
+    {
+      "name": "cross-format: PDF produced",
+      "ok": true,
+      "detail": "Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx, Stöðuskýrsla nóvember - með næstu skrefum.pdf"
+    },
+    {
+      "name": "cross-format: Excel produced",
+      "ok": true,
+      "detail": "Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx, Stöðuskýrsla nóvember - með næstu skrefum.pdf"
+    },
+    {
+      "name": "source pdf unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source pdf2 unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source docx unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source xlsx unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source image unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Work Products were created",
+      "ok": true,
+      "detail": "Skrá — annotated.pdf, Skrá — Stöðuskýrsla nóvember.docx, Skrá — Stöðuskýrsla nóvember - með næstu skrefum.docx, Skrá — Kostnaðaráætlun - steypa og járn.xlsx, Skrá — Stöðufundur.pptx, Skrá — Ljósmynd - merkt.png, Skrá — Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx, Skrá — Stöðuskýrsla nóvember - með næstu skrefum.pdf"
+    },
+    {
+      "name": "Work Products carry revisions",
+      "ok": true,
+      "detail": "[{\"id\":\"art_089dbd88-3165-46d8-8f89-a5044880fd11\",\"n\":1},{\"id\":\"art_11a25160-bbd5-4e24-bf7e-026dceef8e39\",\"n\":1},{\"id\":\"art_6863f7be-07de-4229-9270-dc9aea725103\",\"n\":1},{\"id\":\"art_74faef64-4f39-4165-b95d-ea384025259f\",\"n\":1},{\"id\":\"art_c08b2e1f-68f3-402a-9626-200e949ee5c1\",\"n\":1},{\"id\":\"art_d651f61e-277d-49d1-819d-8337b5d0d62d\",\"n\":1},{\"id\":\"art_f03be04f-369c-4dc8-a92b-48620c4a8e9e\",\"n\":1},{\"id\":\"art_f42c851c-3dd4-45c4-9a65-c84cb373a95d\",\"n\":1}]"
+    },
+    {
+      "name": "generated files persist after restart",
+      "ok": true,
+      "detail": "before=8 after=8 missing="
+    },
+    {
+      "name": "Work Products persist after restart",
+      "ok": true,
+      "detail": "8"
+    },
+    {
+      "name": "production database untouched",
+      "ok": true,
+      "detail": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69 -> 31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
+    }
+  ],
+  "outputs": {
+    "pdf annotation": {
+      "name": "annotated.pdf",
+      "documentId": "3991ecef-f430-470a-99c9-2a2c0110effb",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\annotated.pdf",
+      "facts": {
+        "pages": 2,
+        "text": 116
+      },
+      "metadata": {
+        "bytes": 1739,
+        "checks": {
+          "annotationInsidePage": true,
+          "annotationTextPresent": true,
+          "opened": true,
+          "originalTextPreserved": true,
+          "pageCountPreserved": true,
+          "pageSizePreserved": true,
+          "renderChanged": true,
+          "renderChangedRatio": {
+            "1": 0.000615
+          },
+          "sourceUnchanged": true
+        },
+        "createdAt": 1794394401796,
+        "displayName": "annotated.pdf",
+        "fileFacts": {
+          "annotationCount": 1,
+          "annotationRect": {
+            "x0": 80,
+            "x1": 221.396,
+            "y0": 200,
+            "y1": 219.2
+          },
+          "annotations": [
+            {
+              "kind": "text",
+              "page": 1,
+              "rect": {
+                "x0": 80,
+                "x1": 221.396,
+                "y0": 200,
+                "y1": 219.2
+              },
+              "text": "ATH: Staðfesta burðarvegg"
+            }
+          ],
+          "outputSha256": "7511d64a45c3401f73079da12742f1a5a6bea274a9a4c8dd4099226fe6829be3",
+          "page": 1,
+          "pageCount": 2,
+          "pageRect": {
+            "height": 842,
+            "page": 1,
+            "width": 1190
+          },
+          "pageSizes": [
+            {
+              "height": 842,
+              "page": 1,
+              "width": 1190
+            },
+            {
+              "height": 842,
+              "page": 2,
+              "width": 1190
+            }
+          ],
+          "sourceSha256": "674d68dacea707db1f7d2ae69a9b6468cae2a6d27918cd3918aa7106097eb3fc"
+        },
+        "fileOperationKey": "file-op-v1:12c30324",
+        "format": "pdf",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\annotated.pdf",
+        "mime": "application/pdf",
+        "operation": "pdf.annotate",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "7511d64a45c3401f73079da12742f1a5a6bea274a9a4c8dd4099226fe6829be3",
+        "sourceDocumentIds": [
+          "dd4941a9-d693-4a58-9d63-083adb20e15b"
+        ],
+        "storedFileName": "annotated.pdf"
+      }
+    },
+    "word creation": {
+      "name": "Stöðuskýrsla nóvember.docx",
+      "documentId": "56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember.docx",
+      "facts": {
+        "paragraphs": 9,
+        "tables": 1,
+        "images": 1
+      },
+      "metadata": {
+        "bytes": 40484,
+        "checks": {
+          "opens": true,
+          "renderVerified": true,
+          "renderedTextPresent": true,
+          "textPresent": true
+        },
+        "createdAt": 1794394426981,
+        "displayName": "Stöðuskýrsla nóvember.docx",
+        "fileFacts": {
+          "footer": "Stöðuskýrsla nóvember   ·   1 / 1",
+          "header": "Stöðuskýrsla nóvember — Verkís hf.",
+          "inlineShapes": 1,
+          "missingTokens": [],
+          "pageCount": 1,
+          "paragraphs": 9,
+          "rendering": {
+            "firstPageNonBlank": true,
+            "missingTokens": [],
+            "pageCount": 1,
+            "rendered": true,
+            "textPresent": true
+          },
+          "tables": 1,
+          "title": "Stöðuskýrsla nóvember"
+        },
+        "fileOperationKey": "file-op-v1:09448b35",
+        "format": "docx",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember.docx",
+        "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "operation": "docx.create",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "319637d81c600347bd6368553c620292b22461664ed233877f601e1a8ea61a54",
+        "sourceDocumentIds": [
+          "920c7e7c-80b7-49a7-b84d-3dff4e6f75cd"
+        ],
+        "storedFileName": "Stöðuskýrsla nóvember.docx"
+      }
+    },
+    "word edit": {
+      "name": "Stöðuskýrsla nóvember - með næstu skrefum.docx",
+      "documentId": "d535bdb6-5729-4ff4-a378-6746c4c4dca5",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember - með næstu skrefum.docx",
+      "facts": {
+        "paragraphs": 12,
+        "tables": 1,
+        "images": 1
+      },
+      "metadata": {
+        "bytes": 40599,
+        "checks": {
+          "opens": true,
+          "originalContentPreserved": true,
+          "renderVerified": true,
+          "renderedTextPresent": true,
+          "sourceUnchanged": true,
+          "textPresent": true
+        },
+        "createdAt": 1794394450857,
+        "displayName": "Stöðuskýrsla nóvember - með næstu skrefum.docx",
+        "fileFacts": {
+          "footer": "Stöðuskýrsla nóvember   ·   1 / 1",
+          "header": "Stöðuskýrsla nóvember — Verkís hf.",
+          "inlineShapes": 1,
+          "missingTokens": [],
+          "operations": [
+            "append_heading",
+            "append_bullets"
+          ],
+          "pageCount": 1,
+          "paragraphs": 12,
+          "rendering": {
+            "firstPageNonBlank": true,
+            "missingTokens": [],
+            "pageCount": 1,
+            "rendered": true,
+            "textPresent": true
+          },
+          "tables": 1
+        },
+        "fileOperationKey": "file-op-v1:bd5c555a",
+        "format": "docx",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðuskýrsla nóvember - með næstu skrefum.docx",
+        "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "operation": "docx.edit",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "a8c4522728663f6f87ce4b0da68bad8fc2e336f70b1fd27951963685eed6cbb4",
+        "sourceDocumentIds": [
+          "56e0f3c8-32a0-40fe-a3f7-ef8c3d2ceebe"
+        ],
+        "storedFileName": "Stöðuskýrsla nóvember - með næstu skrefum.docx"
+      }
+    },
+    "excel creation": {
+      "name": "Kostnaðaráætlun - steypa og járn.xlsx",
+      "documentId": "c3c6f83c-72d3-4d35-a0f0-18c8a2aadb6a",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Kostnaðaráætlun - steypa og járn.xlsx",
+      "facts": {
+        "sheets": [
+          "Kostnaðaráætlun"
+        ],
+        "values": [
+          12,
+          25000,
+          300000,
+          40,
+          3500,
+          140000,
+          440000
+        ],
+        "D4": null
+      },
+      "metadata": {
+        "bytes": 9033,
+        "checks": {
+          "formulaErrors": 0,
+          "formulasValid": true,
+          "opens": true,
+          "recalculated": true,
+          "sheetCount": 1
+        },
+        "createdAt": 1794394468257,
+        "displayName": "Kostnaðaráætlun - steypa og járn.xlsx",
+        "fileFacts": {
+          "calculatedSamples": {
+            "Kostnaðaráætlun!A1": "Verkþáttur",
+            "Kostnaðaráætlun!A2": "Steypa",
+            "Kostnaðaráætlun!A3": "Járn",
+            "Kostnaðaráætlun!A4": null,
+            "Kostnaðaráætlun!A5": "Samtals",
+            "Kostnaðaráætlun!B1": "Magn",
+            "Kostnaðaráætlun!B2": 12,
+            "Kostnaðaráætlun!B3": 40,
+            "Kostnaðaráætlun!B4": null,
+            "Kostnaðaráætlun!B5": null,
+            "Kostnaðaráætlun!C1": "Einingaverð (kr.)",
+            "Kostnaðaráætlun!C2": 25000,
+            "Kostnaðaráætlun!C3": 3500,
+            "Kostnaðaráætlun!C4": null,
+            "Kostnaðaráætlun!C5": null,
+            "Kostnaðaráætlun!D1": "Línusamtala (kr.)",
+            "Kostnaðaráætlun!D2": 300000,
+            "Kostnaðaráætlun!D3": 140000,
+            "Kostnaðaráætlun!D4": null,
+            "Kostnaðaráætlun!D5": 440000,
+            "Kostnaðaráætlun!E1": "Eining",
+            "Kostnaðaráætlun!E2": "eining",
+            "Kostnaðaráætlun!E3": "eining",
+            "Kostnaðaráætlun!E4": null,
+            "Kostnaðaráætlun!E5": null
+          },
+          "calculationEngine": "Microsoft Excel",
+          "formulaCount": 3,
+          "formulas": [
+            {
+              "cell": "D2",
+              "formula": "=B2*C2",
+              "sheet": "Kostnaðaráætlun"
+            },
+            {
+              "cell": "D3",
+              "formula": "=B3*C3",
+              "sheet": "Kostnaðaráætlun"
+            },
+            {
+              "cell": "D5",
+              "formula": "=SUM(D2:D3)",
+              "sheet": "Kostnaðaráætlun"
+            }
+          ],
+          "invalidReferences": [],
+          "sheetNames": [
+            "Kostnaðaráætlun"
+          ]
+        },
+        "fileOperationKey": "file-op-v1:cabf7c25",
+        "format": "xlsx",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Kostnaðaráætlun - steypa og járn.xlsx",
+        "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "operation": "xlsx.create",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "c0851151c6755f5be1db74e497edc5a9e8a5fa359274097ab5f77039d118b546",
+        "sourceDocumentIds": [],
+        "storedFileName": "Kostnaðaráætlun - steypa og járn.xlsx"
+      }
+    },
+    "powerpoint creation": {
+      "name": "Stöðufundur.pptx",
+      "documentId": "07de853e-cc81-4a46-9ed9-358e7d102c49",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðufundur.pptx",
+      "facts": {
+        "slides": 3
+      },
+      "metadata": {
+        "bytes": 30976,
+        "checks": {
+          "opens": true,
+          "renderVerified": true,
+          "renderedSlideCount": 3,
+          "renderedSlideCountMatches": true,
+          "renderedTextPresent": true,
+          "slideCount": 3,
+          "titleTextPresent": true
+        },
+        "createdAt": 1794394484915,
+        "displayName": "Stöðufundur.pptx",
+        "fileFacts": {
+          "heightInches": 7.5,
+          "missingTokens": [],
+          "rendering": {
+            "engine": "Microsoft PowerPoint",
+            "firstSlideNonBlank": true,
+            "missingTokens": [],
+            "pageCount": 3,
+            "textPresent": true
+          },
+          "slideCount": 3,
+          "titles": [
+            "Stöðufundur",
+            "Staða",
+            "Næstu skref"
+          ],
+          "widthInches": 13.333
+        },
+        "fileOperationKey": "file-op-v1:b9bfaf40",
+        "format": "pptx",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Stöðufundur.pptx",
+        "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "operation": "pptx.create",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "0b40e93e9a3ef40381cd9c688659d59d914c346655fd3820a09d590d57c0d73b",
+        "sourceDocumentIds": [],
+        "storedFileName": "Stöðufundur.pptx"
+      }
+    },
+    "image annotation": {
+      "name": "Ljósmynd - merkt.png",
+      "documentId": "9a007ee3-f549-4f65-9bb7-95d57cb955e2",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Ljósmynd - merkt.png",
+      "facts": {
+        "width": 800,
+        "height": 600
+      },
+      "metadata": {
+        "bytes": 5156,
+        "checks": {
+          "annotationApplied": true,
+          "colorVerified": true,
+          "contentChanged": true,
+          "format": "PNG",
+          "frameVerified": true,
+          "height": 600,
+          "opens": true,
+          "regionVerified": true,
+          "sourceUnchanged": true,
+          "textApplied": true,
+          "width": 800
+        },
+        "createdAt": 1794394495053,
+        "displayName": "Ljósmynd - merkt.png",
+        "fileFacts": {
+          "annotations": [
+            {
+              "box": [
+                40,
+                40,
+                759,
+                559
+              ],
+              "changedPixels": 14736,
+              "changedRatio": 0.0307,
+              "color": "#FF0000",
+              "kind": "frame",
+              "lineWidth": 6
+            },
+            {
+              "box": [
+                49,
+                57,
+                126,
+                87
+              ],
+              "changedPixels": 709,
+              "changedRatio": 0.001477,
+              "color": "#FF0000",
+              "kind": "text",
+              "lineWidth": 4
+            }
+          ],
+          "changedPixels": 15445,
+          "changedRatio": 0.032177,
+          "changedRegion": [
+            40,
+            40,
+            760,
+            560
+          ],
+          "format": "PNG",
+          "height": 600,
+          "operations": [
+            "frame",
+            "text"
+          ],
+          "requestedFrameAugmented": false,
+          "requestedVisual": {
+            "colorFamilies": [
+              "red"
+            ],
+            "colors": [
+              "#C00000"
+            ],
+            "frameInset": 40,
+            "noText": false,
+            "shapes": [
+              "rect",
+              "text"
+            ],
+            "textRequested": true
+          },
+          "sourceHeight": 600,
+          "sourceWidth": 800,
+          "width": 800
+        },
+        "fileOperationKey": "file-op-v1:e0c67878",
+        "format": "png",
+        "generated": true,
+        "libraryPath": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_36392_1794394365907\\library\\40e25ace-73b7-406e-88e0-d0455fc32431\\Ljósmynd - merkt.png",
+        "mime": "image/png",
+        "operation": "image.edit",
+        "projectId": "88d59f9c-d2dd-4e03-9d72-ed69f7d22122",
+        "sha256": "2db22dbfb5fb7888a9e3255827d6925176d8a5676bb8146b46038b095a51e43b",
+        "sourceDocumentIds": [
+          "920c7e7c-80b7-49a7-b84d-3dff4e6f75cd"
+        ],
+        "storedFileName": "Ljósmynd - merkt.png"
+      }
+    }
+  },
+  "verdict": "FAIL",
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69",
+    "after": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
+  }
+}

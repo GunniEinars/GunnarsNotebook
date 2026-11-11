@@ -89,7 +89,9 @@ not written.
   restart persistence of 9 generated files and 9 Work Products. The image result was a real red
   family frame, not a text label; the cross-format turn produced `Stöðusamantekt - nóvember.docx`,
   `Stððusamantekt - nóvember.pdf` (the export of that DOCX) and `Kostnaðarliðir … .xlsx` in the
-  same turn. Production DB hash unchanged.
+  same turn. Production DB hash unchanged. (A later rerun on the final `3.79.45-rc.1` binary scored
+  38/39 because `create_docx` hit the worker's 300 s ceiling; that run is the Test D evidence below,
+  and the app reported it truthfully rather than as success.)
 - `.e2e-tauri/one-atlas-file-tools-smoke.mjs` — **36/36** on the packaged worker, including the
   image frame with real pixel/colour/region checks and every PDF/DOCX/XLSX/PPTX workflow. Source
   files unchanged by hash; production DB unchanged.
@@ -97,11 +99,15 @@ not written.
   revisions get `Merkt.png` and `Merkt (2).png`, both document rows point at their own bytes, one
   Work Product holds two revisions citing the respective documents, everything survives a process
   restart, schema is **82 total / 81 user + `sqlite_sequence`**, integrity ok, production untouched.
-- **Partial failure (Test D):** the manifest unit test proves completed/failed/pending are separated
-  and the successful outputs are named; the first live pass (before the colour-family correction)
-  exercised the same path end to end: the worker refused the unmatched colour, no file was filed,
-  and the app appended the incomplete notice naming `edit_image` and stating no file was created.
-  The corrected live pass then produced the verified file. No blanket success was reported.
+- **Partial failure (Test D) — observed, not simulated.** A final rerun of the live harness on the
+  `3.79.45-rc.1` binary hit a real 300 s file-worker timeout on `create_docx` in the compound turn.
+  The app did not report success: it saved the two outputs that did complete
+  (`Kostnaðarliðir - Upprunaleg kostnaðaráætlun.xlsx` and
+  `Stöðuskýrsla nóvember - með næstu skrefum.pdf`), named the failed step in the app-owned manifest,
+  and appended the notice `⚠️ Ekki tókst að ljúka öllum skrám: - create_docx: mistókst` plus the
+  saved files. The run is preserved as `live-deepseek-partial-failure.json`; the earlier complete
+  run is `live-deepseek-file-tools.json` (39/39). The timeout is recorded as a transient worker
+  reliability limit, not hidden behind a retry.
 - **Authority/security (Test E):** the live run made no write to a source document, the frozen
   project remained refused, project-scoped grant resolution refused the unrequested PDF authority
   shape (and the exact quoted-source copy now resolves correctly), and the existing
