@@ -815,8 +815,14 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     // own cleaned text to resolve that request's write grants; it is a separate
     // entry point that never coexists with `turnIntent` either. The count is
     // pinned so a further call site still has to justify itself.
-    expect(src.split('classifyTurn(').length - 1).toBe(3);
+    // ONE more (2026-11-11): `fullTurnIntent` classifies the FULL operator
+    // message for READ-ONLY routing. The conservative instruction boundary
+    // narrows a long unseparated message to its first paragraph; when that
+    // message itself says no change, the full text is what tells the app the
+    // document scope. Write authority still reads only `authorityMessage`.
+    expect(src.split('classifyTurn(').length - 1).toBe(4);
     expect(src).toContain('const turnIntent = classifyTurn(');
+    expect(src).toContain('const fullTurnIntent = hasTrustedUserMessage ? classifyTurn(cleanMessage)');
     expect(src).toContain('const intent = classifyTurn(userInput);');
     expect(src).toContain(
       'const chatIntent = classifyTurn(turnAuthority.trusted ? authorityInput : cleanInput);'

@@ -277,7 +277,7 @@ export interface ReviewSourceStatus {
 
 /** The bounded evidence selection the review (and an authorised model) may use. */
 export interface ReviewEvidenceSelection {
-  profile: 'project_brief';
+  profile: 'project_brief' | 'project_analysis';
   budgetChars: number;
   usedChars: number;
   selectedTotal: number;
@@ -293,6 +293,12 @@ export interface ReviewEvidenceSelection {
   truncatedSections: string[];
   /** Sources the evidence collector could not read at all. */
   unavailable: string[];
+  /**
+   * Every Notebook linked to the project, with its document count. Present for
+   * a broad analysis so the answer can state its source coverage instead of
+   * implying that the first Notebook was the whole project.
+   */
+  notebooks?: Array<{ id: string; name: string; documentCount: number }>;
 }
 
 export interface ProjectReview {
@@ -783,5 +789,16 @@ export interface ProjectOverview {
     evidenceText: string;
     factsDigest: string;
     sources: Array<{ id: string; type: string; label: string }>;
+    /** Linked Notebook coverage (application-authored; never a citation). */
+    notebooks?: Array<{ id: string; name: string; documentCount: number }>;
+    /** One real, readable document per linked Notebook (application-selected). */
+    coverageSources?: Array<{
+      id: string;
+      type: 'document';
+      label: string;
+      notebookId: string;
+      notebookName: string;
+      excerpt: string;
+    }>;
   };
 }

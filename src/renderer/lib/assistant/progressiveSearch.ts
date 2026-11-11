@@ -1448,6 +1448,9 @@ export function renderSearchOutcome(
       : 'The match is NOT strong — say what was searched and what is uncertain rather than presenting a guess. ') +
     `To turn any of it into a project change, it goes through a review and a proposal.\n` +
     outcome.nextStepHint +
-    `\nNothing was changed.`
+    (outcome.created > 0
+      ? `\nNo project register was changed. ${outcome.created} message(s) were added to the local communications ledger so they could be read` +
+        (outcome.alreadyKnown > 0 ? `; ${outcome.alreadyKnown} were already on record.` : '.')
+      : '\nNothing was changed.')
   );
 }

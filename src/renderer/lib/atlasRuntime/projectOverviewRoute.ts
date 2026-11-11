@@ -65,7 +65,9 @@ export type ProjectOverviewRequestKind =
   | 'changed'
   | 'priority'
   | 'briefing'
-  | 'review';
+  | 'review'
+  /** A broad, read-only project analysis that explicitly includes documents. */
+  | 'analysis';
 
 export interface ProjectOverviewRouteInput {
   /**
@@ -253,9 +255,62 @@ const REVIEW_PATTERNS: RegExp[] = [
 ];
 
 /**
+ * ONE ATLAS — a BROAD, READ-ONLY PROJECT ANALYSIS.
+ *
+ * The owner's real request named the project's registers, meetings AND the
+ * documents in every linked Notebook, and asked for a professional status
+ * analysis. That is broader than the existing `review` shape (which deliberately
+ * refuses a document noun) and it is not a write. It is settled here, before the
+ * meeting-review routes, so "nýjustu fundargerðir" cannot turn a whole-project
+ * analysis into a handoff for ONE meeting.
+ *
+ * Conservative by construction: at least TWO project evidence sources must be
+ * named, plus either an explicit analysis/review depth or a document scope with a
+ * status question. "Review the lift-pit report" names one source and does not
+ * match; "what is the status of the server?" names none.
+ */
+const ANALYSIS_SOURCE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})verkefnaskr\p{L}*/iu,
+  /(?<!\p{L})verkefn\p{L}*/iu,
+  /(?<!\p{L})verkþ(?:á|æ)tt\p{L}*/iu,
+  /(?<!\p{L})áhætt\p{L}*/iu,
+  /(?<!\p{L})fundargerð\p{L}*/iu,
+  /(?<!\p{L})skj(?:al|öl)\p{L}*/iu,
+  /(?<!\p{L})gögn\p{L}*|(?<!\p{L})gagna\p{L}*/iu,
+  /\bnotebooks?\b/i,
+  /\bprojects?\b/i,
+  /\btasks?\b/i,
+  /\brisks?\b/i,
+  /\bmeetings?\b/i,
+  /\bdocuments?\b/i,
+];
+const ANALYSIS_DEPTH =
+  /(?<!\p{L})(?:ítarlega|heildar\p{L}*|stöðumat|yfirferð|djúp\p{L}*|greindu|greinið|greina)(?!\p{L})|\b(?:analysis|analyse|analyze|assess|assessment|audit|deep|comprehensive|review)\b/iu;
+const ANALYSIS_DOCUMENTS =
+  /(?<!\p{L})(?:skj(?:al|öl)\p{L}*|gögn\p{L}*|gagna\p{L}*)(?!\p{L})|\b(?:documents?|notebooks?)\b/iu;
+const ANALYSIS_STATUS =
+  /(?<!\p{L})(?:staða|staðan|stöðumat|yfirlit)(?!\p{L})|\b(?:status|overview|briefing)\b/iu;
+
+function analysisSourceCount(text: string): number {
+  return ANALYSIS_SOURCE_PATTERNS.reduce((count, pattern) => count + (pattern.test(text) ? 1 : 0), 0);
+}
+
+function isBroadProjectAnalysis(text: string): boolean {
+  // A broad ANALYSIS is the DOCUMENT-INCLUSIVE shape. An ordinary project
+  // review ("review the meetings, tasks and commitments") keeps the existing
+  // `review` route and its meaning; only a request that also reaches into the
+  // linked Notebooks needs the wider, document-led analysis.
+  if (!ANALYSIS_DOCUMENTS.test(text)) return false;
+  const sources = analysisSourceCount(text);
+  if (sources < 3) return false;
+  return ANALYSIS_DEPTH.test(text) || ANALYSIS_STATUS.test(text);
+}
+
+/**
  * A document noun makes the request a document question, not a project review.
  * Applied to the review kind only: a briefing can legitimately be asked for
- * "from the documents", and the existing guard already handles it there.
+ * "from the documents", and the existing guard already handles it there. A
+ * broad ANALYSIS deliberately includes documents and does not pass this gate.
  *
  * The meeting-minutes REGISTER is deliberately absent: reviewing "fundargerðir"
  * is reviewing the register the review exists for. Every actual document noun —
@@ -351,9 +406,11 @@ function any(patterns: RegExp[], text: string): boolean {
 }
 
 function kindOf(message: string): ProjectOverviewRequestKind | null {
-  // Order is deliberate: an explicit review is the broadest question and
-  // subsumes summarising it, so it is tested first; then the 1B briefing (which
-  // subsumes the narrower status shapes); then the six existing shapes.
+  // Order is deliberate: a broad, document-inclusive analysis is the widest
+  // question; a review is the next widest and subsumes summarising it; then the
+  // 1B briefing (which subsumes the narrower status shapes); then the six
+  // existing shapes.
+  if (isBroadProjectAnalysis(message)) return 'analysis';
   if (any(REVIEW_PATTERNS, message)) return 'review';
   if (any(BRIEFING_PATTERNS, message) || any(COMPOSITE_BRIEFING_PATTERNS, message)) {
     return 'briefing';
@@ -386,6 +443,8 @@ function kindReason(kind: ProjectOverviewRequestKind): string {
       return 'the message asks for a complete project briefing';
     case 'review':
       return 'the message asks for an evidence-grounded project review';
+    case 'analysis':
+      return 'the message asks for a broad, read-only project analysis including its documents';
   }
 }
 
@@ -476,7 +535,7 @@ export function classifyProjectOverviewRequest(
   if (input.intent.verb === 'write') {
     return { matched: false, reason: 'a write turn is not a project-status read' };
   }
-  if (input.hasInlineDocument || (input.intent.needsDocuments && kind !== 'review')) {
+  if (input.hasInlineDocument || (input.intent.needsDocuments && kind !== 'review' && kind !== 'analysis')) {
     return { matched: false, reason: 'a document turn is not a project-status read' };
   }
   if (input.intent.references.length > 0) {
@@ -550,6 +609,39 @@ export function classifyProjectOverviewRequest(
     }
   }
 
+  if (kind === 'analysis') {
+    // The analysis INCLUDES the project's documents, so the review's document
+    // guard deliberately does not apply. It is still a READ: a document-authoring
+    // verb means the user wants that document produced, not an analysis.
+    if (any(ARTIFACT_AUTHORING_PATTERNS, message)) {
+      return {
+        matched: false,
+        reason: 'the request asks for a document/work product, not a project analysis',
+      };
+    }
+    if (input.projectScope?.kind === 'ambiguous') {
+      return {
+        matched: false,
+        reason: 'the project reference is ambiguous, so a project analysis is not started',
+      };
+    }
+    if (input.projectScope?.kind === 'explicit_unresolved') {
+      return {
+        matched: false,
+        reason: 'the named project did not resolve, so a project analysis is not started',
+      };
+    }
+    const trusted = input.projectScope?.kind === 'trusted';
+    const deicticActive =
+      !!String(input.activeProjectId ?? '').trim() && BRIEFING_DEICTIC.test(message);
+    if (!trusted && !deicticActive) {
+      return {
+        matched: false,
+        reason: 'a project analysis needs a securely resolved project',
+      };
+    }
+  }
+
   // An explicit `get_project_overview` request is the operator choosing this
   // capability; the object-specific guard must not second-guess it. A review is
   // project-wide BY ITS OWN PATTERNS (a project noun or a plural register
@@ -557,7 +649,7 @@ export function classifyProjectOverviewRequest(
   // object guard — whose purpose is to stop a status question about ONE row being
   // widened — does not apply to it.
   if (!explicitOverview) {
-    if (kind !== 'review' && any([EN_OBJECT_SPECIFIC, IS_OBJECT_SPECIFIC], message)) {
+    if (kind !== 'review' && kind !== 'analysis' && any([EN_OBJECT_SPECIFIC, IS_OBJECT_SPECIFIC], message)) {
       return {
         matched: false,
         reason: 'the question is about a specific object, not the project as a whole',

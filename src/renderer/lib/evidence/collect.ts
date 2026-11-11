@@ -821,100 +821,260 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
   // ── Project documents: names always; a bounded excerpt when relevant ────
   if (wants('document')) {
     const linked = await safeInvoke<any[]>('project_get_linked_knowledge_bases', { id: projectId });
-    const kbId =
-      Array.isArray(linked) && linked.length
-        ? linked[0].id ?? linked[0].knowledgeBaseId ?? linked[0].knowledge_base_id
-        : null;
-    if (kbId) {
+    // A project can have SEVERAL linked Notebooks. Reading only `linked[0]` was
+    // a real defect: the owner asked for "skjöl í öllum Notebook-möppum" and
+    // only the first folder was ever consulted. Iterate every linked KB, with
+    // one total candidate cap and one document ledger to dedupe.
+    const linkedList = Array.isArray(linked) ? linked : [];
+    if (!Array.isArray(linked)) unavailable.push('project documents');
+    const broadAnalysis = input.profile.id === 'project_analysis';
+    const haystack = `${input.requestText} ${anchorText}`.trim();
+    const matcher = haystack ? buildTextMatcher(haystack) : null;
+    const requestCodes = referenceCodesIn(haystack);
+    const seenDocumentIds = new Set<string>();
+    let documentCandidates = 0;
+    let nameOnly = 0;
+    let fullDocumentReads = 0;
+
+    for (const linkedKb of linkedList) {
+      if (documentCandidates >= COLLECT_CAPS.documents) break;
+      const kbId = String(
+        linkedKb?.id ?? linkedKb?.knowledgeBaseId ?? linkedKb?.knowledge_base_id ?? ''
+      ).trim();
+      if (!kbId || seenDocumentIds.has(`kb:${kbId}`)) continue;
+      seenDocumentIds.add(`kb:${kbId}`);
+      const kbName = String(linkedKb?.name ?? linkedKb?.title ?? kbId).trim();
       const docs = await safeInvoke<any[]>('knowledgebase_list_documents', { id: kbId });
-      if (!Array.isArray(docs)) unavailable.push('project documents');
-      else {
-        const haystack = `${input.requestText} ${anchorText}`.trim();
-        const matcher = haystack ? buildTextMatcher(haystack) : null;
-        const requestCodes = referenceCodesIn(haystack);
-        // STAGE 6 (Phase 6): read-time currentness for a generated Digest /
-        // PROJECT_STATE needs the canonical SOURCE documents of this knowledge
-        // base. Generated docs are excluded — a digest never counts itself as its
-        // own source. No IPC: the full list is already here. The lineage token is
-        // built by the ONE shared helper so the reader matches the digest writer.
-        const lineage = lineageFromDocuments(docs);
-        let nameOnly = 0;
-        for (const doc of docs.slice(0, COLLECT_CAPS.documents)) {
-          // Same second lock, on the notebook side: a document of another
-          // knowledge base cannot enter this project's bundle.
-          const docKb = String(doc.knowledgeBaseId ?? doc.knowledge_base_id ?? '');
-          if (docKb && docKb !== kbId) continue;
-          const name = String(doc.name ?? '');
-          const content = String(doc.content ?? '');
-          // Relevance gate: a document earns a place when its NAME matches the
-          // request/anchor, and an EXCERPT only when its own text shares at
-          // least two content words. A wholly unrelated document is noise —
-          // an old drawing register must not spend the budget of a live plan.
-          const nameMatches = matcher ? matchedTokens(matcher, name) : [];
-          const head = content.slice(0, 4000);
-          const contentMatches = matcher ? [...new Set(matchedTokens(matcher, head))] : [];
-          // The exception the two-word rule needs: a DRAWING OR REGISTER CODE.
-          // "Hvað segir A-402?" carries exactly one piece of information, the
-          // tokenizer splits it into `a` (dropped, too short) and `402`, and
-          // the document that names it therefore scored one match and was
-          // dropped whole — the one document that could answer the question.
-          // A code is matched as WRITTEN, not through the tokenizer, so a bare
-          // year cannot qualify: the shape requires letters and digits.
-          const codeAt = (() => {
-            for (const { pattern } of requestCodes) {
-              const found = pattern.exec(head);
-              if (found) return found.index;
-            }
-            return -1;
-          })();
-          if (nameMatches.length === 0 && contentMatches.length < 2 && codeAt < 0) continue;
-          let text = '';
-          if ((contentMatches.length >= 2 || codeAt >= 0) && content) {
-            const at =
-              codeAt >= 0 ? codeAt : content.toLowerCase().indexOf(String(contentMatches[0] ?? '').toLowerCase());
-            const from = at > 80 ? at - 80 : 0;
-            text = clip(content.slice(from, from + 260), 260);
-          }
-          if (!text) {
-            // Name-only listings are bounded harder: they are pointers, not
-            // evidence, and the section title says so.
-            if (nameOnly >= 6) continue;
-            nameOnly += 1;
-          }
-          // STAGE 5 — SELF-REFERENCE GUARD. A published artifact's document
-          // carries `metadata.artifactId`; while grounding THAT artifact it may
-          // never cite its own prior publication as supporting evidence. The
-          // guard is on the artifact identity, not the title, so it cannot be
-          // defeated by a rename.
-          const classification = classifyProjectDocument(doc, lineage);
-          if (input.excludeArtifactId && classification.artifactId === input.excludeArtifactId) continue;
-          candidates.push({
-            id: String(doc.id),
-            sourceType: 'document',
-            title: name,
-            status: String(doc.docType ?? ''),
-            timestamp: Number(doc.createdAt ?? 0) || null,
-            updatedAt: Number(doc.updatedAt ?? 0) || null,
-            text,
-            epistemic: classification.epistemic,
-            sourceClass: classification.sourceClass,
-            evidenceBasis: classification.evidenceBasis,
-            docRole: classification.docRole,
-            currentness: classification.currentness,
-            modality: classification.modality,
-            modelGenerated: classification.modelGenerated,
-            materiality: text ? 12 : 0,
-            open: false,
-            // A document is a revision source only when the CANONICAL classifier
-            // says so: `classification.manifestEligible` grants provenance to
-            // application_state / project_evidence / reference_material /
-            // work_product and denies it to model_narrative, conversation and
-            // UNKNOWN. It is not re-derived here — `Boolean(text)` only adds the
-            // "it must have rendered an excerpt" condition on top.
-            manifestEligible: Boolean(text) && classification.manifestEligible,
-            raw: doc,
+      if (!Array.isArray(docs)) {
+        unavailable.push(`project documents (${kbName || kbId})`);
+        continue;
+      }
+      // Newest first so a bounded analysis reaches the current material before
+      // an old register. The exact order is not part of the contract; the row
+      // ids and excerpts are.
+      const ordered = [...docs].sort(
+        (a, b) =>
+          Number(b?.updatedAt ?? b?.updated_at ?? b?.createdAt ?? b?.created_at ?? 0) -
+          Number(a?.updatedAt ?? a?.updated_at ?? a?.createdAt ?? a?.created_at ?? 0)
+      );
+      // A broad analysis needs the document TEXT, not only its row. The row's
+      // `content` is empty for a chunked upload (the extracted text lives in the
+      // ingest ledger), and the live G9 run then offered the model document
+      // NAMES it could not cite. `knowledgebase:query` is the SAME mixed
+      // semantic/keyword retrieval the Notebook uses; one bounded call per linked
+      // Notebook resolves a passage back to its owning document row. A failed
+      // retrieval is not fatal: the names and any stored content still stand.
+      const retrievedById = new Map<string, any>();
+      const retrievedByAsset = new Map<string, any>();
+      const retrievedByName = new Map<string, any>();
+      if (broadAnalysis) {
+        try {
+          const found = await tauriAdapter.invoke<any>('knowledgebase:query', {
+            id: kbId,
+            query: input.requestText || 'project status',
           });
+          for (const hit of Array.isArray(found?.results) ? found.results : []) {
+            const hitId = String(hit?.id ?? '').trim();
+            if (hit?.source === 'legacy_document' && hitId) retrievedById.set(hitId, hit);
+            const hitAsset = String(hit?.assetId ?? '').trim();
+            if (hitAsset) retrievedByAsset.set(hitAsset, hit);
+            const hitName = String(hit?.name ?? '').trim().toLowerCase();
+            if (hitName) retrievedByName.set(hitName, hit);
+          }
+        } catch {
+          // Keyword-only uploads have no embeddings; the document list still works.
         }
+      }
+      // STAGE 6 (Phase 6): read-time currentness for a generated Digest /
+      // PROJECT_STATE needs the canonical SOURCE documents of this knowledge
+      // base. Generated docs are excluded — a digest never counts itself as its
+      // own source. No IPC: the full list is already here. The lineage token is
+      // built by the ONE shared helper so the reader matches the digest writer.
+      const lineage = lineageFromDocuments(ordered);
+      let perNotebook = 0;
+      let perNotebookFullReads = 0;
+      for (const doc of ordered) {
+        if (documentCandidates >= COLLECT_CAPS.documents) break;
+        const docId = String(doc?.id ?? '').trim();
+        if (!docId || seenDocumentIds.has(docId)) continue;
+        // Same second lock, on the notebook side: a document of another
+        // knowledge base cannot enter this project's bundle.
+        const docKb = String(doc.knowledgeBaseId ?? doc.knowledge_base_id ?? '');
+        if (docKb && docKb !== kbId) continue;
+        const name = String(doc.name ?? '');
+        const content = String(doc.content ?? '');
+        const docMetadata = (() => {
+          const raw = (doc as any)?.metadata;
+          if (typeof raw === 'string') {
+            try {
+              return JSON.parse(raw) as Record<string, unknown>;
+            } catch {
+              return {};
+            }
+          }
+          return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+        })();
+        const docAssetId = String(
+          (doc as any)?.assetId ?? docMetadata.assetId ?? ''
+        ).trim();
+        const retrievedHit =
+          retrievedById.get(docId) ??
+          (docAssetId ? retrievedByAsset.get(docAssetId) : undefined) ??
+          retrievedByName.get(name.trim().toLowerCase());
+        const retrievedText = String(
+          retrievedHit?.preview ?? retrievedHit?.text ?? ''
+        ).trim();
+        // The row's `content` is empty for a chunked upload; the extracted text
+        // lives in the ingest ledger. `knowledgebase_get_document_content` is the
+        // SAME service the ref-tree builder uses and returns the joined chunks.
+        // Read a BOUNDED number of documents, and only when neither the row nor
+        // retrieval supplied a passage, so a broad analysis can cite real
+        // document text without turning into a whole-library read.
+        let body = content || retrievedText;
+        if (!body && broadAnalysis && fullDocumentReads < 8 && perNotebookFullReads < 2) {
+          try {
+            fullDocumentReads += 1;
+            perNotebookFullReads += 1;
+            const full = await tauriAdapter.invoke<any>(
+              'knowledgebase_get_document_content',
+              { docId }
+            );
+            body = String(full?.content ?? '');
+          } catch {
+            try {
+              const full = await tauriAdapter.invoke<any>(
+                'knowledgebase_get_document_content',
+                { doc_id: docId }
+              );
+              body = String(full?.content ?? '');
+            } catch {
+              // The document may genuinely have no extractable text (e.g. an
+              // image-only source). It remains name-only, never fabricated.
+            }
+          }
+        }
+        // Relevance gate: a document earns a place when its NAME matches the
+        // request/anchor, when the project-scoped retrieval returned one of its
+        // passages, and an EXCERPT when its own text shares at least two content
+        // words. A wholly unrelated document is noise.
+        //
+        // A broad project ANALYSIS deliberately guarantees that EVERY linked
+        // Notebook is represented: the first two documents of each folder are
+        // admitted even without a lexical match, so "review the project's
+        // documents" can never silently become "review the first folder". They
+        // are still bounded by the same total cap.
+        const coverageDoc = broadAnalysis && perNotebook < 2;
+        const nameMatches = matcher ? matchedTokens(matcher, name) : [];
+        const head = body.slice(0, 4000);
+        const contentMatches = matcher ? [...new Set(matchedTokens(matcher, head))] : [];
+        // The exception the two-word rule needs: a DRAWING OR REGISTER CODE.
+        // A code is matched as WRITTEN, not through the tokenizer, so a bare
+        // year cannot qualify: the shape requires letters and digits.
+        const codeAt = (() => {
+          for (const { pattern } of requestCodes) {
+            const found = pattern.exec(head);
+            if (found) return found.index;
+          }
+          return -1;
+        })();
+        if (
+          !retrievedHit &&
+          nameMatches.length === 0 &&
+          contentMatches.length < 2 &&
+          codeAt < 0 &&
+          !coverageDoc
+        ) {
+          continue;
+        }
+        let text = '';
+        if (retrievedText) {
+          // The retrieval passage is the strongest excerpt: the existing mixed
+          // semantic/keyword path chose it for THIS request, within THIS project.
+          text = clip(retrievedText, 400);
+        } else if ((contentMatches.length >= 2 || codeAt >= 0) && body) {
+          const at =
+            codeAt >= 0
+              ? codeAt
+              : body.toLowerCase().indexOf(String(contentMatches[0] ?? '').toLowerCase());
+          const from = at > 80 ? at - 80 : 0;
+          text = clip(body.slice(from, from + 260), 260);
+        } else if (coverageDoc && body) {
+          // A folder-coverage document may still be relevant; give the model a
+          // bounded opening excerpt rather than a bare name it cannot use.
+          text = clip(body.slice(0, 260), 260);
+        }
+        if (!text) {
+          // Name-only listings are bounded harder: they are pointers, not
+          // evidence, and the section title says so.
+          if (nameOnly >= COLLECT_CAPS.documents) continue;
+          nameOnly += 1;
+        }
+        // STAGE 5 — SELF-REFERENCE GUARD. A published artifact's document
+        // carries `metadata.artifactId`; while grounding THAT artifact it may
+        // never cite its own prior publication as supporting evidence. The
+        // guard is on the artifact identity, not the title, so it cannot be
+        // defeated by a rename.
+        const baseClassification = classifyProjectDocument(doc, lineage);
+        // A broad ANALYSIS reads documents from the project's OWN linked
+        // Notebooks. The upload path does not stamp `sourceClass`, so the
+        // fail-closed classifier calls an ordinary uploaded PDF/XLSX `unknown`
+        // and its excerpt could never be cited — measured live 2026-11-11: the
+        // model was given document NAMES only and every document citation was
+        // rejected. Project linkage plus "not generated, not a published work
+        // product" is enough to call it PROJECT EVIDENCE for a read-only
+        // analysis. The artifact provenance path keeps its original fail-closed
+        // classification: this stamp is analysis-only and never persisted.
+        const projectLinkedSource =
+          broadAnalysis &&
+          !baseClassification.generated &&
+          !baseClassification.artifactId &&
+          baseClassification.sourceClass === 'unknown';
+        const classification = projectLinkedSource
+          ? classifyProjectDocument(
+              {
+                ...doc,
+                metadata: {
+                  ...(docMetadata as Record<string, unknown>),
+                  sourceClass: 'project_evidence',
+                  evidenceBasis: 'reported_information',
+                },
+              },
+              lineage
+            )
+          : baseClassification;
+        if (input.excludeArtifactId && classification.artifactId === input.excludeArtifactId) continue;
+        seenDocumentIds.add(docId);
+        documentCandidates += 1;
+        perNotebook += 1;
+        candidates.push({
+          id: docId,
+          sourceType: 'document',
+          // A broad ANALYSIS labels the owning linked Notebook with the document,
+          // so the model can tell that the project has SEVERAL folders and cite
+          // across them instead of treating one folder as the whole library.
+          title: broadAnalysis && kbName ? `${name} — ${kbName}` : name,
+          status: String(doc.docType ?? ''),
+          timestamp: Number(doc.createdAt ?? 0) || null,
+          updatedAt: Number(doc.updatedAt ?? 0) || null,
+          text,
+          epistemic: classification.epistemic,
+          sourceClass: classification.sourceClass,
+          evidenceBasis: classification.evidenceBasis,
+          docRole: classification.docRole,
+          currentness: classification.currentness,
+          modality: classification.modality,
+          modelGenerated: classification.modelGenerated,
+          materiality: text ? 12 : 0,
+          open: false,
+          // A document is a revision source only when the CANONICAL classifier
+          // says so: `classification.manifestEligible` grants provenance to
+          // application_state / project_evidence / reference_material /
+          // work_product and denies it to model_narrative, conversation and
+          // UNKNOWN. It is not re-derived here — `Boolean(text)` only adds the
+          // "it must have rendered an excerpt" condition on top.
+          manifestEligible: Boolean(text) && classification.manifestEligible,
+          raw: doc,
+        });
       }
     }
   }

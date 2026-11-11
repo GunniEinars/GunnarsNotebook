@@ -61,6 +61,12 @@ export interface GatherProjectOverviewOptions {
    * reconciliation and bounded evidence selection.
    */
   mode?: ProjectOverviewMode;
+  /**
+   * A broad project ANALYSIS. It reuses the review gather (meeting-action
+   * reconciliation + selected evidence) but reads every linked Notebook through
+   * the document-led evidence profile and a larger bounded budget.
+   */
+  analysis?: boolean;
   /** The operator's own instruction. Used ONLY to rank review evidence. */
   requestText?: string;
   now?: number;
@@ -252,6 +258,7 @@ export async function gatherProjectOverview(
     now,
     runtime: reviewAnalysisRuntime(),
     language: options.language ?? 'en',
+    analysis: options.analysis === true,
   });
 
   return {
@@ -262,6 +269,8 @@ export async function gatherProjectOverview(
       evidenceText: reviewBundle.evidenceText,
       factsDigest: reviewBundle.factsDigest,
       sources: reviewBundle.sources,
+      notebooks: reviewBundle.notebooks,
+      coverageSources: reviewBundle.coverageSources,
     },
   };
 }

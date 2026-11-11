@@ -102,7 +102,7 @@ describe('a file request is not a project-status read', () => {
       join(process.cwd(), 'src/renderer/lib/agentController.ts'),
       'utf8'
     );
-    expect(source).toContain('!isFileWorkRequest(authorityMessage, turnIntent)');
+    expect(source).toContain('isFileWorkRequest(analysisMessage, analysisIntent)');
     // The deterministic overview replacement must also never overwrite a file
     // turn's answer after the file tools created documents.
     expect(source).toContain('!fileWorkWrite');

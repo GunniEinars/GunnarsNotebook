@@ -81,6 +81,15 @@ describe('the artifact notice says what happened and never asks for a row', () =
       }
     }
   });
+
+  it('a READ-ONLY turn keeps the analysis and never asks for a row', () => {
+    for (const lang of ['en', 'is'] as const) {
+      const text = fabricationNotice(lang, true, 'read_only');
+      expect(text).toContain('Nothing was changed.');
+      expect(text).toMatch(/read-only|aðeins lesin/i);
+      expect(text).not.toMatch(/reference number|exact title|the row|row id|númerið|heiti færslunnar|auðkennið|hvaða færslu/i);
+    }
+  });
 });
 
 describe('the register notice is unchanged — it is what register turns need', () => {
@@ -99,9 +108,11 @@ describe('the register notice is unchanged — it is what register turns need', 
 });
 
 describe('the family is derived, not hand-passed as prose', () => {
-  it('agentController derives it from the capability decision', () => {
+  it('agentController derives it from the capability decision, read-only aware', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
-    expect(src).toContain('const claimWriteFamily = claimWriteFamilyFor(capability);');
+    expect(src).toContain("turnIntent.verb === 'write'");
+    expect(src).toContain('claimWriteFamilyFor(capability)');
+    expect(src).toContain("('read_only' as const)");
     // Stage 4: the family is passed into the shared correction mapping.
     expect(src).toContain('correctionNotesFor(');
   });

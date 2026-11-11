@@ -7715,3 +7715,61 @@ integrated installer is built and NOT installed.** Canonical detail:
   disposable environment); no install was performed.
 - **Evidence:** [`docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md`](docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md)
   and its `native-smoke.json` / `live-deepseek-file-tools.json`.
+
+---
+
+## 3.79.47-rc.1 — real project analysis: a read-only request must produce an analysis
+
+The owner's first real G9 session on 3.79.46 produced a 96 KB tool dump and an irrelevant
+“tell me which record to change” correction. The application, not DeepSeek, lost the request:
+`splitInstructionAndContent()` narrowed the long read-only instruction to its first paragraph,
+which named the project but not the documents or the `eingöngu yfirferð` fence. The model then
+selected the correct project tools, but every successful **read** returned its entire result,
+which the controller appended and streamed as the answer; the follow-up prompt carried the same
+dump, so no synthesis was possible. The lost read-only intent also let the claim checker correct
+the turn in the register family.
+
+- **A broad analysis is a first-class route.** `projectOverviewRoute.ts` has an `analysis` kind:
+  two or more project evidence sources, documents/Notebooks included, decided **before** the
+  meeting routes. It resolves the project, refuses a write turn, and runs the review gather with
+  `analysis:true` — every linked Notebook, a document-led evidence profile and a 7,000-character
+  budget. The professional synthesis is placed **first**, the deterministic evidence base below.
+- **The full operator message is read-only-classifiable.** When the full trusted message itself
+  says no change and the instruction boundary authorises no write, the controller classifies the
+  full text for routing. **Write authority still reads only the narrowed `authorityMessage`.**
+  `classifyTurn` on the full text is a routing decision, never a grant.
+- **A read is not an answer.** `toolResultPresentation.buildReadToolReceipt` keeps the visible
+  receipt short; `buildToolFactsForModel` gives the follow-up bounded facts (6,000/call,
+  24,000/turn). `get_project_overview` stays whole because it is an application answer. The full
+  result remains in `toolCalls[].resultContent` for collapsed diagnostics. A read-only turn with
+  no synthesis now says so instead of showing a register wall.
+- **Read-only corrections never ask for a row.** `claimCheck` has a `read_only` family; a
+  completed-change claim is still corrected, but the analysis stands and the user is not invited
+  to select a record. The explicit read-only fence (`eingöngu yfirferð`, `aðeins lestur`,
+  `read only`, `change nothing`) and a generic-data prohibition are no-write. A negated *partial*
+  object (“Ekki búa til gátlista ennþá”) is **not** a blanket no-write.
+- **Every linked Notebook is read, with real text.** `evidence/collect.ts` iterates all linked
+  KBs; `knowledgebase:query` and `knowledgebase_get_document_content` supply the text when the
+  document row has none; documents are labelled with their owning Notebook. For analysis only, a
+  project-linked uploaded document with unknown provenance becomes `project_evidence`; artifact
+  provenance keeps its original fail-closed class. The answer carries an app-authored source
+  coverage block with one real read document per folder.
+- **The synthesis is structured, not prose-shaped.** `reviewAnalysis.ts` asks the five questions,
+  separates `supported_fact` / `possible_issue` / `uncertainty` / `suggested_follow_up`, cites
+  only selected ids, withholds completed-change claims and date/approval assertions, and renders
+  Icelandic headings. The provider is asked through a forced native `atlas_project_analysis`
+  function with reasoning disabled, field-alias normalisation and one bounded retry; validation
+  is still the authority.
+- **Communications ingestion is a side effect, not silence.** `search_communications` reports
+  `created`/`alreadyKnown` and says “No project register was changed; N messages were added to
+  the local ledger”. The app appends the same note from tool metadata. The broad analysis route
+  never calls a mailbox tool, so a project review does not ingest mail.
+- **Measured acceptance (2026-11-11):** exact owner request, first turn, real DeepSeek Direct
+  `deepseek-flash`, isolated copy of the real G9 database: **27/27**; 18 statements, 9 document
+  citations across **all 5** linked Notebooks, 0 rejected citations; 0 applied writes; 0
+  communications delta; production DB and 378 managed files byte-identical; natural variations
+  and a second project pass. Full renderer suite **9,826 tests / 0 failed / 25 skipped**; tsc 0;
+  ESLint 0 errors. Candidate `3.79.47-rc.1` is packaged and **not installed**; installed
+  production remains `3.79.46-rc.1`.
+- Evidence: [`docs/acceptance-evidence/2026-11-11-project-analysis-uat/REPORT.md`](docs/acceptance-evidence/2026-11-11-project-analysis-uat/REPORT.md)
+  and its `first-turn-answer.md` / `corrected11-3.79.47-rc.1.json`.

@@ -316,7 +316,13 @@ export type EvidenceProfileId =
   | 'checklist'
   | 'freeform_professional'
   /** A chat turn that names rows: a small anchored bundle, nothing more. */
-  | 'focused_question';
+  | 'focused_question'
+  /**
+   * A broad, read-only project analysis. It is deliberately communication-free
+   * (the operator asked about the project and its documents, not the mailbox)
+   * and gives documents room to be represented across every linked Notebook.
+   */
+  | 'project_analysis';
 
 export interface EvidenceTypePolicy {
   /** Base attention weight for this type under this profile. */

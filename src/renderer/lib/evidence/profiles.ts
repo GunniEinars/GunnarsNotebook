@@ -63,6 +63,7 @@ export const EVIDENCE_PROFILE_IDS: readonly EvidenceProfileId[] = [
   'checklist',
   'freeform_professional',
   'focused_question',
+  'project_analysis',
 ];
 
 /**
@@ -298,6 +299,34 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
     ]) as EvidenceProfile['types'],
     recencyWeight: 0.8,
     recencyWindowMs: 60 * DAY,
+  },
+
+  /**
+   * A broad project status analysis. Registers and recorded facts lead; the
+   * project's own documents are a first-class evidence section, not a footnote.
+   * Correspondence is deliberately ABSENT: the request is about the project and
+   * its Notebook sources, and a mailbox ledger must not crowd out the documents
+   * or imply the operator asked about email.
+   */
+  project_analysis: {
+    id: 'project_analysis',
+    // Documents sit SECOND: the owner asked what the Notebooks say that the
+    // register does not, and a document section ranked last is truncated before
+    // the model can cite one. Registers still lead; documents are not a footnote.
+    order: ['task', 'document', 'risk', 'meeting_minutes', 'rfi', 'deliverable', 'note', 'open_loop', 'event'],
+    types: Object.fromEntries([
+      policy('task', 10, 2, 10),
+      policy('document', 10, 2, 10, { sectionTitle: 'Project documents (selected excerpts)' }),
+      policy('risk', 8, 1, 6),
+      policy('meeting_minutes', 8, 1, 3, { sectionTitle: 'Recent meeting minutes' }),
+      policy('rfi', 8, 1, 8),
+      policy('deliverable', 7, 0, 6),
+      policy('note', 6, 0, 4),
+      policy('open_loop', 6, 0, 4),
+      policy('event', 5, 0, 4),
+    ]) as EvidenceProfile['types'],
+    recencyWeight: 0.5,
+    recencyWindowMs: 45 * DAY,
   },
 };
 

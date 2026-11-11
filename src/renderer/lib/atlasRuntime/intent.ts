@@ -1122,6 +1122,9 @@ export function isNoWriteRequest(message: string): boolean {
   if (!text) return false;
   if (isPastActionQuestion(text)) return true;
   if (isInterrogativeNoWrite(text)) return true;
+  // An explicit read-only frame is the user's own instruction: "Þetta er
+  // eingöngu yfirferð", "aðeins lestur", "read only — change nothing".
+  if (READ_ONLY_FENCE.some((pattern) => pattern.test(text))) return true;
   // A blanket prohibition — "Do not change anything", "ekki breyta neinu" —
   // overrides a positive write mention elsewhere in the message ("…tell me
   // which ones you would update first. Do not change anything."). "anything
@@ -1133,6 +1136,17 @@ export function isNoWriteRequest(message: string): boolean {
   if (scanPersistenceProhibitions(text).sameObject) return true;
   return hasNegatedWriteAction(text) && !hasWriteActionLanguage(text);
 }
+
+/** An EXPLICIT read-only request — the user's own words say no change is wanted. */
+const READ_ONLY_FENCE: RegExp[] = [
+  // "Þetta er eingöngu yfirferð." / "aðeins lestur" / "bara greining".
+  /(?<!\p{L})(?:eingöngu|aðeins|bara)\s+(?:yfirferð|lestur|greining|skoðun|ritskoðun)(?!\p{L})/iu,
+  // "read only", "for review only", "analysis only".
+  /\b(?:read[- ]only|review[- ]only|analysis[- ]only|for\s+(?:review|reading)\s+only)\b/i,
+  // "change nothing", "make no changes".
+  /\b(?:change|modify|touch|update|edit|write|create|add|delete|remove)\s+nothing\b/i,
+  /\b(?:make\s+)?no\s+changes?\b/i,
+];
 
 /** "Do not change anything." / "ekki breyta neinu" — a global no-change fence. */
 const BLANKET_NO_CHANGE: RegExp[] = [
@@ -1150,6 +1164,11 @@ const BLANKET_NO_CHANGE: RegExp[] = [
   /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma|skrá)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
   // "ekki vista það ennþá" — the Icelandic deferral twin.
   /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:vista|geyma)\s+(?:\p{L}+\s+){0,3}?(?:ennþá|enn)(?!\p{L})/iu,
+  // "ekki breyta neinum verkefnagögnum" — the global fence over the project's
+  // data/records. Deliberately NOT a named register: "ekki breyta neinum
+  // verkþáttum" forbids TASK writes and must not silence a different document
+  // write the same request authorised (`writeAuthority369`).
+  /(?<!\p{L})(?:ekki|aldrei)\s+(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma|skrá|stofna|búa\s+til)\s+(?:neinum|neinni|neins|nokkrum)\s+(?:verkefnagögn|gögn|upplýsing|skráning|færsl)\p{L}*/iu,
   // "framkvæmdu það ekki" — the user forbids executing the thing just
   // described. Found live on the untrusted-document turn: without this the
   // envelope stayed unrestricted and the model could create a Work Product

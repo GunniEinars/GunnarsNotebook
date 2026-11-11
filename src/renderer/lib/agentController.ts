@@ -24,6 +24,11 @@ import { providerUsesCloud } from './aiRouting';
 import { tauriAdapter } from './tauriAdapter';
 import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
+import {
+  boundToolFacts,
+  buildReadToolReceipt,
+  buildToolFactsForModel,
+} from './toolResultPresentation';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { clearWorkingSet, setWorkingSetProject } from './workingSet';
@@ -1817,6 +1822,23 @@ export class AgentController {
     // write or a workflow. A legacy concatenated prompt still uses its
     // read-only extracted text for routing, but has no authority message.
     const turnIntent = classifyTurn(hasTrustedUserMessage ? authorityMessage : cleanMessage);
+    // 2026-11-11 — a long, ordinary, READ-ONLY instruction is not pasted
+    // content. The conservative boundary narrows an unseparated long message to
+    // its first paragraph and refuses writes from the rest (correct). But the
+    // owner's real G9 request carries its document scope, its five questions and
+    // its explicit "eingöngu yfirferð" fence in the paragraphs AFTER the first —
+    // so reading only the first paragraph classified a read-only project
+    // analysis as an ordinary review and never saw the documents. When the FULL
+    // operator message itself says no change and the boundary authorises no
+    // write, the full text is safe to use for READ-ONLY classification. Write
+    // authority still reads only `authorityMessage`.
+    const fullTurnIntent = hasTrustedUserMessage ? classifyTurn(cleanMessage) : turnIntent;
+    const readOnlyFullMessageEnabled =
+      hasTrustedUserMessage &&
+      !instructionBoundary.writesAllowed &&
+      fullTurnIntent.noWrite === true;
+    const analysisMessage = readOnlyFullMessageEnabled ? cleanMessage : authorityMessage;
+    const analysisIntent = readOnlyFullMessageEnabled ? fullTurnIntent : turnIntent;
     // A denial/deferral is a no-write instruction even when it contains an
     // apply verb ("ekki framkvæma breytingarnar"). This is the authority
     // envelope's input, so it blocks every write path, not only continuity.
@@ -2734,8 +2756,29 @@ export class AgentController {
     //   • the turn's own chat grant and write envelope still apply, so a
     //     frozen project, a foreign row and a model-style replay are refused by
     //     the SAME authority every write uses.
+    // ── ONE ATLAS — a broad project analysis is decided BEFORE the meeting
+    // routes. A request that names the registers, the meetings AND the documents
+    // in the linked Notebooks is a whole-project analysis, not a handoff for one
+    // meeting. Measured live 2026-11-11: "Hvað er raunveruleg staða G9 … nýjustu
+    // fundargerðir og skjölin" was answered with "FUNDUR VALINN TIL YFIRFERÐAR".
+    // The same classifier is reused by the deterministic overview route below.
+    const projectOverviewCandidate =
+      hasTrustedUserMessage &&
+      !turnOperation &&
+      !isFileWorkRequest(analysisMessage, analysisIntent)
+        ? classifyProjectOverviewRequest({
+            message: analysisMessage,
+            intent: analysisIntent,
+            projectScope: namedProject,
+            activeProjectId: effectiveProjectId,
+            hasInlineDocument: hasInlineDocContext,
+          })
+        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    const broadProjectAnalysisSelected =
+      projectOverviewCandidate.matched && projectOverviewCandidate.kind === 'analysis';
+
     const meetingSourceRoute =
-      hasTrustedUserMessage && !turnOperation
+      hasTrustedUserMessage && !turnOperation && !broadProjectAnalysisSelected
         ? classifyMeetingSourceLinkRequest({
             message: authorityMessage,
             intent: turnIntent,
@@ -3179,7 +3222,7 @@ export class AgentController {
     // the meeting and its project before it opens, and P-9/P-12 revalidate again
     // at approval time.
     const meetingRoute =
-      hasTrustedUserMessage && !turnOperation
+      hasTrustedUserMessage && !turnOperation && !broadProjectAnalysisSelected
         ? classifyMeetingTaskReviewRequest({
             message: authorityMessage,
             intent: turnIntent,
@@ -3305,23 +3348,7 @@ export class AgentController {
     // falls back to cloud, and cannot mutate a project record. Project binding,
     // ambiguity refusal, source failures, UNKNOWN sections and the review
     // bookmark all ride the existing executor/handler contract.
-    const overviewRoute =
-      hasTrustedUserMessage &&
-      !turnOperation &&
-      // 3.79.46 — a professional FILE request is never a project-status read.
-      // Measured live 2026-11-11: "Búðu til Word-skýrslu ... um stöðuna ..."
-      // was answered with the deterministic overview before the file follow-up
-      // could run, so no file was produced. The file intent is app-derived here,
-      // just as the follow-up derives it later.
-      !isFileWorkRequest(authorityMessage, turnIntent)
-        ? classifyProjectOverviewRequest({
-            message: authorityMessage,
-            intent: turnIntent,
-            projectScope: namedProject,
-            activeProjectId: effectiveProjectId,
-            hasInlineDocument: hasInlineDocContext,
-          })
-        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    const overviewRoute = projectOverviewCandidate;
     if (overviewRoute.matched) {
       appLog('[Atlas]', 'Deterministic project overview route', {
         kind: overviewRoute.kind,
@@ -3340,12 +3367,16 @@ export class AgentController {
       });
       if (signal?.aborted) return cancelledResponse();
 
+      const isProjectAnalysis = overviewRoute.kind === 'analysis';
+      const analysisLanguageIs = turnIntent.language === 'is';
       const overviewArgs =
-        overviewRoute.kind === 'review'
-          ? { mode: 'review' as const }
-          : overviewRoute.kind === 'briefing'
-            ? { mode: 'briefing' as const }
-            : {};
+        isProjectAnalysis
+          ? { mode: 'review' as const, analysis: true as const }
+          : overviewRoute.kind === 'review'
+            ? { mode: 'review' as const }
+            : overviewRoute.kind === 'briefing'
+              ? { mode: 'briefing' as const }
+              : {};
 
       const overviewResult = await toolExecutor.execute(
         {
@@ -3378,39 +3409,53 @@ export class AgentController {
       // consumed here and REMOVED before persistence: the evidence text and the
       // fact digest must never become durable conversation metadata.
       const reviewAnalysisPacket =
-        overviewRoute.kind === 'review' && overviewMetadata.reviewAnalysis
-          ? (overviewMetadata.reviewAnalysis as ReviewAnalysisInput)
+        (overviewRoute.kind === 'review' || isProjectAnalysis) && overviewMetadata.reviewAnalysis
+          ? {
+              ...(overviewMetadata.reviewAnalysis as ReviewAnalysisInput),
+              mode: isProjectAnalysis ? ('analysis' as const) : ('review' as const),
+              language: analysisLanguageIs ? ('is' as const) : ('en' as const),
+            }
           : undefined;
       delete overviewMetadata.reviewAnalysis;
 
       // ── Increment 1C — the OPTIONAL interpretation ─────────────────────────
       //
-      // Only an EXPLICIT AI request enables this. Explicit Local never sends a
-      // multi-source review to the local model; a missing grant or provider
-      // returns the deterministic review with an honest notice. Nothing here can
-      // replace a fact from the deterministic answer above.
+      // A review needs an EXPLICIT AI request; a broad project ANALYSIS is the
+      // capability whose whole purpose is a written synthesis, so it runs the
+      // same bounded interpretation without asking the user to rephrase. Explicit
+      // Local never sends a multi-source review to the local model; a missing
+      // grant or provider returns the deterministic review with an honest notice.
+      // Nothing here can replace a fact from the deterministic answer.
       let finalContent = overviewResult.content;
+      let analysisInterpretationText = '';
+      let interpretationAttribution: Record<string, unknown> | null = null;
       let interpretationMetadata: Record<string, unknown> = {
         aiInterpretation: { status: 'not_requested' },
       };
-      if (overviewRoute.kind === 'review' && wantsProjectReviewAnalysis(authorityMessage)) {
+      const wantsInterpretation =
+        (overviewRoute.kind === 'review' && wantsProjectReviewAnalysis(authorityMessage)) ||
+        isProjectAnalysis;
+      if (wantsInterpretation) {
         const { aiProvider: reviewProvider } = useAiSettingsStore.getState();
         if (reviewProvider === 'ollama') {
           interpretationMetadata = { aiInterpretation: { status: 'local_only' } };
-          finalContent +=
-            '\n\nAI interpretation was NOT run: Atlas is set to Local mode, and a multi-source review is not sent to the local model. The deterministic review above is complete.';
+          finalContent += analysisLanguageIs
+            ? '\n\nTúlkun líkans var ekki keyrð: Atlas er í staðbundinni stillingu og fjölheimildar-yfirferð er ekki send til staðbundna líkansins. Staðreyndayfirlitið hér að ofan er heildstætt.'
+            : '\n\nAI interpretation was NOT run: Atlas is set to Local mode, and a multi-source review is not sent to the local model. The deterministic review above is complete.';
         } else if (!reviewAnalysisPacket || reviewAnalysisPacket.sources.length === 0) {
           interpretationMetadata = {
             aiInterpretation: { status: 'unavailable', reason: 'no citable evidence source' },
           };
-          finalContent +=
-            '\n\nAI interpretation was NOT run: the selected evidence contained no citable source. Nothing was sent and the deterministic review above stands.';
+          finalContent += analysisLanguageIs
+            ? '\n\nTúlkun líkans var ekki keyrð: valin gögn innihéldu enga heimild sem hægt er að vitna í. Engu var sent og staðreyndayfirlitið stendur.'
+            : '\n\nAI interpretation was NOT run: the selected evidence contained no citable source. Nothing was sent and the deterministic review above stands.';
         } else if (reviewAnalysisRuntime() !== 'cloud') {
           interpretationMetadata = {
             aiInterpretation: { status: 'unavailable', reason: 'no cloud provider configured' },
           };
-          finalContent +=
-            '\n\nAI interpretation was NOT run: no cloud provider is configured. Nothing was sent and the deterministic review above stands.';
+          finalContent += analysisLanguageIs
+            ? '\n\nTúlkun líkans var ekki keyrð: ekkert skýjalíkan er stillt. Engu var sent og staðreyndayfirlitið stendur.'
+            : '\n\nAI interpretation was NOT run: no cloud provider is configured. Nothing was sent and the deterministic review above stands.';
         } else {
           try {
             const promptPair = buildReviewAnalysisPrompt(reviewAnalysisPacket);
@@ -3463,10 +3508,16 @@ export class AgentController {
               };
               finalContent +=
                 gate.outcome === 'cancelled'
-                  ? '\n\nAI interpretation was not run: the request was cancelled. The deterministic review above stands and nothing was sent.'
-                  : `\n\nAI interpretation was NOT run: ${
-                      gate.notice ?? 'cloud authorization was not granted'
-                    } The deterministic review above stands.`;
+                  ? analysisLanguageIs
+                    ? '\n\nTúlkun líkans var ekki keyrð: beiðninni var hætt. Staðreyndayfirlitið stendur og engu var sent.'
+                    : '\n\nAI interpretation was not run: the request was cancelled. The deterministic review above stands and nothing was sent.'
+                  : analysisLanguageIs
+                    ? `\n\nTúlkun líkans var EKKI keyrð: ${
+                        gate.notice ?? 'leyfi til skýsins var ekki veitt'
+                      } Staðreyndayfirlitið stendur.`
+                    : `\n\nAI interpretation was NOT run: ${
+                        gate.notice ?? 'cloud authorization was not granted'
+                      } The deterministic review above stands.`;
             } else {
               const outcome = await analyzeProjectReview(
                 reviewAnalysisPacket,
@@ -3474,10 +3525,28 @@ export class AgentController {
               );
               if (signal?.aborted) return cancelledResponse();
               if (outcome.ok) {
-                finalContent += renderReviewInterpretation(
+                const renderedInterpretation = renderReviewInterpretation(
                   outcome.interpretation,
-                  `${reviewRequest.cloudProvider} · ${reviewRequest.cloudModel}`
+                  `${reviewRequest.cloudProvider} · ${reviewRequest.cloudModel}`,
+                  {
+                    language: analysisLanguageIs ? 'is' : 'en',
+                    mode: isProjectAnalysis ? 'analysis' : 'review',
+                  }
                 );
+                if (isProjectAnalysis) {
+                  analysisInterpretationText = renderedInterpretation;
+                } else {
+                  finalContent += renderedInterpretation;
+                }
+                interpretationAttribution = {
+                  model: outcome.interpretation.model || reviewRequest.cloudModel,
+                  provider: outcome.interpretation.provider || reviewRequest.cloudProvider,
+                  reportedModel: outcome.interpretation.model || undefined,
+                  route: 'cloud',
+                  // The interpretation call is bounded and does not capture the
+                  // provider's own identity statement; it is not claimed as verified.
+                  modelIdentityVerified: false,
+                };
                 interpretationMetadata = {
                   aiInterpretation: {
                     status: 'completed',
@@ -3492,9 +3561,10 @@ export class AgentController {
                 interpretationMetadata = {
                   aiInterpretation: { status: outcome.status, reason: outcome.reason },
                 };
-                finalContent +=
-                  `\n\nAI interpretation was NOT produced (${outcome.reason}). ` +
-                  'The deterministic review above stands and nothing was changed.';
+                finalContent += analysisLanguageIs
+                  ? `\n\nTúlkun líkans var ekki framleidd (${outcome.reason}). Staðreyndayfirlitið stendur og engu var breytt.`
+                  : `\n\nAI interpretation was NOT produced (${outcome.reason}). ` +
+                    'The deterministic review above stands and nothing was changed.';
               }
             }
           } catch (error) {
@@ -3505,10 +3575,46 @@ export class AgentController {
             interpretationMetadata = {
               aiInterpretation: { status: 'failed', reason: 'the interpretation step failed' },
             };
-            finalContent +=
-              '\n\nAI interpretation was NOT produced (the interpretation step failed). The deterministic review above stands and nothing was changed.';
+            finalContent += analysisLanguageIs
+              ? '\n\nTúlkun líkans var ekki framleidd (túlkunarskrefið mistókst). Staðreyndayfirlitið stendur og engu var breytt.'
+              : '\n\nAI interpretation was NOT produced (the interpretation step failed). The deterministic review above stands and nothing was changed.';
           }
         }
+      }
+
+      // A broad ANALYSIS is a written assessment, not a data appendix. Put the
+      // professional synthesis FIRST and keep the deterministic evidence base
+      // below it as the auditable appendix. A model can never replace a fact:
+      // every statement is citation-checked, and the register roll-up is
+      // rendered independently underneath.
+      if (isProjectAnalysis && analysisInterpretationText) {
+        // App-authored source coverage. The model may name a document, but the
+        // application is the one that knows how many linked Notebook folders
+        // were discovered and which readable document represents each one.
+        const notebookCoverage = reviewAnalysisPacket?.notebooks ?? [];
+        const coverageSources = reviewAnalysisPacket?.coverageSources ?? [];
+        if (coverageSources.length > 0) {
+          const heading = analysisLanguageIs
+            ? '### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)'
+            : '### SOURCES FROM THE LINKED NOTEBOOKS (application-selected and read)';
+          const lines = coverageSources.map(
+            (source) => `- ${source.notebookName}: "${source.label}" [id:${source.id}]`
+          );
+          analysisInterpretationText = `${analysisInterpretationText.trimEnd()}\n\n${heading}\n${lines.join('\n')}`;
+        } else if (notebookCoverage.length > 0) {
+          const names = notebookCoverage.map((notebook) => notebook.name).join(', ');
+          const documentSources = reviewAnalysisPacket?.sources.filter(
+            (source) => source.type === 'document'
+          ).length ?? 0;
+          const coverageLine = analysisLanguageIs
+            ? `Heimildir: ${notebookCoverage.length} tengdar Notebook-möppur fundust — ${names}. ${documentSources} skjöl með nothæfu textabroti voru í völdum gögnum.`
+            : `Sources: ${notebookCoverage.length} linked Notebook folders were discovered — ${names}. ${documentSources} document(s) with a usable excerpt were in the selected evidence.`;
+          analysisInterpretationText = `${analysisInterpretationText.trimEnd()}\n\n${coverageLine}`;
+        }
+        const evidenceHeading = analysisLanguageIs
+          ? 'STAÐREYNDAGRUNNUR FORRITSINS — reiknað úr verkefnaskrám og völdum heimildum (AÐEINS LESIÐ)'
+          : 'APPLICATION FACTS — computed from the project registers and selected evidence (READ-ONLY)';
+        finalContent = `${analysisInterpretationText}\n\n---\n\n## ${evidenceHeading}\n\n${overviewResult.content}`;
       }
 
       const response: AgentResponse = {
@@ -3525,12 +3631,13 @@ export class AgentController {
         ],
         metadata: {
           // The application chose and executed the tool; no fact was produced by
-          // a model. `aiInterpretation.status` says separately whether an
-          // interpretation ran.
-          model: 'System',
+          // a model. When an authorised interpretation ran, its model identity is
+          // reported separately and `aiInterpretation.status` says so.
+          ...(interpretationAttribution ?? { model: 'System' }),
           tier: 'ultraFast',
           deterministic: true,
           projectOverview: true,
+          ...(isProjectAnalysis ? { projectAnalysis: true } : {}),
           overviewKind: overviewRoute.kind,
           ...overviewMetadata,
           ...interpretationMetadata,
@@ -5995,6 +6102,10 @@ export class AgentController {
     if (limitedToolCalls.length > 0 && !signal?.aborted) {
       console.log(`[AgentController] Executing ${limitedToolCalls.length} tool call(s)`);
       const confirmParts: string[] = [];
+      // The model's own bounded fact set for the follow-up. Separate from the
+      // UI receipt: a read's visible receipt is short, but the synthesis needs
+      // the ids, dates, statuses and excerpts it must reason over.
+      const toolFactsForLoop: string[] = [];
       for (const toolCall of limitedToolCalls) {
         if (!toolCall.name) {
           console.warn('[AgentController] Tool call missing name, skipping:', toolCall);
@@ -6167,11 +6278,18 @@ export class AgentController {
                 toolResult.metadata
             )
           );
+          const toolFact = buildToolFactsForModel(
+            effectiveToolCall.name,
+            toolResult.content || ''
+          );
+          if (toolFact) toolFactsForLoop.push(toolFact);
         } catch (toolError) {
           console.error(`[AgentController] Tool ${effectiveToolCall.name} failed:`, toolError);
-          confirmParts.push(
-            `(Couldn't complete ${effectiveToolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
-          );
+          const message = `(Couldn't complete ${effectiveToolCall.name} — ${
+            toolError instanceof Error ? toolError.message : String(toolError)
+          })`;
+          confirmParts.push(message);
+          toolFactsForLoop.push(message);
         }
       }
       // Deterministic precedence, surfaced rather than silently dropped: when the
@@ -6243,7 +6361,7 @@ export class AgentController {
       // plan was not produced.
       let proposalFollowUpRetried = false;
       let fileFollowUpRetried = false;
-      const toolResultsForLoop = confirmParts; // Results from the initial execution
+      const toolResultsForLoop = toolFactsForLoop; // Bounded model facts, not the UI receipts
 
       // A compound FILE request is owed its files even when the first model leg
       // produced NO tool call at all. The old `executedToolCalls.length > 0`
@@ -6455,7 +6573,11 @@ export class AgentController {
           ? `\n\nThe requested PDF copy is BLOCKED: the Word report it must copy was not created in this turn. ` +
             `Do NOT call \`export_docx_pdf\` and do NOT export an older Word document. Say plainly that the PDF is still pending because the Word document failed.`
           : '';
-        // Build a follow-up prompt asking the model what to do with the results
+        // Build a follow-up prompt asking the model what to do with the results.
+        // The fact block is BOUNDED: passing the full 115 KB register dump made
+        // the synthesising request impractical and the raw output became the
+        // answer. The full results remain in the collapsed diagnostics.
+        const toolFactsForPrompt = boundToolFacts(toolResultsForLoop);
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
 ${
@@ -6468,7 +6590,7 @@ If the tool result already names strong candidates, answer from them instead.`
     : ''
 }${outstandingDocumentObligation}${outstandingAnnotateObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}${createdDocxHint}${dependencyBlockedHint}${outstandingFileTools.length > 0 ? fileIntakeInstruction(outstandingFileTools) : ''}
 Tool results so far:
-${toolResultsForLoop.join('\n')}
+${toolFactsForPrompt}
 
 User's original request: "${message}"`;
 
@@ -6579,7 +6701,7 @@ User's original request: "${message}"`;
                   // tool results being added. Identical arguments to the same
                   // tool still produce the same digest, so a genuine retry is
                   // not punished.
-                  content: `${consentUserContent}\n\n${toolResultsForLoop.join('\n')}`,
+                  content: `${consentUserContent}\n\n${toolFactsForPrompt}`,
                   toolResultCount: toolResultsForLoop.length,
                 },
               })
@@ -6993,11 +7115,18 @@ User's original request: "${message}"`;
                 toolResult.metadata
                 )
               );
+              const followUpFact = buildToolFactsForModel(
+                effectiveToolCall.name,
+                toolResult.content || ''
+              );
+              if (followUpFact) toolResultsForLoop.push(followUpFact);
             } catch (toolError) {
               console.error(`[AgentController] Follow-up tool ${effectiveToolCall.name} failed:`, toolError);
-              followUpConfirmParts.push(
-                `(Couldn't complete ${effectiveToolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
-              );
+              const message = `(Couldn't complete ${effectiveToolCall.name} — ${
+                toolError instanceof Error ? toolError.message : String(toolError)
+              })`;
+              followUpConfirmParts.push(message);
+              toolResultsForLoop.push(message);
             }
           }
 
@@ -7005,7 +7134,6 @@ User's original request: "${message}"`;
             const followUpText = `\n${followUpConfirmParts.join('\n')}`;
             yield followUpText;
             fullContent += followUpText;
-            toolResultsForLoop.push(...followUpConfirmParts);
             noteAppOwned(followUpText);
           }
         } catch (loopError) {
@@ -7033,6 +7161,55 @@ User's original request: "${message}"`;
       } else if (strippedContent && strippedContent.trim()) {
         noteAppOwned(strippedContent);
       }
+    }
+
+    // A provider-backed mailbox search STORES what it found in the local
+    // exactly-once ledger. That is a real durable side effect and must not be
+    // presented as "nothing was changed". The app owns this line; a model may
+    // omit or contradict it, and the user still sees what happened.
+    const storedCommunications = executedToolCalls.reduce((sum, call) => {
+      if (call.name !== 'search_communications') return sum;
+      const meta = call.resultMetadata as Record<string, any> | undefined;
+      return sum + (Number(meta?.sideEffects?.communicationsCreated ?? 0) || 0);
+    }, 0);
+    if (storedCommunications > 0) {
+      const sideEffectNote =
+        turnIntent.language === 'is'
+          ? `\n\nHliðarverkun: ${storedCommunications} skilaboð voru skráð í staðbundna samskiptaskrána til að hægt væri að lesa þau. Engri verkefnaskrá var breytt.`
+          : `\n\nSide effect: ${storedCommunications} message(s) were stored in the local communications ledger so they could be read. No project register was changed.`;
+      fullContent += sideEffectNote;
+      noteAppOwned(sideEffectNote);
+      appLog('[Atlas]', 'Communications search stored messages in the local ledger', {
+        created: storedCommunications,
+        turnId,
+      });
+    }
+
+    // A read-only turn that ran tools but produced no written synthesis must not
+    // leave the user with a receipt list. The full results are in the collapsed
+    // diagnostics; the answer says honestly that the synthesis is missing.
+    const appliedWriteToolsForFallback = appliedTools.filter((name) =>
+      isWriteOperationName(name)
+    );
+    if (
+      executedToolCalls.length > 0 &&
+      appliedWriteToolsForFallback.length === 0 &&
+      !documentWriteTurn &&
+      !contentReplacedByApp &&
+      !overviewAnswerReplacedByApp &&
+      fullContent.trim().length < 400
+    ) {
+      const missingSynthesis =
+        turnIntent.language === 'is'
+          ? '\n\nÉg las gögnin sem beðið var um en gat ekki framleitt skriflega samantekt í þessari beiðni. Engu var breytt. Biddu aftur til að reyna samantektina.'
+          : '\n\nI read the requested records but could not produce a written synthesis on this turn. Nothing was changed. Ask again to retry the synthesis.';
+      fullContent += missingSynthesis;
+      noteAppOwned(missingSynthesis);
+      appWarn('[Atlas]', 'Read tools ran but no written synthesis was produced', {
+        turnId,
+        tools: executedToolCalls.map((call) => call.name),
+        chars: fullContent.length,
+      });
     }
 
     // A STOP during the tool/follow-up phase also ends the turn without a
@@ -7235,7 +7412,10 @@ User's original request: "${message}"`;
     // guidance. Reported live: an explicit Work Product create request was
     // answered with "give me the reference number or the exact title of the
     // row" — there was no row, and none was ever wanted.
-    const claimWriteFamily = claimWriteFamilyFor(capability);
+    const claimWriteFamily =
+      turnIntent.verb === 'write'
+        ? claimWriteFamilyFor(capability)
+        : ('read_only' as const);
     // Stage 4 remediation — EVERY action this turn ran, with its structured
     // outcome. `appliedWrites` carries what applied; this adds the refused/stale
     // writes so a generic "I updated it." is not cleared when Row A failed and
@@ -8061,6 +8241,22 @@ User's original request: "${message}"`;
     // in front of twelve `Nothing was changed.` refusals. The refusal text is
     // already complete and tells the model how to recover, so return it alone.
     if (!wasApplied(toolResultText, metadata)) return toolResultText;
+
+    // A successful READ is evidence, not the answer. The old default returned
+    // the ENTIRE result ("Found 34 tasks …" and every row) and appended it to
+    // the assistant body: measured live on the owner's G9 analysis, that was a
+    // 96 KB dump that buried the answer and triggered an irrelevant correction.
+    // The full text still travels in `toolCalls[].resultContent` (collapsed
+    // diagnostics) and in the model's own bounded follow-up fact block.
+    // The deterministic project overview is an APPLICATION answer, not a raw
+    // read: it is already a bounded, structured roll-up and its partial/failed
+    // forms carry the honest UNKNOWN sections. It stays whole.
+    if (
+      !isWriteOperationName(action.toLowerCase()) &&
+      action.toLowerCase() !== 'get_project_overview'
+    ) {
+      return buildReadToolReceipt(action.toLowerCase(), toolResultText);
+    }
 
     const name = parameters?.name || parameters?.title || '';
     switch (action) {

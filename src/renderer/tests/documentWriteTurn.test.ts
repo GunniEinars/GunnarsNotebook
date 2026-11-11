@@ -302,7 +302,11 @@ describe('agentController wires the decisions, and gates the read-only road', ()
   });
 
   it('the correction family is passed to the shared verifier that owns all three notices', () => {
-    expect(src).toContain('const claimWriteFamily = claimWriteFamilyFor(capability);');
+    // A READ-ONLY turn (including a project analysis) must never be corrected
+    // with the register family's "tell me which row" wording.
+    expect(src).toContain("turnIntent.verb === 'write'");
+    expect(src).toContain('claimWriteFamilyFor(capability)');
+    expect(src).toContain("('read_only' as const)");
     // Stage 4: the three notices moved to the ONE shared mapping
     // (`atlasRuntime/claimVerification`); agentController passes the family in.
     expect(src).toMatch(/correctionNotesFor\(\s*claim,\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/);

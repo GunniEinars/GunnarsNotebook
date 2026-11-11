@@ -1083,7 +1083,7 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
  * reference number or the exact title of the row", which is right for the seven
  * register updates and wrong for an Artifact create/update/publish.
  */
-export type ClaimWriteFamily = 'register' | 'artifact';
+export type ClaimWriteFamily = 'register' | 'artifact' | 'read_only';
 
 /**
  * What the user is told instead.
@@ -1282,6 +1282,15 @@ export function fabricationNotice(
   toolsRan = false,
   family: ClaimWriteFamily = 'register'
 ): string {
+  if (family === 'read_only') {
+    // A read-only request must never be answered with an invitation to name a
+    // record for editing. The correction still says a claimed change did not
+    // happen, but it keeps the analysis intact and explicitly says no record
+    // selection is needed.
+    return language === 'is'
+      ? '\n\n⚠️ **Athugið:** Þessi beiðni var aðeins lesin og engu var breytt. Svarið hér að ofan lýsti aðgerð sem átti sér ekki stað; lesturinn og greiningin hér að ofan standa óbreytt. Ekki þarf að tilgreina færslu. Nothing was changed.'
+      : '\n\n⚠️ **Note:** This request was read-only and no record was changed. The answer above described an action that did not happen; the reading and analysis above are unaffected. No row needs to be named. Nothing was changed.';
+  }
   if (family === 'artifact') {
     if (language === 'is') {
       return toolsRan

@@ -19,6 +19,7 @@ import { cloudAvailable } from '../aiRouting';
 import { buildEvidenceBundle } from '../evidence';
 import { dt } from '../deterministicText';
 import { ipc } from '../ipc';
+import { tauriAdapter } from '../tauriAdapter';
 import { reconcileMeetingActions, type ReconciliationResult } from './review';
 import type {
   OverviewMeetingMinutes,
@@ -63,6 +64,12 @@ export interface GatherProjectReviewInput {
   runtime: 'cloud' | 'local';
   /** Reply language for application-authored labels and uncertainty wording. */
   language?: OutputLanguage;
+  /**
+   * A broad project ANALYSIS: read every linked Notebook (bounded), use the
+   * document-led profile and a larger evidence budget. A review keeps its
+   * existing profile and 5,000-character budget exactly.
+   */
+  analysis?: boolean;
 }
 
 function shortError(error: unknown): string {
@@ -97,13 +104,13 @@ function evidenceSelectionOf(bundle: {
     truncatedSections: string[];
     unavailable: string[];
   };
-}): ReviewEvidenceSelection {
+}, profile: 'project_brief' | 'project_analysis', notebooks: Array<{ id: string; name: string; documentCount: number }>): ReviewEvidenceSelection {
   const sourceIds: string[] = [];
   for (const entry of bundle.manifest) {
     if (entry.sourceId && !sourceIds.includes(entry.sourceId)) sourceIds.push(entry.sourceId);
   }
   return {
-    profile: 'project_brief',
+    profile,
     budgetChars: bundle.diagnostics.budgetChars,
     usedChars: bundle.diagnostics.usedChars,
     selectedTotal: bundle.diagnostics.selectedTotal,
@@ -116,7 +123,42 @@ function evidenceSelectionOf(bundle: {
     omittedTypes: [...bundle.diagnostics.omittedTypes],
     truncatedSections: [...bundle.diagnostics.truncatedSections],
     unavailable: [...bundle.diagnostics.unavailable],
+    notebooks,
   };
+}
+
+/**
+ * Every Notebook linked to THIS project, with its document count. This is a
+ * coverage fact, not evidence: it lets the answer say which folders were
+ * discovered and ensures a folder with no readable excerpt is distinguishable
+ * from a folder that does not exist.
+ */
+async function readLinkedNotebookCoverage(
+  projectId: string
+): Promise<Array<{ id: string; name: string; documentCount: number }>> {
+  try {
+    const linked = await tauriAdapter.invoke<any[]>('project_get_linked_knowledge_bases', {
+      id: projectId,
+    });
+    if (!Array.isArray(linked)) return [];
+    const out: Array<{ id: string; name: string; documentCount: number }> = [];
+    for (const kb of linked) {
+      const id = String(kb?.id ?? kb?.knowledgeBaseId ?? kb?.knowledge_base_id ?? '').trim();
+      if (!id) continue;
+      const name = String(kb?.name ?? kb?.title ?? id).trim();
+      let documentCount = 0;
+      try {
+        const docs = await tauriAdapter.invoke<any[]>('knowledgebase_list_documents', { id });
+        documentCount = Array.isArray(docs) ? docs.length : 0;
+      } catch {
+        documentCount = -1; // a failed read is UNKNOWN, never zero
+      }
+      out.push({ id, name, documentCount });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export interface ProjectReviewBundle {
@@ -127,6 +169,83 @@ export interface ProjectReviewBundle {
   factsDigest: string;
   /** The citation vocabulary: exactly the sources the evidence text contains. */
   sources: Array<{ id: string; type: string; label: string }>;
+  notebooks: Array<{ id: string; name: string; documentCount: number }>;
+  /**
+   * ONE real, readable document per linked Notebook. Application-selected
+   * coverage: it lets the answer prove every folder was opened without asking
+   * the model to choose one document from each folder.
+   */
+  coverageSources: Array<{
+    id: string;
+    type: 'document';
+    label: string;
+    notebookId: string;
+    notebookName: string;
+    excerpt: string;
+  }>;
+}
+
+/**
+ * ONE real, readable document per linked Notebook, chosen by the APPLICATION.
+ *
+ * The model may legitimately cite only the documents that answer its findings;
+ * this block exists so the answer can still prove that every linked folder was
+ * opened. It reads a bounded shortlist and never invents a document.
+ */
+async function readNotebookCoverageSources(
+  notebooks: Array<{ id: string; name: string; documentCount: number }>
+): Promise<ProjectReviewBundle['coverageSources']> {
+  const out: ProjectReviewBundle['coverageSources'] = [];
+  for (const notebook of notebooks) {
+    let docs: any[] = [];
+    try {
+      const rows = await tauriAdapter.invoke<any[]>('knowledgebase_list_documents', {
+        id: notebook.id,
+      });
+      if (Array.isArray(rows)) docs = rows;
+    } catch {
+      continue;
+    }
+    const ordered = [...docs].sort(
+      (a, b) =>
+        Number(b?.updatedAt ?? b?.updated_at ?? b?.createdAt ?? b?.created_at ?? 0) -
+        Number(a?.updatedAt ?? a?.updated_at ?? a?.createdAt ?? a?.created_at ?? 0)
+    );
+    for (const doc of ordered) {
+      const id = String(doc?.id ?? '').trim();
+      const label = String(doc?.name ?? '').trim();
+      if (!id || !label) continue;
+      let text = String(doc?.content ?? '').trim();
+      if (!text) {
+        try {
+          const full = await tauriAdapter.invoke<any>('knowledgebase_get_document_content', {
+            docId: id,
+          });
+          text = String(full?.content ?? '').trim();
+        } catch {
+          try {
+            const full = await tauriAdapter.invoke<any>('knowledgebase_get_document_content', {
+              doc_id: id,
+            });
+            text = String(full?.content ?? '').trim();
+          } catch {
+            // A genuinely unreadable document is skipped, never fabricated.
+          }
+        }
+      }
+      if (!text) continue;
+      out.push({
+        id,
+        type: 'document',
+        label,
+        notebookId: notebook.id,
+        notebookName: notebook.name,
+        excerpt: text.slice(0, 300),
+      });
+      break;
+    }
+  }
+  return out;
 }
 
 function joinBounded(lines: string[], maxChars: number): string {
@@ -211,10 +330,19 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
     language: input.language ?? 'en',
   });
 
-  const budget =
-    input.runtime === 'local' ? REVIEW_EVIDENCE_BUDGET_LOCAL_CHARS : REVIEW_EVIDENCE_BUDGET_CHARS;
+  const analysis = input.analysis === true;
+  const profileId = analysis ? ('project_analysis' as const) : ('project_brief' as const);
+  const notebooks = analysis ? await readLinkedNotebookCoverage(projectId) : [];
+  const coverageSources = analysis ? await readNotebookCoverageSources(notebooks) : [];
+  const budget = analysis
+    ? input.runtime === 'local'
+      ? PROJECT_ANALYSIS_EVIDENCE_BUDGET_LOCAL_CHARS
+      : PROJECT_ANALYSIS_EVIDENCE_BUDGET_CHARS
+    : input.runtime === 'local'
+      ? REVIEW_EVIDENCE_BUDGET_LOCAL_CHARS
+      : REVIEW_EVIDENCE_BUDGET_CHARS;
   let evidence: ReviewEvidenceSelection = {
-    profile: 'project_brief',
+    profile: profileId,
     budgetChars: budget,
     usedChars: 0,
     selectedTotal: 0,
@@ -223,6 +351,7 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
     omittedTypes: [],
     truncatedSections: [],
     unavailable: [],
+    notebooks,
   };
   let evidenceText = '';
   let evidenceSources: Array<{ id: string; type: string; label: string }> = [];
@@ -231,13 +360,13 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
   try {
     const bundle = await buildEvidenceBundle({
       projectId,
-      profile: 'project_brief',
+      profile: profileId,
       requestText: input.requestText,
       maxChars: budget,
       mode: input.runtime,
       now: input.now,
     });
-    evidence = evidenceSelectionOf(bundle);
+    evidence = evidenceSelectionOf(bundle, profileId, notebooks);
     evidenceText = bundle.text;
     evidenceSources = bundle.manifest
       .filter((entry) => Boolean(entry.sourceId))
@@ -275,13 +404,37 @@ export async function gatherProjectReview(input: GatherProjectReviewInput): Prom
   return {
     review,
     evidenceText,
-    factsDigest: buildReviewFactsDigest(review, projectName),
+    factsDigest: `${buildReviewFactsDigest(review, projectName)}${notebookCoverageDigest(notebooks)}`,
     sources: evidenceSources,
+    notebooks,
+    coverageSources,
   };
+}
+
+/** Linked Notebook coverage — a fact, never evidence and never a citation. */
+function notebookCoverageDigest(
+  notebooks: Array<{ id: string; name: string; documentCount: number }>
+): string {
+  if (notebooks.length === 0) return '\nLinked Notebook folders: none discovered.';
+  const lines = notebooks.map(
+    (notebook) =>
+      `- ${notebook.name}: ${
+        notebook.documentCount < 0
+          ? 'document count UNKNOWN (the folder could not be read)'
+          : `${notebook.documentCount} document(s)`
+      }`
+  );
+  return `\nLinked Notebook folders (${notebooks.length}):\n${lines.join('\n')}`;
 }
 
 /** The evidence profile the review selects with; pinned so it cannot drift. */
 export const REVIEW_EVIDENCE_PROFILE = 'project_brief' as const;
+/** The document-led profile a broad project analysis selects with. */
+export const PROJECT_ANALYSIS_EVIDENCE_PROFILE = 'project_analysis' as const;
+
+/** A broad analysis may use more evidence than a review, still bounded. */
+export const PROJECT_ANALYSIS_EVIDENCE_BUDGET_CHARS = 7000;
+export const PROJECT_ANALYSIS_EVIDENCE_BUDGET_LOCAL_CHARS = 2200;
 
 /** Whether the current configuration could send an interpretation to a model. */
 export function reviewAnalysisRuntime(): 'cloud' | 'local' {

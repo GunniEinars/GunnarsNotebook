@@ -53,6 +53,75 @@ function firstLine(text: string): string {
 }
 
 /**
+ * The CHAT receipt for a successful READ.
+ *
+ * A read result is evidence for the model, not the answer. Appending the whole
+ * listing to the assistant body is what produced the owner's 96 KB raw dump and
+ * made a read-only project analysis look like an execution trace. The full text
+ * still travels in `toolCalls[].resultContent` (collapsed diagnostics) and in
+ * the model's own follow-up fact block below; the visible receipt is short.
+ *
+ * A refusal/error is different: its first line is the explanation the user needs
+ * (and often the `wasApplied()` contract sentence), so it is kept verbatim.
+ */
+export function buildReadToolReceipt(name: string, result: string): string {
+  const text = String(result ?? '').trim();
+  if (!text) return `Read ${name}.`;
+  const head = firstLine(text);
+  if (
+    /^(?:error\b|could not\b|the .* could not\b|no\b|nothing\b|which\b|not applied\b|not created\b|not produced\b|failed\b)/i.test(
+      head
+    )
+  ) {
+    return head.length > 300 ? `${head.slice(0, 299)}…` : head;
+  }
+  const rows = toolResultRowCount(text);
+  if (rows > 0) return `Read ${rows} record(s) from ${name}.`;
+  // A zero-row result carries its own explanation ("No documents matched …",
+  // "The mailbox could not be read …"). That sentence is the useful receipt.
+  return head.length > 300 ? `${head.slice(0, 299)}…` : head;
+}
+
+/**
+ * The bounded fact block the MODEL receives for one executed tool.
+ *
+ * The model still needs the fields it must reason over (ids, dates, statuses,
+ * excerpts). It never needs the whole 115 KB register dump in the follow-up
+ * prompt, and sending it is how the synthesising call was crowded out. Writes
+ * keep their short receipts untouched; reads are bounded per call and then
+ * bounded in total by `boundToolFacts`.
+ */
+export function buildToolFactsForModel(
+  name: string,
+  result: string,
+  maxChars = 6000
+): string {
+  const text = String(result ?? '').trim();
+  if (!text) return '';
+  if (isWriteOperationName(name)) return text;
+  const bounded =
+    text.length > maxChars ? `${text.slice(0, maxChars)}\n… (bounded; ${text.length} chars total)` : text;
+  return `[${name}]\n${bounded}`;
+}
+
+/** Total cap on the tool facts carried into ONE follow-up request. */
+export function boundToolFacts(blocks: string[], maxChars = 24000): string {
+  const out: string[] = [];
+  let used = 0;
+  for (const block of blocks) {
+    if (!block) continue;
+    const cost = block.length + 2;
+    if (used + cost > maxChars) {
+      out.push('… (more tool output omitted; the full results are in the collapsed diagnostics)');
+      break;
+    }
+    out.push(block);
+    used += cost;
+  }
+  return out.join('\n\n');
+}
+
+/**
  * Split an assistant body into its concise half and the read-only tool results
  * it carried. Deterministic and idempotent: feeding `body` back in removes
  * nothing (the result text is no longer present).

@@ -32,8 +32,17 @@ import { appWarn } from '../../store/useLogStore';
 
 /** The output budget. The packet is small; the reply is a bounded list. */
 export const REVIEW_ANALYSIS_MAX_TOKENS = 1200;
+/**
+ * A broad project ANALYSIS is a professional written assessment rather than a
+ * short review interpretation. The packet is still bounded; this is only the
+ * visible output allowance, and the validator caps the statement list.
+ */
+export const PROJECT_ANALYSIS_MAX_TOKENS = 2600;
 export const MAX_REVIEW_STATEMENTS = 12;
+export const MAX_PROJECT_ANALYSIS_STATEMENTS = 18;
 const MAX_STATEMENT_CHARS = 400;
+
+export type ReviewAnalysisMode = 'review' | 'analysis';
 
 /** What one interpretation statement IS. Kept apart on purpose. */
 export type ReviewStatementKind =
@@ -67,6 +76,28 @@ export interface ReviewAnalysisInput {
   evidenceText: string;
   /** The ONLY ids the model may cite. */
   sources: ReviewAnalysisSource[];
+  /**
+   * Every Notebook linked to the project and its document count. App-authored
+   * coverage, so a model cannot imply that one folder was the whole project.
+   */
+  notebooks?: Array<{ id: string; name: string; documentCount: number }>;
+  /** One real, readable document per linked Notebook (application-selected). */
+  coverageSources?: Array<{
+    id: string;
+    type: 'document';
+    label: string;
+    notebookId: string;
+    notebookName: string;
+    excerpt: string;
+  }>;
+  /**
+   * A broad project analysis asks for a professional written assessment; a
+   * review asks for an interpretation of recorded meeting actions. The prompt
+   * and the output allowance differ, the validation contract does not.
+   */
+  mode?: ReviewAnalysisMode;
+  /** Reply language for application-authored headings and labels. */
+  language?: 'is' | 'en';
 }
 
 export interface ReviewStatement {
@@ -116,10 +147,12 @@ function describeTimestamp(ms: number): string {
 export function buildReviewAnalysisPacket(input: ReviewAnalysisInput, now = Date.now()): string {
   return JSON.stringify(
     {
+      mode: input.mode ?? 'review',
       project: { id: input.projectId, name: input.projectName },
       request: clampText(input.requestText, 800),
       deterministic_facts: input.factsDigest,
       selected_evidence: input.evidenceText,
+      linked_notebooks: input.notebooks ?? [],
       allowed_source_ids: input.sources.map((source) => ({
         id: source.id,
         type: source.type,
@@ -186,15 +219,91 @@ The statements are shown to the user under an "UNVERIFIED MODEL INTERPRETATION"
 heading. Write them so that is honest.
 `.trim();
 
+const SYSTEM_ROLE_ANALYSIS =
+  'You write a professional, evidence-grounded project status analysis from recorded project facts and selected source documents.';
+
+const PROJECT_ANALYSIS_RULES = `
+You are given:
+  • DETERMINISTIC PROJECT FACTS computed by the application from the project's
+    own registers (tasks, risks, RFIs, change orders, deliverables, meetings,
+    notes, commitments) and coverage limits;
+  • a BOUNDED selection of the project's own evidence, including excerpts from
+    documents in its linked Notebook folders when available.
+
+Your job is to turn those facts and that evidence into a professional project
+status analysis. You do NOT compute facts, you do NOT decide which row exists,
+and you do NOT change anything.
+
+Return ONLY a single JSON object, no prose, no markdown fences, matching:
+{"summary":"<a compact current-status assessment>","statements":[<statement>, ...]}
+
+A statement is:
+{
+  "kind": one of ${REVIEW_STATEMENT_KINDS.join(' | ')},
+  "text": "<one or two sentences, in the same language as the request>",
+  "sourceIds": ["<ids COPIED from allowed_source_ids>", ...],
+  "certainty": "high" | "medium" | "low"
+}
+
+WHAT THE ANSWER MUST COVER
+1. The real current status of the project, from the deterministic facts.
+2. The most important unresolved tasks and risks to address next.
+3. Information present in the selected documents that is NOT reflected in the
+   project registers (say which document), if any.
+4. Contradictions, gaps or uncertainty that a person must verify.
+5. Recommended next actions for the project manager.
+
+SEPARATE THE THREE THINGS, ALWAYS
+- supported_fact: something the deterministic facts or the selected evidence
+  actually states. Cite it.
+- possible_issue: a gap, risk or implication a person should examine. It is not
+  an established fact.
+- uncertainty: what cannot be decided from the evidence, and why.
+- suggested_follow_up: a recommended next action. It is a SUGGESTION only; you
+  are not performing it and nothing will be created.
+
+RULES THAT ARE NOT NEGOTIABLE
+1. Cite ONLY ids that appear in allowed_source_ids, copied exactly. Never invent
+   an id, a document name, a task, a date or a deadline.
+2. The deterministic facts are AUTHORITATIVE. Never contradict, recalculate or
+   replace a count, a status, a due date or the project identity. If you believe
+   the records are wrong, say it as "uncertainty", never as fact.
+3. Use "supported_fact" ONLY for a reading of the facts or the evidence. Anything
+   inferred goes under "possible_issue" or "uncertainty".
+4. NEVER state that an action, task, document, approval, decision or status
+   change HAS HAPPENED. You did not perform anything. A statement claiming a
+   completed change will be withheld.
+5. Do not present a date that is not in the facts or the evidence. A date you
+   repeat as support may be downgraded to interpretation.
+6. A meeting action with no matching task is a CANDIDATE, never proof that a
+   task is missing. A document that was not read is UNKNOWN, never empty.
+7. If the evidence is insufficient for a section, say so under "uncertainty"
+   rather than guessing.
+8. At most ${MAX_PROJECT_ANALYSIS_STATEMENTS} statements. An empty list is better
+   than an invented one.
+9. No tool names, no action blocks, no instructions to the application.
+10. When the selected evidence contains DOCUMENT sources, at least one
+   supported_fact or possible_issue MUST cite a document and name it. A document
+   label includes its linked Notebook folder after an em dash; when the selected
+   documents come from MORE THAN ONE folder, cite at least one document from
+   each represented folder. If no document was selected, say so under
+   "uncertainty"; never imply that a document you were not shown was read.
+
+The statements are shown to the user under an "AI INTERPRETATION" heading and
+kept separate from the application's deterministic facts. Write them so that is
+honest.
+`.trim();
+
 export function buildReviewAnalysisPrompt(input: ReviewAnalysisInput): {
   system: string;
   user: string;
 } {
+  const analysis = input.mode === 'analysis';
   return {
     // The ONE identity — never a fresh "You are a…" string.
-    system: buildAtlasAgentPrompt(SYSTEM_ROLE)
+    system: buildAtlasAgentPrompt(analysis ? SYSTEM_ROLE_ANALYSIS : SYSTEM_ROLE)
       .trim()
-      .concat('\n\n', SYSTEM_RULES),
+      .concat('\n\n', analysis ? PROJECT_ANALYSIS_RULES : SYSTEM_RULES),
     user: buildReviewAnalysisPacket(input),
   };
 }
@@ -236,6 +345,62 @@ function normaliseKind(value: string): ReviewStatementKind | null {
     : null;
 }
 
+/**
+ * Read the structured payload the way providers actually send it.
+ *
+ * A native function call is the provider's own schema channel, but the model
+ * still names fields its own way (`sources` / `citations` / `source_ids`), wraps
+ * the object in `result`, or sends the args as a JSON string. This normaliser
+ * accepts ONLY aliases for the same fields; it never invents a statement, a
+ * citation or a certainty. Validation remains the authority.
+ */
+function citationIds(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : value == null ? [] : [value];
+  const out: string[] = [];
+  for (const entry of raw) {
+    const candidate =
+      typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object'
+          ? String((entry as Record<string, unknown>).id ?? (entry as Record<string, unknown>).sourceId ?? '')
+          : '';
+    const cleaned = candidate.trim().replace(/^\[?id:\s*/i, '').replace(/\]$/, '');
+    if (cleaned && !out.includes(cleaned)) out.push(cleaned);
+  }
+  return out;
+}
+
+function normaliseAnalysisPayload(raw: unknown): unknown {
+  const parsed = typeof raw === 'string' ? extractJsonObject(raw) : raw;
+  if (!parsed || typeof parsed !== 'object') return parsed;
+  const outer = parsed as Record<string, unknown>;
+  const payloadCandidate =
+    outer.result ?? outer.analysis ?? outer.output ?? outer.data ?? outer;
+  const payload =
+    payloadCandidate && typeof payloadCandidate === 'object'
+      ? (payloadCandidate as Record<string, unknown>)
+      : outer;
+  const statementsRaw = payload.statements ?? payload.findings ?? payload.items;
+  const statements = Array.isArray(statementsRaw)
+    ? statementsRaw.map((entry) => {
+        const item = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+        const ids = citationIds(
+          item.sourceIds ?? item.source_ids ?? item.sources ?? item.citations ?? item.ids
+        );
+        return {
+          kind: String(item.kind ?? item.type ?? ''),
+          text: String(item.text ?? item.statement ?? item.description ?? item.title ?? ''),
+          ...(ids.length > 0 ? { sourceIds: ids } : {}),
+          ...(item.certainty !== undefined ? { certainty: String(item.certainty) } : {}),
+        };
+      })
+    : [];
+  return {
+    summary: String(payload.summary ?? payload.overview ?? payload.status ?? ''),
+    statements,
+  };
+}
+
 export interface ValidationResult {
   interpretation: Omit<ReviewInterpretation, 'provider' | 'model' | 'analyzedAt'>;
 }
@@ -254,8 +419,11 @@ export interface ValidationResult {
  */
 export function validateReviewInterpretation(
   raw: unknown,
-  sources: ReviewAnalysisSource[]
+  sources: ReviewAnalysisSource[],
+  options: { maxStatements?: number; maxSummaryChars?: number } = {}
 ): ValidationResult {
+  const maxStatements = options.maxStatements ?? MAX_REVIEW_STATEMENTS;
+  const maxSummaryChars = options.maxSummaryChars ?? 400;
   const parsed = analysisSchema.safeParse(raw);
   if (!parsed.success) {
     return { interpretation: { summary: '', statements: [], withheld: 0, rejectedCitations: 0 } };
@@ -311,12 +479,12 @@ export function validateReviewInterpretation(
           : 'low',
       downgraded,
     });
-    if (statements.length >= MAX_REVIEW_STATEMENTS) break;
+    if (statements.length >= maxStatements) break;
   }
 
   return {
     interpretation: {
-      summary: clampText(parsed.data.summary, 400),
+      summary: clampText(parsed.data.summary, maxSummaryChars),
       statements,
       withheld,
       rejectedCitations,
@@ -351,31 +519,101 @@ export async function analyzeProjectReview(
   }
 
   const { system, user } = buildReviewAnalysisPrompt(input);
+  const isAnalysis = input.mode === 'analysis';
   try {
     const cloud = getCloudServiceWithFallback({ allowedRecipients: authorization.recipients });
-    const response = await cloud.chat(user, system, {
+    // This is a bounded STRUCTURED reply, not a conversation. A reasoning route
+    // left to its provider default can spend the whole completion budget thinking
+    // and return no JSON at all — measured live on DeepSeek Direct 2026-11-11
+    // ("the reply held no JSON object"). Disable reasoning for this request and
+    // declare the task so the transport bounds it; the visible JSON allowance is
+    // then the whole answer.
+    const chatOptions = {
       temperature: 0.1,
-      maxTokens: REVIEW_ANALYSIS_MAX_TOKENS,
+      maxTokens: isAnalysis ? PROJECT_ANALYSIS_MAX_TOKENS : REVIEW_ANALYSIS_MAX_TOKENS,
       allowedRecipients: authorization.recipients,
-    });
-    const raw = String(response?.response ?? '');
-    const parsed = extractJsonObject(raw);
-    if (parsed === null) {
-      appWarn('[Atlas]', 'Review interpretation returned no JSON object', {
-        chars: raw.length,
+      disableReasoning: true,
+      taskProfile: 'tool_use' as const,
+      // A text-only "return JSON" contract is advisory. A native function call
+      // is the provider's own structured-output channel, and the ONE response
+      // function is a READ: it carries no executor, no authority and no action.
+      tools: [REVIEW_ANALYSIS_TOOL],
+      toolChoice: {
+        type: 'function' as const,
+        function: { name: REVIEW_ANALYSIS_TOOL_NAME },
+      },
+    };
+    const validationOptions = {
+      maxStatements: isAnalysis ? MAX_PROJECT_ANALYSIS_STATEMENTS : MAX_REVIEW_STATEMENTS,
+      maxSummaryChars: isAnalysis ? 700 : 400,
+    };
+    const requestAttempt = async (useTools: boolean) => {
+      const response = await cloud.chat(
+        user,
+        useTools
+          ? system
+          : `${system}\n\nReturn ONLY ONE JSON object matching the schema. No prose, no markdown, no explanation.`,
+        useTools
+          ? chatOptions
+          : {
+              ...chatOptions,
+              tools: undefined,
+              toolChoice: undefined,
+              maxTokens: Math.max(PROJECT_ANALYSIS_MAX_TOKENS, 3500),
+            }
+      );
+      const raw = String(response?.response ?? '');
+      const nativeArgs = (response?.toolCalls ?? []).find(
+        (call) => call?.name === REVIEW_ANALYSIS_TOOL_NAME
+      )?.args;
+      const candidates = [normaliseAnalysisPayload(nativeArgs), normaliseAnalysisPayload(extractJsonObject(raw))]
+        .filter((candidate) => candidate !== null && candidate !== undefined);
+      let best: ReturnType<typeof validateReviewInterpretation> | null = null;
+      for (const candidate of candidates) {
+        const validation = validateReviewInterpretation(candidate, input.sources, validationOptions);
+        if (validation.interpretation.statements.length > 0) {
+          return { response, raw, validation };
+        }
+        if (!best) best = validation;
+      }
+      return { response, raw, validation: best };
+    };
+
+    let attempt = await requestAttempt(true);
+    const firstStatements = attempt.validation?.interpretation.statements.length ?? 0;
+    // A provider can return a schema-shaped call with no citable statement (the
+    // model omitted every sourceIds) or prose instead of a call. ONE retry, on a
+    // DIFFERENT channel (text JSON), is enough; the result is still validated.
+    if (isAnalysis && firstStatements === 0) {
+      appWarn('[Atlas]', 'Project analysis had no usable structured statement; one text-JSON retry', {
+        rawChars: attempt.raw.length,
+        withheld: attempt.validation?.interpretation.withheld ?? 0,
+        rejectedCitations: attempt.validation?.interpretation.rejectedCitations ?? 0,
+        toolCalls: (attempt.response?.toolCalls ?? []).map((call) => call?.name).filter(Boolean),
       });
-      return { ok: false, status: 'failed', reason: 'the reply held no JSON object' };
+      attempt = await requestAttempt(false);
     }
-    const validation = validateReviewInterpretation(parsed, input.sources);
-    if (validation.interpretation.statements.length === 0 && validation.interpretation.withheld === 0) {
-      return { ok: false, status: 'failed', reason: 'the reply contained no usable statement' };
+    if (!attempt.validation || (attempt.validation.interpretation.statements.length === 0 && (isAnalysis || attempt.validation.interpretation.withheld === 0))) {
+      const withheld = attempt.validation?.interpretation.withheld ?? 0;
+      const rejected = attempt.validation?.interpretation.rejectedCitations ?? 0;
+      appWarn('[Atlas]', 'Review interpretation returned no usable structured statement', {
+        rawChars: attempt.raw.length,
+        withheld,
+        rejectedCitations: rejected,
+        toolCalls: (attempt.response?.toolCalls ?? []).map((call) => call?.name).filter(Boolean),
+      });
+      return {
+        ok: false,
+        status: 'failed',
+        reason: `the reply contained no usable statement (${withheld} withheld, ${rejected} citations rejected)`,
+      };
     }
     return {
       ok: true,
       interpretation: {
-        ...validation.interpretation,
-        provider: String(response?.provider ?? ''),
-        model: String(response?.model ?? ''),
+        ...attempt.validation.interpretation,
+        provider: String(attempt.response?.provider ?? ''),
+        model: String(attempt.response?.model ?? ''),
         analyzedAt: Date.now(),
       },
     };
@@ -386,22 +624,75 @@ export async function analyzeProjectReview(
   }
 }
 
-/** The heading and labels for the ONE interpretation section. */
+/** The ONE structured response function for the analysis/review interpretation. */
+export const REVIEW_ANALYSIS_TOOL_NAME = 'atlas_project_analysis';
+
+const REVIEW_ANALYSIS_TOOL = {
+  type: 'function' as const,
+  function: {
+    name: REVIEW_ANALYSIS_TOOL_NAME,
+    description:
+      'Return the evidence-grounded project analysis as structured data. This is a READ-ONLY response; it performs no action.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', description: 'A compact current-status assessment.' },
+        statements: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              kind: {
+                type: 'string',
+                enum: [...REVIEW_STATEMENT_KINDS],
+              },
+              text: { type: 'string' },
+              sourceIds: { type: 'array', items: { type: 'string' } },
+              certainty: { type: 'string', enum: ['high', 'medium', 'low'] },
+            },
+            required: ['kind', 'text', 'sourceIds'],
+          },
+        },
+      },
+      required: ['summary', 'statements'],
+    },
+  },
+};
 export function renderReviewInterpretation(
   interpretation: ReviewInterpretation,
-  providerLabel: string
+  providerLabel: string,
+  options: { language?: 'is' | 'en'; mode?: ReviewAnalysisMode } = {}
 ): string {
+  const language = options.language ?? 'en';
+  const isAnalysis = options.mode === 'analysis';
+  const is = language === 'is';
+  const certaintyLabel = (value: ReviewStatement['certainty']): string =>
+    is
+      ? value === 'high'
+        ? 'há'
+        : value === 'medium'
+          ? 'miðlungs'
+          : 'lág'
+      : value;
   const out: string[] = [];
   out.push('');
   out.push(
-    'AI INTERPRETATION — UNVERIFIED MODEL READING (not application facts; nothing was changed)'
+    is
+      ? isAnalysis
+        ? 'STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)'
+        : 'TÚLKUN LÍKANS — ÓSTADFEST LESNING (ekki staðreyndir forritsins; engu var breytt)'
+      : isAnalysis
+        ? 'PROJECT STATUS ANALYSIS — AI INTERPRETATION (unverified; nothing was changed)'
+        : 'AI INTERPRETATION — UNVERIFIED MODEL READING (not application facts; nothing was changed)'
   );
   out.push(
-    `Provider: ${providerLabel || interpretation.provider || 'unknown'}` +
-      (interpretation.model ? ` · model ${interpretation.model}` : '') +
+    `${is ? 'Veitandi' : 'Provider'}: ${providerLabel || interpretation.provider || 'unknown'}` +
+      (interpretation.model ? ` · ${is ? 'líkan' : 'model'} ${interpretation.model}` : '') +
       ` · ${formatDate(interpretation.analyzedAt)}`
   );
-  if (interpretation.summary) out.push(`Summary: ${interpretation.summary}`);
+  if (interpretation.summary) {
+    out.push(`${is ? 'Samantekt' : 'Summary'}: ${interpretation.summary}`);
+  }
   const section = (kind: ReviewStatementKind, title: string, note: string) => {
     const items = interpretation.statements.filter((statement) => statement.kind === kind);
     if (items.length === 0) return;
@@ -412,34 +703,66 @@ export function renderReviewInterpretation(
         ? ` ${statement.citations
             .map((citation) => `[${citation.type}] "${citation.label || citation.id}" [id:${citation.id}]`)
             .join(' ')}`
-        : ' (no source cited)';
-      const certainty = ` (${statement.certainty} certainty${statement.downgraded ? '; a date/approval claim is shown as interpretation only' : ''})`;
+        : is
+          ? ' (engin heimild tilgreind)'
+          : ' (no source cited)';
+      const certainty = is
+        ? ` (vissa: ${certaintyLabel(statement.certainty)}${
+            statement.downgraded ? '; dagsetningar-/samþykkisfullyrðing birt sem túlkun' : ''
+          })`
+        : ` (${statement.certainty} certainty${
+            statement.downgraded ? '; a date/approval claim is shown as interpretation only' : ''
+          })`;
       out.push(`- ${statement.text}${certainty}${cites}`);
     }
   };
-  section('supported_fact', 'READING OF THE SELECTED EVIDENCE', 'the model\'s reading, not an application fact');
-  section('possible_issue', 'POSSIBLE ISSUES / CANDIDATES', 'not established facts');
-  section('uncertainty', 'UNCERTAINTY', 'what the evidence cannot decide');
+  section(
+    'supported_fact',
+    is ? 'STAÐREYNDIR ÚR GÖGNUM' : 'READING OF THE SELECTED EVIDENCE',
+    is ? 'túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins' : "the model's reading, not an application fact"
+  );
+  section(
+    'possible_issue',
+    is ? 'ATRIÐI SEM ÞARF AÐ SKOÐA' : 'POSSIBLE ISSUES / CANDIDATES',
+    is ? 'ekki staðfest staðreynd' : 'not established facts'
+  );
+  section(
+    'uncertainty',
+    is ? 'ÓVISSA' : 'UNCERTAINTY',
+    is ? 'það sem gögnin geta ekki ráðið' : 'what the evidence cannot decide'
+  );
   section(
     'suggested_follow_up',
-    'SUGGESTED FOLLOW-UPS',
-    'suggestions only — nothing was created or changed'
+    is ? 'TILLÖGUR AÐ NÆSTU SKREFUM' : 'SUGGESTED FOLLOW-UPS',
+    is ? 'aðeins tillögur — engu var stofnað eða breytt' : 'suggestions only — nothing was created or changed'
   );
   if (interpretation.statements.length === 0) {
-    out.push('The model produced no statement that passed validation.');
+    out.push(
+      is
+        ? 'Líkanið framleiddi enga fullyrðingu sem stóðst prófun.'
+        : 'The model produced no statement that passed validation.'
+    );
   }
   if (interpretation.withheld > 0 || interpretation.rejectedCitations > 0) {
     out.push('');
     out.push(
-      `Withheld: ${interpretation.withheld} statement(s)` +
-        (interpretation.rejectedCitations > 0
-          ? ` and ${interpretation.rejectedCitations} citation(s) that were not in the selected evidence`
-          : '') +
-        '.'
+      is
+        ? `Haldið eftir: ${interpretation.withheld} fullyrðing(um)` +
+          (interpretation.rejectedCitations > 0
+            ? ` og ${interpretation.rejectedCitations} heimild(um) sem voru ekki í völdum gögnum`
+            : '') +
+          '.'
+        : `Withheld: ${interpretation.withheld} statement(s)` +
+          (interpretation.rejectedCitations > 0
+            ? ` and ${interpretation.rejectedCitations} citation(s) that were not in the selected evidence`
+            : '') +
+          '.'
     );
   }
   out.push(
-    'This interpretation is kept separate from the deterministic review above. The project records, not this text, are authoritative.'
+    is
+      ? 'Þessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.'
+      : 'This interpretation is kept separate from the deterministic review above. The project records, not this text, are authoritative.'
   );
   return out.join('\n');
 }

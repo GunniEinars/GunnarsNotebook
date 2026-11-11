@@ -1569,7 +1569,12 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(backend.state.proposals).toHaveLength(0);
     expect(backend.state.writes).toBe(writesBefore);
     expect(first.content).toContain('not yet interpreted');
-    expect(first.content).toContain('Nothing was changed.');
+    // The search STORES what it found in the exactly-once ledger. That is a
+    // real durable side effect and must not be reported as "nothing changed";
+    // the project registers, however, are untouched.
+    expect(first.content).toContain('No project register was changed.');
+    expect(first.content).toContain('local communications ledger');
+    expect(first.content).not.toContain('Nothing was changed.');
 
     // 4. Repeating the search duplicates NOTHING. The row is re-found (the
     //    record's evidence is topic-only, which the search deliberately treats

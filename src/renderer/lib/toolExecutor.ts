@@ -9519,6 +9519,7 @@ export class ToolExecutor {
           // gather uses existing commands only.
           const overviewArgs = (toolCall.args ?? {}) as Record<string, unknown>;
           const overviewMode = parseOverviewMode(overviewArgs.mode);
+          const overviewAnalysis = overviewArgs.analysis === true;
           if (overviewMode === null) {
             return {
               content:
@@ -9571,6 +9572,9 @@ export class ToolExecutor {
               baseline,
               now: Date.now(),
               mode: overviewMode,
+              // A broad analysis uses the document-led profile and reads every
+              // linked Notebook; a review keeps its 5,000-char review profile.
+              analysis: overviewAnalysis,
               // Evidence ranking only. The instruction is never treated as
               // authority here; the read is project-scoped regardless.
               requestText: String(context?.trustedUserMessage ?? context?.rawUserMessage ?? ''),
@@ -9627,9 +9631,13 @@ export class ToolExecutor {
                     usedChars: review.evidence.usedChars,
                     selectedTotal: review.evidence.selectedTotal,
                     sourceIdCount: review.evidence.sourceIds.length,
+                    sections: review.evidence.sections,
                     omittedTypes: review.evidence.omittedTypes,
                     truncatedSections: review.evidence.truncatedSections,
                     unavailable: review.evidence.unavailable,
+                    ...(review.evidence.notebooks
+                      ? { linkedNotebooks: review.evidence.notebooks }
+                      : {}),
                   },
                   ...(overview.reviewAnalysisInput
                     ? {
@@ -9642,6 +9650,12 @@ export class ToolExecutor {
                           factsDigest: overview.reviewAnalysisInput.factsDigest,
                           evidenceText: overview.reviewAnalysisInput.evidenceText,
                           sources: overview.reviewAnalysisInput.sources,
+                          ...(overview.reviewAnalysisInput.notebooks
+                            ? { notebooks: overview.reviewAnalysisInput.notebooks }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.coverageSources
+                            ? { coverageSources: overview.reviewAnalysisInput.coverageSources }
+                            : {}),
                         },
                       }
                     : {}),
@@ -9655,6 +9669,7 @@ export class ToolExecutor {
                 generatedAt: overview.generatedAt,
                 readOnly: true,
                 overviewMode,
+                ...(overviewAnalysis ? { projectAnalysis: true } : {}),
                 ...(overviewMode === 'briefing' ? { briefing: true } : {}),
                 ...reviewMetadata,
                 ...(briefingCoverageUnknown ? { briefingCoverageUnknown: true } : {}),
@@ -14204,6 +14219,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               coverage: scOutcome.coverage,
               candidateCount: scOutcome.candidates.length,
               sufficientEvidence: scOutcome.sufficientEvidence,
+              // A provider read may STORE messages in the local exactly-once
+              // ledger. That is a durable side effect and must never be hidden
+              // behind "Nothing was changed" (measured live 2026-11-11: 57
+              // messages were stored while the reply said nothing changed).
+              created: scOutcome.created,
+              alreadyKnown: scOutcome.alreadyKnown,
+              sideEffects: {
+                communicationsCreated: scOutcome.created,
+                communicationsAlreadyKnown: scOutcome.alreadyKnown,
+              },
               // The structured signal the bounded continuation loop reads: a
               // failed first search is NOT the end of the turn.
               insufficientEvidence: !scOutcome.sufficientEvidence,

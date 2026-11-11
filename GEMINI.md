@@ -7203,3 +7203,21 @@ integrated installer is built and NOT installed.** Canonical detail:
   disposable environment); no install was performed.
 - **Evidence:** [`docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md`](docs/acceptance-evidence/2026-11-10-one-atlas-file-tools/REPORT.md)
   and its `native-smoke.json` / `live-deepseek-file-tools.json`.
+
+---
+
+## 3.79.47-rc.1 — real project analysis (2026-11-11)
+
+The owner's first real G9 session on 3.79.46 produced a 96 KB raw-read dump and an irrelevant
+“tell me which record to change” correction. The application had narrowed a long read-only
+instruction to its first paragraph, so the document scope and the read-only fence were invisible;
+successful read results were appended and streamed as the answer; the follow-up prompt carried the
+same dump. The fix is the full section in [CLAUDE.md](CLAUDE.md) §3.79.47: a document-inclusive
+`analysis` route decided before the meeting routes; read-only full-message classification while
+write authority stays on the narrowed instruction; compact read receipts with bounded model facts;
+a `read_only` correction family; every linked Notebook read with real document text; a forced
+native structured analysis function; and explicit disclosure when a mailbox search stores ledger
+rows. Acceptance: exact owner request, first turn, real DeepSeek Direct `deepseek-flash`,
+**27/27**, 9 document citations across all 5 Notebooks, 0 writes, 0 communications delta,
+production DB and managed files unchanged; full renderer **9,826 tests / 0 failed**. Candidate
+`3.79.47-rc.1` is packaged and **not installed**; installed production remains `3.79.46-rc.1`.
