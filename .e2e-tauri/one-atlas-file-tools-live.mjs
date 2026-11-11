@@ -38,7 +38,7 @@ const ROOT = join(os.tmpdir(), `gn_file_live_${process.pid}_${Date.now()}`);
 const DB_PATH = join(ROOT, 'database', 'gunnars.db');
 const PROFILE = join(ROOT, 'webview2');
 const DOCS = join(ROOT, 'synthetic-docs');
-const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-10-one-atlas-file-tools');
+const EVIDENCE_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-11-file-workflow-reliability');
 const PYTHON = process.env.GUNNARS_FILE_PYTHON || process.env.GUNNARS_PYTHON || 'python';
 const MODEL = 'deepseek-flash';
 const PROVIDER = 'deepseek';
@@ -71,8 +71,8 @@ function sha256(path) {
 function writeReport() {
   try {
     mkdirSync(EVIDENCE_DIR, { recursive: true });
-    writeFileSync(join(EVIDENCE_DIR, 'live-deepseek-file-tools.json'), JSON.stringify(report, null, 2));
-    console.log(`${TAG} report: ${join(EVIDENCE_DIR, 'live-deepseek-file-tools.json')}`);
+    writeFileSync(join(EVIDENCE_DIR, 'live-deepseek-file-tools-37946.json'), JSON.stringify(report, null, 2));
+    console.log(`${TAG} report: ${join(EVIDENCE_DIR, 'live-deepseek-file-tools-37946.json')}`);
   } catch (e) {
     console.error(`${TAG} report write failed: ${String(e)}`);
   }
@@ -501,9 +501,81 @@ async function main() {
       driver,
       'Gerðu Word-samantekt um stöðuna byggða á „Upprunaleg skýrsla.docx“ og „Upprunaleg kostnaðaráætlun.xlsx“, PDF-afrit af henni og Excel-töflu með kostnaðarliðunum úr „Upprunaleg kostnaðaráætlun.xlsx“. Vistaðu öll skjölin í verkefninu.',
     );
+    // FIRST-TURN evidence, kept separate from any later retry (the task requires
+    // first-turn results not to be concealed behind a successful retry).
+    const firstCross = generatedDocs(kb.id).slice(before);
+    const firstFormats = new Set(firstCross.map((doc) => String(doc.name ?? '').toLowerCase().split('.').pop()));
+    report.outputs['cross-format first turn'] = firstCross.map((doc) => ({
+      name: doc.name,
+      documentId: doc.id,
+      operation: doc.meta?.operation,
+      sourceDocumentIds: doc.meta?.sourceDocumentIds,
+      sourceSha256: doc.meta?.sourceSha256,
+      sourceProvenance: doc.meta?.sourceProvenance,
+      sha256: doc.meta?.sha256,
+      verificationLevel: doc.meta?.fileFacts?.verificationLevel,
+      rendering: doc.meta?.fileFacts?.rendering,
+    }));
+    check(
+      'cross-format FIRST TURN: Word produced',
+      firstFormats.has('docx'),
+      firstCross.map((d) => d.name).join(', ')
+    );
+    check(
+      'cross-format FIRST TURN: PDF produced',
+      firstFormats.has('pdf'),
+      firstCross.map((d) => d.name).join(', ')
+    );
+    check(
+      'cross-format FIRST TURN: Excel produced',
+      firstFormats.has('xlsx'),
+      firstCross.map((d) => d.name).join(', ')
+    );
+
+    // The requested dependency: the PDF must be the copy of the Word document
+    // created THIS turn — proved by document identity AND a content hash.
+    const firstDocx = firstCross.find((doc) => String(doc.name ?? '').toLowerCase().endsWith('.docx'));
+    const firstPdf = firstCross.find((doc) => String(doc.name ?? '').toLowerCase().endsWith('.pdf'));
+    check(
+      'cross-format FIRST TURN: PDF is sourced from the Word document created this turn',
+      !!firstDocx &&
+        !!firstPdf &&
+        Array.isArray(firstPdf.meta?.sourceDocumentIds) &&
+        firstPdf.meta.sourceDocumentIds.includes(firstDocx.id),
+      JSON.stringify({
+        pdfSources: firstPdf?.meta?.sourceDocumentIds,
+        createdDocx: firstDocx?.id,
+      })
+    );
+    check(
+      'cross-format FIRST TURN: PDF export was app-bound to the created Word document',
+      firstPdf?.meta?.sourceProvenance?.boundByApp === true &&
+        firstPdf?.meta?.sourceProvenance?.sourceDocumentId === firstDocx?.id,
+      JSON.stringify(firstPdf?.meta?.sourceProvenance)
+    );
+    check(
+      'cross-format FIRST TURN: PDF source hash equals the created Word bytes',
+      !!firstDocx?.meta?.sha256 &&
+        String(firstPdf?.meta?.sourceSha256?.[firstDocx.id] ?? '') === String(firstDocx.meta.sha256),
+      JSON.stringify({
+        pdfSourceHash: firstPdf?.meta?.sourceSha256,
+        docxHash: firstDocx?.meta?.sha256,
+      })
+    );
+    check(
+      'cross-format FIRST TURN: Word was visually verified (Word rendering completed)',
+      firstDocx?.meta?.fileFacts?.verificationLevel === 'visually_verified',
+      JSON.stringify({
+        verificationLevel: firstDocx?.meta?.fileFacts?.verificationLevel,
+        rendering: firstDocx?.meta?.fileFacts?.rendering,
+      })
+    );
+
     let cross = generatedDocs(kb.id).slice(before);
     let formats = new Set(cross.map((doc) => String(doc.name ?? '').toLowerCase().split('.').pop()));
     if (!formats.has('pdf')) {
+      // A subsequent explicit operator request is a genuine continuation, not a
+      // concealed retry; the first-turn result above remains recorded as FAILED.
       const wordName = cross.find((doc) => String(doc.name ?? '').toLowerCase().endsWith('.docx'))?.name;
       await sendTurn(
         driver,

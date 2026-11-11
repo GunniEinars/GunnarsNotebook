@@ -19,12 +19,13 @@ const XLSX_DOC = 'doc-xlsx';
 const IMG_DOC = 'doc-image';
 
 const calls: Array<{ command: string; args: any }> = [];
-const documents = [
+const BASE_DOCUMENTS = [
   { id: PDF_DOC, name: 'Teikning 001.pdf', knowledgeBaseId: KB },
   { id: DOCX_DOC, name: 'Stöðuskýrsla.docx', knowledgeBaseId: KB },
   { id: XLSX_DOC, name: 'Kostnaðaráætlun.xlsx', knowledgeBaseId: KB },
   { id: IMG_DOC, name: 'Ljósmynd.png', knowledgeBaseId: KB },
 ];
+let documents = [...BASE_DOCUMENTS];
 let outputs: any[] = [];
 let workerResult: any;
 let workerCalls = 0;
@@ -49,6 +50,7 @@ import {
   detectFileToolRequests,
   fileFollowUpObligation,
 } from '../lib/atlasRuntime/fileRequest';
+import { describeFileFacts } from '../lib/files/fileTools';
 import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
 import { wasApplied } from '../lib/toolOutcome';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
@@ -83,8 +85,16 @@ function runWithMessage(tool: string, args: Record<string, unknown>, message: st
   );
 }
 
+function runWithContext(tool: string, args: Record<string, unknown>, extra: Record<string, unknown>) {
+  return toolExecutor.execute(
+    { name: tool, args } as any,
+    { ...EMPTY_CTX, mutationAuthority: authority([tool]), ...extra } as any
+  );
+}
+
 beforeEach(() => {
   calls.length = 0;
+  documents = [...BASE_DOCUMENTS];
   workerCalls = 0;
   libraryWrites = 0;
   documentAdds = 0;
@@ -215,6 +225,21 @@ describe('file request detection', () => {
     expect(tools).toContain('create_docx');
     expect(tools).toContain('export_docx_pdf');
     expect(tools).not.toContain('create_pdf');
+  });
+
+  it('does not authorise a new Word document when the PDF copies a NAMED existing one', () => {
+    expect(
+      detectFileToolRequests('Búðu til PDF-afrit af Word-skjalinu og vistaðu í verkefninu.').map((r) => r.tool)
+    ).toEqual(['export_docx_pdf']);
+    expect(
+      detectFileToolRequests('Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“ og vistaðu.').map((r) => r.tool)
+    ).toEqual(['export_docx_pdf']);
+    // A Word report this request asks to CREATE keeps its dependency on the copy.
+    const created = detectFileToolRequests(
+      'Gerðu Word-skýrslu og PDF-afrit og vistaðu í verkefninu.'
+    ).map((r) => r.tool);
+    expect(created).toContain('create_docx');
+    expect(created).toContain('export_docx_pdf');
   });
 
   it('does not turn a question into a file grant', () => {
@@ -568,6 +593,113 @@ describe('2026-11-11 — compound file authority and revisions', () => {
   });
 });
 
+describe('2026-11-11 — a dependent PDF copy is bound to the Word document this turn produced', () => {
+  const compound = 'Gerðu Word-samantekt og PDF-afrit af henni og vistaðu í verkefninu.';
+
+  it('blocks the PDF when the Word document was not created in this turn', async () => {
+    const res = await runWithContext(
+      'export_docx_pdf',
+      { sourceDocumentId: DOCX_DOC },
+      {
+        trustedUserMessage: compound,
+        rawUserMessage: compound,
+        requestedFileTools: ['create_docx', 'export_docx_pdf'],
+        turnFileOutputs: [],
+      }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.metadata?.code).toBe('dependency_blocked');
+    expect(res.metadata?.dependencyBlocked).toBe(true);
+    // Nothing was exported and no older document was substituted.
+    expect(workerCalls).toBe(0);
+    expect(outputs).toHaveLength(0);
+    expect(String(res.content)).toMatch(/older Word document was not substituted/i);
+  });
+
+  it('binds the export to the exact Word document this turn created, ignoring an older source', async () => {
+    documents.push({ id: 'created-docx', name: 'Ný skýrsla.docx', knowledgeBaseId: KB });
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Ný skýrsla.pdf', bytes: 2048, sha256: 'pdfsha', mime: 'application/pdf', base64: 'JVBERi0xLjQK' }],
+      facts: { pageCount: 1 },
+      checks: { rendered: true, nonBlank: true },
+      sourceSha256: { 'created-docx': 'sha-new-docx' },
+    };
+    const res = await runWithContext(
+      'export_docx_pdf',
+      { sourceDocumentId: DOCX_DOC, outputName: 'Ný skýrsla.pdf' },
+      {
+        trustedUserMessage: compound,
+        rawUserMessage: compound,
+        requestedFileTools: ['create_docx', 'export_docx_pdf'],
+        turnFileOutputs: [
+          { tool: 'create_docx', documentId: 'created-docx', sha256: 'sha-new-docx', name: 'Ný skýrsla.docx' },
+        ],
+      }
+    );
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.operation).toBe('docx.to_pdf');
+    expect(call?.args.data.sourceDocumentIds).toEqual(['created-docx']);
+    expect(res.metadata?.sourceProvenance).toMatchObject({
+      sourceDocumentId: 'created-docx',
+      dependencyTool: 'create_docx',
+      boundByApp: true,
+    });
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+    // The relationship is persisted on the FILED document, not only the receipt.
+    const filed = outputs.find((row) => row.name === 'Ný skýrsla.pdf');
+    expect(filed?.metadata?.sourceProvenance).toMatchObject({
+      sourceDocumentId: 'created-docx',
+      boundByApp: true,
+    });
+    expect(filed?.metadata?.sourceSha256).toEqual({ 'created-docx': 'sha-new-docx' });
+  });
+
+  it('refuses when the exported PDF does not prove the bound source hash', async () => {
+    documents.push({ id: 'created-docx', name: 'Ný skýrsla.docx', knowledgeBaseId: KB });
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Ný skýrsla.pdf', bytes: 2048, sha256: 'pdfsha', mime: 'application/pdf', base64: 'JVBERi0xLjQK' }],
+      facts: { pageCount: 1 },
+      checks: { rendered: true },
+      sourceSha256: { 'created-docx': 'a-different-hash' },
+    };
+    const res = await runWithContext(
+      'export_docx_pdf',
+      { outputName: 'Ný skýrsla.pdf' },
+      {
+        trustedUserMessage: compound,
+        rawUserMessage: compound,
+        requestedFileTools: ['create_docx', 'export_docx_pdf'],
+        turnFileOutputs: [
+          { tool: 'create_docx', documentId: 'created-docx', sha256: 'sha-new-docx', name: 'Ný skýrsla.docx' },
+        ],
+      }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.metadata?.code).toBe('provenance_mismatch');
+    expect(outputs).toHaveLength(0);
+  });
+
+  it('still exports an existing Word document when only the PDF copy was requested', async () => {
+    workerResult = {
+      ok: true,
+      files: [{ name: 'Stöðuskýrsla.pdf', bytes: 2048, sha256: 'pdfsha', mime: 'application/pdf', base64: 'JVBERi0xLjQK' }],
+      facts: { pageCount: 1 },
+      checks: { rendered: true },
+    };
+    const message = 'Búðu til PDF-afrit af „Stöðuskýrsla – samantekt.docx“ og vistaðu það í verkefninu.';
+    const res = await runWithMessage(
+      'export_docx_pdf',
+      { sourceDocumentId: DOCX_DOC, outputName: 'Stöðuskýrsla.pdf' },
+      message
+    );
+    const call = calls.find((c) => c.command === 'file_tools_execute');
+    expect(call?.args.data.sourceDocumentIds).toEqual([DOCX_DOC]);
+    expect(wasApplied(res.content, res.metadata)).toBe(true);
+  });
+});
+
 describe('2026-11-11 — the app-owned file-operation manifest', () => {
   it('separates completed, failed and pending outputs and preserves the successful files', () => {
     const message = 'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.';
@@ -595,6 +727,7 @@ describe('2026-11-11 — the app-owned file-operation manifest', () => {
     expect(manifest.completed.map((entry) => entry.tool)).toEqual(['create_docx']);
     expect(manifest.failed.map((entry) => entry.tool)).toEqual(['export_docx_pdf']);
     expect(manifest.pending.map((entry) => entry.tool)).toEqual(['create_xlsx']);
+    expect(manifest.blocked).toHaveLength(0);
     expect(manifest.artifacts).toEqual([
       { tool: 'create_docx', documentId: 'doc-word', workProductId: 'wp-1', revision: 1 },
     ]);
@@ -620,6 +753,77 @@ describe('2026-11-11 — the app-owned file-operation manifest', () => {
     ]);
     expect(manifest.failed).toHaveLength(0);
     expect(manifest.pending).toHaveLength(0);
+    expect(manifest.blocked).toHaveLength(0);
     expect(describeIncompleteFileOperations(manifest, 'en')).toBe('');
+  });
+
+  it('marks a dependent PDF as BLOCKED (not completed) when its Word source was never produced', () => {
+    const requests = detectFileToolRequests(
+      'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.'
+    );
+    const manifest = buildFileOperationManifest(requests, [], {
+      export_docx_pdf: 'the Word report it must copy was not created in this turn',
+    });
+    expect(manifest.blocked.map((entry) => entry.tool)).toEqual(['export_docx_pdf']);
+    expect(manifest.pending.map((entry) => entry.tool)).toEqual(
+      expect.arrayContaining(['create_docx', 'create_xlsx'])
+    );
+    const notice = describeIncompleteFileOperations(manifest, 'en');
+    expect(notice).toMatch(/export_docx_pdf: blocked until its required earlier step completes/);
+    expect(notice).not.toMatch(/export_docx_pdf: (completed|failed)/);
+  });
+
+  it('names the worker cause for a refused dependent export', () => {
+    const requests = detectFileToolRequests(
+      'Gerðu Word-skýrslu, PDF afrit og Excel-samantekt og vistaðu í verkefninu.'
+    );
+    const manifest = buildFileOperationManifest(requests, [
+      {
+        name: 'create_docx',
+        resultMetadata: { documentIds: ['doc-word'], outputNames: ['Staða.docx'] },
+        resultContent: 'Búið til.',
+      },
+      {
+        name: 'export_docx_pdf',
+        resultMetadata: {
+          notApplied: true,
+          code: 'render_unavailable',
+          error: 'Office rendering exceeded 2s and was stopped; the generated file was kept.',
+        },
+      },
+      {
+        name: 'create_xlsx',
+        resultMetadata: { documentIds: ['doc-xlsx'], outputNames: ['Staða.xlsx'] },
+        resultContent: 'Búið til.',
+      },
+    ]);
+    expect(manifest.failed.map((entry) => entry.tool)).toEqual(['export_docx_pdf']);
+    expect(manifest.failed[0]?.reason).toMatch(/Office rendering exceeded 2s/);
+  });
+
+  it('reports an uncalculated but valid workbook without calling it invalid', () => {
+    const facts = describeFileFacts(
+      'xlsx',
+      {
+        verificationLevel: 'structurally_verified',
+        recalculation: { state: 'render_timeout', engine: 'Microsoft Excel' },
+      },
+      { opens: true, formulasValid: true, recalculated: false }
+    );
+    expect(facts).toMatch(/formúlur vistaðar/);
+    expect(facts).toMatch(/Excel endurreikningur ekki staðfestur/);
+    expect(facts).not.toMatch(/ógilt: endurreiknað/);
+  });
+
+  it('reports an unrendered but structurally verified DOCX without calling it visually verified', () => {
+    const facts = describeFileFacts(
+      'docx',
+      { pageCount: 1, verificationLevel: 'structurally_verified' },
+      { opens: true, textPresent: true, renderVerified: false }
+    );
+    expect(facts).toMatch(/skrá og efni staðfest/);
+    expect(facts).toMatch(/sjónræn frágangur ekki staðfestur/);
+    expect(facts).not.toMatch(/frágangur staðfestur skoðaður/);
+    expect(facts).not.toMatch(/ógilt: frágangur/);
   });
 });

@@ -141,8 +141,6 @@ function checkLine(checks: Record<string, any> | undefined): string {
     ['textPresent', 'efni staðfest'],
     ['originalContentPreserved', 'upprunalegu efni haldið'],
     ['formulasValid', 'formúlur gildar'],
-    ['recalculated', 'endurreiknað'],
-    ['renderVerified', 'frágangur staðfestur skoðaður'],
     ['titleTextPresent', 'titlar á kynningu'],
     ['sourceUnchanged', 'upprunaleg skrá óbreytt'],
     ['contentChanged', 'sjáanleg breyting'],
@@ -189,6 +187,28 @@ export function describeFileFacts(format: string, facts: Record<string, any> = {
   }
   const verification = checkLine(checks);
   if (verification) bits.push(verification);
+  // Rendering is a SEPARATE verification level from structure. An unrendered but
+  // valid DOCX must never read as "visually verified", and a document whose Word
+  // render was unavailable is not "invalid" either.
+  const renderedVerified = checks?.renderVerified;
+  const verificationLevel = String(facts.verificationLevel ?? '');
+  if (renderedVerified === true) {
+    bits.push('frágangur staðfestur skoðaður');
+  } else if (verificationLevel === 'structurally_verified' && !facts.recalculation) {
+    bits.push('skrá og efni staðfest; sjónræn frágangur ekki staðfestur');
+  } else if (renderedVerified === false) {
+    bits.push('ógilt: frágangur staðfestur skoðaður');
+  }
+  // Formula recalculation is a separate level. A workbook whose formulas are
+  // valid and saved is not invalid merely because Excel could not recalculate.
+  const recalculated = checks?.recalculated;
+  if (recalculated === true) {
+    bits.push('endurreiknað');
+  } else if (facts.recalculation && verificationLevel === 'structurally_verified') {
+    bits.push('formúlur vistaðar; Excel endurreikningur ekki staðfestur');
+  } else if (recalculated === false) {
+    bits.push('ógilt: endurreiknað');
+  }
   return bits.join(', ');
 }
 
@@ -362,6 +382,15 @@ interface FileOneOutputArgs {
   checks?: Record<string, any>;
   /** Deterministic identity of the whole operation; a replay reuses the row. */
   operationKey: string;
+  /** 3.79.46 — the source content hash the worker reported, for provenance. */
+  sourceSha256?: Record<string, string>;
+  /** 3.79.46 — app-authored dependent-export binding, persisted on the row. */
+  sourceProvenance?: {
+    sourceDocumentId: string;
+    dependencyTool: string;
+    boundByApp: boolean;
+    requestedSourceReference?: string;
+  };
 }
 
 /** Stable JSON (object keys sorted) so a retry fingerprints the same request. */
@@ -497,6 +526,8 @@ async function fileOneOutput(args: FileOneOutputArgs): Promise<FiledFile | { err
         projectId: args.projectId,
         fileOperationKey: args.operationKey,
         sourceDocumentIds: args.sources.map((s) => s.documentId),
+        ...(args.sourceSha256 ? { sourceSha256: args.sourceSha256 } : {}),
+        ...(args.sourceProvenance ? { sourceProvenance: args.sourceProvenance } : {}),
         fileFacts: args.facts,
         checks: args.checks,
         createdAt: Date.now(),
@@ -566,6 +597,22 @@ interface RunFileOperationArgs {
   outputName?: string;
   /** A short, operator-facing title for the Work Product series. */
   workProductTitle?: string;
+  /**
+   * 3.79.46 — the SHA-256 of the Word document this export must be derived from.
+   * The worker returns the staged source's hash; a mismatch means the PDF did not
+   * come from the document the app bound, so nothing is filed.
+   */
+  expectedSourceSha256?: string;
+  /**
+   * 3.79.46 — app-authored provenance for a dependent export (identity binding),
+   * recorded on the filed document so the source relationship stays auditable.
+   */
+  sourceProvenance?: {
+    sourceDocumentId: string;
+    dependencyTool: string;
+    boundByApp: boolean;
+    requestedSourceReference?: string;
+  };
 }
 
 /**
@@ -596,7 +643,14 @@ export async function runProfessionalFileOperation(
     return {
       ok: false,
       content: `${result.reason || 'The file operation was refused.'} Nothing was changed.`,
-      metadata: { notApplied: true, code: result.code ?? 'file_refused', operation: args.operation },
+      metadata: {
+        notApplied: true,
+        code: result.code ?? 'file_refused',
+        operation: args.operation,
+        // Keep the worker's own cause so the partial-work manifest names it
+        // instead of the generic "the operation was refused".
+        ...(result.reason ? { error: String(result.reason) } : {}),
+      },
     };
   }
   const files = Array.isArray(result.files) ? result.files : [];
@@ -609,6 +663,29 @@ export async function runProfessionalFileOperation(
   }
   const facts = result.facts ?? {};
   const checks = result.checks ?? {};
+
+  // 3.79.46 — a dependent export must prove its SOURCE. A matching display name
+  // is not provenance: the worker returns the staged source's content hash, and
+  // it must equal the hash of the Word document this turn produced. This is the
+  // guard against exporting an unrelated older document after a failed create.
+  if (args.expectedSourceSha256) {
+    const returned = result.sourceSha256 ?? {};
+    const hashes = Object.values(returned).map((value) => String(value ?? '').toLowerCase());
+    if (!hashes.includes(String(args.expectedSourceSha256).toLowerCase())) {
+      return {
+        ok: false,
+        content:
+          'The PDF export did not prove it was made from the Word document created in this turn, ' +
+          'so it was NOT saved. Nothing was changed.',
+        metadata: {
+          notApplied: true,
+          code: 'provenance_mismatch',
+          expectedSourceSha256: args.expectedSourceSha256,
+          returnedSourceSha256: returned,
+        },
+      };
+    }
+  }
   const operationKey = fileOperationKey({
     operation: args.operation,
     projectId: args.projectId,
@@ -656,6 +733,8 @@ export async function runProfessionalFileOperation(
       facts,
       checks,
       operationKey,
+      ...(result.sourceSha256 ? { sourceSha256: result.sourceSha256 } : {}),
+      ...(args.sourceProvenance ? { sourceProvenance: args.sourceProvenance } : {}),
     });
     if ('error' in saved) {
       return {
@@ -741,6 +820,9 @@ export async function runProfessionalFileOperation(
       fileFacts: facts,
       checks,
       operation: args.operation,
+      sourceDocumentIds: args.sources.map((source) => source.documentId),
+      ...(result.sourceSha256 ? { sourceSha256: result.sourceSha256 } : {}),
+      ...(args.sourceProvenance ? { sourceProvenance: args.sourceProvenance } : {}),
       fileOperationKey: operationKey,
       idempotent: reusedAll,
       reusedDocumentIds: filed.filter((f) => f.reused).map((f) => f.documentId),

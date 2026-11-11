@@ -329,6 +329,7 @@ import {
   type ProjectFileSource,
 } from './files/projectDocuments';
 import { runProfessionalFileOperation, runFileInspection } from './files/fileTools';
+import { detectFileToolRequests } from './atlasRuntime/fileRequest';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
 import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, userNamedPerson, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
 import {
@@ -620,6 +621,46 @@ function fileRefusal(reason: string, code = 'file_refused'): ProfessionalFileToo
   };
 }
 
+/** The write file tools the operator's own turn asked for (app-derived). */
+function requestedFileToolsOf(context?: ExecutionContext): string[] {
+  if (Array.isArray(context?.requestedFileTools)) {
+    return context!.requestedFileTools!.map((tool) => String(tool));
+  }
+  const text = String(context?.trustedUserMessage ?? context?.rawUserMessage ?? '').trim();
+  if (!text) return [];
+  try {
+    return detectFileToolRequests(text)
+      .filter((request) => request.operation !== 'read')
+      .map((request) => request.tool);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The Word document this turn PRODUCED, if any.
+ *
+ * A compound "Word report, PDF copy of it, Excel summary" request has a real
+ * dependency: the PDF must be the earlier-created DOCX, not an unrelated
+ * document that happens to share a name. This reads the controller's record of
+ * applied outputs — app state, never model prose.
+ */
+function producedDocxOf(
+  context?: ExecutionContext
+): { tool: string; documentId: string; sha256?: string; name?: string } | null {
+  const outputs = Array.isArray(context?.turnFileOutputs) ? context!.turnFileOutputs! : [];
+  for (let index = outputs.length - 1; index >= 0; index -= 1) {
+    const output = outputs[index];
+    if (
+      (output?.tool === 'create_docx' || output?.tool === 'edit_docx') &&
+      String(output.documentId ?? '').trim()
+    ) {
+      return output;
+    }
+  }
+  return null;
+}
+
 /** Resolve every image block/op/slide that names a project document. */
 function embedImageSources(
   value: any,
@@ -714,6 +755,14 @@ async function handleProfessionalFileTool(
   };
 
   const refOf = (value: unknown) => String(value ?? '').trim();
+  // 3.79.46 — a dependent PDF export is bound to the Word document the SAME
+  // request produced. `create_docx` / `edit_docx` in the operator's request
+  // means the PDF is a copy of that output, not of any earlier document.
+  const requestedFileTools = requestedFileToolsOf(context);
+  const docxProductionRequested =
+    requestedFileTools.includes('create_docx') || requestedFileTools.includes('edit_docx');
+  const producedDocx = producedDocxOf(context);
+  let boundDocxSource: { tool: string; documentId: string; sha256?: string; name?: string } | null = null;
 
   if (toolName === 'inspect_pdf' || operation === 'pdf.inspect') {
     const ref = refOf(args.sourceDocumentId) || refOf(args.sourceName);
@@ -808,8 +857,37 @@ async function handleProfessionalFileTool(
     const refusal = requireOne(['docx']);
     if (refusal) return refusal;
   } else if (toolName === 'export_docx_pdf') {
-    const refusal = requireOne(['docx']);
-    if (refusal) return refusal;
+    if (docxProductionRequested) {
+      // The user asked for a NEW Word report and a PDF copy OF IT. If that Word
+      // document was not produced in this turn, the PDF must stay blocked: an
+      // older same-named document is never substituted (measured live 2026-11-11
+      // — a create_docx timeout was followed by exporting the previous edit).
+      if (!producedDocx) {
+        return {
+          content:
+            'The Word report this PDF must be copied from was NOT created in this turn, so no PDF was exported. ' +
+            'An older Word document was not substituted. Nothing was changed.',
+          metadata: {
+            notApplied: true,
+            code: 'dependency_blocked',
+            dependencyBlocked: true,
+            blockedTool: 'export_docx_pdf',
+            dependencyTool: 'create_docx',
+          },
+        };
+      }
+      const forced = primary(producedDocx.documentId, ['docx']);
+      if ('error' in forced) {
+        return fileRefusal(
+          `The Word document just created could not be resolved for the PDF copy: ${forced.error}`
+        );
+      }
+      sources.push(forced.source);
+      boundDocxSource = producedDocx;
+    } else {
+      const refusal = requireOne(['docx']);
+      if (refusal) return refusal;
+    }
   } else if (toolName === 'edit_xlsx') {
     const refusal = requireOne(['xlsx']);
     if (refusal) return refusal;
@@ -925,6 +1003,18 @@ async function handleProfessionalFileTool(
     sources,
     params,
     outputName: refOf(args.outputName) || undefined,
+    ...(boundDocxSource?.sha256 ? { expectedSourceSha256: boundDocxSource.sha256 } : {}),
+    ...(boundDocxSource
+      ? {
+          sourceProvenance: {
+            sourceDocumentId: boundDocxSource.documentId,
+            dependencyTool: boundDocxSource.tool,
+            boundByApp: true,
+            requestedSourceReference:
+              refOf(args.sourceDocumentId) || refOf(args.sourceName) || undefined,
+          },
+        }
+      : {}),
   });
 }
 
@@ -4255,6 +4345,20 @@ export interface ExecutionContext {
    * (envelope, scope, lifecycle, read-back).
    */
   workflowSelection?: { setId: string; itemIds: string[] };
+  /**
+   * 3.79.46 — the professional file tools the OPERATOR's own request asked for
+   * this turn (derived by `atlasRuntime/fileRequest.ts`). When absent the
+   * executor derives it from `trustedUserMessage`; it is used ONLY to bind a
+   * dependent PDF export to the Word document the same request produced.
+   */
+  requestedFileTools?: string[];
+  /**
+   * 3.79.46 — files produced EARLIER in this same turn, recorded by the
+   * controller from applied tool results. App state, never model prose. It lets
+   * `export_docx_pdf` prove the PDF is a copy of the Word document this turn
+   * just created, instead of an unrelated older document with a similar name.
+   */
+  turnFileOutputs?: Array<{ tool: string; documentId: string; sha256?: string; name?: string }>;
 }
 
 /**

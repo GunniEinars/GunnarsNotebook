@@ -210,6 +210,7 @@ import {
   buildFileOperationManifest,
   describeIncompleteFileOperations,
   detectFileToolRequests,
+  isFileWorkRequest,
 } from './atlasRuntime/fileRequest';
 import { fileIntakeInstruction, parseFileIntake } from './atlasRuntime/fileIntake';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation authority. ONE chat-origin
@@ -3305,7 +3306,14 @@ export class AgentController {
     // ambiguity refusal, source failures, UNKNOWN sections and the review
     // bookmark all ride the existing executor/handler contract.
     const overviewRoute =
-      hasTrustedUserMessage && !turnOperation
+      hasTrustedUserMessage &&
+      !turnOperation &&
+      // 3.79.46 — a professional FILE request is never a project-status read.
+      // Measured live 2026-11-11: "Búðu til Word-skýrslu ... um stöðuna ..."
+      // was answered with the deterministic overview before the file follow-up
+      // could run, so no file was produced. The file intent is app-derived here,
+      // just as the follow-up derives it later.
+      !isFileWorkRequest(authorityMessage, turnIntent)
         ? classifyProjectOverviewRequest({
             message: authorityMessage,
             intent: turnIntent,
@@ -4673,6 +4681,68 @@ export class AgentController {
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
     const appliedTools: string[] = [];
+    // 3.79.46 — files PRODUCED earlier in this turn, read from APPLIED tool
+    // results only. They bind a dependent PDF export to the Word document the
+    // same request created, and withhold that export when the DOCX never existed.
+    const turnFileOutputs = (): Array<{ tool: string; documentId: string; sha256?: string; name?: string }> => {
+      const outputs: Array<{ tool: string; documentId: string; sha256?: string; name?: string }> = [];
+      for (const call of executedToolCalls) {
+        const metadata = call.resultMetadata as Record<string, any> | undefined;
+        if (!metadata || metadata.notApplied === true || metadata.partial === true) continue;
+        const ids = Array.isArray(metadata.documentIds)
+          ? metadata.documentIds.map((id: any) => String(id ?? '')).filter(Boolean)
+          : metadata.documentId
+            ? [String(metadata.documentId)]
+            : [];
+        if (!ids.length) continue;
+        const names = Array.isArray(metadata.outputNames)
+          ? metadata.outputNames.map((name: any) => String(name ?? ''))
+          : [String(metadata.outputName ?? '')];
+        ids.forEach((documentId: string, index: number) =>
+          outputs.push({
+            tool: call.name,
+            documentId,
+            name: names[index] ?? names[0],
+            ...(index === 0 && metadata.sha256 ? { sha256: String(metadata.sha256) } : {}),
+          })
+        );
+      }
+      return outputs;
+    };
+    const producedDocx = (): { tool: string; documentId: string; sha256?: string; name?: string } | null => {
+      for (let index = executedToolCalls.length - 1; index >= 0; index -= 1) {
+        const call = executedToolCalls[index];
+        if (call.name !== 'create_docx' && call.name !== 'edit_docx') continue;
+        const metadata = call.resultMetadata as Record<string, any> | undefined;
+        if (!metadata || metadata.notApplied === true || metadata.partial === true) continue;
+        const id = String(
+          metadata.documentId ??
+            (Array.isArray(metadata.documentIds) ? metadata.documentIds[0] : '') ??
+            ''
+        );
+        if (!id) continue;
+        return {
+          tool: call.name,
+          documentId: id,
+          name: String(metadata.outputName ?? ''),
+          ...(metadata.sha256 ? { sha256: String(metadata.sha256) } : {}),
+        };
+      }
+      return null;
+    };
+    // A requested Word report plus a PDF copy is a DEPENDENCY. When the Word
+    // document was not produced, the export is blocked — never re-pointed at an
+    // older same-named document (measured live 2026-11-11).
+    const fileDependencyBlocked = (): Record<string, string> => {
+      const wantsDocx = fileWorkRequests.some(
+        (request) => request.tool === 'create_docx' || request.tool === 'edit_docx'
+      );
+      const wantsExport = fileWorkRequests.some((request) => request.tool === 'export_docx_pdf');
+      if (!wantsDocx || !wantsExport || producedDocx()) return {};
+      return {
+        export_docx_pdf: 'the Word report it must copy was not created in this turn',
+      };
+    };
     // ── 3.79.2 — the dependent-document chain ─────────────────────────────
     // A batch that creates a document and then edits/publishes "the document it
     // just created" may only run its follow-up when the create APPLIED and
@@ -6047,6 +6117,13 @@ export class AgentController {
             // What this turn SHOWED the model before it wrote — the only rows an
             // artifact revision may claim as its sources besides its own links.
             artifactContext: artifactGrounding,
+            // 3.79.46 — the file tools the operator asked for, and what this
+            // turn has produced so far. App state: a dependent PDF export is
+            // bound to the Word document this same request created.
+            requestedFileTools: fileWorkRequests
+              .filter((request) => request.operation !== 'read')
+              .map((request) => request.tool),
+            turnFileOutputs: turnFileOutputs(),
           });
           executedToolCalls.push({
             name: effectiveToolCall.name,
@@ -6147,12 +6224,15 @@ export class AgentController {
         6,
         Math.max(MAX_TOOL_ITERATIONS, fileWriteCount + 2)
       );
-      const hasOutstandingFileRequest = () =>
-        fileWorkRequests.some(
+      const hasOutstandingFileRequest = () => {
+        const blocked = fileDependencyBlocked();
+        return fileWorkRequests.some(
           (request) =>
             request.operation !== 'read' &&
+            !blocked[request.tool] &&
             !executedToolCalls.some((call) => call.name === request.tool)
         );
+      };
       const loopStartedAt = Date.now();
       let iteration = 0;
       // ONE bounded corrective attempt when a task-plan turn returns neither the
@@ -6352,27 +6432,29 @@ export class AgentController {
         // provider may list the documents and then answer in prose while the
         // correct tool is available and forced, so the follow-up also offers
         // the provider-independent structured intake below.
+        const dependencyBlocked = fileDependencyBlocked();
         const outstandingFileTools = fileWorkRequests
           .filter((request) => request.operation !== 'read')
           .map((request) => request.tool)
+          .filter((tool) => !dependencyBlocked[tool])
           .filter((tool) => !executedToolCalls.some((call) => call.name === tool));
         // The document this turn just created is app state, not a guess. When the
         // operator asked for a PDF COPY of the Word deliverable, tell the model
         // the exact canonical source it created, so `export_docx_pdf` does not
-        // have to re-discover (or invent) it.
-        const createdDocx = executedToolCalls.find(
-          (tc) =>
-            tc.name === 'create_docx' &&
-            (tc.resultMetadata as Record<string, unknown> | undefined)?.notApplied !== true
-        );
-        const createdDocxMetadata = (createdDocx?.resultMetadata ?? {}) as Record<string, unknown>;
-        const createdDocxId = String(createdDocxMetadata.documentId ?? '').trim();
-        const createdDocxName = String(createdDocxMetadata.outputName ?? '').trim();
+        // have to re-discover (or invent) it. The executor also BINDS the export
+        // to this document, so the instruction is a hint, not the guard.
+        const justCreatedDocx = producedDocx();
+        const createdDocxId = justCreatedDocx?.documentId ?? '';
+        const createdDocxName = justCreatedDocx?.name ?? '';
         const createdDocxHint =
-          createdDocxId && outstandingFileTools.includes('export_docx_pdf')
+          createdDocxId && !dependencyBlocked['export_docx_pdf'] && outstandingFileTools.includes('export_docx_pdf')
             ? `\n\nThe Word document created in this turn is "${createdDocxName}" (Document ID: ${createdDocxId}). ` +
               `For the requested PDF copy, call \`export_docx_pdf\` with sourceDocumentId "${createdDocxId}".`
             : '';
+        const dependencyBlockedHint = dependencyBlocked['export_docx_pdf']
+          ? `\n\nThe requested PDF copy is BLOCKED: the Word report it must copy was not created in this turn. ` +
+            `Do NOT call \`export_docx_pdf\` and do NOT export an older Word document. Say plainly that the PDF is still pending because the Word document failed.`
+          : '';
         // Build a follow-up prompt asking the model what to do with the results
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
@@ -6384,7 +6466,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}${outstandingDocumentObligation}${outstandingAnnotateObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}${createdDocxHint}${outstandingFileTools.length > 0 ? fileIntakeInstruction(outstandingFileTools) : ''}
+}${outstandingDocumentObligation}${outstandingAnnotateObligation}${outstandingProposalObligation}${reconciliationObligation}${structuredPlanInstruction}${createdDocxHint}${dependencyBlockedHint}${outstandingFileTools.length > 0 ? fileIntakeInstruction(outstandingFileTools) : ''}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -6870,6 +6952,12 @@ User's original request: "${message}"`;
                 // What this turn SHOWED the model before it wrote — the only rows an
                 // artifact revision may claim as its sources besides its own links.
                 artifactContext: artifactGrounding,
+                // 3.79.46 — a dependent PDF export is bound to the Word document
+                // this same request produced; the records are app state.
+                requestedFileTools: fileWorkRequests
+                  .filter((request) => request.operation !== 'read')
+                  .map((request) => request.tool),
+                turnFileOutputs: turnFileOutputs(),
               });
               executedToolCalls.push({
                 name: effectiveToolCall.name,
@@ -7035,7 +7123,12 @@ User's original request: "${message}"`;
       executedToolCalls.length === 1 &&
       appliedWriteTools.length === 0 &&
       turnIntent.verb !== 'write' &&
-      !documentWriteTurn
+      !documentWriteTurn &&
+      // 3.79.46 — measured live 2026-11-11: a file turn created a DOCX and an
+      // XLSX, then this replacement overwrote the answer with the read-only
+      // overview text ("AÐEINS LESIÐ: engu var breytt"). A file-production turn
+      // is never a project-status read, whatever its verb classified as.
+      !fileWorkWrite
     ) {
       fullContent = overviewAnswerText;
       contentReplacedByApp = true;
@@ -7358,7 +7451,8 @@ User's original request: "${message}"`;
               name: call.name,
               resultMetadata: call.resultMetadata as Record<string, any> | undefined,
               resultContent: call.resultContent,
-            }))
+            })),
+            fileDependencyBlocked()
           )
         : undefined;
     if (fileOperationManifest) {

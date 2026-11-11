@@ -36,7 +36,7 @@ const FORMAT_PATTERNS: Array<{ format: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'image
 const EDIT_VERB =
   /(?<!\p{L})(?:breyttu|breyta|breytið|uppfærðu|uppfæra|uppfærið|edit|modify|update|revise)(?!\p{L})/iu;
 const CREATE_VERB =
-  /(?<!\p{L})(?:búðu\s+til|búa\s+til|skrifaðu|skrifa|gerðu|gera|framleið\p{L}*|create|write|generate|make|produce|draft)(?!\p{L})/iu;
+  /(?<!\p{L})(?:bú[ðd]u(?:\s+(?:núna|nú|aftur|einnig|svo|þá|hér|líka))*\s+til|búa\s+til|skrifaðu|skrifa|gerðu|gera|framleið\p{L}*|create|write|generate|make|produce|draft)(?!\p{L})/iu;
 const ANNOTATE_ANY =
   /(?<!\p{L})(?:merktu|merkja|merkið|athugasemd\p{L}*|annotate|annotation|mark|comment)(?!\p{L})/iu;
 const MERGE_VERB = /(?<!\p{L})(?:sameina|sameinið|sameinaðu|merge|combine)(?!\p{L})/iu;
@@ -174,10 +174,34 @@ export function detectFileToolRequests(message: string, intent?: TurnIntent): Fi
       for (let index = requests.length - 1; index >= 0; index -= 1) {
         if (requests[index].tool === 'create_pdf') requests.splice(index, 1);
       }
+      // A NAMED Word document after "copy of" is the SOURCE, not a requested
+      // output: "Búðu til PDF-afrit af Word-skjalinu" must not also authorise
+      // create_docx. A pronoun ("af henni", "of it") points back at a Word
+      // report this same request asked to create, so that create stays.
+      const namesCopySource =
+        /(?<!\p{L})(?:af|of)\s+(?:the\s+)?(?:\p{L}[\p{L}\d-]*\s+){0,2}(?:word[\p{L}-]*|docx|skjal[\p{L}]*|skýrsl[\p{L}]*|report|document)(?!\p{L})/iu.test(
+          own
+        );
+      if (namesCopySource) {
+        for (let index = requests.length - 1; index >= 0; index -= 1) {
+          if (requests[index].tool === 'create_docx') requests.splice(index, 1);
+        }
+      }
     }
     add('export_docx_pdf', 'create', 'pdf', 'the operator asked for a PDF copy of a Word document');
   }
   return requests.slice(0, 5);
+}
+
+/**
+ * Is this turn a request to PRODUCE a file (not merely read one)?
+ *
+ * Used before the deterministic project-overview route: a file request that
+ * happens to mention "staðan" is still file work, and answering it with a
+ * status roll-up would skip the very operation the user asked for.
+ */
+export function isFileWorkRequest(message: string, intent?: TurnIntent): boolean {
+  return detectFileToolRequests(message, intent).some((request) => request.operation !== 'read');
 }
 
 /**
@@ -244,7 +268,7 @@ export interface FileOperationExecutedCall {
   resultContent?: string;
 }
 
-export type FileOperationStatus = 'completed' | 'failed' | 'pending';
+export type FileOperationStatus = 'completed' | 'failed' | 'pending' | 'blocked';
 
 export interface FileOperationManifestEntry {
   tool: string;
@@ -264,6 +288,8 @@ export interface FileOperationManifest {
   completed: FileOperationManifestEntry[];
   failed: FileOperationManifestEntry[];
   pending: FileOperationManifestEntry[];
+  /** A dependent operation withheld because a required earlier one did not complete. */
+  blocked: FileOperationManifestEntry[];
   artifacts: Array<{ tool: string; documentId: string; workProductId?: string; revision?: number }>;
 }
 
@@ -274,7 +300,8 @@ function stringList(value: unknown): string[] {
 
 export function buildFileOperationManifest(
   requests: readonly FileToolRequestIntent[],
-  executed: readonly FileOperationExecutedCall[]
+  executed: readonly FileOperationExecutedCall[],
+  blocked: Readonly<Record<string, string>> = {}
 ): FileOperationManifest {
   const writes = requests.filter((request) => request.operation !== 'read');
   const requested = writes.map((request) => ({
@@ -292,10 +319,19 @@ export function buildFileOperationManifest(
       format: request.format,
     };
     if (!call) {
-      entries.push({ ...base, status: 'pending', documentIds: [], outputNames: [], storedFileNames: [] });
+      const blockedReason = blocked[request.tool];
+      entries.push({
+        ...base,
+        status: blockedReason ? 'blocked' : 'pending',
+        documentIds: [],
+        outputNames: [],
+        storedFileNames: [],
+        ...(blockedReason ? { reason: blockedReason } : {}),
+      });
       continue;
     }
     const metadata = call.resultMetadata ?? {};
+    const dependencyBlocked = metadata.dependencyBlocked === true;
     const refused =
       metadata.notApplied === true ||
       metadata.isError === true ||
@@ -307,7 +343,16 @@ export function buildFileOperationManifest(
       ? stringList(metadata.outputNames)
       : stringList([metadata.outputName]);
     const storedFileNames = stringList(metadata.storedFileNames);
-    if (refused) {
+    if (dependencyBlocked) {
+      entries.push({
+        ...base,
+        status: 'blocked',
+        documentIds,
+        outputNames,
+        storedFileNames,
+        reason: String(call.resultContent ?? metadata.error ?? 'a required earlier operation did not complete'),
+      });
+    } else if (refused) {
       entries.push({
         ...base,
         status: 'failed',
@@ -335,6 +380,7 @@ export function buildFileOperationManifest(
     completed: entries.filter((entry) => entry.status === 'completed'),
     failed: entries.filter((entry) => entry.status === 'failed'),
     pending: entries.filter((entry) => entry.status === 'pending'),
+    blocked: entries.filter((entry) => entry.status === 'blocked'),
     artifacts: entries
       .filter((entry) => entry.status === 'completed' && entry.documentIds.length > 0)
       .map((entry) => ({
@@ -351,7 +397,7 @@ export function describeIncompleteFileOperations(
   manifest: FileOperationManifest,
   language: 'is' | 'en' = 'en'
 ): string {
-  const problems = [...manifest.failed, ...manifest.pending];
+  const problems = [...manifest.failed, ...manifest.blocked, ...manifest.pending];
   if (problems.length === 0) return '';
   const shortReason = (reason?: string) => {
     const text = String(reason ?? '').replace(/\s+/g, ' ').trim();
@@ -364,7 +410,9 @@ export function describeIncompleteFileOperations(
     const lines = problems.map((entry) =>
       entry.status === 'failed'
         ? `- ${entry.tool}: mistókst${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
-        : `- ${entry.tool}: ekki búið að keyra.`
+        : entry.status === 'blocked'
+          ? `- ${entry.tool}: lokað þar til undanfari klárast${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
+          : `- ${entry.tool}: ekki búið að keyra${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
     );
 
     return (
@@ -377,7 +425,9 @@ export function describeIncompleteFileOperations(
   const lines = problems.map((entry) =>
     entry.status === 'failed'
       ? `- ${entry.tool}: failed${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
-      : `- ${entry.tool}: not run.`
+      : entry.status === 'blocked'
+        ? `- ${entry.tool}: blocked until its required earlier step completes${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
+        : `- ${entry.tool}: not run${entry.reason ? ` (${shortReason(entry.reason)})` : ''}.`
   );
   return (
     `\n\n⚠️ Not every requested file was completed:\n${lines.join('\n')}\n` +

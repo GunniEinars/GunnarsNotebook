@@ -7,8 +7,14 @@
  * and the obligation, including the refusal to nag after the tool ran.
  */
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
-import { annotateFollowUpObligation, isAnnotatePdfRequest } from '../lib/atlasRuntime/fileRequest';
+import {
+  annotateFollowUpObligation,
+  isAnnotatePdfRequest,
+  isFileWorkRequest,
+} from '../lib/atlasRuntime/fileRequest';
 import { resolveChatMutationAuthority } from '../lib/atlasRuntime/chatAuthority';
 import { splitInstructionAndContent } from '../lib/jarvis/instructionBoundary';
 
@@ -65,5 +71,40 @@ describe('annotate file request', () => {
       establishedProjectContext: { projectId: 'p-1', projectName: 'Alpha' },
     });
     expect(grants.some((grant) => grant.family === 'annotate_pdf')).toBe(false);
+  });
+});
+
+describe('a file request is not a project-status read', () => {
+  it('recognises a status-worded file request as file work', () => {
+    const message =
+      'Búðu til Word-skýrslu sem heitir „Ný stöðuskýrsla“ um stöðuna: Inngangur og stutt tafla. ' +
+      'Gerðu líka PDF-afrit af henni og Excel-töflu með kostnaðarliðum. Vistaðu öll skjölin í verkefninu.';
+    expect(isFileWorkRequest(message, classifyTurn(message))).toBe(true);
+  });
+
+  it('does not treat a plain status question as file work', () => {
+    const message = 'Hver er staðan á verkefninu?';
+    expect(isFileWorkRequest(message, classifyTurn(message))).toBe(false);
+  });
+
+  it('recognises a natural continuation with an adverb between the verb and "til"', () => {
+    const now = 'Búðu núna til Word-skýrsluna og PDF-afritið sem vantaði.';
+    const again = 'Búðu aftur til sömu Excel-töfluna með sömu kostnaðarliðum.';
+    expect(isFileWorkRequest(now, classifyTurn(now))).toBe(true);
+    expect(isFileWorkRequest(again, classifyTurn(again))).toBe(true);
+  });
+
+  it('the deterministic overview route is gated on the operator file request', () => {
+    // The live defect: the overview route ran BEFORE file-work detection, so a
+    // "um stöðuna" Word/PDF/Excel request produced no file. The controller must
+    // ask the ONE file-request decision before routing.
+    const source = readFileSync(
+      join(process.cwd(), 'src/renderer/lib/agentController.ts'),
+      'utf8'
+    );
+    expect(source).toContain('!isFileWorkRequest(authorityMessage, turnIntent)');
+    // The deterministic overview replacement must also never overwrite a file
+    // turn's answer after the file tools created documents.
+    expect(source).toContain('!fileWorkWrite');
   });
 });

@@ -60,6 +60,14 @@ MAX_SLIDES = 60
 MAX_WARNINGS = 40
 MM_TO_PT = 72.0 / 25.4
 
+# An optional Office render (Word/PowerPoint -> PDF) runs in a CHILD worker with
+# its own COM apartment and a hard timeout. Measured live 2026-11-11: Office COM
+# automation can stall after several automations in one session, and the Rust
+# worker's 300 s deadline then killed the whole operation — destroying a Word
+# document that had already been generated and structurally verified. The child
+# bound keeps the deliverable and returns a truthful "rendering unavailable".
+DEFAULT_OFFICE_RENDER_TIMEOUT_SECONDS = 90
+
 PAGE_SIZES_PT = {
     "a4": (595.276, 841.890),
     "a3": (841.890, 1190.551),
@@ -217,6 +225,40 @@ def ok_result(operation, workdir, files, facts=None, checks=None, warnings=None,
 
 
 # ── Office (COM) helpers ─────────────────────────────────────────────────────
+def office_render_timeout(default=DEFAULT_OFFICE_RENDER_TIMEOUT_SECONDS):
+    """The hard bound for one optional Office render, in seconds.
+
+    Bounded by the same ceiling the Rust worker uses (300 s) so a configured
+    value can never outlive the process boundary it protects.
+    """
+    raw = os.environ.get("GUNNARS_FILE_RENDER_TIMEOUT_SECONDS", "").strip()
+    try:
+        value = int(float(raw))
+    except Exception:
+        return default
+    return value if 1 <= value <= 300 else default
+
+
+def office_render_test_stall_seconds():
+    """A TEST-ONLY stall used to simulate an unresponsive Office engine.
+
+    It is 0 by default and only ever delays, inside the isolated render child,
+    before any COM call. It lets the reliability harness prove that a hung
+    rendering stage keeps the generated document without touching a real Word
+    session.
+    """
+    raw = os.environ.get("GUNNARS_FILE_RENDER_STALL_MS", "").strip()
+    try:
+        milliseconds = int(float(raw))
+    except Exception:
+        return 0.0
+    return max(0.0, min(milliseconds, 10_000)) / 1000.0
+
+
+def _finish_render_span(started):
+    return int((time.time() - started) * 1000)
+
+
 def _ensure_com():
     try:
         import pythoncom  # type: ignore
@@ -268,6 +310,10 @@ def word_export_pdf(docx_path, pdf_path):
     try:
         import win32com.client  # type: ignore
 
+        # Test-only: simulate an unresponsive Word engine before any COM call.
+        stall = office_render_test_stall_seconds()
+        if stall:
+            time.sleep(stall)
         app = win32com.client.DispatchEx("Word.Application")
         app.Visible = False
         app.DisplayAlerts = 0
@@ -330,6 +376,10 @@ def excel_recalculate(path):
     try:
         import win32com.client  # type: ignore
 
+        # Test-only: simulate an unresponsive Excel engine before any COM call.
+        stall = office_render_test_stall_seconds()
+        if stall:
+            time.sleep(stall)
         app = win32com.client.DispatchEx("Excel.Application")
         app.Visible = False
         app.DisplayAlerts = False
@@ -1593,6 +1643,7 @@ def docx_create(workdir, sources, params, req):
     if len(blocks) > MAX_BLOCKS:
         return refuse("blocks_invalid", f"At most {MAX_BLOCKS} blocks are supported.")
     warnings = []
+    generate_started = time.time()
     doc = d["Document"]()
     _docx_apply_styles(doc, params)
     if params.get("title"):
@@ -1605,14 +1656,19 @@ def docx_create(workdir, sources, params, req):
     _docx_add_blocks(doc, blocks, sources, warnings)
     _docx_header_footer(doc, params)
     doc.save(output_path)
+    generate_ms = _finish_render_span(generate_started)
 
     required = content_tokens(blocks)
     if params.get("title"):
         required.update(tokens(str(params.get("title"))))
+    verify_started = time.time()
     _, facts, text_ok = _docx_verify(output_path, required, warnings)
-    render = {"rendered": False}
+    verify_ms = _finish_render_span(verify_started)
+    render = {"rendered": False, "state": "not_attempted", "engine": "Microsoft Word"}
     pdf_path = os.path.join(workdir, "word-render.pdf")
-    rendered_ok, render_reason = word_export_pdf(output_path, pdf_path)
+    rendered_ok, render_reason, render_state, render_ms = _isolated_docx_render(
+        workdir, output_path, pdf_path
+    )
     if rendered_ok:
         fitz = _fitz()
         pdf = fitz.open(pdf_path)
@@ -1622,6 +1678,9 @@ def docx_create(workdir, sources, params, req):
             missing = [k for k in required if found[k] < required[k]]
             render = {
                 "rendered": True,
+                "state": "rendered",
+                "engine": "Microsoft Word",
+                "elapsedMs": render_ms,
                 "pageCount": pdf.page_count,
                 "textPresent": not missing,
                 "missingTokens": missing[:20],
@@ -1630,7 +1689,35 @@ def docx_create(workdir, sources, params, req):
         finally:
             pdf.close()
     else:
-        warn(warnings, f"Word rendering unavailable: {render_reason}")
+        # The document was already written and structurally verified. A slow or
+        # hung Word engine must not destroy it: keep the DOCX and report the
+        # rendering truthfully instead of failing the whole operation.
+        render = {
+            "rendered": False,
+            "state": render_state,
+            "engine": "Microsoft Word",
+            "elapsedMs": render_ms,
+            "reason": render_reason,
+        }
+        warn(
+            warnings,
+            "Word rendering was unavailable; the document itself was generated and "
+            f"verified structurally: {render_reason}",
+        )
+    visually_verified = bool(
+        rendered_ok
+        and render.get("textPresent") is True
+        and render.get("firstPageNonBlank") is True
+    )
+    if rendered_ok and not visually_verified:
+        render["state"] = "render_verification_incomplete"
+        warn(
+            warnings,
+            "Word produced a PDF, but it did not contain every written token on a non-blank page; "
+            "the DOCX itself is structurally verified.",
+        )
+    verification_level = "visually_verified" if visually_verified else "structurally_verified"
+    timings = {"generateMs": generate_ms, "verifyMs": verify_ms, "renderMs": render_ms}
     checks = {
         "opens": True,
         "textPresent": text_ok,
@@ -1638,12 +1725,24 @@ def docx_create(workdir, sources, params, req):
         "renderedTextPresent": render.get("textPresent", None),
     }
     if not text_ok:
-        return refuse("verification_failed", "The DOCX is missing content that was written.", checks=checks, facts=facts)
+        return refuse(
+            "verification_failed",
+            "The DOCX is missing content that was written.",
+            checks=checks,
+            facts={**facts, "rendering": render, "verificationLevel": "failed", "timings": timings},
+        )
     return ok_result(
         "docx.create",
         workdir,
         [(output_path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")],
-        facts={**facts, "pageCount": render.get("pageCount"), "rendering": render, "title": str(params.get("title") or "")},
+        facts={
+            **facts,
+            "pageCount": render.get("pageCount"),
+            "rendering": render,
+            "verificationLevel": verification_level,
+            "timings": timings,
+            "title": str(params.get("title") or ""),
+        },
         checks=checks,
         warnings=warnings,
     )
@@ -1717,6 +1816,7 @@ def docx_edit(workdir, sources, params, req):
     source_hash = sha256_file(str(sources[0].get("path") or ""))
     output_path = resolve_output(workdir, req.get("outputName") or params.get("outputName"), "edited", ".docx")
     warnings = []
+    generate_started = time.time()
     doc = d["Document"](staged)
     original_text = "\n".join(p.text for p in doc.paragraphs)
     for table in doc.tables:
@@ -1766,6 +1866,7 @@ def docx_edit(workdir, sources, params, req):
         else:
             return refuse("operation_unsupported", f"Operation {index + 1} '{kind}' is not supported by this worker.")
     doc.save(output_path)
+    generate_ms = _finish_render_span(generate_started)
     required = Counter()
     for op in ops:
         if op.get("kind") == "replace_section":
@@ -1775,14 +1876,18 @@ def docx_edit(workdir, sources, params, req):
             for item in op.get("items") or []:
                 required.update(tokens(str(item)))
             required.update(tokens(" ".join(str(h) for h in (op.get("headers") or []))))
+    verify_started = time.time()
     _, facts, text_ok = _docx_verify(output_path, required, warnings)
     removed_only = removed_tokens - required
     preserved = all((original_tokens - removed_only)[k] <= tokens(_docx_all_text(output_path))[k] for k in (original_tokens - removed_only))
+    verify_ms = _finish_render_span(verify_started)
     if sha256_file(str(sources[0].get("path") or "")) != source_hash:
         return refuse("source_modified", "The source changed during processing; nothing was saved.")
-    render = {"rendered": False}
+    render = {"rendered": False, "state": "not_attempted", "engine": "Microsoft Word"}
     pdf_path = os.path.join(workdir, "word-edit-render.pdf")
-    rendered_ok, render_reason = word_export_pdf(output_path, pdf_path)
+    rendered_ok, render_reason, render_state, render_ms = _isolated_docx_render(
+        workdir, output_path, pdf_path
+    )
     if rendered_ok:
         fitz = _fitz()
         pdf = fitz.open(pdf_path)
@@ -1790,11 +1895,45 @@ def docx_edit(workdir, sources, params, req):
             text = "".join(page.get_text("text") for page in pdf)
             found = tokens(text)
             missing = [k for k in required if found[k] < required[k]]
-            render = {"rendered": True, "pageCount": pdf.page_count, "textPresent": not missing, "missingTokens": missing[:20], "firstPageNonBlank": _page_non_blank(pdf[0]) if pdf.page_count else False}
+            render = {
+                "rendered": True,
+                "state": "rendered",
+                "engine": "Microsoft Word",
+                "elapsedMs": render_ms,
+                "pageCount": pdf.page_count,
+                "textPresent": not missing,
+                "missingTokens": missing[:20],
+                "firstPageNonBlank": _page_non_blank(pdf[0]) if pdf.page_count else False,
+            }
         finally:
             pdf.close()
     else:
-        warn(warnings, f"Word rendering unavailable: {render_reason}")
+        render = {
+            "rendered": False,
+            "state": render_state,
+            "engine": "Microsoft Word",
+            "elapsedMs": render_ms,
+            "reason": render_reason,
+        }
+        warn(
+            warnings,
+            "Word rendering was unavailable; the edited document itself was generated and "
+            f"verified structurally: {render_reason}",
+        )
+    visually_verified = bool(
+        rendered_ok
+        and render.get("textPresent") is True
+        and render.get("firstPageNonBlank") is True
+    )
+    if rendered_ok and not visually_verified:
+        render["state"] = "render_verification_incomplete"
+        warn(
+            warnings,
+            "Word produced a PDF, but it did not contain every edited token on a non-blank page; "
+            "the DOCX itself is structurally verified.",
+        )
+    verification_level = "visually_verified" if visually_verified else "structurally_verified"
+    timings = {"generateMs": generate_ms, "verifyMs": verify_ms, "renderMs": render_ms}
     checks = {
         "opens": True,
         "textPresent": text_ok,
@@ -1804,12 +1943,19 @@ def docx_edit(workdir, sources, params, req):
         "renderedTextPresent": render.get("textPresent", None),
     }
     if not text_ok or not preserved:
-        return refuse("verification_failed", "The edited DOCX failed verification: " + ", ".join(k for k, v in checks.items() if v is False), checks=checks, facts=facts)
+        return refuse("verification_failed", "The edited DOCX failed verification: " + ", ".join(k for k, v in checks.items() if v is False), checks=checks, facts={**facts, "rendering": render, "verificationLevel": "failed", "timings": timings})
     return ok_result(
         "docx.edit",
         workdir,
         [(output_path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")],
-        facts={**facts, "pageCount": render.get("pageCount"), "rendering": render, "operations": [str(op.get("kind")) for op in ops]},
+        facts={
+            **facts,
+            "pageCount": render.get("pageCount"),
+            "rendering": render,
+            "verificationLevel": verification_level,
+            "timings": timings,
+            "operations": [str(op.get("kind")) for op in ops],
+        },
         checks=checks,
         warnings=warnings,
         source_hashes={str(sources[0].get("documentId") or "source"): source_hash},
@@ -1850,22 +1996,55 @@ def docx_to_pdf(workdir, sources, params, req):
     staged, code, reason = stage_source(workdir, sources[0], 0, ".docx")
     if staged is None:
         return refuse(code, reason)
+    source_hash = sha256_file(staged)
+    source_document_id = str(sources[0].get("documentId") or "source")
     output_path = resolve_output(workdir, req.get("outputName") or params.get("outputName"), "document", ".pdf")
-    ok, error = word_export_pdf(staged, output_path)
+    # The conversion IS the deliverable, so a hung Word engine is a bounded
+    # failure here rather than a 300 s operation. The child is stopped; nothing
+    # unrelated is touched.
+    ok, error, render_state, render_ms = _isolated_office_render(
+        "docx.render", workdir, staged, output_path, office_render_timeout()
+    )
     if not ok:
-        return refuse("render_unavailable", f"Word is required to export a DOCX to PDF and is unavailable: {error}")
+        rendering = {
+            "engine": "Microsoft Word",
+            "state": render_state,
+            "elapsedMs": render_ms,
+            "reason": error,
+        }
+        return refuse(
+            "render_unavailable",
+            f"Word is required to export a DOCX to PDF and did not complete: {error}",
+            checks={"rendered": False, "renderState": render_state},
+            facts={"rendering": rendering},
+        )
     fitz = _fitz()
     pdf = fitz.open(output_path)
     try:
-        checks = {"rendered": True, "pageCount": pdf.page_count, "nonBlank": _page_non_blank(pdf[0]) if pdf.page_count else False}
+        checks = {
+            "rendered": True,
+            "renderState": "rendered",
+            "pageCount": pdf.page_count,
+            "nonBlank": _page_non_blank(pdf[0]) if pdf.page_count else False,
+        }
         if not checks["nonBlank"]:
             return refuse("verification_failed", "The rendered PDF is blank.", checks=checks)
         return ok_result(
             "docx.to_pdf",
             workdir,
             [(output_path, "application/pdf")],
-            facts={"pageCount": pdf.page_count, "renderingEngine": "Microsoft Word"},
+            facts={
+                "pageCount": pdf.page_count,
+                "renderingEngine": "Microsoft Word",
+                "rendering": {
+                    "engine": "Microsoft Word",
+                    "state": "rendered",
+                    "elapsedMs": render_ms,
+                },
+                "sourceSha256": source_hash,
+            },
             checks=checks,
+            source_hashes={source_document_id: source_hash},
         )
     finally:
         pdf.close()
@@ -2027,7 +2206,18 @@ def _xlsx_finish(workdir, output_path, operation, facts, checks, warnings):
     if invalid:
         return refuse("formula_invalid", "A formula references an invalid cell; nothing was saved.", checks=checks, facts=facts, warnings=warnings)
     computed, errors, recalculation_engine = {}, [], None
-    ok_recalc, computed, errors, reason = excel_recalculate(output_path)
+    recalculate_started = time.time()
+    ok_recalc, computed, errors, reason, recalc_state, recalc_ms = _isolated_excel_recalculate(
+        output_path, office_render_timeout()
+    )
+    facts["timings"] = {**(facts.get("timings") or {}), "recalculateMs": recalc_ms}
+    facts["recalculation"] = {
+        "engine": "Microsoft Excel",
+        "state": recalc_state,
+        "elapsedMs": recalc_ms,
+        **({"reason": reason} if reason else {}),
+    }
+    facts["verificationLevel"] = "recalculated" if ok_recalc else "structurally_verified"
     if ok_recalc:
         recalculation_engine = "Microsoft Excel"
         facts["calculationEngine"] = recalculation_engine
@@ -2039,7 +2229,7 @@ def _xlsx_finish(workdir, output_path, operation, facts, checks, warnings):
     else:
         facts["calculationEngine"] = "excel_required"
         checks["recalculated"] = False
-        warn(warnings, f"Excel recalculation unavailable ({reason}); formulas are stored uncalculated and open in Excel.")
+        warn(warnings, f"Excel recalculation was unavailable ({reason}); the workbook was kept and its formulas open in Excel.")
     return ok_result(
         operation,
         workdir,
@@ -2048,6 +2238,24 @@ def _xlsx_finish(workdir, output_path, operation, facts, checks, warnings):
         checks=checks,
         warnings=warnings,
     )
+
+
+def xlsx_recalculate(workdir, sources, params, req):
+    """Internal bounded operation: recalculate a workbook in the child."""
+    if not sources:
+        return refuse("source_required", "A workbook is required.")
+    source_path = str(sources[0].get("path") or "")
+    ok, computed, errors, reason = excel_recalculate(source_path)
+    if not ok:
+        return refuse("recalculate_unavailable", reason or "Excel did not recalculate the workbook.")
+    return {
+        "ok": True,
+        "operation": "xlsx.recalculate",
+        "files": [],
+        "facts": {"computed": computed, "errors": errors},
+        "checks": {"recalculated": True},
+        "warnings": [],
+    }
 
 
 def xlsx_create(workdir, sources, params, req):
@@ -2257,6 +2465,164 @@ def _pptx_add_table(slide, spec, left, top, width, height):
     return shape
 
 
+def _terminate_render_child(proc):
+    """Stop ONLY the isolated render child we started.
+
+    Never enumerates or terminates Word/Excel/PowerPoint processes: a user's
+    open Office session is not ours to touch. The child used DispatchEx, so any
+    automation instance it created belongs to that child's own COM apartment.
+    """
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.communicate(timeout=10)
+    except Exception:
+        pass
+
+
+def _run_isolated_worker(request, timeout_seconds):
+    """Run ONE request in a child worker, bounded by a hard timeout.
+
+    Returns (result_or_none, reason, state, elapsed_ms).
+    """
+    if getattr(sys, "frozen", False):
+        command = [sys.executable]
+    else:
+        command = [sys.executable, os.path.abspath(__file__)]
+    started = time.time()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        out, err = proc.communicate(
+            input=json.dumps(request).encode("utf-8"), timeout=timeout_seconds
+        )
+    except subprocess.TimeoutExpired:
+        _terminate_render_child(proc)
+        return (
+            None,
+            f"Office rendering exceeded {timeout_seconds}s and was stopped; the generated file was kept.",
+            "render_timeout",
+            _finish_render_span(started),
+        )
+    except Exception as exc:  # noqa: BLE001
+        _terminate_render_child(proc)
+        return (
+            None,
+            f"The isolated renderer could not run: {type(exc).__name__}: {exc}",
+            "render_unavailable",
+            _finish_render_span(started),
+        )
+    elapsed_ms = _finish_render_span(started)
+    text = (out or b"").decode("utf-8", "replace").strip()
+    line = next(
+        (candidate for candidate in reversed(text.splitlines()) if candidate.strip().startswith("{")),
+        "",
+    )
+    if not line:
+        detail = (err or b"").decode("utf-8", "replace").strip()[:300]
+        return (
+            None,
+            "the isolated renderer returned no result" + (f": {detail}" if detail else ""),
+            "render_failed",
+            elapsed_ms,
+        )
+    try:
+        result = json.loads(line)
+    except Exception:
+        return (None, "the isolated renderer returned unreadable JSON", "render_failed", elapsed_ms)
+    return (result, None, "parsed", elapsed_ms)
+
+
+def _isolated_office_render(operation, workdir, source_path, pdf_path, timeout_seconds):
+    """Run ONE Office render in a child worker, bounded by a hard timeout.
+
+    Returns (ok, reason, state, elapsed_ms) where state is one of
+    rendered | render_timeout | render_unavailable | render_failed.
+
+    The child has its own COM apartment. If it stalls, only that child is
+    stopped; the caller keeps whatever it already generated.
+    """
+    request = {
+        "operation": operation,
+        "workDir": workdir,
+        "sources": [
+            {
+                "path": source_path,
+                "name": os.path.basename(source_path),
+                "documentId": "render",
+            }
+        ],
+        "params": {"outputPath": pdf_path},
+    }
+    result, reason, state, elapsed_ms = _run_isolated_worker(request, timeout_seconds)
+    if result is None:
+        return (False, reason, state, elapsed_ms)
+    if result.get("ok") and os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 0:
+        return (True, None, "rendered", elapsed_ms)
+    return (
+        False,
+        str(result.get("reason") or "the isolated renderer failed"),
+        "render_failed",
+        elapsed_ms,
+    )
+
+
+def _isolated_excel_recalculate(path, timeout_seconds):
+    """Recalculate a workbook in a child worker.
+
+    Returns (ok, computed, errors, reason, state, elapsed_ms). The child has its
+    own COM apartment and a hard timeout; a hung Excel never destroys the .xlsx.
+    """
+    request = {
+        "operation": "xlsx.recalculate",
+        "workDir": os.path.dirname(os.path.abspath(path)) or ".",
+        "sources": [
+            {
+                "path": path,
+                "name": os.path.basename(path),
+                "documentId": "recalculate",
+            }
+        ],
+        "params": {},
+    }
+    result, reason, state, elapsed_ms = _run_isolated_worker(request, timeout_seconds)
+    if result is None:
+        return (False, {}, [], reason, state, elapsed_ms)
+    if result.get("ok"):
+        facts = result.get("facts") or {}
+        return (
+            True,
+            facts.get("computed") or {},
+            facts.get("errors") or [],
+            None,
+            "recalculated",
+            elapsed_ms,
+        )
+    return (
+        False,
+        {},
+        [],
+        str(result.get("reason") or "Excel did not recalculate the workbook."),
+        "render_failed",
+        elapsed_ms,
+    )
+
+
+def _isolated_docx_render(workdir, docx_path, pdf_path, timeout_seconds=None):
+    timeout = timeout_seconds or office_render_timeout()
+    return _isolated_office_render("docx.render", workdir, docx_path, pdf_path, timeout)
+
+
 def _isolated_pptx_render(workdir, pptx_path, pdf_path, timeout_seconds=90):
     """Render a presentation in a CHILD worker so a hung PowerPoint COM call
     cannot take the deliverable down with it.
@@ -2267,36 +2633,10 @@ def _isolated_pptx_render(workdir, pptx_path, pdf_path, timeout_seconds=90):
     hard timeout; if it fails or times out the deck is still structurally
     verified by python-pptx and the result says rendering was unavailable.
     """
-    request = {
-        "operation": "pptx.render",
-        "workDir": workdir,
-        "sources": [{"path": pptx_path, "name": os.path.basename(pptx_path), "documentId": "render"}],
-        "params": {"outputPath": pdf_path},
-    }
-    if getattr(sys, "frozen", False):
-        command = [sys.executable]
-    else:
-        command = [sys.executable, os.path.abspath(__file__)]
-    try:
-        proc = subprocess.run(
-            command,
-            input=json.dumps(request).encode("utf-8"),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout_seconds,
-        )
-        out = proc.stdout.decode("utf-8", "replace").strip()
-        line = next((line for line in reversed(out.splitlines()) if line.strip().startswith("{")), "")
-        if not line:
-            return False, "the isolated renderer returned no result"
-        result = json.loads(line)
-        if result.get("ok") and os.path.isfile(pdf_path):
-            return True, None
-        return False, str(result.get("reason") or "the isolated renderer failed")
-    except subprocess.TimeoutExpired:
-        return False, f"visual rendering exceeded {timeout_seconds}s (PowerPoint did not respond)"
-    except Exception as exc:  # noqa: BLE001
-        return False, f"{type(exc).__name__}: {exc}"
+    ok, reason, _state, _elapsed = _isolated_office_render(
+        "pptx.render", workdir, pptx_path, pdf_path, timeout_seconds
+    )
+    return ok, reason
 
 
 def pptx_render(workdir, sources, params, req):
@@ -2315,6 +2655,26 @@ def pptx_render(workdir, sources, params, req):
     if not ok:
         return refuse("render_unavailable", reason or "PowerPoint rendering failed.")
     return {"ok": True, "operation": "pptx.render", "files": [], "facts": {"pageCount": 0}, "checks": {"rendered": True}, "warnings": []}
+
+
+def docx_render(workdir, sources, params, req):
+    """Internal bounded operation: Word -> PDF for ONE file, in the child."""
+    if not sources:
+        return refuse("source_required", "A Word document is required.")
+    source_path = str(sources[0].get("path") or "")
+    output_path = str(params.get("outputPath") or "").strip()
+    if not output_path:
+        output_path = os.path.join(workdir, "word-render.pdf")
+    root = os.path.realpath(workdir)
+    target = os.path.realpath(output_path)
+    if not (target == root or target.startswith(root + os.sep)):
+        return refuse("unsafe_path", "The render target must stay inside the worker directory.")
+    ok, reason = word_export_pdf(source_path, output_path)
+    if not ok:
+        return refuse("render_unavailable", reason or "Word rendering failed.")
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) <= 0:
+        return refuse("render_unavailable", "Word did not produce a PDF.")
+    return {"ok": True, "operation": "docx.render", "files": [], "facts": {}, "checks": {"rendered": True}, "warnings": []}
 
 
 def pptx_create(workdir, sources, params, req):
@@ -3225,7 +3585,9 @@ OPERATIONS = {
     "docx.create": docx_create,
     "docx.edit": docx_edit,
     "docx.to_pdf": docx_to_pdf,
+    "docx.render": docx_render,
     "xlsx.create": xlsx_create,
+    "xlsx.recalculate": xlsx_recalculate,
     "xlsx.edit": xlsx_edit,
     "pptx.create": pptx_create,
     "pptx.render": pptx_render,

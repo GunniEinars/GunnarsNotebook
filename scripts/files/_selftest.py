@@ -19,7 +19,7 @@ WORKER_EXE = os.environ.get("GNN_WORKER_EXE", "").strip()
 import fitz
 from PIL import Image, ImageDraw
 from docx import Document
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from pptx import Presentation
 
 
@@ -69,7 +69,7 @@ def make_pptx(path):
     prs.save(path)
 
 
-def run(op, sources, params=None, output_name=None, workdir=None):
+def run(op, sources, params=None, output_name=None, workdir=None, extra_env=None):
     wd = workdir or tempfile.mkdtemp(prefix="gn-file-selftest-")
     req = {
         "operation": op,
@@ -79,6 +79,10 @@ def run(op, sources, params=None, output_name=None, workdir=None):
         "outputName": output_name,
     }
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    env.pop("GUNNARS_FILE_RENDER_STALL_MS", None)
+    env.pop("GUNNARS_FILE_RENDER_TIMEOUT_SECONDS", None)
+    if extra_env:
+        env.update({str(k): str(v) for k, v in extra_env.items()})
     command = [WORKER_EXE] if WORKER_EXE else [sys.executable, WORKER]
     proc = subprocess.run(command, input=json.dumps(req, ensure_ascii=False).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300, env=env)
     out = proc.stdout.decode("utf-8", "replace").strip()
@@ -163,6 +167,34 @@ def main():
     if r.get("ok"):
         print("  docx render:", json.dumps(r["facts"].get("rendering"), ensure_ascii=False))
         check("docx.create rendered", r["facts"].get("rendering", {}).get("rendered") is True, str(r["facts"].get("rendering")))
+        check("docx.create timings", isinstance(r["facts"].get("timings"), dict) and r["facts"]["timings"].get("renderMs") is not None, str(r["facts"].get("timings")))
+
+    # Controlled Office failure: the isolated render child is told to stall, and
+    # the parent's render bound is 1 s. A hung Word engine must NOT destroy the
+    # document that was already generated and structurally verified.
+    r, wd = run("docx.create", [], {"title": "Stöðuskýrsla", "blocks": [
+        {"type": "paragraph", "text": "Þetta efni á að varðveitast þótt Word hangi."},
+    ]}, "Hung render.docx", extra_env={
+        "GUNNARS_FILE_RENDER_STALL_MS": 5000,
+        "GUNNARS_FILE_RENDER_TIMEOUT_SECONDS": 1,
+    })
+    check("docx.create survives a hung render", r.get("ok") is True and bool(r.get("files")), json.dumps(r, ensure_ascii=False)[:600])
+    if r.get("ok"):
+        check("hung render is not visual success", r["facts"].get("rendering", {}).get("rendered") is False, str(r["facts"].get("rendering")))
+        check("hung render is classified", r["facts"].get("rendering", {}).get("state") in ("render_timeout", "render_failed"), str(r["facts"].get("rendering")))
+        check("hung render keeps structural verification", r["facts"].get("verificationLevel") == "structurally_verified", str(r["facts"].get("verificationLevel")))
+        out = os.path.join(wd, r["files"][0]["name"])
+        check("hung render kept a real docx", os.path.isfile(out) and os.path.getsize(out) > 0)
+        doc = Document(out)
+        check("hung render docx opens", len(doc.paragraphs) >= 1)
+
+    # A DOCX->PDF export cannot succeed without Word. It must fail in a BOUNDED
+    # way (the child is stopped) rather than hold the whole worker for 300 s.
+    r, wd = run("docx.to_pdf", [docx], {}, "should-not-exist.pdf", extra_env={
+        "GUNNARS_FILE_RENDER_STALL_MS": 5000,
+        "GUNNARS_FILE_RENDER_TIMEOUT_SECONDS": 1,
+    })
+    check("docx.to_pdf times out bounded", r.get("ok") is False and r.get("code") == "render_unavailable", json.dumps(r, ensure_ascii=False)[:600])
 
     r, wd = run("docx.edit", [docx], {"ops": [
         {"kind": "append_heading", "level": 2, "text": "Nýr kafli"},
@@ -186,6 +218,27 @@ def main():
         check("xlsx.create recalculated", r["checks"].get("recalculated") is True, str(r.get("warnings")))
         check("xlsx.create total", str(r["facts"].get("calculatedSamples", {}).get("Kostnaðaráætlun!D4")) in ("440000", "440000.0"), str(r["facts"].get("calculatedSamples")))
 
+    # Controlled Excel hang: the workbook must survive exactly like the DOCX.
+    r2, wd2 = run("xlsx.create", [], {"title": "Kostnaður", "sheets": [
+        {"name": "Kostnaður", "rows": [
+            ["Verkþáttur", "Magn", "Einingaverð", "Samtals"],
+            ["Steypa", 12, 25000, "=B2*C2"],
+            ["Samtals", None, None, "=SUM(D2:D3)"],
+        ]},
+    ]}, "Hung excel.xlsx", extra_env={
+        "GUNNARS_FILE_RENDER_STALL_MS": 5000,
+        "GUNNARS_FILE_RENDER_TIMEOUT_SECONDS": 1,
+    })
+    check("xlsx.create survives a hung Excel", r2.get("ok") is True and bool(r2.get("files")), json.dumps(r2, ensure_ascii=False)[:600])
+    if r2.get("ok"):
+        check("hung Excel is not false recalculation", r2["checks"].get("recalculated") is False, str(r2.get("checks")))
+        check("hung Excel keeps structural verification", r2["facts"].get("verificationLevel") == "structurally_verified", str(r2["facts"].get("verificationLevel")))
+        check("hung Excel is classified", r2["facts"].get("recalculation", {}).get("state") in ("render_timeout", "render_failed"), str(r2["facts"].get("recalculation")))
+        out2 = os.path.join(wd2, r2["files"][0]["name"])
+        check("hung Excel kept a real xlsx", os.path.isfile(out2) and os.path.getsize(out2) > 0)
+        wb2 = load_workbook(out2)
+        check("hung Excel workbook opens", wb2.active is not None)
+
     r, wd = run("xlsx.edit", [xlsx], {"ops": [
         {"kind": "set_cells", "sheet": "Verkþættir", "cells": [{"ref": "B2", "value": 15}]},
         {"kind": "append_rows", "sheet": "Verkþættir", "rows": [["Vinna", 10, 12000, "=B5*C5"]]},
@@ -206,7 +259,7 @@ def main():
     r, wd = run("image.edit", [img], {"operations": [
         {"kind": "resize", "width": 640, "height": 480},
         {"kind": "annotate", "annotations": [{"kind": "rect", "x": 40, "y": 40, "width": 200, "height": 120, "color": "#C00000", "text": "ATH"}]},
-        {"kind": "text", "x": 30, "y": 500, "text": "Merkt af ONE ATLAS", "fontSize": 28},
+        {"kind": "text", "x": 30, "y": 430, "text": "Merkt af ONE ATLAS", "fontSize": 28},
     ]}, "annotated.png")
     check("image.edit", r.get("ok") and r["checks"]["width"] == 640, r.get("reason", ""))
 

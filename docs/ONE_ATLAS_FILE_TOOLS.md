@@ -282,6 +282,92 @@ whole request as successful.
   smoke **36/36**, artifact-version integrity **17/17** across a restart, full renderer
   **9,761 passed / 0 failed**, Rust **848 passed / 0 failed / 13 ignored**, production DB unchanged.
 
+## 3.79.46-rc.1 — DOCX/Excel render reliability and PDF source provenance (2026-11-11)
+
+A genuine DeepSeek Direct compound turn hit the 300 s worker deadline inside `create_docx`; the
+whole operation failed after the DOCX had already been generated, and the subsequent PDF export
+was not bound to any newly produced Word document. This increment closes that class.
+
+### The render stage is the long stage, and it is now bounded
+
+Measured on the packaged worker: `docx.create` generation ~40–60 ms, structural verification
+~40 ms, Word render 6–13 s (and 40.9 s in one loaded live turn). `docx.edit` is the same. The
+render ran **in the worker process** with no bound; the Rust 300 s deadline was the only limit, so
+a hung Word killed the worker and discarded a valid DOCX. Word renders (`docx.create` / `docx.edit`
+/ `docx.to_pdf`) and Excel recalculation (`xlsx.create` / `xlsx.edit`) now run in a **child
+worker** with its own COM apartment and a hard `office_render_timeout()` (default 90 s, capped by
+the 300 s process ceiling). Only that child is stopped; no user Word/Excel session is enumerated or
+killed.
+
+- A generated, structurally verified DOCX is returned even when rendering times out or is
+  unavailable: `verificationLevel: "structurally_verified"`, `rendering.state:
+  "render_timeout" | "render_failed"`, and a warning. It is **never** labelled visually verified.
+- A workbook is returned even when Excel cannot recalculate: `verificationLevel:
+  "structurally_verified"`, `recalculation.state`, `checks.recalculated: false`. Formulas stay
+  stored and open in Excel; the app never invents a cached value.
+- `docx.to_pdf` is a deliverable, not optional: a timed-out Word render refuses bounded with
+  `render_unavailable` instead of holding the worker for five minutes.
+- Stage timings are recorded: `facts.timings.generateMs/verifyMs/renderMs` for Word and
+  `facts.timings.recalculateMs` for Excel, plus `facts.rendering` / `facts.recalculation`.
+- The result facts distinguish **failed generation**, **created and structurally verified**, and
+  **visually verified**; the chat renders the structural state without calling it invalid.
+
+### A dependent PDF is bound to the Word document this turn produced
+
+`export_docx_pdf` is app-bound when the operator asked for a new Word document and a PDF copy of
+it. The executor takes the produced DOCX from **applied tool results** (never model prose),
+overrides the model's source with that document id, and requires the worker's `sourceSha256` to
+equal the created DOCX's SHA-256. The relationship is persisted on the filed PDF row:
+`sourceDocumentIds`, `sourceSha256`, and `sourceProvenance {sourceDocumentId, dependencyTool,
+boundByApp}`. A matching display name is never accepted as provenance.
+
+If the Word document was not produced, the PDF is **blocked**, not exported from an older
+same-name document. The manifest gained a `blocked` state, and the notice names it. A single
+request to export an existing Word document is unchanged and needs no dependency.
+
+### Three truthfulness defects found while closing it
+
+- A status-worded file request (`… um stöðuna …`) was answered by the deterministic project-overview
+  route **before** file detection, so no file tool ran. The overview route is now gated on
+  `isFileWorkRequest(...)`.
+- After files were created, the deterministic overview replaced the answer with the read-only text
+  "AÐEINS LESIÐ: engu var breytt". The replacement is now gated on `!fileWorkWrite`, so a file turn
+  keeps its composed answer and verified confirmations.
+- A continuation phrased "Búðu **núna** til …" / "Búðu **aftur** til …" was not recognised as a
+  create request; the verb pattern now allows an adverb between "búðu" and "til".
+- A refused dependent export now carries the worker's own cause into the manifest instead of the
+  generic "the operation was refused".
+
+### Verification for this increment
+
+- Packaged worker self-test: **all formats pass**, plus a controlled hung Word render and a
+  controlled hung Excel recalculation. In both cases the file is kept, the verification level is
+  structural, and the render stage is classified — in ~1 s with a 1 s bound.
+- Deterministic native harness (`.e2e-tauri/one-atlas-file-reliability.mjs`, real app + real
+  worker + fake model): **25/25** — Phase A stalled Word (DOCX survives, PDF fails bounded, Excel
+  completes), Phase B deliberately failed DOCX with an older same-name file (PDF blocked, older
+  file byte-identical), Phase C continuation (Word reused exactly once, missing PDF created and
+  bound by id + hash, completed Excel not duplicated), Phase D identical replay (no duplicate
+  document, no duplicate Work Product revision). Production DB byte-identical.
+- Genuine DeepSeek Direct live file matrix: **46/46**, including the first-turn Word+PDF+Excel
+  request with `boundByApp`, matching source hash, a visually verified Word document, restart
+  persistence, and no production change.
+- Native smoke passed on the built binary.
+- Full renderer suite **9,773 passed / 25 skipped / 0 failed**; `tsc` 0; ESLint 0 errors;
+  `lint:ps1` 19 clean.
+- Candidate `3.79.46-rc.1` is built and **not installed**.
+
+### Current limitations after this increment
+
+- The packaged worker is the final modified artifact; the earlier 3.79.45 worker does not contain
+  these changes.
+- A hung Office render still consumes the bounded window (default 90 s; a test override can lower
+  it). It cannot be interrupted earlier without killing the child, which is what the bound does.
+- An Office automation instance created by a killed child may take time to exit; the app never
+  enumerates or kills Word/Excel, so unrelated user sessions are untouched.
+- The live model remains variable: one live run answered a file request in prose and truthfully
+  created nothing; the deterministic harness is the repeatable proof of the failure paths.
+
 ## Limitations
 
 - PowerPoint visual rendering can be slow or unavailable in a loaded Office session. The deck is
