@@ -1,0 +1,519 @@
+{
+  "kind": "one-atlas-proposal-review",
+  "startedAt": "2026-11-12T18:47:19.777Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_proposal_review_22552_1794509239777",
+  "sourceDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_email_project_30316_1794501811467\\database\\gunnars.db",
+  "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+  "projectName": "G9 - Ölgerðin",
+  "provider": "none — the panel makes no model or mailbox call",
+  "audit": "C:\\Users\\goe\\Build\\GunnarsNotebook\\docs\\acceptance-evidence\\2026-11-12-email-project-workflow\\proposal-audit-55.json",
+  "checks": [
+    {
+      "name": "reset: the audited 55 proposals are pending",
+      "ok": true,
+      "detail": "55 proposals"
+    },
+    {
+      "name": "reset: the 44 created tasks and 11 created risks were removed",
+      "ok": true,
+      "detail": "tasks=34 risks=1"
+    },
+    {
+      "name": "audit: all 55 proposals map to a decision",
+      "ok": true,
+      "detail": "reject=21 keep=34"
+    },
+    {
+      "name": "audit: the final justified set is 34",
+      "ok": true,
+      "detail": "34"
+    },
+    {
+      "name": "audit: the removed set is 21",
+      "ok": true,
+      "detail": "21"
+    },
+    {
+      "name": "review: every pending proposal is a visible card",
+      "ok": true,
+      "detail": "55 cards"
+    },
+    {
+      "name": "review: approve-all, defer-all and reject-all are present together",
+      "ok": true,
+      "detail": "groups=1"
+    },
+    {
+      "name": "review: duplicate/stale signals are visible",
+      "ok": true,
+      "detail": "similar=11 later=36 existing=6"
+    },
+    {
+      "name": "review: group reject asks for confirmation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "defer: Uppfæra opnun 1 í lágmarkshæð 3.600 mm is deferred",
+      "ok": true,
+      "detail": "prop_1794501873284_d02a08985ab341b98e1288f55736bc6d"
+    },
+    {
+      "name": "defer: Skoða opnanir milli vöruhúss og pöllunarsvæðis is deferred",
+      "ok": true,
+      "detail": "prop_1794501873306_84f0f38fc18e4e768c0fcd629def1464"
+    },
+    {
+      "name": "restore: Uppfæra opnun 1 í lágmarkshæð 3.600 mm is pending again",
+      "ok": true,
+      "detail": "prop_1794501873284_d02a08985ab341b98e1288f55736bc6d"
+    },
+    {
+      "name": "restore: Skoða opnanir milli vöruhúss og pöllunarsvæðis is pending again",
+      "ok": true,
+      "detail": "prop_1794501873306_84f0f38fc18e4e768c0fcd629def1464"
+    },
+    {
+      "name": "reject: Uppfæra opnun 1 í lágmarkshæð 3.600 mm was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501873284_d02a08985ab341b98e1288f55736bc6d"
+    },
+    {
+      "name": "reject: Skoða opnanir milli vöruhúss og pöllunarsvæðis was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501873306_84f0f38fc18e4e768c0fcd629def1464"
+    },
+    {
+      "name": "reject: Svara hvort neyðarsturta þurfi í vélarsal G9 og hvar hún eig was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501876792_06a93903f4dd4d24881a1eb10c60f6a2"
+    },
+    {
+      "name": "reject: Svara tilgangi hurðar milli 9B og G9 was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501876808_84a1dbf7f78f4346ad9736d6d45a0ae7"
+    },
+    {
+      "name": "reject: Snobb-brúin hangir á miðsúlunni í létta veggnum was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501893211_b13f876287044b27973e143dacb1fa1b"
+    },
+    {
+      "name": "reject: Krones review of escape route memo was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501908772_fcb6bc92211c4987b1c78ad5066eecbb"
+    },
+    {
+      "name": "reject: Senda Securitas DWG-grunna arkitekts was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501925182_74355b4357fe4157aeedd5b0a7726284"
+    },
+    {
+      "name": "reject: Halda hönnunarfund Verkís og Securitas was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501925200_e1ee721cd62148b790b773c27f502bce"
+    },
+    {
+      "name": "reject: Hönnun reyksogskerfis stöðvast vegna skorts á grunni was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501925227_456d291a45e548979ec2e5aa3f7aa290"
+    },
+    {
+      "name": "reject: Athuga framboð á HEA280 8510mm hjá birgjum was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501937901_3fefc008f1f2410b8c8685ec53d1bfcd"
+    },
+    {
+      "name": "reject: Innmæling á eldri tengingu was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794501980707_6b7cc8c4b93440a5bb3ec3f95e33cc54"
+    },
+    {
+      "name": "reject: Taka snúning á niðurrifsgögnum og skilgreina framsetningu fy was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502057365_9ebfc7fb40cb4bb799afbbe426b0a310"
+    },
+    {
+      "name": "reject: Fundur í Ölgerð um einföldun niðurrifsgagna was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502062710_f6cd6ebc262242f1ac559aec8b4e0fb4"
+    },
+    {
+      "name": "reject: Staðfesta móttöku DroneDeploy-pósts was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502082667_566d5541008a4ec485487e34ed2e9c75"
+    },
+    {
+      "name": "reject: Veita Verkís aðgang að DroneDeploy was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502082710_1da548a416fd4464b2cae62a3e3a958a"
+    },
+    {
+      "name": "reject: Senda Rönning fyrirspurn um samanburðartilboð í sambærilega  was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502116586_3f2dd5557f0b47b2b05a271a636ffbd5"
+    },
+    {
+      "name": "reject: Panta fyrsta skammt af rörum í forgang was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502119505_c53da21df2584721bbdf51d57cc0e5aa"
+    },
+    {
+      "name": "reject: Kanna verð á sambærilegum lömpum hjá Rönning was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502124416_533402a29ee5488288954e439069bd6d"
+    },
+    {
+      "name": "reject: Senda Ronning fyrirspurn um sambærilega lampa was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502127189_695a597f240a4677a20d9b4c72dfd5ea"
+    },
+    {
+      "name": "reject: Teams-fundur með Krones um opanir (28. október) was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502134419_7df660f3b7a54da69f5fb526e25267a1"
+    },
+    {
+      "name": "reject: Misræmi milli skissu Verkís og útlits Krones was rejected without a write",
+      "ok": true,
+      "detail": "prop_1794502134463_65f0a0aa4075417e89c7e750a3a74926"
+    },
+    {
+      "name": "reject: exactly the 21 removed proposals are denied",
+      "ok": true,
+      "detail": "21 denied"
+    },
+    {
+      "name": "approve: exactly the 34 justified proposals remain pending",
+      "ok": true,
+      "detail": "34 pending"
+    },
+    {
+      "name": "approve: the reviewed set was applied and the queue is empty",
+      "ok": true,
+      "detail": "0 pending"
+    },
+    {
+      "name": "approve: 34 applied, 21 denied, none deferred or failed",
+      "ok": true,
+      "detail": "{\"pending\":0,\"denied\":21,\"deferred\":0,\"applied\":34,\"failed\":0,\"expired\":0}"
+    },
+    {
+      "name": "read-back: every approved proposal has its stored row",
+      "ok": true,
+      "detail": "tasks=26 risks=8 missing=0"
+    },
+    {
+      "name": "read-back: exactly 34 new rows were created",
+      "ok": true,
+      "detail": "34"
+    },
+    {
+      "name": "isolation: no other project changed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e -> 4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e"
+    }
+  ],
+  "removed": [
+    {
+      "title": "Uppfæra opnun 1 í lágmarkshæð 3.600 mm",
+      "reasonCode": "duplicate_existing",
+      "reason": "The same action already exists as open task 8f2a260a \"[ÁRÍÐANDI] V02 - Uppfæra op 1 á teikningum: hæð 3100→3600mm (Krones staðfesti)\". The 6 Oct email is already acted on; update/link that row, do not create a second task."
+    },
+    {
+      "title": "Skoða opnanir milli vöruhúss og pöllunarsvæðis",
+      "reasonCode": "duplicate_existing",
+      "reason": "The same follow-up already exists as open task 8da5e657 \"Fylgja eftir loforði Magdalenu um op milli vöruhúss og vörubrettasvæðis\"."
+    },
+    {
+      "title": "Svara hvort neyðarsturta þurfi í vélarsal G9 og hvar hún eigi að vera",
+      "reasonCode": "stale_answered",
+      "reason": "Jón Sindri answered the question on 17 Oct (emergency shower IS required in G9 because of the CIP system, near the CIP station); Guðmundur acknowledged and said he would place it on 19 Oct. The 16 Oct question is superseded."
+    },
+    {
+      "title": "Svara tilgangi hurðar milli 9B og G9",
+      "reasonCode": "stale_answered",
+      "reason": "Jón Sindri answered on 17 Oct: the door between G9 and G9b is a service door for the line, not an emergency exit; Guðmundur confirmed the existing emergency-exit proposal on 19 Oct."
+    },
+    {
+      "title": "Snobb-brúin hangir á miðsúlunni í létta veggnum",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same underlying structural uncertainty as P08 (columns under the footbridge); P06 is the specific fact (\"snobb-brúin hangs on the middle column\"), P08 is the risk. Keep one risk: P08."
+    },
+    {
+      "title": "Krones review of escape route memo",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same follow-up as P10: Krones’s review and the meeting are two steps of one action. P09 is Krones’s external action; keep the owner’s actionable step P10."
+    },
+    {
+      "title": "Senda Securitas DWG-grunna arkitekts",
+      "reasonCode": "completed_superseded",
+      "reason": "The 29 Oct plan was to send the architect DWG and then hold a design meeting. The 12 Nov Securitas meeting records that the design was reviewed with Securitas (“Takk fyrir fundin í dag … minnisblað Securitas … var farið yfir”); sending the base is a precondition that has happened."
+    },
+    {
+      "title": "Halda hönnunarfund Verkís og Securitas",
+      "reasonCode": "completed_superseded",
+      "reason": "The 12 Nov Securitas meeting is the design meeting the 29 Oct note proposed. Do not open a second “hold a design meeting” task."
+    },
+    {
+      "title": "Hönnun reyksogskerfis stöðvast vegna skorts á grunni",
+      "reasonCode": "stale_superseded",
+      "reason": "The risk said design had not started because sufficient bases were missing. The 12 Nov Securitas meeting reviewed the 6 Nov memo and agreed the route; the “design stalled” premise is no longer current."
+    },
+    {
+      "title": "Athuga framboð á HEA280 8510mm hjá birgjum",
+      "reasonCode": "stale_answered",
+      "reason": "The 4 Nov availability question is superseded in the same thread: pr.stal wrote on 5 Nov “Kaupi HEB 280 bitann á morgun … Hann er klár” (buying the beam; the cross-beam is finished)."
+    },
+    {
+      "title": "Innmæling á eldri tengingu",
+      "reasonCode": "duplicate_stale",
+      "reason": "Duplicate of P19 from the same request, sourced from the reply email. pr.stal had already accepted (“Geri það”), so a second task is both duplicate and stale."
+    },
+    {
+      "title": "Taka snúning á niðurrifsgögnum og skilgreina framsetningu fyrir verktaka",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same underlying action as P29 (review/simplify the demolition documents); this email asks how to format them for the contractor. Keep one task: P29."
+    },
+    {
+      "title": "Fundur í Ölgerð um einföldun niðurrifsgagna",
+      "reasonCode": "stale_duplicate",
+      "reason": "The meeting proposed for 22 Oct was a step in the same demolition-document action; it is in the past and P29 already carries the deliverable."
+    },
+    {
+      "title": "Staðfesta móttöku DroneDeploy-pósts",
+      "reasonCode": "non_action",
+      "reason": "“Let me know if the DroneDeploy post did not arrive” is a non-action: if it arrived, nothing is owed. It is not a task."
+    },
+    {
+      "title": "Veita Verkís aðgang að DroneDeploy",
+      "reasonCode": "stale_answered",
+      "reason": "Þórður asked for DroneDeploy access on 21 Oct; JTV’s 22 Oct reply says “Þið eigið að hafa fengið svona póst frá Dronedeploy”, i.e. the invitation was sent. Access is satisfied; a task would be stale."
+    },
+    {
+      "title": "Senda Rönning fyrirspurn um samanburðartilboð í sambærilega lampa",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same Rönning comparison request as P38, repeated from the 24 Oct email in the 26 Oct reply."
+    },
+    {
+      "title": "Panta fyrsta skammt af rörum í forgang",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same procurement action as P40: order the first batch of the long pipes/gutters. Keep one task: P40."
+    },
+    {
+      "title": "Kanna verð á sambærilegum lömpum hjá Rönning",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same Rönning comparison action as P38, expressed as “check the price”."
+    },
+    {
+      "title": "Senda Ronning fyrirspurn um sambærilega lampa",
+      "reasonCode": "stale_completed",
+      "reason": "The action “Guðríður sends Rönning the inquiry” was performed; on 28 Oct Guðríður said she was waiting for the quote. Sending it again is stale; the follow-up is P38."
+    },
+    {
+      "title": "Teams-fundur með Krones um opanir (28. október)",
+      "reasonCode": "stale_duplicate",
+      "reason": "The proposed Teams meeting was for 28 Oct; it is in the past and no later message records its outcome. P49 keeps the follow-up action; a task dated in the past is not a new commitment."
+    },
+    {
+      "title": "Misræmi milli skissu Verkís og útlits Krones",
+      "reasonCode": "duplicate_merge",
+      "reason": "Same risk as P48, sourced from Magdalena’s reply which quotes the same Krones sentence. Keep one risk: P48."
+    }
+  ],
+  "kept": [
+    {
+      "title": "Aukinn kostnaður við útvíkkun niðurrifs léttra veggja",
+      "flags": []
+    },
+    {
+      "title": "Svara fyrirspurn um neyðarsturtu á súlu",
+      "flags": []
+    },
+    {
+      "title": "Óvissa um súlur undir göngubrú",
+      "flags": []
+    },
+    {
+      "title": "Arrange meeting with Krones on escape routes",
+      "flags": [
+        "retitle"
+      ]
+    },
+    {
+      "title": "Gefa út bráðabirgðateikningar í Procore",
+      "flags": []
+    },
+    {
+      "title": "Tilkynna Fjalari og Þórð um nýjar teikningar",
+      "flags": [
+        "standing_instruction"
+      ]
+    },
+    {
+      "title": "Yfirfara fundargerð hönnunarfundar nr. 007",
+      "flags": []
+    },
+    {
+      "title": "Yfirfara og gefa út nýjar teikningar frá Ferli",
+      "flags": []
+    },
+    {
+      "title": "Innmæling á eldri tengingu og þykkt plötu",
+      "flags": []
+    },
+    {
+      "title": "Sérfundur um reyklosun og neyðarlýsingu",
+      "flags": []
+    },
+    {
+      "title": "Setja upp HEB280 bita milli steyptra súlna",
+      "flags": []
+    },
+    {
+      "title": "Securitas skoðar breytta legu reyksogskerfis",
+      "flags": []
+    },
+    {
+      "title": "Ölgerðin staðfestir uppsetningu röra",
+      "flags": []
+    },
+    {
+      "title": "Samræma reyksogskerfi við niðurrif á svæði 1",
+      "flags": []
+    },
+    {
+      "title": "Takmarkað aðgengi að vinnu í lofti vegna niðurrifs",
+      "flags": []
+    },
+    {
+      "title": "Upplýsingar um tengingu og hæð HEA bita undir göngubrú",
+      "flags": []
+    },
+    {
+      "title": "Norðurhluti gólfs hærri en G9b",
+      "flags": []
+    },
+    {
+      "title": "Fara yfir niðurrifsgögn og útbúa styttra skjal með magni",
+      "flags": []
+    },
+    {
+      "title": "Meta undirbúningsverk á svæði 1",
+      "flags": [
+        "time_bound"
+      ]
+    },
+    {
+      "title": "Svara spurningu um lampa undir palla",
+      "flags": []
+    },
+    {
+      "title": "Meta hvort hreyfiskynjara verði sleppt úr HFSB virkni",
+      "flags": []
+    },
+    {
+      "title": "Tilkynna JTV þegar teikningar eru merktar inn á plötu",
+      "flags": []
+    },
+    {
+      "title": "Senda Rönning beiðni um samanburðartilboð í lampa",
+      "flags": [
+        "retitle"
+      ]
+    },
+    {
+      "title": "Klára pöntun lampa fyrir mánaðamót",
+      "flags": [
+        "overdue"
+      ]
+    },
+    {
+      "title": "Ganga frá pöntun á rennum og frárennslirörum",
+      "flags": [
+        "overdue"
+      ]
+    },
+    {
+      "title": "Óskað eftir viðbótarniðurföllum frá Ölgerðinni",
+      "flags": []
+    },
+    {
+      "title": "Sérsmíði á löngum rennum ekki innifalin hjá birgjum",
+      "flags": []
+    },
+    {
+      "title": "Óvissa um hvort sambærilegur lampi standist kröfur",
+      "flags": [
+        "weak_support"
+      ]
+    },
+    {
+      "title": "Uppdráttur Verkís passar ekki við layout Krones",
+      "flags": []
+    },
+    {
+      "title": "Svara Krones um leiðréttingu uppdráttar eða MS-Teams fund",
+      "flags": []
+    },
+    {
+      "title": "Skoða fyrirkomulag og aðgengi og útfærslu útisvæðis",
+      "flags": []
+    },
+    {
+      "title": "Skilgreina innskráningu verktaka á framkvæmdasvæði",
+      "flags": []
+    },
+    {
+      "title": "Skoða rykvarnir á framkvæmdatíma",
+      "flags": []
+    },
+    {
+      "title": "Meta flutning byggingarefnis utan framleiðslutíma",
+      "flags": []
+    }
+  ],
+  "applied": {
+    "pending": 0,
+    "denied": 21,
+    "deferred": 0,
+    "applied": 34,
+    "failed": 0,
+    "expired": 0
+  },
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e",
+    "after": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e"
+  },
+  "reset": {
+    "proposals": 55,
+    "tasks": 34,
+    "risks": 1,
+    "tasksRemoved": 44,
+    "risksRemoved": 11
+  },
+  "hints": {
+    "similar": 11,
+    "later": 36,
+    "existing": 6
+  },
+  "created": {
+    "tasks": 26,
+    "risks": 8,
+    "missingRows": []
+  },
+  "finishedAt": "2026-11-12T18:47:43.283Z",
+  "verdict": "PASS",
+  "checkSummary": {
+    "total": 42,
+    "passed": 42,
+    "failed": 0
+  }
+}

@@ -1,12 +1,16 @@
 # ATLAS RUNTIME — CURRENT STATE
 
-## 2026-11-12 — email → project workflow (3.79.51-rc.1)
+## 2026-11-12 — email → project workflow and proposal audit (3.79.52-rc.1)
 
-**Current source is 3.79.51-rc.1; installed production remains 3.79.49-rc.1.** 3.79.50 fixed the
+**Current source is 3.79.52-rc.1; installed production remains 3.79.49-rc.1.** 3.79.50 fixed the
 retrieval and project-scoping failures reproduced from the owner's `ai_conversations`
 (`fetch_inbox`/`review_communications` refused as PORTFOLIO, a project-only `search_communications`
-with no provider pass, a raw read dump). 3.79.51 completes the workflow and is the authoritative
-contract in [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md):
+with no provider pass, a raw read dump). 3.79.51 completed the workflow. 3.79.52 adds the audited
+proposal set and the selective review: **34 of the 55 audited proposals are justified; 21 removed**;
+per-row Approve/Defer/Reject and group Approve/Defer/Reject; possible-existing-record, similar-
+pending-proposal and later-thread-reply hints; thread-aware analysis (`earlier`/`later`, `lci-3`);
+and a reviewed, not bulk, approval guidance. The authoritative contract remains
+[`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md):
 
 - **Complete, resumable review.** A project review drains its queue in bounded 50-message batches
   (≤200 per request) and reports the project-scoped remainder. `COVERAGE — analysed=…; remaining=…;

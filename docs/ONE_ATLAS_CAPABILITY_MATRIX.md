@@ -1,11 +1,12 @@
 # ONE ATLAS — capability matrix (source-grounded)
 
-> **Email → project workflow pointer (3.79.51-rc.1, 2026-11-12).** This inventory predates that
+> **Email → project workflow pointer (3.79.52-rc.1, 2026-11-12).** This inventory predates that
 > workflow and is not a per-release status for it. The current contract, the reviewed mailbox tools,
-> the proposal-only review turn and the one-approval-step apply path are described in
-> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); the 34/34 isolated
-> real-data acceptance is in
-> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> the proposal-only review turn, the audited 34/55 proposal set and the selective per-row/group
+> approve-defer-reject path are described in
+> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); the 42/42 selective
+> review and 34/34 live acceptance are in
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md).
 
 Generated from the working tree at `3.79.39-rc.1` during the 2026-11-05 ONE ATLAS
 integration pass. This is a **source inventory plus tested status**, not a promise.

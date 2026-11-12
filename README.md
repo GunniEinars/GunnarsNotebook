@@ -3,19 +3,21 @@
 AI-Powered Project Management System with NotebookLM capabilities.
 
 > **Current state (2026-11-12): installed production is `3.79.49-rc.1` (SQLite schema 45);
-> the completed release candidate is `3.79.51-rc.1`, packaged but NOT installed or pushed.**
-> 3.79.51 preserves the 3.79.50 retrieval/scoping fixes and completes the email → project
-> workflow: a project review drains its relevant queue in bounded batches, distinct
-> proposals no longer supersede each other, G9b/G9-G11/Krones/JTV correspondence is associated
-> through project-derived participants without weakening isolation, the mailbox-review turn is
-> proposal-only, and one Project Intelligence approval step applies the reviewed change set with
-> read-back. The isolated real-data acceptance is **34/34** (real DeepSeek Direct, real Outlook
-> read-only): 107 G9 messages analysed with **0 pending / 0 failed**, 55 distinct proposals,
-> **55 applied (44 tasks + 11 risks)**, 57 historical communications preserved, other projects
-> unchanged, production DB byte-identical. Contract:
+> the completed release candidate is `3.79.52-rc.1`, packaged but NOT installed or pushed.**
+> 3.79.52 preserves the 3.79.50/3.79.51 workflow and adds the owner-required proposal audit and
+> selective review: **34 of the audited 55 proposals are justified; 21 were duplicates, stale,
+> non-actions or already-satisfied requests and are removed.** Project Intelligence now supports
+> per-proposal Approve / **Defer** / Reject and group Approve-all / Defer-all / Reject-all, with
+> source evidence, a possible existing record, a similar pending proposal and any later thread reply.
+> Analysis is thread-aware (`earlier`/`later`), so a question already answered by a later reply no
+> longer becomes a stale task. The selective review is **42/42** native on the audited 55 (34
+> applied, 21 denied, 26 tasks + 8 risks read back, production DB byte-identical); the complete live
+> DeepSeek Direct workflow is **34/34** (144/144 G9 messages, 46 proposals preserved for owner
+> review). Contract:
 > [`docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md);
 > evidence:
-> [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
+> and [`proposal-audit-55.json`](docs/acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
 > Installer execution and installation remain **NOT RUN**; no production data, settings or
 > application was modified. The longer release history below is retained as history.
 

@@ -7485,3 +7485,81 @@ Gates: tsc 0; full renderer **9,845 passed / 25 skipped / 0 failed**; focused Ru
 native **34/34**. Installer built (SHA-256
 `D67F74CBF65E4018E654BE434DD62B4620EF359DC3E6046B9B54B9D8B566A999`), **not executed**. Installed
 production remains 3.79.49-rc.1. No push, tag, install or production write.
+
+---
+
+## 3.79.52-rc.1 — the 55-proposal audit and selective approval (2026-11-12)
+
+The 3.79.51 workflow was accepted but applied **55** proposals in one bulk step. The owner required a
+per-proposal audit and a real alternative to “Approve all”. This release is those two things; it
+adds no agent, executor, router, memory store or auto-approval. Installed production remains
+3.79.49-rc.1; the 3.79.52-rc.1 candidate is **not installed**.
+
+### The audit (55 → 34)
+
+Every proposal was checked against its source communication (subject, sender, date, body and the
+later messages in its thread), the project’s existing open tasks/risks and the other pending
+proposals. **34 are genuinely distinct and justified; 21 are removed**:
+
+| Removed | Count | Reason |
+|---|---:|---|
+| Duplicate of an existing open task | 2 | P01 (op 1 height) and P02 (openings to the pallet area) already exist |
+| Paraphrase of another proposal | 7 | four Rönning lamp requests, three demolition-document actions, two column/bridge risks, etc. |
+| Stale question answered later in the thread | 4 | emergency shower, door 9B/G9, HEA availability, old-connection measurement |
+| Completed/superseded design-meeting step | 2 | send DWG / hold Securitas design meeting — the 12 Nov meeting happened |
+| Superseded risk | 1 | “design stalled for lack of grounds” after the 12 Nov design review |
+| Past-dated or duplicate meeting item | 2 | the 28 Oct Teams meeting; the 22 Oct demolition meeting |
+| Non-action or satisfied request | 2 | confirm DroneDeploy receipt; grant access (the invite was sent) |
+| Other stale duplicate | 1 | the duplicate Krones-layout risk from the reply email |
+
+Of the 34 kept, **27 are ready as proposed** and **7 are flagged** for a re-title (2), a standing
+instruction (1), time-bound/overdue status (3) or weak support (1). Every decision, source id,
+evidence quote and reason is in
+[`docs/acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json`](docs/acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
+
+### The review controls
+
+- **Per row:** Approve, **Defer**, Reject, Open source. Deferral is durable (`deferred`), applies
+  nothing and is reversible with **Restore**; rejection is final and applies nothing.
+- **Per project group:** Approve all, **Defer all** and **Reject all** (confirmed). “Approve all” is
+  never the only practical action; the model is told not to present it as the way to handle an
+  unreviewed set.
+- **Evidence on screen:** source sender/date, the verbatim quote, the live current value against the
+  proposed value, a **possible existing record**, a **similar pending proposal** and the **newest
+  later reply in the thread**.
+- **The hints never suppress.** They are deterministic lexical/thread signals; a distinct creation
+  is never silently expired (the 3.79.50 failure). The human decides.
+- **Thread-aware analysis:** up to four sibling messages are labelled `earlier`/`later`; a later
+  reply that answers or corrects the source supersedes it and raises no action. `ANALYSIS_VERSION`
+  is `lci-3`.
+
+### Acceptance
+
+- **Selective approval, native (`.e2e-tauri/one-atlas-proposal-review.mjs`): 42/42** on the final
+  binary against the audited 55: 55 cards; group reject confirmed; 2 deferred and restored; 21
+  rejected with no write; 34 applied through the ONE executor; **26 tasks + 8 risks** read back; no
+  other project changed; production database byte-identical.
+- **Live DeepSeek Direct workflow: 34/34** on the final binary, isolated copy of the real G9 data,
+  real Outlook read-only: **144/144** relevant messages analysed (0 pending, 0 failed), **46**
+  proposals (33 tasks + 13 risks), 34/34 approval/read-back checks, 57 historical communications
+  preserved, no other project changed, production database byte-identical. The first answer is
+  7,889 characters, **model-authored**, says nothing was written and that the 46 pending updates are
+  reviewed in Project Intelligence. The earlier 3.79.52 run (before the prompt correction) had
+  recommended bulk approval; the prompt now explicitly forbids that, and that earlier 47-proposal run
+  produced the exact “review one by one or in groups” wording. Model variance remains.
+- Full renderer suite: **9,859 passed / 25 skipped / 0 failed** (after the local directive was kept
+  inside its reserve). Rust proposal suite **10/10**; `tsc` 0; ESLint 0 errors on changed files.
+- Candidate: **3.79.52-rc.1**, executable 29,138,799 bytes SHA-256
+  `0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B`; NSIS installer 44,460,945
+  bytes SHA-256 `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; **not executed**.
+  Source commits: `2f86807` (workflow/review), `2ef035d` (reviewed-approval prompt), `4882b49`
+  (local directive reserve).
+
+### Verdicts
+
+`PROJECT UPDATE QUALITY PARTIAL` — 34 of the audited 55 are justified; the complete-coverage live
+run produced 46 new proposals that are preserved for owner review and are not individually audited.
+`DUPLICATE AND STALE ACTION CONTROL PARTIAL` — exact dedupe, apply-time guards and review signals,
+but no semantic auto-suppression; 21 of 55 were duplicates/stale. `SELECTIVE APPROVAL ACCEPTED` —
+42/42 native. `READY FOR OWNER INSTALLATION` — with the explicit condition that the pending
+proposals are reviewed individually or in groups, never approved as an unreviewed whole.

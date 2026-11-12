@@ -1,19 +1,19 @@
 # App Status — Gunnars Notebook
 
-> **2026-11-12 — installed production is 3.79.49-rc.1; candidate 3.79.51-rc.1 is packaged and NOT
-> installed.** The candidate completes the email → project workflow: a project review drains its
-> relevant queue in bounded batches; distinct proposals coexist; G9b/G9-G11/Krones/JTV
-> correspondence is associated through project-derived participants without weakening isolation;
-> a mailbox-review turn is proposal-only; and one Project Intelligence approval step applies the
-> reviewed change set through the existing proposal → human approval → the ONE executor →
-> `wasApplied` → read-back path. Acceptance: **34/34** on an isolated copy of the real G9 data with
-> real DeepSeek Direct and real Outlook (read-only): 107 G9 messages analysed with 0 pending / 0
-> failed, 55 distinct proposals, 55 applied (44 tasks + 11 risks), 57 historical communications
-> preserved, other projects unchanged, production DB byte-identical. Contract:
+> **2026-11-12 — installed production is 3.79.49-rc.1; candidate 3.79.52-rc.1 is packaged and NOT
+> installed.** 3.79.52 completes the email → project workflow and adds the owner-required audit and
+> selective review. **34 of the audited 55 proposals are justified; 21 are removed as duplicates,
+> stale, non-actions or already-satisfied requests.** Project Intelligence supports per-proposal
+> Approve / Defer / Reject and group Approve-all / Defer-all / Reject-all, with source evidence, a
+> possible existing record, a similar pending proposal and any later thread reply. Analysis is
+> thread-aware (`earlier`/`later`). Selective review is **42/42** native on the audited 55 (34
+> applied, 21 denied, 26 tasks + 8 risks read back, production DB byte-identical); the complete
+> live DeepSeek Direct workflow is **34/34** (144/144 G9 messages, 46 proposals preserved for
+> owner review). Contract:
 > [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
-> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
-> The 3.79.50 record (24/47 coverage, 2 pending) is preserved as history in the acceptance
-> evidence; it is superseded by this run.
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
+> and [`proposal-audit-55.json`](acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
+> The 3.79.50/3.79.51 records are preserved as history in the acceptance evidence.
 
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;

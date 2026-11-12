@@ -1,18 +1,20 @@
 # Build Status — Gunnars Notebook
 
-> **2026-11-12 — 3.79.51-rc.1 email → project workflow completed (packaged, NOT installed).**
-> Installed production is **3.79.49-rc.1**. The candidate preserves the 3.79.50 project-scoped
-> retrieval and completes the workflow: bounded-resumable review coverage (107 G9 messages analysed,
-> 0 pending, 0 failed), distinct proposal identity (55 distinct), project-derived participant
-> matching for G9b/G9-G11/Krones/JTV, proposal-only mailbox turns, one approval step applying 55
-> proposals (44 tasks + 11 risks) with read-back, a larger truncated-analysis budget, and recorded
-> answer authorship. Isolated real-data acceptance with real DeepSeek Direct and real Outlook
-> read-only: **34/34**, 57 historical communications preserved, other projects unchanged, production
-> DB byte-identical. Full renderer **9,845 passed / 25 skipped / 0 failed**; `tsc` 0; focused Rust
-> communications **9/9**. Installer SHA-256
-> `D67F74CBF65E4018E654BE434DD62B4620EF359DC3E6046B9B54B9D8B566A999`; execution **NOT RUN**.
+> **2026-11-12 — 3.79.52-rc.1 proposal audit and selective review (packaged, NOT installed).**
+> Installed production is **3.79.49-rc.1**. The candidate preserves the 3.79.50/3.79.51 workflow and
+> adds the owner-required audit and selective review: **34 of the audited 55 proposals are
+> justified; 21 are removed** as duplicates, stale, non-actions or already-satisfied requests.
+> Project Intelligence supports per-proposal Approve / Defer / Reject and group Approve-all /
+> Defer-all / Reject-all, with source evidence, a possible existing record, a similar pending
+> proposal and any later thread reply; analysis is thread-aware (`earlier`/`later`). Selective
+> review is **42/42** native on the audited 55 (34 applied, 21 denied, 26 tasks + 8 risks read back,
+> production DB byte-identical); the complete live DeepSeek Direct workflow is **34/34** (144/144
+> G9 messages, 46 proposals preserved for owner review). Full renderer **9,859 passed / 25 skipped /
+> 0 failed**; `tsc` 0; Rust proposal suite **10/10**. Executable SHA-256
+> `0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B`; installer SHA-256
+> `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; execution **NOT RUN**.
 > Contract: [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
-> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md).
 
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;

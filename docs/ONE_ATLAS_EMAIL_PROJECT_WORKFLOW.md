@@ -1,10 +1,14 @@
 # ONE ATLAS — email → project workflow
 
-**Status:** implemented in **3.79.51-rc.1**; the 3.79.50 retrieval/scoping fixes are preserved and
-this release completes the review, relevance, approval and reporting gates. Builder-accepted on an
-isolated copy of the real G9 data with the real configured DeepSeek Direct route and the real
-Outlook mailbox (read-only). **Not installed and not independently reviewed.**
-Acceptance: [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+**Status:** implemented in **3.79.52-rc.1**; the 3.79.50 retrieval/scoping fixes and the 3.79.51
+complete-review fixes are preserved. 3.79.52 adds thread-aware analysis and a reviewed,
+selective proposal workflow. Builder-accepted on an isolated copy of the real G9 data with the real
+configured DeepSeek Direct route and the real Outlook mailbox (read-only). **Not installed and not
+independently reviewed.**
+Acceptance: [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md)
+(3.79.51 workflow), [`REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
+(this review), and [`proposal-audit-55.json`](acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json)
+(the per-proposal audit).
 
 ## The user outcome
 
@@ -30,7 +34,8 @@ Outlook (local, read-only)
   → bounded cloud analysis batches (project-bound consent; up to 4 × 50)
   → validated findings → distinct pending proposals + key findings
   → ONE chat synthesis (the model; proposal-only turn)
-  → ONE approval step: Project Intelligence → “Approve all … for <project>”
+  → REVIEWED approval: Project Intelligence → per-proposal or group
+    Approve / Reject / Defer (never an unreviewed bulk apply)
   → the existing per-proposal revalidation → claim → ONE executor → wasApplied / read-back
 ```
 
@@ -112,10 +117,10 @@ pending proposals.
 - **Analysis is project-scoped.** The queue query filters by `project_id` before the limit; the
   cloud packet is built from that project's rows; the consent request binds the project. A
   Portfolio review remains available when no project is in scope.
-- **No auto-apply.** Findings become `atlas_action_proposals`; a human applies them with the one
-  Project Intelligence approval step. `apply_workflow_proposals` is for a task proposal set created
-  by `propose_canonical_records`, not for communications proposals. The model is told this in the
-  tool description and the mailbox-review prompt.
+- **No auto-apply.** Findings become `atlas_action_proposals`; a human reviews and applies them in
+  Project Intelligence. `apply_workflow_proposals` is for a task proposal set created by
+  `propose_canonical_records`, not for communications proposals. The model is told this in the tool
+  description and the mailbox-review prompt.
 - **Reads are not the answer.** A successful read is not appended to the owner-facing body; the
   full result stays in `toolCalls[].resultContent`. A refused/failed read is surfaced.
 - **The answer has a floor.** The follow-up answer budget is 4,096 tokens. The final answer step
@@ -124,15 +129,54 @@ pending proposals.
 - **Coverage is stated.** A paged read that stops short says so; the review reports the analysed
   count and the remaining queue. “Not full coverage” is a valid, honest outcome.
 
+## The 55-proposal audit and selective review (3.79.52)
+
+The 3.79.51 acceptance applied **55** proposals in one reviewed project set. A per-proposal audit
+against the source emails, the project's existing open rows and each thread's later replies found:
+
+- **34 genuinely distinct, justified actions** (27 ready as proposed; 7 flagged for a re-title,
+  re-date, standing-instruction or weak-support review);
+- **21 removed**: 2 duplicates of an existing open task, 7 paraphrases of another proposal, 4
+  stale questions already answered by a later reply, 2 completed/superseded design-meeting steps,
+  1 superseded risk, 2 past-dated or duplicate meeting items, 2 non-actions or satisfied requests,
+  and 1 other stale duplicate. Every decision, its source message and its reason is in
+  [`proposal-audit-55.json`](acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
+
+The review surface now supports the decision the audit required:
+
+- **Per proposal:** Approve, **Defer**, Reject, Open source. Deferral is durable (`deferred`), applies
+  nothing and is reversible with **Restore**; rejection is final.
+- **Per project group:** Approve all, **Defer all** and **Reject all** (confirmed). “Approve all” is
+  never the only practical action; the model is told not to recommend it for an unreviewed set.
+- **Review evidence:** source sender/date, the verbatim evidence, the live current value against the
+  proposed value, a **possible existing record**, a **similar pending proposal** and **the newest
+  later reply in the thread** (which may already answer the source).
+- **The application decides nothing semantically.** The hints are deterministic lexical/thread
+  signals, not suppression; a distinct creation is never silently expired (the 3.79.50 failure).
+- **Thread-aware analysis.** Analysis now sees up to four sibling messages labelled `earlier`/`later`
+  and is told that a later reply which answers or corrects the source supersedes it, so no action is
+  raised from it. `ANALYSIS_VERSION` is `lci-3`, so an older conclusion is re-derived rather than
+  trusted.
+- **Native proof:** `.e2e-tauri/one-atlas-proposal-review.mjs` **42/42** on the built binary against
+  the audited 55: 55 cards, hints, confirm on group reject, defer/restore, 21 rejected with no write,
+  34 applied through the ONE executor, 34 rows read back, no other project changed and production
+  byte-identical. The live 3.79.52 workflow run is **34/34** and produced **46** proposals (33
+  tasks + 13 risks) from the complete 144-message G9 review; that set is preserved for owner review
+  and is not claimed as individually audited. The model answer was 7,889 characters, model-authored,
+  and said 12 of the 46 were shown in the answer and the rest must be reviewed in Project Intelligence.
+
 ## Known limits
 
 - A project review analyses at most **200 messages per request** (four bounded batches of 50). A
   larger project backlog is reported honestly and the next review resumes from the same durable
   queue. Nothing is skipped; the per-request ceiling is work, not coverage.
 - The review raises one proposal per validated action finding. The **duplicate guard at apply time**
-  refuses a task/risk the project already records, and the batch reports it as “already recorded”;
-  near-duplicates with different wording are model content and are shown for the human decision.
-  There is deliberately no fuzzy title matching.
+  refuses a task/risk the project already records, and the batch reports it as “already recorded”.
+  Near-duplicates with different wording are model content; the review shows a **conservative lexical
+  hint** (possible existing record or similar pending proposal) and a **later-thread-reply** hint, but
+  it never suppresses a distinct creation. The human decides. The lexical hint deliberately does not
+  claim to find every paraphrase — the 3.79.51 audit’s P01/P02 were found by reading the existing
+  task, not by string matching.
 - Model behaviour remains variable. The mailbox-review turn now withholds every write tool and the
   prompt names the proposal path; a model that still emits an unauthorised write is refused by the
   envelope. A deterministic floor is appended only when the model produces no usable prose, and
