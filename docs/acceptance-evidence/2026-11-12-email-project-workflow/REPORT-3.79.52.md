@@ -4,8 +4,10 @@
 **3.79.49-rc.1**; **3.79.52-rc.1** is packaged and **not installed**. No push, tag or production
 write. This is not an independent review.
 
-**Source:** HEAD `4882b49a78dbb27f86e1e330fe0b303bccebaf61`, tree
-`dc6f6ee8d6206969ea099adf342b86e952f10a25`; build inputs clean.
+**Source:** code HEAD `4882b49a78dbb27f86e1e330fe0b303bccebaf61`, tree
+`dc6f6ee8d6206969ea099adf342b86e952f10a25`. The following commit `1a53eb1` is docs/evidence
+only; the provenance record confirms **build inputs clean**. See
+[`build-provenance-3.79.52.json`](build-provenance-3.79.52.json).
 
 ---
 
