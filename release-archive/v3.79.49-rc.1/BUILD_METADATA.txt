@@ -2,9 +2,11 @@
 
 - Version: 3.79.49-rc.1
 - Generated: 2026-11-12
-- Source base: branch `feat/atlas-b2-project-intelligence`, HEAD `6902083` (tree `0cd6b88`)
-- Source state: reviewed source changes committed in the candidate closeout commit; unrelated
-  untracked evidence/scripts from earlier sessions remained in the worktree and are not build inputs.
+- Source base: branch `feat/atlas-b2-project-intelligence`, base HEAD `6902083` (tree `0cd6b88`)
+- Candidate commit: `6962766` (tree `8a08a8b`) — the reviewed source changes
+- Source state: the candidate source was committed after the build from the same working tree;
+  unrelated untracked evidence/scripts from earlier sessions remained in the worktree and are not
+  build inputs.
 - Build command: `powershell -ExecutionPolicy Bypass -File ./build.ps1`
 - Toolchain: MSYS2 MingW64, Rust `x86_64-pc-windows-gnu`, Node + Vite, Tauri v2
 - Application schema: 45 (no migration in this candidate)
