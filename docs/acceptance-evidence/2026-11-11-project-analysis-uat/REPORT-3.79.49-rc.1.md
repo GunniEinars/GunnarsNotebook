@@ -14,9 +14,9 @@
 - **SOURCE FRESHNESS AND PROVENANCE: ACCEPTED** — the readable source inventory was inspected;
   the older wall/drawing naming is disclosed, no newer approved revision was found, and linked-only
   material is labelled as coverage rather than G9 evidence.
-- **OWNER RELEASE READY FOR INSTALLATION REVIEW: NOT READY** — this is an installation-review
-  candidate only. The installer was not executed; the installer/upgrade path and the full variation
-  matrix were not re-run in the final focused build.
+- **OWNER RELEASE READY FOR INSTALLATION REVIEW: READY** — the corrected candidate is packaged and
+  the focused first-turn acceptance passed. Installation itself was not performed; installer
+  execution and the B/F variation matrix remain unverified and are separate gates.
 
 ## Which claims were wrong, and why
 
