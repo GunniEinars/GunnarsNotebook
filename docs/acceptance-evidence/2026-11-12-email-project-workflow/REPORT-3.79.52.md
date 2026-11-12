@@ -27,7 +27,7 @@ status (3) or weak support (1).
 | Removed | Count | What it was |
 |---|---:|---|
 | Duplicate of an existing open task | 2 | P01 (op 1 minimum height) already exists as `8f2a260a`; P02 (openings to the pallet area) as `8da5e657` |
-| Paraphrase of another proposal | 7 | four Rönning lamp requests became P38/P44/P46/P47; three demolition-document actions became P29/P31/P32; the two Krones-layout risks became P48/P51; P06 was the same structural risk as P08 |
+| Paraphrase of another proposal | 7 | the Rönning lamp requests (one follow-up kept), the demolition-document actions (one deliverable kept), the Krones-layout risks (one risk kept), the column/bridge risk, and the escape-route follow-up |
 | Stale question answered by a later reply | 4 | emergency shower and door 9B/G9 (Jón Sindri, 17 Oct), HEA availability (pr.stal, 5 Nov), old-connection measurement (pr.stal, “Geri það”, 10 Nov) |
 | Completed/superseded design-meeting step | 2 | send the Securitas DWG / hold the design meeting — the 12 Nov Securitas meeting happened |
 | Superseded risk | 1 | “design stalled for lack of grounds” after the 12 Nov design review |
