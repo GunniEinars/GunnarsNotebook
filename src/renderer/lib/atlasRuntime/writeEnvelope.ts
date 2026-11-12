@@ -223,6 +223,11 @@ export function deriveWriteEnvelope(
   // prohibition: a negated request that named no register would otherwise be
   // `unrestricted` and authorise the write it forbade.
   if (intent.noWrite) envelope.noWrite = true;
+  // A MAILBOX REVIEW turn authorises zero direct canonical writes even when it
+  // ends "…and update the project". The update the user asked for is the
+  // proposal set `review_communications` raises, applied through the one
+  // approval step — never a `create_rfi` the model invented mid-review.
+  if (intent.mailboxReview) envelope.noWrite = true;
   // Stage 3 — a proposal turn authorises ZERO canonical writes, and the
   // prohibition survives every widening rule for the same reason `noWrite`
   // does: the turn names a register but no write verb, so the core would make

@@ -98,16 +98,25 @@ describe('B2 tool-scope classification is complete and internally consistent', (
       'whats_next',
       'list_contacts',
       'list_projects',
-      'fetch_inbox',
       'check_calendar',
-      'review_communications',
       'global_search',
       'get_dashboard_insights',
       'autonomous_list_goals',
     ]) {
       expect(toolScopeFor(name).kind, name).toBe('portfolio');
     }
-    for (const name of ['list_tasks', 'list_rfis', 'list_risks', 'list_events', 'list_notes']) {
+    // A mailbox read/analysis is project-scoped when the turn is: the executor
+    // binds projectId, and the handler filters the provider result locally before
+    // anything enters the cloud request.
+    for (const name of [
+      'fetch_inbox',
+      'review_communications',
+      'list_tasks',
+      'list_rfis',
+      'list_risks',
+      'list_events',
+      'list_notes',
+    ]) {
       expect(toolScopeFor(name).kind, name).toBe('project');
     }
     // Project-scoped form: it lists only the notebooks linked to the authorized

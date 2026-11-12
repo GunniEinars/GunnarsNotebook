@@ -2,6 +2,23 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
+> **Current state (2026-11-12): installed production is `3.79.49-rc.1` (SQLite schema 45);
+> the completed release candidate is `3.79.51-rc.1`, packaged but NOT installed or pushed.**
+> 3.79.51 preserves the 3.79.50 retrieval/scoping fixes and completes the email → project
+> workflow: a project review drains its relevant queue in bounded batches, distinct
+> proposals no longer supersede each other, G9b/G9-G11/Krones/JTV correspondence is associated
+> through project-derived participants without weakening isolation, the mailbox-review turn is
+> proposal-only, and one Project Intelligence approval step applies the reviewed change set with
+> read-back. The isolated real-data acceptance is **34/34** (real DeepSeek Direct, real Outlook
+> read-only): 107 G9 messages analysed with **0 pending / 0 failed**, 55 distinct proposals,
+> **55 applied (44 tasks + 11 risks)**, 57 historical communications preserved, other projects
+> unchanged, production DB byte-identical. Contract:
+> [`docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md);
+> evidence:
+> [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> Installer execution and installation remain **NOT RUN**; no production data, settings or
+> application was modified. The longer release history below is retained as history.
+
 > **Personal, single-user, single-machine.** Gunnars Notebook is a private application built for
 > its owner and the existing Windows workstation. It is not a commercial product, not intended for
 > public distribution, and does not need to support arbitrary PCs, users or external customers.

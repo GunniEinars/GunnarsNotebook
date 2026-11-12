@@ -460,19 +460,38 @@ pub fn communication_search(
 /// qualify: analysing a message whose project is ambiguous would invite exactly
 /// the guessed mutation the association states exist to prevent.
 #[command]
-pub fn communication_pending_analysis(limit: Option<i64>) -> Result<Vec<Communication>, String> {
+pub fn communication_pending_analysis(
+    limit: Option<i64>,
+    project_id: Option<String>,
+) -> Result<Vec<Communication>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     let effective_limit = limit.unwrap_or(10).clamp(1, 50);
-    let mut stmt = conn
-        .prepare(
-            "SELECT * FROM communications WHERE analysis_state = 'pending' AND association_state = 'trusted' AND project_id IS NOT NULL AND dismissed = 0 ORDER BY timestamp ASC LIMIT ?1",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(rusqlite::params![effective_limit], map_communication)
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    // A project-scoped review must see ONLY that project's queue. Filtering after
+    // the LIMIT would let another project's backlog fill the page and report
+    // "nothing to analyse" for this one.
+    let project_filter = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let sql = if project_filter.is_some() {
+        "SELECT * FROM communications WHERE analysis_state = 'pending' AND association_state = 'trusted' AND project_id = ?2 AND dismissed = 0 ORDER BY timestamp ASC LIMIT ?1"
+    } else {
+        "SELECT * FROM communications WHERE analysis_state = 'pending' AND association_state = 'trusted' AND project_id IS NOT NULL AND dismissed = 0 ORDER BY timestamp ASC LIMIT ?1"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(project) = project_filter {
+        stmt.query_map(rusqlite::params![effective_limit, project], map_communication)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    } else {
+        stmt.query_map(rusqlite::params![effective_limit], map_communication)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    Ok(rows)
 }
 
 /// Bounded thread context for analysis and for thread-memory inheritance.
@@ -759,9 +778,38 @@ mod tests {
         )
         .unwrap();
 
-        let queue = communication_pending_analysis(Some(10)).unwrap();
+        let queue = communication_pending_analysis(Some(10), None).unwrap();
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].id, trusted.record.id, "only the resolved one is analysable");
+    }
+
+    /// A project-scoped review must see ONLY that project's queue. Filtering
+    /// after the LIMIT would let another project's backlog fill the page and
+    /// report "nothing to analyse" for the requested project.
+    #[test]
+    fn the_analysis_queue_can_be_scoped_to_one_project() {
+        init_test_db("queue_scope");
+        insert_project("p1");
+        insert_project("p2");
+        let p1 = communication_upsert(email("ENTRY-P1", "G9 - verkefni", "text")).unwrap();
+        communication_update(
+            p1.record.id.clone(),
+            serde_json::json!({ "projectId": "p1", "associationState": "trusted" }),
+        )
+        .unwrap();
+        let p2 = communication_upsert(email("ENTRY-P2", "M-hús - verkefni", "text")).unwrap();
+        communication_update(
+            p2.record.id.clone(),
+            serde_json::json!({ "projectId": "p2", "associationState": "trusted" }),
+        )
+        .unwrap();
+
+        let all = communication_pending_analysis(Some(10), None).unwrap();
+        assert_eq!(all.len(), 2);
+        let scoped = communication_pending_analysis(Some(10), Some("p1".to_string())).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].id, p1.record.id);
+        assert_eq!(scoped[0].project_id.as_deref(), Some("p1"));
     }
 
     /// Changing the project invalidates the previous conclusion.

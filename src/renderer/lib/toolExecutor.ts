@@ -44,6 +44,8 @@ import {
 } from './projectAuthority';
 import { rowsOnLiveProjects } from './projectVisibility';
 import { manageableProjects, lifecycleOf, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
+import { matchAllTextToProjects, type ProjectRef } from './projectTextMatch';
+import { loadProjectParticipantTokens } from './communications/participants';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -13589,6 +13591,44 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // in by a human; this is the only path by which it learns something
           // on its own.
           const fiArgs = toolCall.args as Record<string, any>;
+          // The project this read is FOR (a project-scoped cloud grant has
+          // already injected its id). It is resolved from the app's own project
+          // rows, never trusted from a model-supplied name.
+          const fiProjectId =
+            (await this.resolveProjectId(
+              fiArgs.projectId ? String(fiArgs.projectId) : undefined,
+            )) ??
+            context?.namedProjectId ??
+            context?.projectId;
+          let fiProject: ProjectRef | undefined;
+          if (fiProjectId) {
+            try {
+              const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+              const row = projects.find((p) => String(p.id) === String(fiProjectId));
+              if (row) {
+                fiProject = {
+                  id: String(row.id),
+                  name: String((row as any).name ?? ''),
+                  projectNr: String((row as any).projectNr ?? ''),
+                };
+              }
+            } catch {
+              /* the read can still run; the filter fails closed below */
+            }
+          }
+          // The project's own participants (clients, consultants, suppliers)
+          // let a Krones/JTV message be recognised as this project's work when
+          // it never types the project code. Two projects claiming the same
+          // participant remain ambiguous in the matcher.
+          if (fiProject) {
+            try {
+              const tokens = await loadProjectParticipantTokens([fiProject]);
+              fiProject = { ...fiProject, participantTokens: tokens.get(fiProject.id) ?? [] };
+            } catch {
+              /* the read can still run with the name/number/code signals */
+            }
+          }
+
           const inbox = await tauriAdapter
             .invoke<any>('outlook_fetch_inbox', {
               hoursBack: fiArgs.hoursBack ?? 24,
@@ -13606,9 +13646,54 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
 
-          const msgs: any[] = Array.isArray(inbox.messages) ? inbox.messages : [];
+          const allMsgs: any[] = Array.isArray(inbox.messages) ? inbox.messages : [];
+          // LOCAL EGRESS FILTER. The provider read is the whole mailbox; a
+          // project-scoped turn may only carry messages the canonical project
+          // matcher places on THAT project. Everything else stays local and is
+          // counted, never sent and never stored as this project's evidence.
+          const fiMatches = new Map<
+            string,
+            { source: 'number' | 'name' | 'participant' | 'abbreviation' | 'token'; evidence: string; strong: boolean }
+          >();
+          let fiOmitted = 0;
+          let msgs = allMsgs;
+          if (fiProject) {
+            msgs = [];
+            for (const m of allMsgs) {
+              const matches = matchAllTextToProjects(
+                String(m.subject ?? ''),
+                String(m.body ?? ''),
+                String(m.senderEmail ?? ''),
+                String(m.senderName ?? ''),
+                [fiProject],
+              );
+              const best = matches[0];
+              if (!best) {
+                fiOmitted += 1;
+                continue;
+              }
+              fiMatches.set(String(m.entryId), {
+                source: best.tier === 'contact' ? 'token' : best.tier,
+                evidence: best.matchedOn,
+                strong:
+                  best.tier === 'number' ||
+                  best.tier === 'name' ||
+                  best.tier === 'participant' ||
+                  best.tier === 'abbreviation',
+              });
+              msgs.push(m);
+            }
+          }
           if (msgs.length === 0) {
-            return { content: `No mail in the last ${inbox.hoursBack ?? 24} hours.` };
+            return {
+              content:
+                `No mail in the last ${inbox.hoursBack ?? 24} hours` +
+                (fiProject
+                  ? ` concerned ${enc(fiProject.name, 120)}. ` +
+                    `${fiOmitted} other message(s) were read and deliberately not returned or stored for this project.`
+                  : '.'),
+              metadata: fiProject ? { projectId: fiProject.id, read: allMsgs.length, omitted: fiOmitted } : undefined,
+            };
           }
 
           // SHARED MEMORY: a manual read enters the SAME ledger the autonomous
@@ -13637,33 +13722,82 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               ')'
             : '(read-only: these messages were NOT saved to the communications record; nothing was changed)';
 
+          // Read the canonical ledger rows back by provider identity, and — only
+          // on a write-authorised project read — file a STRONG text match on the
+          // project. A token-only match stays `unresolved` on purpose: it is
+          // evidence to show, not an assignment to make. An existing association
+          // (including the user's own) is never overwritten.
+          const fiIds = new Map<string, string>();
+          if (msgs.length > 0) {
+            try {
+              const ids = msgs.map((m) => String(m.entryId)).filter(Boolean);
+              const rows =
+                (await ipc.communication.search({ externalIds: ids, limit: 200 })) ?? [];
+              for (const row of rows) {
+                fiIds.set(String(row.externalId), String(row.id));
+                if (!persistInbox || !fiProject) continue;
+                if (row.associationState !== 'unresolved' || row.projectId) continue;
+                const match = fiMatches.get(String(row.externalId));
+                if (!match?.strong) continue;
+                await ipc.communication.update(row.id, {
+                  projectId: fiProject.id,
+                  associationState: 'trusted',
+                  associationEvidence: `${fiProject.name} — ${match.evidence}`,
+                  associationSource: match.source,
+                });
+              }
+            } catch (e) {
+              appWarn('[ToolExecutor]', 'Could not read back or file the project mailbox rows', {
+                error: String(e),
+              });
+            }
+          }
+
           // This is a bounded manual read, not the catch-up: the reader caps the
           // page. Saying "N messages" when more exist would under-report the
           // mailbox, so the cap is stated rather than implied.
           const truncationNote = inbox.truncated
-            ? `\n(more mail exists in this window — this shows the newest ${msgs.length})`
+            ? `\n(more mail exists in this window — this read the newest ${allMsgs.length}; ` +
+              (fiProject
+                ? `${msgs.length} concerned ${fiProject.name})`
+                : `all ${msgs.length} are shown)`)
             : '';
 
           const note = inbox.startedOutlook
             ? '\n(Classic Outlook was started in the background to read this — the mail API only exists there. It is minimised.)'
             : '';
 
+          const projectNote = fiProject
+            ? ` For ${enc(fiProject.name, 120)} only` +
+              (fiOmitted > 0
+                ? `; ${fiOmitted} other message(s) in the same window did not concern this project and were NOT returned or stored for it.`
+                : '.')
+            : '';
           return {
             content:
-              `${msgs.length} message(s) in the last ${inbox.hoursBack ?? 24}h ${ledgerNote}:\n` +
+              `${msgs.length} message(s) in the last ${inbox.hoursBack ?? 24}h ${ledgerNote}.${projectNote}\n` +
               msgs
-                .map(
-                  (m) =>
-                    `• [${enc(m.receivedText, 40)}] ${enc(m.senderName, 120)}${
+                .map((m) => {
+                  const id = fiIds.get(String(m.entryId));
+                  const match = fiMatches.get(String(m.entryId));
+                  return (
+                    `• ${id ? `[id:${id}] ` : ''}[${enc(m.receivedText, 40)}] ${enc(m.senderName, 120)}${
                       m.senderEmail ? ` <${enc(m.senderEmail, 120)}>` : ''
-                    }\n` +
-                    `  SUBJECT: ${enc(m.subject, 200)}\n` +
+                    }` +
+                    (match && !match.strong ? ` (possible project match: ${enc(match.evidence, 120)})` : '') +
+                    `\n  SUBJECT: ${enc(m.subject, 200)}\n` +
                     `  ${enc(m.body, 400)}` +
-                    (m.hasAttachments ? `\n  ATTACHMENTS: ${enc((m.attachments || []).join(', '), 200)}` : '')
-                )
+                    (m.hasAttachments
+                      ? `\n  ATTACHMENTS: ${enc((m.attachments || []).join(', '), 200)}`
+                      : '')
+                  );
+                })
                 .join('\n') +
               truncationNote +
               note,
+            metadata: fiProject
+              ? { projectId: fiProject.id, read: allMsgs.length, omitted: fiOmitted }
+              : undefined,
           };
         }
 
@@ -13834,7 +13968,28 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // an honest report — never a second analyzer.
           const rcArgs = (toolCall.args ?? {}) as Record<string, any>;
           const { inboxWatchMinutes } = useAiSettingsStore.getState();
+          // Project scope. The egress gate has already resolved and injected a
+          // project id for a project-scoped cloud turn; this repeats the app's
+          // own resolution so a direct/headless call is scoped the same way.
+          const rcRequested = rcArgs.projectId ? String(rcArgs.projectId) : '';
+          const rcProjectId =
+            rcRequested
+              ? await this.resolveProjectId(rcRequested)
+              : context?.namedProjectId ?? context?.projectId;
+          if (rcRequested && !rcProjectId) {
+            return {
+              content:
+                `I could not resolve the project "${rcRequested}" for this review, so nothing was read or changed.`,
+              metadata: { notApplied: true, outcomeCode: 'PROJECT_NOT_FOUND' },
+            };
+          }
+          const rcWindowDays =
+            typeof rcArgs.windowDays === 'number' && Number.isFinite(rcArgs.windowDays)
+              ? Math.max(1, Math.min(Math.trunc(rcArgs.windowDays), 60))
+              : undefined;
           const review = await reviewCommunicationsNow({
+            projectId: rcProjectId,
+            windowDays: rcWindowDays,
             freshRead: rcArgs.freshRead !== false,
             intervalMinutes: inboxWatchMinutes,
             maxAnalyses: typeof rcArgs.maxAnalyses === 'number' ? rcArgs.maxAnalyses : undefined,
@@ -13856,7 +14011,27 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true },
             };
           }
-          return { content: renderReviewNow(review) };
+          return {
+            content: renderReviewNow(review),
+            metadata: {
+              projectId: review.projectId,
+              readAttempted: review.readAttempted,
+              readOk: review.readOk,
+              readComplete: review.readComplete,
+              analyzed: review.analyzed,
+              relevantPending: review.relevantPending,
+              remaining: review.remaining,
+              remainingCapped: review.remainingCapped,
+              analysisFailed: review.analysisFailed,
+              rearmedTruncation: review.rearmedTruncation,
+              proposalsCreated: review.proposalsCreated,
+              proposalsSuperseded: review.proposalsSuperseded,
+              pendingProposals: review.pendingProposals.length,
+              deferred: review.deferred,
+              deferredLifecycle: review.deferredLifecycle,
+              ...(review.proposalReadFailed ? { proposalReadFailed: true } : {}),
+            },
+          };
         }
 
         case 'list_atlas_activity': {
@@ -13914,6 +14089,66 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
 
+          const projectNames = new Map<string, string>();
+          let lcProjectRef: ProjectRef | undefined;
+          try {
+            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+            for (const p of projects) projectNames.set(String(p.id), String(p.name ?? ''));
+            if (lcProject) {
+              const row = projects.find((p) => String(p.id) === String(lcProject));
+              if (row) {
+                lcProjectRef = {
+                  id: String(row.id),
+                  name: String((row as any).name ?? ''),
+                  projectNr: String((row as any).projectNr ?? ''),
+                };
+              }
+            }
+          } catch {
+            /* a name is a nicety; the row is still answered without it */
+          }
+          if (lcProjectRef) {
+            try {
+              const tokens = await loadProjectParticipantTokens([lcProjectRef]);
+              lcProjectRef = { ...lcProjectRef, participantTokens: tokens.get(lcProjectRef.id) ?? [] };
+            } catch {
+              /* discovery still works without participant tokens */
+            }
+          }
+
+          // Evidence-based candidate discovery. Messages stored by an earlier
+          // search can still be `unresolved` with `project_id = NULL` (the live
+          // G9 case: 57 real messages), so an exact project filter cannot see
+          // them. They ARE shown when this project's own code/number/name words
+          // appear in them, labelled as association pending — never silently
+          // assigned to the project.
+          const lcPossibleMatches = new Set<string>();
+          if (lcProjectRef && !lcState) {
+            try {
+              const unresolved =
+                (await ipc.communication.list(undefined, 'unresolved', undefined, lcKind, 200)) ?? [];
+              const seenIds = new Set(lcRows.map((r) => String(r.id)));
+              for (const row of unresolved) {
+                if (seenIds.has(String(row.id))) continue;
+                const matches = matchAllTextToProjects(
+                  String(row.subject ?? ''),
+                  String(row.bodyText ?? ''),
+                  String(row.senderEmail ?? ''),
+                  String(row.senderName ?? ''),
+                  [lcProjectRef],
+                );
+                if (!matches.some((m) => m.tier !== 'contact')) continue;
+                lcRows.push(row);
+                seenIds.add(String(row.id));
+                lcPossibleMatches.add(String(row.id));
+              }
+              lcRows.sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
+              lcRows = lcRows.slice(0, lcLimit);
+            } catch {
+              /* the exact-project rows are still answered; discovery is additive */
+            }
+          }
+
           if (lcRows.length === 0) {
             return {
               content: lcArgs.needsClassification
@@ -13922,25 +14157,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
 
-          const projectNames = new Map<string, string>();
-          try {
-            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
-            for (const p of projects) projectNames.set(String(p.id), String(p.name ?? ''));
-          } catch {
-            /* a name is a nicety; the row is still answered without it */
-          }
-
           const lcLines = lcRows.map((row) => {
             const when = formatDate(row.timestamp);
             const who = enc(row.senderName || row.senderEmail, 120) || 'unknown sender';
             const project = row.projectId ? enc(projectNames.get(String(row.projectId)), 120) : '';
-            const scope = project
-              ? `project: ${project}`
-              : row.associationState === 'ambiguous'
-                ? 'PROJECT NOT DECIDED — needs the user to say which project'
-                : row.associationState === 'none'
-                  ? 'not project-related'
-                  : 'no project identified';
+            const scope = lcPossibleMatches.has(String(row.id))
+              ? 'possible match — association pending (NOT assigned to this project)'
+              : project
+                ? `project: ${project}`
+                : row.associationState === 'ambiguous'
+                  ? 'PROJECT NOT DECIDED — needs the user to say which project'
+                  : row.associationState === 'none'
+                    ? 'not project-related'
+                    : 'no project identified';
             const analysis = parseStoredAnalysis(row.analysisJson);
             const findings = analysis?.findings.length
               ? `\n    ${analysis.findings

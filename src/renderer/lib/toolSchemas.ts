@@ -2854,11 +2854,16 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'fetch_inbox',
       description:
-        'Read recent mail from Outlook. This is the ONLY way you can learn something nobody typed in — use it when asked what has come in, what a consultant replied, or whether anything new affects the project. Read-only: it never sends, moves, deletes or marks anything read. After reading, act on what you find (log_email, create_rfi, create_task) rather than just summarising it.',
+        'Read recent mail from Outlook. This is the ONLY way you can learn something nobody typed in — use it when asked what has come in, what a consultant replied, or whether anything new affects the project. Read-only: it never sends, moves, deletes or marks anything read. With a projectId (or on a project page) only messages that concern THAT project are returned and recorded; unrelated mail is never sent to the cloud. For a project-wide review (for example "look at my email for this project and update it"), use review_communications, which reads the mailbox AND runs the bounded analysis that raises the proposed updates for approval. Do not create or update register rows from mail yourself; the proposals are the change set a human approves.',
       parameters: {
         type: 'object',
         properties: {
-          hoursBack: { type: 'number', description: 'How far back to look. Default 24.' },
+          projectId: {
+            type: 'string',
+            description:
+              'The project whose mail to read. Defaults to the project this conversation is bound to. A project-scoped read filters the mailbox locally before anything is returned.',
+          },
+          hoursBack: { type: 'number', description: 'How far back to look. Default 24; 504 covers three weeks.' },
           maxItems: { type: 'number', description: 'Cap on messages returned. Default 25.' },
           unreadOnly: { type: 'boolean', description: 'Only unread mail' },
         },
@@ -3125,10 +3130,20 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'review_communications',
       description:
-        'Review the mailbox NOW: read recent Outlook mail, record anything new, match it to projects and run the deep analysis that produces proposed project updates for approval. Use when the user asks you to check/read/review their email for new information or to look for changes in RFIs, tasks, risks or deliverables. Prefer list_communications first if the user is asking about what you already know — this tool is for an explicit fresh review. It reports honestly: how many messages were checked, how many were analysed, how many remain queued, and it says plainly when a read failed or when deep analysis is unavailable (Local mode).',
+        'Review the mailbox NOW: read recent Outlook mail, record anything new, match it to projects and run the deep analysis that produces proposed project updates for approval. Use when the user asks you to check/read/review their email for new information or to look for changes in RFIs, tasks, risks or deliverables. With a projectId (or on a project page) the read is filtered to THAT project and only that project\'s messages are analysed, so an unrelated project\'s correspondence never reaches the cloud. Prefer list_communications first if the user is asking about what you already know — this tool is for an explicit fresh review. It reports honestly: how many messages were checked, how many were analysed, how many remain queued, the exact pending proposals, and it says plainly when a read failed, stopped short, or when deep analysis is unavailable (Local mode). The proposals it raises are APPROVED IN THE PROJECT INTELLIGENCE PANEL: report them and point the user there. Do not call apply_workflow_proposals for them (that tool applies only a task proposal set from propose_canonical_records), and do not write the proposed rows yourself.',
       parameters: {
         type: 'object',
         properties: {
+          projectId: {
+            type: 'string',
+            description:
+              'The project to review. Defaults to the project this conversation is bound to. Only this project\'s messages are read, associated, analysed and proposed against.',
+          },
+          windowDays: {
+            type: 'number',
+            description:
+              'How far back the first read should go, in days (1–60). Pass 21 when the user asks for the last three weeks. The read is paged and its coverage is reported.',
+          },
           freshRead: {
             type: 'boolean',
             description:
@@ -3136,7 +3151,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           maxAnalyses: {
             type: 'number',
-            description: 'Cap on deep analyses in this run. Default 12; the remainder stays queued and is reported.',
+            description:
+              'Cap on deep analyses in this run. A PROJECT review defaults to draining its relevant queue (bounded batches, up to 200 messages); the remainder is reported honestly and continues on the next review. Pass a lower number only for a deliberately small sample.',
           },
         },
       },

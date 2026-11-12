@@ -64,6 +64,7 @@ import type { AssistantOpenLoop } from '../bindings';
 import type { InboxPollResult } from '../inboxWatcher';
 import type { CalendarPollResult } from '../calendarWatcher';
 import type { ProjectRef } from '../projectTextMatch';
+import { loadProjectParticipantTokens, withParticipantTokens } from './participants';
 import type { CommunicationFinding, AssociationState, Communication, StoredAnalysis } from './types';
 
 /**
@@ -120,6 +121,17 @@ export interface CommunicationIntelligenceResult {
   openLoopsCreated: number;
   /** Open loops resolved by evidence or by their canonical row finishing. */
   openLoopsResolved: number;
+  /**
+   * Bounded human-readable conclusions from the messages analysed in THIS run.
+   * The review surface needs a synthesis it can show even when the chat model
+   * does not produce prose; it is still evidence-first (subject + [id:]).
+   */
+  keyFindings: Array<{
+    communicationId: string;
+    projectId: string;
+    subject: string;
+    summary: string;
+  }>;
   /**
    * Projects whose correspondence was analysed this run. Open-loop
    * reconciliation reads canonical rows and is therefore scoped to exactly
@@ -178,6 +190,13 @@ export interface RunCommunicationIntelligenceInput {
   calendar?: CalendarPollResult | null;
   now?: number;
   /**
+   * Scope the whole run to ONE project: association updates, the analysis
+   * queue, the cloud batch and the reported counts. A portfolio run omits it.
+   * A project-scoped cloud grant may then cover the analysis batch, because
+   * every message in it is provably in scope.
+   */
+  projectId?: string;
+  /**
    * Analyses allowed in THIS call. Defaults to `MAX_ANALYSES_PER_CYCLE`, which
    * is what the autonomous loop must keep using — bounded cost per tick. A
    * user-invoked review passes its own (still bounded) figure, and whatever it
@@ -215,6 +234,7 @@ export async function runCommunicationIntelligence(
     proposalsSuperseded: 0,
     openLoopsCreated: 0,
     openLoopsResolved: 0,
+    keyFindings: [],
     analysedProjectIds: [],
     proposalProjectIds: [],
     analysisQueueBefore: 0,
@@ -305,10 +325,24 @@ export async function runCommunicationIntelligence(
 
   const knownContacts = await loadKnownContacts(projects);
 
-  await associatePending(result, projects, knownContacts);
+  // Participant tokens from the project's OWN contacts and observed
+  // correspondence. `G9b`, `G9/G11` and a Krones message are the same project's
+  // work even when the code is absent or carries a scope suffix; the matcher
+  // resolves a participant only when exactly one candidate project claims it.
+  try {
+    projects = withParticipantTokens(projects, await loadProjectParticipantTokens(projects));
+  } catch (e) {
+    appWarn('[Communications]', 'Could not load project participants for association', {
+      error: String(e),
+    });
+  }
+
+  const projectScopeId = input.projectId?.trim() || undefined;
+  await associatePending(result, projects, knownContacts, projectScopeId);
   await analyzePending(result, projects, {
     maxAnalyses: input.maxAnalyses,
     analysisEligible,
+    projectId: projectScopeId,
     authorization: input.analysisAuthorization ?? { source: 'headless' },
   });
 
@@ -457,17 +491,30 @@ async function associatePending(
   result: CommunicationIntelligenceResult,
   projects: ProjectRef[],
   knownContacts: Map<string, string[]>,
+  projectScopeId?: string,
 ): Promise<void> {
   let pending: Communication[] = [];
   try {
-    pending = (await ipc.communication.list(undefined, 'unresolved', undefined, undefined, MAX_ASSOCIATIONS_PER_CYCLE)) ?? [];
+    // A scoped review must be ABLE to reach the project's older unresolved rows.
+    // At the old 40-row page the newest mail from other projects filled the page
+    // and the 57 real G9 messages were never examined. 500 is the command's own
+    // bound; the per-run write cap below still applies.
+    pending =
+      (await ipc.communication.list(
+        undefined,
+        'unresolved',
+        undefined,
+        undefined,
+        projectScopeId ? 500 : MAX_ASSOCIATIONS_PER_CYCLE,
+      )) ?? [];
   } catch (e) {
     appWarn('[Communications]', 'Could not load unresolved communications', { error: String(e) });
     return;
   }
 
+  let processed = 0;
   for (const communication of pending) {
-    result.examined += 1;
+    if (processed >= MAX_ASSOCIATIONS_PER_CYCLE) break;
     try {
       const text = `${communication.subject}\n${communication.bodyText}`;
       const [entityProjects, threadProjects] = await Promise.all([
@@ -489,6 +536,21 @@ async function associatePending(
 
       const state: AssociationState =
         association.state === 'trusted' && association.projectId ? 'trusted' : association.state;
+
+      // A project-scoped review touches only evidence that can belong to THAT
+      // project. A message the engine places on another project is left exactly
+      // as it was; a portfolio review would handle it in its own turn.
+      if (projectScopeId) {
+        if (association.projectId && association.projectId !== projectScopeId) continue;
+        if (
+          !association.projectId &&
+          !association.candidates.some((c) => c.projectId === projectScopeId)
+        ) {
+          continue;
+        }
+      }
+      result.examined += 1;
+      processed += 1;
 
       await ipc.communication.update(communication.id, {
         projectId: state === 'trusted' ? association.projectId : null,
@@ -626,7 +688,8 @@ async function authorizeAnalysisBatch(
     project?: ProjectRef;
     input: AnalysisInput;
   }>,
-  auth: CommunicationsAnalysisAuthorization
+  auth: CommunicationsAnalysisAuthorization,
+  projectScopeId?: string,
 ): Promise<{
   authorization: TurnCloudAuthorization | null;
   outcome: string;
@@ -653,11 +716,16 @@ async function authorizeAnalysisBatch(
     cloudModel: primaryRecipient.model,
     recipients: cloudDispatchRecipients(),
     conversationId: auth.conversationId ?? 'communications-review',
-    projectId: null,
+    // A portfolio review spans projects and is deliberately `null` here: a
+    // Project-A grant must not cover Project B's mail. A project-scoped review
+    // binds the batch to THAT project, which is what lets its consent cover it.
+    projectId: projectScopeId ?? null,
     projectName:
-      projectNames.length > 0
-        ? `${prepared.length} message(s) across ${projectNames.slice(0, 4).join(', ')}${projectNames.length > 4 ? '…' : ''}`
-        : `${prepared.length} message(s)`,
+      projectScopeId && projectNames.length > 0
+        ? `${prepared.length} message(s) — ${projectNames[0]}`
+        : projectNames.length > 0
+          ? `${prepared.length} message(s) across ${projectNames.slice(0, 4).join(', ')}${projectNames.length > 4 ? '…' : ''}`
+          : `${prepared.length} message(s)`,
     trigger: 'communications_analysis',
     surface:
       auth.source === 'interactive'
@@ -746,6 +814,8 @@ async function analyzePending(
   options: {
     maxAnalyses?: number;
     analysisEligible?: Set<string>;
+    /** ONE project for a project-scoped review; omitted for a portfolio run. */
+    projectId?: string;
     authorization: CommunicationsAnalysisAuthorization;
   },
 ): Promise<void> {
@@ -759,7 +829,7 @@ async function analyzePending(
     // Listed at the cap, not at the per-call analysis cap: the extra rows are
     // what "N remain" is counted from. The old query asked for exactly the
     // batch size, so a caller could never tell whether the queue had drained.
-    queue = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT)) ?? [];
+    queue = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT, options.projectId)) ?? [];
   } catch (e) {
     appWarn('[Communications]', 'Could not load the analysis queue', { error: String(e) });
     return;
@@ -880,7 +950,7 @@ async function analyzePending(
     return;
   }
 
-  const gate = await authorizeAnalysisBatch(prepared, options.authorization);
+  const gate = await authorizeAnalysisBatch(prepared, options.authorization, options.projectId);
   result.analysisAuthorizationOutcome = gate.outcome;
   result.analysisAuthorizationNotice = gate.notice;
   if (!gate.authorization) {
@@ -1052,6 +1122,14 @@ async function analyzePending(
         analysisAt: outcome.analysis.analyzedAt,
       });
       result.analyzed += 1;
+      if (outcome.analysis.summary && result.keyFindings.length < 12) {
+        result.keyFindings.push({
+          communicationId: communication.id,
+          projectId,
+          subject: communication.subject,
+          summary: outcome.analysis.summary,
+        });
+      }
 
       // Thread → entity memory: what this conversation has now been GROUNDED to.
       //
@@ -1109,10 +1187,14 @@ async function analyzePending(
   }
 
   // The queue as it stands AFTER the batch — the number a manual review must
-  // report ("7 remain") instead of implying the whole backlog was covered.
+  // report ("7 remain") instead of implying the whole backlog was covered. A
+  // PROJECT review must count its OWN queue: the old unscoped call reported the
+  // portfolio remainder, so "24 of 47, 24 remain" could silently describe a
+  // different project's backlog.
   try {
-    const after = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT)) ?? [];
+    const after = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT, options.projectId)) ?? [];
     result.analysisQueueAfter = after.length;
+    result.analysisQueueCapped = after.length >= QUEUE_LIST_LIMIT;
   } catch {
     // Counting is a nicety; the batch result above is the substance.
     result.analysisQueueAfter = Math.max(0, queue.length - result.analyzed);
@@ -1220,21 +1302,30 @@ async function resolveWaitingLoopsForCommunication(
   return resolved;
 }
 
-/** Previous messages in the same thread, for context only. */
+/**
+ * Sibling messages in the same thread, for context only.
+ *
+ * `relation` is what makes a stale question preventable: the newest siblings
+ * are often LATER than the message being read, and one of them may already
+ * answer it. The prompt is told not to create an action from a superseded
+ * message, and the application still validates every finding. Bounded at four;
+ * this is context, never a second analysis of the thread.
+ */
 async function loadThreadContext(
   communication: Communication,
-): Promise<Array<{ timestamp: number; sender: string; body: string }>> {
+): Promise<Array<{ timestamp: number; sender: string; body: string; relation: 'earlier' | 'later' }>> {
   if (!communication.threadId) return [];
   try {
     const siblings =
-      (await ipc.communication.thread(communication.provider, communication.threadId, communication.id, 2)) ?? [];
+      (await ipc.communication.thread(communication.provider, communication.threadId, communication.id, 4)) ?? [];
     return siblings
       .slice()
-      .reverse()
+      .sort((a, b) => a.timestamp - b.timestamp)
       .map((s) => ({
         timestamp: s.timestamp,
         sender: s.senderEmail || s.senderName,
         body: s.bodyText,
+        relation: s.timestamp > communication.timestamp ? 'later' : 'earlier',
       }));
   } catch {
     return [];

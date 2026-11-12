@@ -34,16 +34,120 @@ import {
   type CommunicationsAnalysisAuthorization,
 } from './pipeline';
 import { cloudAvailable } from '../aiRouting';
+import type { AtlasActionProposal } from '../bindings';
+
+/**
+ * Re-queue failed messages whose cause was a truncated analysis reply.
+ *
+ * The live 3.79.51 review analysed 141 G9 messages and left 2 meeting summaries
+ * `failed` after three identical 900-token attempts. The truncation is a BUDGET
+ * problem; `analyzeCommunication` now retries a truncated reply once with a
+ * larger budget. This makes the already-failed rows ELIGIBLE for that retry on
+ * an explicit project review — bounded, and only for the truncation cause, so a
+ * genuinely malformed message is not retried forever.
+ */
+async function rearmTruncatedFailures(projectId: string): Promise<number> {
+  const MAX_REARM = 20;
+  try {
+    const rows = (await ipc.communication.list(projectId, undefined, undefined, undefined, 200)) ?? [];
+    let rearmed = 0;
+    for (const row of rows) {
+      if (rearmed >= MAX_REARM) break;
+      if (row.analysisState !== 'failed') continue;
+      const error = String((row as any).analysisError ?? (row as any).analysis_error ?? '');
+      if (!/cut off at the .* output limit/i.test(error)) continue;
+      await ipc.communication.update(row.id, {
+        analysisState: 'pending',
+        analysisAttempts: 0,
+        analysisError: '',
+      });
+      rearmed += 1;
+    }
+    if (rearmed > 0) {
+      appLog('[ReviewNow]', 'Re-queued truncated analyses with the larger output budget', {
+        projectId,
+        rearmed,
+      });
+    }
+    return rearmed;
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * Analyses allowed in ONE user-invoked review. Above the loop's per-cycle 5
  * because the user asked for this run explicitly and is waiting for it, and
  * bounded because "review my whole mailbox" is not what this does: the queue
- * drains 12 at a time and the remainder is reported.
+ * drains in bounded batches and the remainder is reported.
  */
 export const REVIEW_NOW_MAX_ANALYSES = 12;
 
+/**
+ * A PROJECT-scoped review is the owner's "look at the last three weeks of email
+ * for this project and update it" workflow, and the whole point is to finish
+ * that window rather than stop at a dozen messages. The pipeline analyses in
+ * batches of at most 50; this is the total the review may drain in one request
+ * (at most four batches). A larger backlog is reported honestly and the next
+ * review resumes from the same durable queue.
+ */
+export const COMPLETE_PROJECT_REVIEW_MAX_ANALYSES = 200;
+
+/** One batch is capped at 50 by the pipeline; a full project review may run a few. */
+export const COMPLETE_PROJECT_REVIEW_MAX_BATCHES = 4;
+
+/**
+ * Combine the bounded passes of one project review into one honest result.
+ * Counters SUM (they describe work done across the review); queue figures come
+ * from the LAST pass (the current remainder); key findings dedupe by message so
+ * a re-read pass cannot repeat a finding in the report.
+ */
+function mergeReviewResults(
+  a: CommunicationIntelligenceResult,
+  b: CommunicationIntelligenceResult
+): CommunicationIntelligenceResult {
+  const findings = new Map(a.keyFindings.map((f) => [f.communicationId, f]));
+  for (const f of b.keyFindings) if (!findings.has(f.communicationId)) findings.set(f.communicationId, f);
+  return {
+    ...b,
+    seen: a.seen + b.seen,
+    created: a.created + b.created,
+    examined: a.examined + b.examined,
+    newlyTrusted: a.newlyTrusted + b.newlyTrusted,
+    newlyAmbiguous: a.newlyAmbiguous + b.newlyAmbiguous,
+    analyzed: a.analyzed + b.analyzed,
+    analysisFailed: a.analysisFailed + b.analysisFailed,
+    analysisNotAuthorized: a.analysisNotAuthorized + b.analysisNotAuthorized,
+    deferred: a.deferred + b.deferred,
+    deferredLifecycle: a.deferredLifecycle + b.deferredLifecycle,
+    rearmed: a.rearmed + b.rearmed,
+    proposalsCreated: a.proposalsCreated + b.proposalsCreated,
+    proposalsSuperseded: a.proposalsSuperseded + b.proposalsSuperseded,
+    openLoopsCreated: a.openLoopsCreated + b.openLoopsCreated,
+    openLoopsResolved: a.openLoopsResolved + b.openLoopsResolved,
+    keyFindings: [...findings.values()].slice(0, 24),
+    deferredLifecycleProjectIds: [
+      ...new Set([...a.deferredLifecycleProjectIds, ...b.deferredLifecycleProjectIds]),
+    ],
+    analysedProjectIds: [...new Set([...a.analysedProjectIds, ...b.analysedProjectIds])],
+    proposalProjectIds: [...new Set([...a.proposalProjectIds, ...b.proposalProjectIds])],
+    analysisQueueBefore: a.analysisQueueBefore,
+  };
+}
+
 export interface ReviewNowOptions {
+  /**
+   * The project this review is FOR. When set, the read is filtered locally to
+   * this project, only its queue is analysed, and its proposals are the ones
+   * reported. A project-scoped cloud grant may then cover the whole run.
+   */
+  projectId?: string;
+  /**
+   * How far back a FIRST read reaches. The user-invoked review honours the
+   * window the user asked for ("the last three weeks"); the watcher's own
+   * interval remains the default for a background/ordinary sync.
+   */
+  windowDays?: number;
   /**
    * Perform a fresh, bounded Outlook read first. Default true — an explicit
    * "check the mailbox" is exactly when a read is wanted. A caller asking only
@@ -73,10 +177,20 @@ export interface ReviewNowOptions {
 export interface ReviewNowResult {
   ok: boolean;
   reason: string;
+  /** The project this review was scoped to (undefined for a portfolio run). */
+  projectId?: string;
+  projectName?: string;
   /** Did a fresh provider read happen, and did it succeed? */
   readAttempted: boolean;
   readOk: boolean;
   readReason: string;
+  /**
+   * Did the read cover the whole window it promised? A paged catch-up that hit
+   * its per-cycle ceiling is an INCOMPLETE read, not a failure and not a
+   * complete review — the user must be told which.
+   */
+  readComplete: boolean;
+  readIncompleteReason: string;
   /** Provider records this review saw (including already-known ones). */
   scanned: number;
   /** Communications this review actually created on the ledger. */
@@ -92,6 +206,12 @@ export interface ReviewNowResult {
   relevantPending: number;
   analyzed: number;
   analysisFailed: number;
+  /**
+   * Failed messages whose cause was a truncated analysis reply and which this
+   * explicit project review re-queued with the larger bounded budget. Reported
+   * so "complete coverage" is auditable rather than assumed.
+   */
+  rearmedTruncation: number;
   /** Messages left pending because the cloud batch was not authorized. */
   analysisNotAuthorized: number;
   analysisAuthorizationOutcome: string;
@@ -113,6 +233,28 @@ export interface ReviewNowResult {
   remainingCapped: boolean;
   proposalsCreated: number;
   proposalsSuperseded: number;
+  /**
+   * The EXACT pending proposals this project now has, so the model can report a
+   * concrete plan ("3 pending: RFI-031 answered; task X due 30.11; new task Y")
+   * rather than the bare count. Evidence text is included; ids are not for
+   * citation (a proposal is not a canonical row).
+   */
+  pendingProposals: Array<{
+    id: string;
+    actionType: string;
+    toolName: string;
+    targetType: string;
+    targetId: string;
+    reason: string;
+    evidence: string;
+    sourceCommunicationId: string;
+    /** The frozen canonical tool arguments (JSON text) the card would apply. */
+    toolArgs: string;
+  }>;
+  /** True when the proposal list could not be read (never rendered as "none"). */
+  proposalReadFailed: boolean;
+  /** Bounded conclusions from the messages analysed in this run. */
+  keyFindings: Array<{ communicationId: string; subject: string; summary: string }>;
   /** Both cloud-backed analysis and its absence are stated, never implied. */
   cloudAvailable: boolean;
 }
@@ -123,10 +265,30 @@ export interface ReviewNowResult {
 export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): Promise<ReviewNowResult> {
   const freshRead = options.freshRead !== false;
   const now = options.now ?? Date.now();
+  const projectId = options.projectId?.trim() || undefined;
+  let projectName = '';
+  if (projectId) {
+    try {
+      const projects = (await ipc.project.list()) ?? [];
+      projectName = String(projects.find((p) => String(p.id) === projectId)?.name ?? '');
+    } catch {
+      /* the id is enough to scope the review; the name is display only */
+    }
+  }
+  // A user-invoked PROJECT review is a look back over recent project mail; three
+  // weeks is the bounded default (the owner's own "þrjár vikur" request), and an
+  // explicit windowDays wins. A portfolio/background review keeps the watcher's
+  // own first-sync window — it is not a bulk mailbox sweep.
+  const windowDays = Math.max(
+    1,
+    Math.min(Number(options.windowDays) || (projectId ? 21 : 0), 60),
+  );
 
   let readAttempted = false;
   let readOk = false;
   let readReason = '';
+  let readComplete = false;
+  let readIncompleteReason = '';
   let scanned = 0;
   let newCommunications = 0;
   let refreshed = 0;
@@ -146,11 +308,17 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
         }));
     try {
       const sync = await syncInbox({
-        firstSyncLookbackHours: pollLookbackHours(options.intervalMinutes),
+        firstSyncLookbackHours: windowDays
+          ? windowDays * 24
+          : pollLookbackHours(options.intervalMinutes),
         now,
       });
       readOk = sync.ok;
       readReason = sync.reason;
+      // A paged catch-up with more to read is a bounded read, not a complete
+      // one. The review says which; it must never read as "all three weeks".
+      readComplete = sync.ok && !sync.catchUpIncomplete;
+      readIncompleteReason = sync.catchUpIncomplete ? sync.catchUpReason : '';
       scanned = sync.seen;
       newCommunications = sync.created;
       refreshed = sync.refreshed;
@@ -175,14 +343,43 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
 
   const pipeline = options.pipeline ?? runCommunicationIntelligence;
   let result: CommunicationIntelligenceResult | null = null;
+  // The owner's project workflow is one request: review the window AND finish
+  // the project's relevant backlog. A portfolio or background review keeps the
+  // smaller interactive batch — it is not a bulk sweep.
+  //
+  // The pipeline's own batch cap is 50, so a project review repeats it while the
+  // queue keeps making progress. Each pass re-reads the same supplied window
+  // (ingestion is idempotent on `(provider, externalId)`), analyses the next
+  // slice, and the loop stops at an empty queue, no progress, or the hard
+  // batch ceiling. That is what makes the coverage RESUMABLE rather than a
+  // silent "24 of 47": the remainder is reported and the next review continues
+  // from the same durable queue.
+  const analysisCap =
+    options.maxAnalyses ??
+    (projectId ? COMPLETE_PROJECT_REVIEW_MAX_ANALYSES : REVIEW_NOW_MAX_ANALYSES);
+  const maxBatches = projectId
+    ? Math.max(1, Math.min(COMPLETE_PROJECT_REVIEW_MAX_BATCHES, Math.ceil(analysisCap / 50)))
+    : 1;
+  // A truncated analysis is a budget failure, not a permanent one. On an
+  // explicit project review, re-queue those rows so the improved budget retries
+  // them; bounded, and only for the truncation cause.
+  let rearmedTruncation = 0;
+  if (projectId) rearmedTruncation = await rearmTruncatedFailures(projectId);
   try {
-    result = await pipeline({
-      inbox,
-      now,
-      maxAnalyses: Math.max(1, Math.min(options.maxAnalyses ?? REVIEW_NOW_MAX_ANALYSES, 50)),
-      manualTrigger: true,
-      analysisAuthorization: options.analysisAuthorization ?? { source: 'headless' },
-    });
+    for (let batch = 0; batch < maxBatches; batch += 1) {
+      const pass = await pipeline({
+        inbox,
+        now,
+        projectId,
+        maxAnalyses: Math.max(1, Math.min(analysisCap, 50)),
+        // One low-noise note for the whole review, not one per slice.
+        manualTrigger: batch === 0,
+        analysisAuthorization: options.analysisAuthorization ?? { source: 'headless' },
+      });
+      result = result ? mergeReviewResults(result, pass) : pass;
+      if (pass.analysisQueueAfter <= 0) break;
+      if (pass.analyzed <= 0) break;
+    }
   } catch (e) {
     readReason = readReason || String(e);
   }
@@ -191,9 +388,13 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     return {
       ok: false,
       reason: readReason || 'the communications review failed',
+      projectId,
+      projectName,
       readAttempted,
       readOk,
       readReason,
+      readComplete,
+      readIncompleteReason,
       scanned,
       newCommunications,
       refreshed,
@@ -205,6 +406,7 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
       relevantPending: 0,
       analyzed: 0,
       analysisFailed: 0,
+      rearmedTruncation: 0,
       analysisNotAuthorized: 0,
       analysisAuthorizationOutcome: 'not-requested',
       analysisAuthorizationNotice: '',
@@ -215,6 +417,9 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
       remainingCapped: false,
       proposalsCreated: 0,
       proposalsSuperseded: 0,
+      pendingProposals: [],
+      proposalReadFailed: false,
+      keyFindings: [],
       cloudAvailable: cloudAvailable(),
     };
   }
@@ -222,10 +427,12 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
   // Message counts by association state, for the sentence a PM needs ("2 could
   // not be matched to a project"). Bounded listings; these are display counts.
   let ambiguousCount = 0;
-  try {
-    ambiguousCount = (await ipc.communication.list(undefined, 'ambiguous', undefined, undefined, 50))?.length ?? 0;
-  } catch {
-    /* the review itself succeeded; a count is a nicety */
+  if (!projectId) {
+    try {
+      ambiguousCount = (await ipc.communication.list(undefined, 'ambiguous', undefined, undefined, 50))?.length ?? 0;
+    } catch {
+      /* the review itself succeeded; a count is a nicety */
+    }
   }
 
   // Names for the lifecycle-deferred report. A count without a project name
@@ -237,6 +444,30 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     } catch {
       /* the ids are still reported; only the names are a nicety */
     }
+  }
+
+  // The exact pending proposals, not just "3 raised". The owner's question is
+  // "what will change?", and a count cannot answer it. A read failure is its own
+  // flag: an empty list after a failed read must never be reported as "none".
+  let pendingProposals: ReviewNowResult['pendingProposals'] = [];
+  let proposalReadFailed = false;
+  try {
+    const rows: AtlasActionProposal[] =
+      (await ipc.atlasProposal.list(projectId, 'pending', 200, 'communication')) ?? [];
+    pendingProposals = rows.map((p) => ({
+      id: String(p.id),
+      actionType: String(p.actionType ?? ''),
+      toolName: String(p.toolName ?? ''),
+      targetType: String(p.targetType ?? ''),
+      targetId: String(p.targetId ?? ''),
+      reason: String(p.reason ?? ''),
+      evidence: String(p.evidenceText ?? ''),
+      sourceCommunicationId: String(p.sourceCommunicationId ?? ''),
+      toolArgs: typeof p.toolArgs === 'string' ? p.toolArgs : JSON.stringify(p.toolArgs ?? {}),
+    }));
+  } catch (e) {
+    proposalReadFailed = true;
+    appLog('[ReviewNow]', 'Could not read the pending proposals after a review', { error: String(e) });
   }
 
   appLog('[ReviewNow]', 'User-invoked communications review complete', {
@@ -253,9 +484,13 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
   return {
     ok: true,
     reason: '',
+    projectId,
+    projectName,
     readAttempted,
     readOk,
     readReason,
+    readComplete,
+    readIncompleteReason,
     scanned,
     newCommunications,
     refreshed,
@@ -267,6 +502,7 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     relevantPending: result.analysisQueueBefore,
     analyzed: result.analyzed,
     analysisFailed: result.analysisFailed,
+    rearmedTruncation,
     analysisNotAuthorized: result.analysisNotAuthorized,
     analysisAuthorizationOutcome: result.analysisAuthorizationOutcome,
     analysisAuthorizationNotice: result.analysisAuthorizationNotice,
@@ -280,6 +516,9 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     remainingCapped: result.analysisQueueCapped,
     proposalsCreated: result.proposalsCreated,
     proposalsSuperseded: result.proposalsSuperseded,
+    pendingProposals,
+    proposalReadFailed,
+    keyFindings: result.keyFindings,
     cloudAvailable: cloudAvailable(),
   };
 }
@@ -290,7 +529,11 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
  * it", and a cap is never allowed to read as full coverage.
  */
 export function renderReviewNow(r: ReviewNowResult): string {
-  const lines: string[] = ['Communications review (requested now):'];
+  const lines: string[] = [
+    r.projectId
+      ? `Communications review${r.projectName ? ` for ${r.projectName}` : ''} (requested now):`
+      : 'Communications review (requested now):',
+  ];
 
   if (r.readAttempted) {
     if (r.readOk) {
@@ -300,6 +543,13 @@ export function renderReviewNow(r: ReviewNowResult): string {
           (r.refreshed > 0 ? `, ${r.refreshed} updated and re-queued` : '') +
           '.',
       );
+      if (!r.readComplete) {
+        lines.push(
+          `• READ COVERAGE: the read stopped short of the whole window` +
+            (r.readIncompleteReason ? ` (${r.readIncompleteReason})` : '') +
+            '. More mail remains; a later review continues from the stored cursor. This review is NOT full coverage.',
+        );
+      }
     } else {
       lines.push(
         `• Mailbox read: FAILED — ${r.readReason || 'the Outlook reader did not answer'}. ` +
@@ -355,11 +605,53 @@ export function renderReviewNow(r: ReviewNowResult): string {
     lines.push('• The analysis queue is now empty.');
   }
 
+  // Machine-readable coverage, in one place, for the acceptance and for a model
+  // that must not paraphrase a partial run as complete. Counts are the queue's
+  // own numbers, not arithmetic on the caller's side.
+  lines.push(
+    `• COVERAGE — analysed=${r.analyzed}; remaining=${r.remaining}; failed=${r.analysisFailed}; notAuthorized=${r.analysisNotAuthorized}; deferred=${r.deferred}; lifecycleDeferred=${r.deferredLifecycle}; queueBefore=${r.relevantPending}; rearmedTruncation=${r.rearmedTruncation}.`,
+  );
+  if (r.rearmedTruncation > 0) {
+    lines.push(
+      `• ${r.rearmedTruncation} message(s) whose earlier analysis was cut off at the output limit were re-queued for this review with a larger budget.`,
+    );
+  }
+
+  const keyFindings = r.keyFindings ?? [];
+  if (keyFindings.length > 0) {
+    lines.push(`• KEY FINDINGS from the messages analysed in this review (${keyFindings.length}):`);
+    for (const f of keyFindings) {
+      lines.push(`  - ${f.subject} [id:${f.communicationId}]: ${f.summary}`);
+    }
+    lines.push(
+      '  These are the model’s readings of the messages, each tied to the stored communication; they are not a project-register change.',
+    );
+  }
   if (r.proposalsCreated > 0) {
     lines.push(
       `• ${r.proposalsCreated} possible project update(s) were raised and are waiting for the user's approval` +
         (r.proposalsSuperseded > 0 ? `; ${r.proposalsSuperseded} earlier proposal(s) were superseded` : '') +
         '.',
+    );
+  }
+  if (r.proposalReadFailed) {
+    lines.push(
+      '• The list of pending proposals could NOT be read after this review. Do not say there are none; say the list could not be read.',
+    );
+  } else if (r.pendingProposals.length > 0) {
+    lines.push(`• PENDING PROPOSALS (${r.pendingProposals.length}) — nothing has been applied:`);
+    for (const p of r.pendingProposals.slice(0, 12)) {
+      const target = [p.targetType, p.targetId].filter(Boolean).join(' ');
+      const reason = p.reason ? ` — ${p.reason}` : '';
+      const source = p.sourceCommunicationId ? ` [id:${p.sourceCommunicationId}]` : '';
+      lines.push(`  - ${p.actionType || p.toolName}${target ? ` → ${target}` : ''}${reason}${source}`);
+      if (p.evidence) lines.push(`    evidence: "${p.evidence}"`);
+    }
+    if (r.pendingProposals.length > 12) {
+      lines.push(`  … and ${r.pendingProposals.length - 12} more pending proposal(s).`);
+    }
+    lines.push(
+      '  None of these has changed a project row. They are applied with ONE approval step: Dashboard → Project Intelligence → “Approve all … for <project>”. That step revalidates each proposal, applies it through the one executor and reads back the stored row; a record that already exists is reported as already recorded, never duplicated.',
     );
   }
   if (r.newlyAmbiguous > 0) {

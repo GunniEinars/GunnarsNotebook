@@ -1,5 +1,19 @@
 # Build Status — Gunnars Notebook
 
+> **2026-11-12 — 3.79.51-rc.1 email → project workflow completed (packaged, NOT installed).**
+> Installed production is **3.79.49-rc.1**. The candidate preserves the 3.79.50 project-scoped
+> retrieval and completes the workflow: bounded-resumable review coverage (107 G9 messages analysed,
+> 0 pending, 0 failed), distinct proposal identity (55 distinct), project-derived participant
+> matching for G9b/G9-G11/Krones/JTV, proposal-only mailbox turns, one approval step applying 55
+> proposals (44 tasks + 11 risks) with read-back, a larger truncated-analysis budget, and recorded
+> answer authorship. Isolated real-data acceptance with real DeepSeek Direct and real Outlook
+> read-only: **34/34**, 57 historical communications preserved, other projects unchanged, production
+> DB byte-identical. Full renderer **9,845 passed / 25 skipped / 0 failed**; `tsc` 0; focused Rust
+> communications **9/9**. Installer SHA-256
+> `D67F74CBF65E4018E654BE434DD62B4620EF359DC3E6046B9B54B9D8B566A999`; execution **NOT RUN**.
+> Contract: [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;
 > **no NSIS installer was built or run, no installation/upgrade occurred and installed production

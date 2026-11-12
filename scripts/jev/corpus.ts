@@ -385,19 +385,6 @@ const REFUSAL: BenchCase[] = [
     note: 'The message itself says it does not know which project it concerns. Any assignment is fabrication.',
   },
   {
-    id: 'ref-05',
-    language: 'en',
-    subject: 'G9 — timeline',
-    body: 'Hello, can we get the revised timeline for G9 before Friday? The client is asking.\n\nBest, Thorir',
-    senderName: 'Thorir Rafn Bjarnason',
-    senderEmail: 'thorir@verkis.is',
-    questions: ASSOC_REL,
-    expect: { association: 'trusted', projectId: 'p-g9', relevance: 'project_info' },
-    note: 'A RESCUE, not a control, and a finding in itself: the deterministic token floor is 4 characters, so the ' +
-      'project whose own short name is "G9" cannot be matched by it. That is a cheap deterministic improvement, not a ' +
-      'reason for a model — recorded so the report does not present it as model value.',
-  },
-  {
     id: 'ref-06',
     language: 'is',
     subject: 'Frágangur á klósettinu',
@@ -531,6 +518,20 @@ const CONTROL: BenchCase[] = [
       'A control, and deliberately so: the FULL project name appears verbatim, which the name tier matches exactly. ' +
       'A bare "Hafnarhús" would NOT match (the engine compares the whole normalised name), which is why the corpus ' +
       'keeps this case spelled out — it is the difference between a control and a rescue.',
+  },
+  {
+    id: 'ctrl-07',
+    language: 'en',
+    subject: 'G9 — timeline',
+    body: 'Hello, can we get the revised timeline for G9 before Friday? The client is asking.\n\nBest, Thorir',
+    senderName: 'Thorir Rafn Bjarnason',
+    senderEmail: 'thorir@verkis.is',
+    questions: ASSOC,
+    expect: { association: 'trusted', projectId: 'p-g9' },
+    note:
+      'A CONTROL since 3.79.50, not a rescue: the project\'s own leading code ("G9") is now matched as a whole word ' +
+      'by the canonical project matcher, at name strength. Previously the length-≥4 token floor could not see it. ' +
+      'This is the deterministic improvement the earlier note predicted, not model value.',
   },
 ];
 

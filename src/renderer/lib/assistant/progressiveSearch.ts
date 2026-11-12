@@ -50,7 +50,14 @@ import { ingestInboxMessages } from '../communications/sync';
 import type { InboxBatchResult, IngestResult } from '../communications/sync';
 import { parseStoredAnalysis } from '../communications/types';
 import { encodeEvidenceValue } from '../evidence/serialize';
-import { matchAllTextToProjects, type ProjectRef } from '../projectTextMatch';
+import {
+  collectParticipantTokens,
+  matchAllTextToProjects,
+  normalizeText,
+  projectCodeToken,
+  projectTokens,
+  type ProjectRef,
+} from '../projectTextMatch';
 import { contentTokens, stemToken } from '../communications/candidateRanking';
 import type { Communication } from '../bindings';
 import type { AssistantAlias } from '../bindings';
@@ -160,7 +167,7 @@ export interface RankedCommunication {
   /** Why it was offered — inspectable, never model prose. */
   reasons: string[];
   personMatch: 'email-exact' | 'name-exact' | 'name-token' | 'participant' | 'none';
-  projectMatch: 'number' | 'name' | 'abbreviation' | 'entity' | 'contact' | 'token' | 'none';
+  projectMatch: 'number' | 'name' | 'participant' | 'abbreviation' | 'entity' | 'contact' | 'token' | 'none';
   /** The project's NAME when the row names one; otherwise the undecided label. */
   projectLabel: string;
 }
@@ -231,6 +238,8 @@ export const COMMUNICATION_SIGNAL_WEIGHTS = {
   participant: 22,
   /** The project is named by its number or full name in the message. */
   projectIdentified: 45,
+  /** The project's own client/consultant/supplier is named in the message. */
+  projectParticipant: 42,
   /** The project is named by an abbreviation its own name supports. */
   projectAbbreviation: 38,
   /** A register reference resolved to a row on this project. */
@@ -334,6 +343,42 @@ export async function loadAssistantWorld(): Promise<AssistantWorld> {
   }
 
   const aliases = await loadProjectAliases();
+
+  // Participant tokens from canonical contacts and OBSERVED senders, so a mail
+  // that names Krones/JTV/Ölgerðin rather than the project code still resolves
+  // to the project. Matched only when exactly one project claims the token.
+  const companyByProject = new Map<string, string[]>();
+  const emailByProject = new Map<string, string[]>();
+  for (const contact of contacts) {
+    for (const projectId of contact.projectIds) {
+      // Company + address only — a person's name is not a participant token.
+      if (contact.company) {
+        const list = companyByProject.get(projectId) ?? [];
+        list.push(contact.company);
+        companyByProject.set(projectId, list);
+      }
+      if (contact.email) {
+        const list = emailByProject.get(projectId) ?? [];
+        list.push(contact.email);
+        emailByProject.set(projectId, list);
+      }
+    }
+  }
+  for (const observed of observedMap.values()) {
+    for (const projectId of observed.projectIds) {
+      if (!observed.email) continue;
+      const list = emailByProject.get(projectId) ?? [];
+      list.push(observed.email);
+      emailByProject.set(projectId, list);
+    }
+  }
+  projects = projects.map((project) => ({
+    ...project,
+    participantTokens: collectParticipantTokens({
+      companies: companyByProject.get(project.id) ?? [],
+      emails: emailByProject.get(project.id) ?? [],
+    }),
+  }));
 
   return { projects, contacts, observed: [...observedMap.values()], aliases };
 }
@@ -448,6 +493,7 @@ export interface RankContext {
   personQuery?: string;
   projectId?: string;
   projectName?: string;
+  projectNr?: string;
   aliasKeys: string[];
   topic?: string;
   dateHintMs?: number;
@@ -548,7 +594,7 @@ export function rankCommunications(
 
     // ── Project ─────────────────────────────────────────────────────────────
     const project: ProjectRef | undefined = context.projectId
-      ? { id: context.projectId, name: context.projectName ?? '', projectNr: undefined }
+      ? { id: context.projectId, name: context.projectName ?? '', projectNr: context.projectNr }
       : undefined;
     if (project) {
       const matches = matchAllTextToProjects(row.subject, row.bodyText, row.senderEmail, row.senderName, [project]);
@@ -557,6 +603,10 @@ export function rankCommunications(
         if (best.tier === 'number' || best.tier === 'name') {
           score += w.projectIdentified;
           projectMatch = best.tier;
+          reasons.push(best.matchedOn);
+        } else if (best.tier === 'participant') {
+          score += w.projectParticipant;
+          projectMatch = 'participant';
           reasons.push(best.matchedOn);
         } else if (best.tier === 'abbreviation') {
           score += w.projectAbbreviation;
@@ -694,11 +744,47 @@ interface LedgerPass {
 }
 
 /**
+ * The terms that identify ONE project inside a mailbox.
+ *
+ * A project is named in mail by its code ("G9"), its number ("98007013") or a
+ * distinctive word of its name ("Ölgerðin") far more often than by the full
+ * canonical name. These terms are read FROM the project row and are used only to
+ * narrow a read; matching them is not an association. The local association
+ * engine (`projectTextMatch`) still decides what a message is about, and a
+ * search result is labelled "association pending" until that decision exists.
+ */
+export function projectSearchTerms(project: ProjectRef): Array<{ label: string; text: string }> {
+  const out: Array<{ label: string; text: string }> = [];
+  const seen = new Set<string>();
+  const add = (label: string, text: string) => {
+    const value = String(text ?? '').trim();
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) return;
+    seen.add(key);
+    out.push({ label, text: value });
+  };
+  add('project number', String(project.projectNr ?? '').trim());
+  add('project code', projectCodeToken(project.name));
+  for (const token of projectTokens(project.name)) add('project name word', token);
+  // A client, consultant or supplier named in the project's own records. This is
+  // how a Krones/JTV message is FOUND even when it never types the project code;
+  // the association engine still decides what it is about.
+  for (const token of project.participantTokens ?? []) add('project participant', token);
+  // A project with no number, code or ≥4-char token still has its full name.
+  if (out.length === 0) add('project name', normalizeText(project.name));
+  return out;
+}
+
+/**
  * Build the ledger passes. Each clue is its OWN criterion — the whole point of
  * the release's clue separation. The engine ANDs criteria within one pass, so
  * flattening person + topic into `text` is exactly what broke the live search.
  */
-export function buildLedgerPasses(clues: CommunicationSearchClues, resolved: ResolvedClues): LedgerPass[] {
+export function buildLedgerPasses(
+  clues: CommunicationSearchClues,
+  resolved: ResolvedClues,
+  project?: ProjectRef,
+): LedgerPass[] {
   const passes: LedgerPass[] = [];
   const bound = (criteria: LedgerPass['criteria']) => ({
     ...criteria,
@@ -720,6 +806,20 @@ export function buildLedgerPasses(clues: CommunicationSearchClues, resolved: Res
   }
   if (resolved.projectId) {
     passes.push({ label: 'ledger: project', criteria: bound({ projectId: resolved.projectId }) });
+    // Rows ingested by an earlier search may still be `unresolved` (the live G9
+    // case: 57 real messages stored with `project_id = NULL`). The exact project
+    // filter cannot see them, so the record is also searched by the project's own
+    // identifying terms and every hit is VETTED by the same association engine
+    // before it is shown. This is discovery of existing evidence, not a
+    // reclassification and not a new assignment.
+    if (project) {
+      for (const term of projectSearchTerms(project)) {
+        passes.push({
+          label: `ledger: ${term.label} "${term.text}"`,
+          criteria: bound({ text: term.text }),
+        });
+      }
+    }
   }
   if (clues.threadId) {
     passes.push({ label: 'ledger: thread', criteria: bound({ threadId: clues.threadId }) });
@@ -792,7 +892,11 @@ export function buildProviderWindows(
  * "broaden deterministically" half of the release, and it is the application's
  * decision, never the model's.
  */
-export function buildProviderPasses(clues: CommunicationSearchClues, resolved: ResolvedClues): ProviderPass[] {
+export function buildProviderPasses(
+  clues: CommunicationSearchClues,
+  resolved: ResolvedClues,
+  project?: ProjectRef,
+): ProviderPass[] {
   const passes: ProviderPass[] = [];
   const person = resolved.personKeys[0];
   const topic = String(clues.topic ?? clues.text ?? '').trim();
@@ -805,6 +909,23 @@ export function buildProviderPasses(clues: CommunicationSearchClues, resolved: R
   if (topic) passes.push({ label: `subject "${topic}"`, subjectText: topic });
   if (clues.entityRef) passes.push({ label: `reference "${clues.entityRef}"`, searchText: clues.entityRef });
 
+  // A project-scoped mail review names no topic — "read the last three weeks of
+  // mail for G9" is a project and a window. Before this, that produced ZERO
+  // provider passes (the live G9 turn reported "no criterion could narrow a
+  // mailbox read"), even though the app had already resolved the project. The
+  // project's own code/number/name words ARE the criterion.
+  if (project) {
+    const already = new Set(
+      passes.map((p) => `${p.fromText ?? ''}|${p.searchText ?? ''}|${p.subjectText ?? ''}`.toLowerCase()),
+    );
+    for (const term of projectSearchTerms(project)) {
+      const key = `|${term.text}|`.toLowerCase();
+      if (already.has(key)) continue;
+      already.add(key);
+      passes.push({ label: `${term.label} "${term.text}"`, searchText: term.text });
+    }
+  }
+
   // The broadest scope: the same criteria again, but across Inbox subfolders
   // and any Archive — where a filed message actually lives. Only ever reached
   // when everything above found nothing, and never Junk/Deleted.
@@ -815,6 +936,31 @@ export function buildProviderPasses(clues: CommunicationSearchClues, resolved: R
     includeArchive: true,
   }));
   return [...passes, ...widened];
+}
+
+/**
+ * Does a provider message name this project at all?
+ *
+ * Used ONLY as the local egress filter on a project-scoped search: a mailbox
+ * walk with "G9" can return a digest or a forwarded thread that also discusses
+ * another job. The message is kept when the SAME canonical engine that decides
+ * associations finds a project signal (number, full name, code or a distinctive
+ * name word). Contact-only evidence is excluded here: a sender who works on
+ * several projects is not proof that THIS message is about this one, and an
+ * unrelated message must not enter a project-scoped cloud request.
+ */
+function messageConcernsProject(
+  message: Pick<InboxMessage, 'subject' | 'body' | 'senderEmail' | 'senderName'>,
+  project: ProjectRef,
+): boolean {
+  const matches = matchAllTextToProjects(
+    message.subject ?? '',
+    message.body ?? '',
+    message.senderEmail ?? '',
+    message.senderName ?? '',
+    [project],
+  );
+  return matches.some((m) => m.tier !== 'contact');
 }
 
 // ── The search itself ────────────────────────────────────────────────────────
@@ -838,6 +984,7 @@ async function runProviderPass(
   clues: CommunicationSearchClues,
   state: ProviderRunState,
   deadlineMs: number,
+  project?: ProjectRef,
 ): Promise<{ added: number; complete: boolean; ok: boolean; reason: string }> {
   const fetchBatch = clues.fetchBatch ?? fetchInboxBatch;
   let cursorTimeMs = 0;
@@ -899,6 +1046,9 @@ async function runProviderPass(
     for (const m of rows) {
       if (state.seen.has(m.entryId)) continue;
       state.seen.add(m.entryId);
+      // Project-scoped: an unrelated message is not evidence, and must not be
+      // ingested under that project or enter the follow-up cloud request.
+      if (project && !messageConcernsProject(m, project)) continue;
       state.messages.push(m);
       added += 1;
     }
@@ -985,12 +1135,20 @@ export async function progressiveCommunicationSearch(
     : resolvedProjects.length === 1
       ? resolvedProjects[0].name
       : '';
+  // The canonical project row, when the clues resolved exactly one. Its own
+  // code/number/name words become mailbox criteria, and its identity is the
+  // LOCAL egress filter: a project-scoped search must never carry another
+  // project's message into the follow-up cloud request.
+  const scopedProject: ProjectRef | undefined = resolved.projectId
+    ? w.projects.find((p) => p.id === resolved.projectId)
+    : undefined;
 
   const rankingContext: RankContext = {
     identity: resolved.identity,
     personQuery: resolved.personQuery,
     projectId: resolved.projectId,
     projectName,
+    projectNr: scopedProject?.projectNr,
     aliasKeys: resolved.projectId
       ? w.aliases.filter((a) => a.projectId === resolved.projectId).map((a) => String(a.aliasKey ?? ''))
       : [],
@@ -1004,12 +1162,29 @@ export async function progressiveCommunicationSearch(
   // ── 1. The ledger, one criterion per pass ─────────────────────────────────
   const ledgerById = new Map<string, Communication>();
   if (!clues.forceProvider) {
-    for (const pass of buildLedgerPasses(clues, resolved)) {
+    for (const pass of buildLedgerPasses(clues, resolved, scopedProject)) {
       let rows: Communication[] = [];
       try {
         rows = (await ipc.communication.search({ ...pass.criteria, limit: limit * 2 })) ?? [];
       } catch (e) {
         appWarn('[Assistant]', 'A ledger search pass failed', { pass: pass.label, error: String(e) });
+      }
+      // A project-scoped search only keeps a row that is ALREADY on the project,
+      // or an unresolved row the canonical engine places on it. A row on another
+      // project is never included, even when the term appears in its text.
+      if (scopedProject) {
+        rows = rows.filter((row) => {
+          if (row.projectId) return row.projectId === scopedProject.id;
+          return messageConcernsProject(
+            {
+              subject: row.subject ?? '',
+              body: row.bodyText ?? '',
+              senderEmail: row.senderEmail ?? '',
+              senderName: row.senderName ?? '',
+            },
+            scopedProject,
+          );
+        });
       }
       strategies.push(`${pass.label} → ${rows.length}`);
       for (const row of rows) ledgerById.set(String(row.id), row);
@@ -1057,7 +1232,7 @@ export async function progressiveCommunicationSearch(
   };
 
   const windows = buildProviderWindows(clues, now);
-  const passes = buildProviderPasses(clues, resolved);
+  const passes = buildProviderPasses(clues, resolved, scopedProject);
   const providerMessages: InboxMessage[] = [];
   let stopReason = '';
   let passCount = 0;
@@ -1092,7 +1267,7 @@ export async function progressiveCommunicationSearch(
       passCount += 1;
       const before = state.messages.length;
       const passStarted = Date.now();
-      const run = await runProviderPass(pass, window, clues, state, deadlineMs);
+      const run = await runProviderPass(pass, window, clues, state, deadlineMs, scopedProject);
       const passMs = Date.now() - passStarted;
       const added = state.messages.length - before;
       strategies.push(

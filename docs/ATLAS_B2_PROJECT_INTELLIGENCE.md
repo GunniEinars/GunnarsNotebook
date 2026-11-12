@@ -1,5 +1,17 @@
 # ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION
 
+> **2026-11-12 — mailbox → project evidence (3.79.51-rc.1).** The communications side of this
+> foundation is project-scoped: `fetch_inbox` and `review_communications` are PROJECT reads,
+> `search_communications` derives provider criteria from the resolved project's number/code/name
+> words and project-derived participants, and existing `project_id = NULL` messages are discoverable
+> as evidence (“association pending”) without automatic assignment. A project review completes its
+> relevant queue in bounded batches; distinct proposals coexist; a mailbox-review turn is
+> proposal-only; and one Project Intelligence approval step applies the reviewed set through the
+> existing proposal → human approval → the ONE `toolExecutor` → `wasApplied` → read-back path. See
+> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md) and
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> The B2 project roll-up and review bookmark are unchanged.
+
 **Status:** development branch, not installed, not released, not independently reviewed.
 **B2 reliability closeout (2026-10-25): PASS — 25/25 native checks.** See
 [`ATLAS_B2_RELIABILITY_CLOSEOUT.md`](ATLAS_B2_RELIABILITY_CLOSEOUT.md). The deterministic
@@ -13,7 +25,8 @@ full gates and native delta are in
 Independent re-review is **pending**; the closeout PASS above is a builder report, not independent
 acceptance.
 **Branch:** `feat/atlas-b2-project-intelligence` (from frozen RC `0f01fe0`, v3.79.37).
-**Installed production:** v3.79.36 — untouched.
+**Installed production:** v3.79.49-rc.1 (2026-11-12); the completed 3.79.51-rc.1 email-workflow
+candidate is packaged and **not installed**. The B2 project roll-up is unchanged.
 **Frozen release candidate:** v3.79.37 — unchanged.
 **Authority:** this pass adds a READ-ONLY roll-up and one read tool. It adds no autonomous write
 authority, no schema, no migration, no model, and no second executor.

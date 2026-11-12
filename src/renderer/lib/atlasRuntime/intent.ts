@@ -166,6 +166,16 @@ export interface TurnIntent {
   proposal: boolean;
   /** The canonical register to propose for, when the language settled one. */
   proposalRegister?: string;
+  /**
+   * The turn asks for a MAILBOX REVIEW ("look at the last three weeks of email
+   * for this project and update it"). Its project changes are the communication
+   * proposals `review_communications` raises, approved separately — a review
+   * turn authorises no direct canonical write, however the sentence ends
+   * ("…og uppfærir svo verkefnið"). This is a SAFETY classification, not a
+   * statement that the user asked for nothing: the update they asked for is the
+   * one-step approval this turn presents.
+   */
+  mailboxReview?: boolean;
 }
 
 // ── Register vocabulary ──────────────────────────────────────────────────────
@@ -1279,6 +1289,54 @@ export function isReviewOnlyTurn(message: string): boolean {
   return ANALYSIS_REQUEST_PATTERNS.some((p) => p.test(text));
 }
 
+/**
+ * "Look at the last three weeks of my email and update the project."
+ *
+ * The mailbox is the OBJECT, and the project update is the OUTCOME — but the
+ * application's contract is that mail becomes PROPOSALS a human approves, never
+ * a direct canonical write. On the live 2026-11-12 G9 turn the model read the
+ * mailbox, then tried `create_rfi` three times because "uppfærir svo verkefnið"
+ * made the turn a write with every write tool offered; the executor refused each
+ * attempt and the owner got refusal receipts instead of an answer.
+ *
+ * This is the deterministic boundary that stops that shape at the tool layer:
+ * the review tools and the proposal surface are offered, canonical writes are
+ * not, and the prompt names the one approval step.
+ *
+ * Narrow on purpose. A single message ("create a task from this email") is not a
+ * mailbox review, and a request that never names the mailbox/window is not one
+ * either.
+ */
+const MAILBOX_SCOPE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:emailin|pósthólfið|pósthólfi|pósthólfið\s+mitt|mailbox|inbox)(?!\p{L})/iu,
+  /\bmy\s+e-?mails?\b/i,
+  /\ball\s+(?:of\s+)?(?:my\s+|the\s+)?e-?mails?\b/i,
+  /(?<!\p{L})(?:\d+|þrjár|þrjú|tvær|two|three|nokkrar|several)\s+(?:vikur|vikuna|weeks?|daga|days?|mánuði|months?)\s+(?:aftur\s+í\s+tímann|back|síðan|ago)(?!\p{L})/iu,
+  /(?<!\p{L})(?:síðustu|undanfarnar|last|past)\s+(?:\d+\s+)?(?:vikur|vikuna|weeks?|daga|days?)(?!\p{L})/iu,
+];
+
+const MAILBOX_REVIEW_VERBS: RegExp[] = [
+  /(?<!\p{L})(?:skoða|skoðir|skoðaðu|fara\s+yfir|farið\s+yfir|farðu\s+yfir|taka\s+saman|takir\s+saman|takið\s+saman|taktu\s+saman|fara\s+í\s+gegnum|yfirferð)(?!\p{L})/iu,
+  /\b(?:review|go\s+through|look\s+at|summari[sz]e|catch\s+up\s+on)\b/i,
+];
+
+export function isMailboxReviewRequest(message: string): boolean {
+  const text = String(message ?? '');
+  if (!text.trim()) return false;
+  if (!MAILBOX_SCOPE_PATTERNS.some((p) => p.test(text))) return false;
+  if (!MAILBOX_REVIEW_VERBS.some((p) => p.test(text))) return false;
+  // A single-message operation ("create a task from this email") is not a
+  // mailbox review. The scope patterns already exclude the singular, and this
+  // keeps a mixed sentence from being misread if a broad phrase slips in.
+  if (
+    /(?<!\p{L})(?:þennan|þetta|þessum|this|that)\s+(?:póst|email|mail)(?!\p{L})/iu.test(text) &&
+    !/(?:emailin|pósthólfið|mailbox|inbox|vikur|weeks?|daga|days?)/iu.test(text)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 // ── Proposal language — propose, do not create ───────────────────────────────
 //
 // The Stage-3 release blocker: "Leggðu til þrjú RFI" (suggest three RFIs) is a
@@ -1500,6 +1558,12 @@ export function classifyTurn(message: string): TurnIntent {
   // for a change at all? A prohibition, an explanation question or an advisory
   // question is not a write, whatever verb it quotes.
   const noWrite = isNoWriteRequest(text);
+  // A mailbox review is a proposal-only turn: its project changes are raised by
+  // `review_communications` and applied through the one approval step. It is
+  // NOT `noWrite` — the user did ask for the project to be updated — so the verb
+  // and claim check keep their normal meaning while the tools and envelope
+  // withhold direct canonical writes.
+  const mailboxReview = isMailboxReviewRequest(text);
 
   // A question about the past ("Did you create the task?") is a read, whatever
   // verb it quotes. A negated write verb is not a request either.
@@ -1598,5 +1662,6 @@ export function classifyTurn(message: string): TurnIntent {
     noWrite,
     proposal,
     ...(proposalRegister ? { proposalRegister } : {}),
+    ...(mailboxReview ? { mailboxReview: true } : {}),
   };
 }

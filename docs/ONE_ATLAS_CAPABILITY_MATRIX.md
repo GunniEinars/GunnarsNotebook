@@ -1,5 +1,12 @@
 # ONE ATLAS — capability matrix (source-grounded)
 
+> **Email → project workflow pointer (3.79.51-rc.1, 2026-11-12).** This inventory predates that
+> workflow and is not a per-release status for it. The current contract, the reviewed mailbox tools,
+> the proposal-only review turn and the one-approval-step apply path are described in
+> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); the 34/34 isolated
+> real-data acceptance is in
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+
 Generated from the working tree at `3.79.39-rc.1` during the 2026-11-05 ONE ATLAS
 integration pass. This is a **source inventory plus tested status**, not a promise.
 `PASS-native` means the built application executed it and the durable result was

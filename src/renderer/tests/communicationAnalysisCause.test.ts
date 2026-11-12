@@ -1,20 +1,28 @@
 /**
- * A failed mail analysis names its CAUSE — and a truncated reply is not retried.
+ * A failed mail analysis names its CAUSE — and a truncated reply gets a larger
+ * bounded budget.
  *
  * On the live mailbox every failing analysis had used exactly its 900-token
  * budget (a reasoning model at maximum effort), was recorded as "the reply was
  * not the expected JSON shape", and was retried with the identical request,
- * which was cut off the same way: two paid calls, one misleading error.
+ * which was cut off the same way: two paid calls, one misleading error. A
+ * truncation is a BUDGET problem, so the retry grows the budget once; a still
+ * truncated reply is a truthful retryable failure, never a partial success.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const cloud = vi.hoisted(() => ({ replies: [] as Array<{ response: string; usage?: { completion_tokens: number } }>, calls: 0 }));
+const cloud = vi.hoisted(() => ({
+  replies: [] as Array<{ response: string; usage?: { completion_tokens: number } }>,
+  calls: 0,
+  maxTokens: [] as number[],
+}));
 
 vi.mock('../lib/cloudProviderFactory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/cloudProviderFactory')>()),
   getCloudServiceWithFallback: () => ({
-    chat: async () => {
+    chat: async (_prompt: string, _system: string, opts?: { maxTokens?: number }) => {
       cloud.calls++;
+      cloud.maxTokens.push(Number(opts?.maxTokens ?? 0));
       const next = cloud.replies.shift();
       if (!next) throw new Error('test queued no reply');
       return { model: 'm', ...next };
@@ -26,7 +34,7 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
   cloudAvailable: () => true,
 }));
 
-import { analyzeCommunication, ANALYSIS_MAX_TOKENS } from '../lib/communications/analysis';
+import { analyzeCommunication, ANALYSIS_MAX_TOKENS, ANALYSIS_REPAIR_MAX_TOKENS } from '../lib/communications/analysis';
 import { seedBatchCloudAuthorization } from './cloudConsentTestUtils';
 import { revokeCloudConsent } from '../lib/cloudConsent';
 
@@ -49,18 +57,34 @@ const input = {
 beforeEach(() => {
   cloud.replies = [];
   cloud.calls = 0;
+  cloud.maxTokens = [];
 });
 
 describe('analysis failures name their cause', () => {
-  it('a reply cut off at the output limit says so and is NOT retried', async () => {
-    cloud.replies.push({ response: '{"summary":"Svar', usage: { completion_tokens: ANALYSIS_MAX_TOKENS } });
+  it('a reply cut off at the output limit is retried ONCE with a larger budget', async () => {
+    cloud.replies.push(
+      { response: '{"summary":"Svar', usage: { completion_tokens: ANALYSIS_MAX_TOKENS } },
+      { response: JSON.stringify({ summary: 'Svar úr fundargerð.', findings: [] }), usage: { completion_tokens: 180 } },
+    );
+    const out = await analyzeCommunication(input, auth);
+    expect(out.ok).toBe(true);
+    expect(cloud.calls).toBe(2);
+    expect(cloud.maxTokens[0]).toBe(ANALYSIS_MAX_TOKENS);
+    expect(cloud.maxTokens[1]).toBe(ANALYSIS_REPAIR_MAX_TOKENS);
+  });
+
+  it('a still-truncated larger reply is a truthful retryable failure', async () => {
+    cloud.replies.push(
+      { response: '{"summary":"Svar', usage: { completion_tokens: ANALYSIS_MAX_TOKENS } },
+      { response: '{"summary":"Svar', usage: { completion_tokens: ANALYSIS_REPAIR_MAX_TOKENS } },
+    );
     const out = await analyzeCommunication(input, auth);
     expect(out.ok).toBe(false);
     if (!out.ok) {
-      expect(out.error).toMatch(/cut off at the 900-token output limit/);
+      expect(out.error).toMatch(new RegExp(`cut off at the ${ANALYSIS_REPAIR_MAX_TOKENS}-token output limit`));
       expect(out.retryable).toBe(true);
     }
-    expect(cloud.calls).toBe(1);
+    expect(cloud.calls).toBe(2);
   });
 
   it('a wrong shape names the schema path, not the reply text', async () => {

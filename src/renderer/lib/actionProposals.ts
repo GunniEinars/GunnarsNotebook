@@ -1193,6 +1193,28 @@ export async function approveAndApplyProposal(
 
     // Truth is structural. A success-shaped message is not proof of a write.
     if (!wasApplied(result.content, result.metadata)) {
+      // A create whose row ALREADY EXISTS is not a failed write and must not be
+      // reported as one: the register's own duplicate guard refused to make a
+      // second copy, which is the desired outcome. The proposal leaves the
+      // pending queue with that truthful reason, and the batch reports it as
+      // "already recorded" rather than a failure.
+      const resultMeta = (result.metadata ?? {}) as Record<string, unknown>;
+      if (
+        resultMeta.skipped === true &&
+        (resultMeta.reason === 'duplicate' ||
+          resultMeta.reason === 'similar_exists' ||
+          resultMeta.reason === 'duplicate_note')
+      ) {
+        await ipc.atlasProposal.markFailed(
+          proposalId,
+          'the record already exists — nothing was duplicated'
+        );
+        return {
+          ok: false,
+          status: 'existing',
+          message: 'The record already exists; nothing was duplicated.',
+        };
+      }
       await ipc.atlasProposal.markFailed(proposalId, result.content);
       if (proposal.sourceKind === 'communication') {
         recordAtlasActivity({
@@ -1277,6 +1299,48 @@ export async function denyProposal(proposalId: string): Promise<boolean> {
     return denied;
   } catch (e) {
     appError('[Proposals]', 'Could not decline a proposal', { proposalId, error: String(e) });
+    return false;
+  }
+}
+
+/**
+ * Set a pending proposal aside without deciding it.
+ *
+ * A review of a large change set needs "not now" as a first-class outcome: the
+ * alternative is either approving work nobody reviewed or rejecting it for good
+ * because it is inconvenient to leave in the list. It performs NO mutation to a
+ * project register, and [`restoreProposal`] puts it back in the same queue.
+ */
+export async function deferProposal(proposalId: string): Promise<boolean> {
+  try {
+    const proposal = await ipc.atlasProposal.get(proposalId).catch(() => null);
+    const deferred = await ipc.atlasProposal.defer(proposalId);
+    if (deferred && proposal?.sourceKind === 'communication') {
+      recordAtlasActivity({
+        eventType: 'communication.proposal_deferred',
+        projectId: proposal.projectId,
+        title: 'A proposed update was set aside',
+        summary: proposal.reason || '',
+        sourceType: 'proposal',
+        sourceId: proposalId,
+        entityType: proposal.targetType,
+        entityId: proposal.targetId,
+        occurrenceId: 'deferred',
+      });
+    }
+    return deferred;
+  } catch (e) {
+    appError('[Proposals]', 'Could not defer a proposal', { proposalId, error: String(e) });
+    return false;
+  }
+}
+
+/** Return a deferred proposal to the pending queue. */
+export async function restoreProposal(proposalId: string): Promise<boolean> {
+  try {
+    return await ipc.atlasProposal.restore(proposalId);
+  } catch (e) {
+    appError('[Proposals]', 'Could not restore a proposal', { proposalId, error: String(e) });
     return false;
   }
 }

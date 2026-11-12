@@ -8,7 +8,8 @@
  *     OpenRouter → Gemini Direct path). A 4B on CPU is not asked to reason about
  *     a mailbox: §47 is explicit, and the local model contract was certified for
  *     bounded single-step work, not for broad correspondence reasoning.
- *   - It sees ONE communication, a TWO-message thread context, the project's
+ *   - It sees ONE communication, up to FOUR sibling thread messages labelled
+ *     `earlier`/`later`, the project's
  *     identity and a bounded candidate list built from real rows. Never the whole
  *     project, never the mailbox (§35).
  *   - It is asked for **what it read**, not what to do: which candidate row, which
@@ -35,10 +36,16 @@ import type { EntityCandidate } from './entityCandidates';
 
 /** One communication's content, bounded. */
 const MAX_BODY_CHARS = 2000;
-/** How much of each earlier thread message is included. */
-const MAX_THREAD_MESSAGE_CHARS = 600;
-/** Never a 100-message thread (§36). */
-export const MAX_THREAD_MESSAGES = 2;
+/** How much of each sibling thread message is included. */
+const MAX_THREAD_MESSAGE_CHARS = 900;
+/**
+ * Never a 100-message thread (§36). Four siblings are enough to see both the
+ * immediate context and a LATER reply that already answers this message — the
+ * 3.79.51 audit found two stale proposals (a question answered later in the same
+ * thread) because only the two newest siblings were shown and rule 4 told the
+ * model to ignore them.
+ */
+export const MAX_THREAD_MESSAGES = 4;
 
 export interface AnalysisPacket {
   communication: {
@@ -48,7 +55,17 @@ export interface AnalysisPacket {
     receivedAt: string;
     body: string;
   };
-  thread: Array<{ receivedAt: string; from: string; body: string }>;
+  thread: Array<{
+    receivedAt: string;
+    from: string;
+    body: string;
+    /**
+     * `earlier` / `later` relative to THIS message. A later reply can already
+     * answer the message being read, and the model must be able to tell the
+     * difference rather than treating every sibling as prior context.
+     */
+    relation: 'earlier' | 'later';
+  }>;
   project: { id: string; name: string; number: string };
   candidates: Array<{
     id: string;
@@ -89,7 +106,13 @@ export interface AnalysisInput {
   projectName: string;
   projectNr: string;
   candidates: AnalysisCandidate[];
-  thread: Array<{ timestamp: number; sender: string; body: string }>;
+  thread: Array<{
+    timestamp: number;
+    sender: string;
+    body: string;
+    /** Optional for older callers/tests; derived from the timestamps when absent. */
+    relation?: 'earlier' | 'later';
+  }>;
 }
 
 /**
@@ -111,6 +134,7 @@ export function buildAnalysisPacket(input: AnalysisInput): AnalysisPacket {
       receivedAt: describeTimestamp(m.timestamp),
       from: m.sender,
       body: String(m.body ?? '').slice(0, MAX_THREAD_MESSAGE_CHARS),
+      relation: m.relation ?? (m.timestamp > input.timestamp ? 'later' : 'earlier'),
     })),
     project: { id: input.projectId, name: input.projectName, number: input.projectNr },
     candidates: input.candidates.slice(0, 60).map((c) => ({
@@ -222,8 +246,14 @@ RULES THAT ARE NOT NEGOTIABLE
    If the message does not clearly refer to one of those rows, leave it empty and
    use "information_only" instead. NEVER invent or guess an id.
 4. Report ONLY what this message states. Do not use knowledge from other messages
-   (the thread context is for understanding, not for new findings), and do not
-   add work the message does not ask for.
+   to invent findings (the thread context is for understanding, not for new
+   findings), and do not add work the message does not ask for. Exception: a
+   thread message whose "relation" is "later" is NEWER than this message. If it
+   answers this message's question, settles its request, or corrects it, then
+   this message is SUPERSEDED: report it as "information_only" with relation
+   "related" (or "supersedes" when the later reply replaces it), and create NO
+   new_action, risk_signal or update from the earlier message. The later reply is
+   the current truth. A later reply must never create a finding of its own here.
 5. Emails are mostly routine. If the message changes nothing, return
    {"summary":"<one sentence>","findings":[]}. An empty list is a good answer.
 6. Never propose a date you cannot quote. "Early October" is not a date — report it
@@ -270,6 +300,17 @@ function parseModelJson(raw: string): unknown {
 export const ANALYSIS_MAX_TOKENS = 900;
 
 /**
+ * A meeting-minutes message can legitimately need more JSON than a short email:
+ * two live G9 meeting summaries were cut off at 900 tokens, retried identically,
+ * and ended `failed` after three attempts. A truncation is a BUDGET problem, not
+ * a prose problem, so the one bounded retry gets a larger budget and a compact
+ * instruction instead of repeating the same request. Still bounded: if the
+ * larger reply is also truncated, the message stays queued and a later review
+ * retries it — nothing is fabricated from a partial object.
+ */
+export const ANALYSIS_REPAIR_MAX_TOKENS = 2400;
+
+/**
  * A reply that could not be used, with its CAUSE. The stored error used to be
  * "the reply was not the expected JSON shape" for every failure, which hid the
  * real one on the live mailbox: every failing reply had used exactly the
@@ -289,10 +330,11 @@ export function describeUnusableReply(
   parsed: unknown,
   issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
   completionTokens: number | undefined,
+  maxTokens: number = ANALYSIS_MAX_TOKENS,
 ): UnusableReplyError {
-  if (typeof completionTokens === 'number' && completionTokens >= ANALYSIS_MAX_TOKENS) {
+  if (typeof completionTokens === 'number' && completionTokens >= maxTokens) {
     return new UnusableReplyError(
-      `the reply was cut off at the ${ANALYSIS_MAX_TOKENS}-token output limit (${raw.length} chars of text)`,
+      `the reply was cut off at the ${maxTokens}-token output limit (${raw.length} chars of text)`,
       true,
     );
   }
@@ -414,20 +456,29 @@ export async function analyzeCommunication(
   const packet = buildAnalysisPacket(selectAnalysisCandidates(input));
   const { system, user } = buildAnalysisPrompt(packet);
 
-  const call = async (prompt: string): Promise<CommunicationAnalysis> => {
+  const call = async (
+    prompt: string,
+    maxTokens: number = ANALYSIS_MAX_TOKENS
+  ): Promise<CommunicationAnalysis> => {
     const cloud = getCloudServiceWithFallback({
       allowedRecipients: authorization.recipients,
     });
     const response = await cloud.chat(prompt, system, {
       temperature: 0.1,
-      maxTokens: ANALYSIS_MAX_TOKENS,
+      maxTokens,
       allowedRecipients: authorization.recipients,
     });
     const raw = String(response?.response ?? '');
     const parsed = parseModelJson(raw);
     const shaped = analysisSchema.safeParse(parsed);
     if (!shaped.success) {
-      throw describeUnusableReply(raw, parsed, shaped.error.issues, response?.usage?.completion_tokens);
+      throw describeUnusableReply(
+        raw,
+        parsed,
+        shaped.error.issues,
+        response?.usage?.completion_tokens,
+        maxTokens
+      );
     }
     return {
       summary: String(shaped.data.summary ?? '').slice(0, 400),
@@ -440,13 +491,27 @@ export async function analyzeCommunication(
   try {
     return { ok: true, analysis: await call(user) };
   } catch (first) {
-    // A reply cut off at the output limit is not a model that "answered in
-    // prose": the same request would be cut off the same way (measured — every
-    // truncated first attempt on the live mailbox was followed by a truncated
-    // retry). Leave it queued for the next cycle instead of paying twice.
+    // A reply cut off at the output limit is a BUDGET problem, not a model that
+    // "answered in prose" — the same request with the same cap repeats the same
+    // truncation (measured on two live G9 meeting summaries). ONE larger-budget
+    // retry with a compact instruction; the result is still read by the same
+    // schema, validator and evidence checks.
     if (first instanceof UnusableReplyError && first.truncated) {
-      appWarn('[Communications]', 'Analysis reply was cut off at the output limit', { error: first.message });
-      return { ok: false, error: String(first), retryable: true };
+      appWarn('[Communications]', 'Analysis reply was cut off; retrying with a larger output budget', {
+        error: first.message,
+      });
+      try {
+        const repaired = await call(
+          `${user}\n\nIMPORTANT: your previous reply was cut off at the output limit. Reply with a COMPACT JSON object and NOTHING else. Keep the summary and every evidence quote short; do not add commentary.`,
+          ANALYSIS_REPAIR_MAX_TOKENS,
+        );
+        return { ok: true, analysis: repaired };
+      } catch (second) {
+        appWarn('[Communications]', 'Analysis reply was still unusable after the larger budget', {
+          error: String(second),
+        });
+        return { ok: false, error: String(second), retryable: true };
+      }
     }
     // ONE bounded retry: a model that answered in prose can still answer in JSON.
     try {

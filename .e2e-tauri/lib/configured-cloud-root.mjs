@@ -49,7 +49,12 @@ function consistentCopy(source, destination) {
   }
 }
 
-export function prepareConfiguredCloudRoot({ root, dbPath, log = console.log }) {
+export function prepareConfiguredCloudRoot({
+  root,
+  dbPath,
+  log = console.log,
+  preserveCommunications = false,
+}) {
   if (!USE_CONFIGURED_CLOUD) {
     return { credential: 'isolated test-provider override; never printed', configured: false };
   }
@@ -78,7 +83,10 @@ export function prepareConfiguredCloudRoot({ root, dbPath, log = console.log }) 
       'agent_approvals',
       'scheduled_intents',
       'atlas_action_proposals',
-      'communications',
+      // A workflow that must reason over the real communications ledger keeps
+      // it; the default remains cleared so an ordinary acceptance counts only
+      // its own turn.
+      ...(preserveCommunications ? [] : ['communications']),
       'communication_sync_state',
       'meeting_intelligence',
     ]) {

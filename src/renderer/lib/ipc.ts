@@ -436,6 +436,8 @@ export const ipc = {
     markFailed: <T = boolean>(id: string, reason: string) =>
       tauriAdapter.invoke<T>('atlas_proposal_mark_failed', { id, reason }),
     deny: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_deny', { id }),
+    defer: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_defer', { id }),
+    restore: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_restore', { id }),
     expire: <T = boolean>(id: string, reason: string) => tauriAdapter.invoke<T>('atlas_proposal_expire', { id, reason }),
     expireForCommitment: <T = number>(commitmentId: string) =>
       tauriAdapter.invoke<T>('atlas_proposal_expire_for_commitment', { commitmentId }),
@@ -551,8 +553,8 @@ export const ipc = {
         kind,
         limit,
       }),
-    pendingAnalysis: <T = Communication[]>(limit?: number) =>
-      tauriAdapter.invoke<T>('communication_pending_analysis', { limit }),
+    pendingAnalysis: <T = Communication[]>(limit?: number, projectId?: string) =>
+      tauriAdapter.invoke<T>('communication_pending_analysis', { limit, projectId }),
     /**
      * Bounded, read-only search over the ONE communications ledger — the same
      * rows the watchers write and the evidence dialog opens. Nothing here

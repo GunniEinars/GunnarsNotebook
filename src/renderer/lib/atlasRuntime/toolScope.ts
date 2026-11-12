@@ -96,6 +96,14 @@ const PROJECT_READ: ReadonlySet<string> = new Set([
   'read_attachment',
   'list_communications',
   'search_communications',
+  // A project-scoped mailbox read/analysis. Both tools accept `projectId`; the
+  // executor BINDS a project-scoped cloud grant to it, the handler filters the
+  // provider's messages to that project before anything enters the cloud
+  // request, and the review pipeline analyses only that project's queue. Before
+  // this they were portfolio tools, so every real project email turn was refused
+  // with PROJECT_NOT_AUTHORIZED before the handler ran.
+  'fetch_inbox',
+  'review_communications',
   'list_open_loops',
   'list_memories',
   'list_atlas_activity',
@@ -199,8 +207,6 @@ const PORTFOLIO_READ: ReadonlySet<string> = new Set([
   'get_dashboard_insights',
   'list_contacts',
   'check_calendar',
-  'fetch_inbox',
-  'review_communications',
   'whats_next',
   // Active goals can name projects the grant did not cover.
   'autonomous_list_goals',

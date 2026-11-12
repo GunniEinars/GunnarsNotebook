@@ -325,6 +325,7 @@ import {
 } from './smartRouter';
 import {
   ATLAS_IDENTITY,
+  buildAtlasAgentPrompt,
   buildAtlasChatPrompt,
   type AtlasMode,
 } from './atlasPrompt';
@@ -4677,7 +4678,28 @@ export class AgentController {
     const workflowAppend = [workflowBlock, continuityInstruction]
       .filter((part) => part && part.trim())
       .join('\n\n');
-    const finalSystemPrompt = [intelligentSystemPrompt, preflightAppend, ragAppend, workflowAppend]
+    // A mailbox review is the one turn whose whole job is: read the project's
+    // mail, report what it says, and hand the owner ONE approval step for the
+    // project changes it found. The model has the review tools but no canonical
+    // write tools (the envelope and subset both refuse them), so this tells it
+    // what to do instead of guessing at `create_rfi` — the live failure.
+    const mailboxReviewAppend = turnIntent.mailboxReview
+      ? [
+          'MAILBOX REVIEW — PROPOSAL-ONLY TURN.',
+          'Call `review_communications` with this project (and the review window) to read and analyse the mail.',
+          'Do NOT call create_*, update_*, delete_*, log_email, or any other canonical write. The application has withheld them and the write envelope refuses them.',
+          'The project changes the mail supports are raised as PENDING PROPOSALS by the review, not written by you.',
+          'Answer the owner in prose: what the mail establishes, what is already tracked, what is new or uncertain, and the exact pending changes. Say plainly that nothing on a project register has been changed and that the pending updates are applied with ONE approval step in Project Intelligence (Dashboard → Project Intelligence → Approve all updates for the project). Cite the message [id:…] for each material finding.',
+          'If the review reports messages still queued, say how many and that another review continues them. Never imply full coverage when the review says it stopped short.',
+        ].join(' ')
+      : '';
+    const finalSystemPrompt = [
+      intelligentSystemPrompt,
+      preflightAppend,
+      ragAppend,
+      workflowAppend,
+      mailboxReviewAppend,
+    ]
       .filter((part) => part && part.trim())
       .join('\n');
 
@@ -6318,14 +6340,31 @@ export class AgentController {
             toolResult.previousState,
             toolResult.metadata
           );
-          confirmParts.push(
-            this.buildNaturalConfirmation(
-              effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
-              effectiveToolCall.args,
-              toolResult.content || '',
+          // A SUCCESSFUL read is evidence for the model, not the owner's
+          // answer. Its full result already lives in `toolCalls[].resultContent`
+          // (collapsed diagnostics) and its bounded fact block goes to the
+          // follow-up. Appending a receipt here is what put `Read 61 records…`
+          // and six `Communication record — …` lines in front of the live G9
+          // synthesis. A read that REFUSED/FAILED is different: that is the
+          // only signal the user has, so it is surfaced.
+          const toolIsRead =
+            !isWriteOperationName(effectiveToolCall.name.toLowerCase()) &&
+            // The deterministic project overview is an APPLICATION answer, not a
+            // raw read: the existing B2 replacement logic decides whether to
+            // render it whole or withhold it. Keep it in the confirmation stream.
+            effectiveToolCall.name.toLowerCase() !== 'get_project_overview';
+          const surfaceConfirmation =
+            !toolIsRead || toolResult.metadata?.notApplied === true || toolResult.metadata?.isError === true;
+          if (surfaceConfirmation) {
+            confirmParts.push(
+              this.buildNaturalConfirmation(
+                effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
+                effectiveToolCall.args,
+                toolResult.content || '',
                 toolResult.metadata
-            )
-          );
+              )
+            );
+          }
           const toolFact = buildToolFactsForModel(
             effectiveToolCall.name,
             toolResult.content || ''
@@ -6350,9 +6389,12 @@ export class AgentController {
         );
       }
       // For single tool: show full confirmation. For multiple: brief list.
-      const confirmText =
-        limitedToolCalls.length === 1 ? `\n\n${confirmParts[0]}` : `\n\n${confirmParts.join('\n')}`;
-      yield confirmText;
+      // A single successful READ now contributes nothing to `confirmParts`; do
+      // not interpolate `confirmParts[0]` as the literal string "undefined".
+      const confirmationBody =
+        limitedToolCalls.length === 1 ? confirmParts[0] ?? '' : confirmParts.join('\n');
+      const confirmText = confirmationBody ? `\n\n${confirmationBody}` : '';
+      if (confirmText) yield confirmText;
       // Ownership capture, BEFORE the composed text replaces it: the model
       // prose before its action block is MODEL-authored (it was streamed to the
       // user); the confirmation is APP-authored (a receipt built from the tool
@@ -6409,6 +6451,12 @@ export class AgentController {
       // plan was not produced.
       let proposalFollowUpRetried = false;
       let fileFollowUpRetried = false;
+      // One forced answer step when an evidence turn ends with no model prose.
+      // The live 2026-11-12 email turn read the mailbox, attempted two writes
+      // (correctly refused), and produced only the refusal receipts — a list of
+      // "Nothing was changed" is not an answer. One final, tool-less request
+      // turns the evidence it already has into the owner's synthesis.
+      let forceSynthesisNext = false;
       const toolResultsForLoop = toolFactsForLoop; // Bounded model facts, not the UI receipts
 
       // A compound FILE request is owed its files even when the first model leg
@@ -6593,7 +6641,11 @@ export class AgentController {
         // (titles, owners, dates, dependencies) must fit, and 1,200 tokens
         // truncated exactly the plan this loop exists to produce. Reasoning is
         // disabled for the forced proposal request, so this is all visible.
-        const followUpMaxTokens = structuredTaskPlanEligible ? 2400 : 1200;
+        // A follow-up is often the ANSWER, not a tool turn. The old 1,200-token
+        // bound cut the live email synthesis mid-sentence (measured 3,226 chars,
+        // ending "… kerfinu"). A full project report needs room for findings,
+        // plan, uncertainty and citations; a structured plan keeps its own bound.
+        const followUpMaxTokens = structuredTaskPlanEligible ? 2400 : 4096;
         // A requested file that has not been produced yet. Read live: a
         // provider may list the documents and then answer in prose while the
         // correct tool is available and forced, so the follow-up also offers
@@ -6626,9 +6678,28 @@ export class AgentController {
         // the synthesising request impractical and the raw output became the
         // answer. The full results remain in the collapsed diagnostics.
         const toolFactsForPrompt = boundToolFacts(toolResultsForLoop);
+        // The LAST permitted step of an ordinary read/analysis turn is for the
+        // ANSWER, not another read. Measured live 2026-11-12: an email turn used
+        // every iteration on listings and ended with an execution trace instead
+        // of a synthesis. Obligations (a requested file, document, proposal or
+        // reconciliation) keep their tools; nothing else may consume the final
+        // step with another lookup.
+        const synthesisOnlyFinalStep =
+          (forceSynthesisNext || iteration >= maxToolIterations) &&
+          outstandingFileTools.length === 0 &&
+          !outstandingDocumentObligation &&
+          !outstandingAnnotateObligation &&
+          !outstandingProposalObligation &&
+          !reconciliationObligation;
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
+Use everything already established earlier in this conversation as well as the new tool results; do not re-read what was already reviewed unless that is genuinely necessary.
+Name the project or record the answer concerns, and cite the exact [id:…] for each material source.
 ${
+  synthesisOnlyFinalStep
+    ? '\nThis is the FINAL step of the turn. Do NOT call any tool now. Write the answer in prose: the findings, what was applied and what is only pending or proposed, the uncertainties, and the source ids you relied on. A list of tool receipts is not an answer.'
+    : ''
+}${
   insufficientEvidence
     ? `
 The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly what it searched and how far coverage reached. Do NOT invent a message and do NOT claim it does not exist. Either:
@@ -6664,7 +6735,17 @@ User's original request: "${message}"`;
           // this turn, including the write-kind constraint. So the follow-up
           // sees `update_rfi` and cannot see `create_rfi`, which is the whole
           // point of narrowing it in the first place.
-          const followUpSystemPrompt = finalSystemPrompt;
+          // The final answer step must not carry the tool catalogue: the model has
+        // already read everything, and a system prompt that still says "use the
+        // available tools" competes with the instruction to write prose. The
+        // ONE identity still comes from atlasPrompt.ts.
+        const followUpSystemPrompt = synthesisOnlyFinalStep
+          ? buildAtlasAgentPrompt(
+              'Write the final answer to the user from the evidence already gathered in this turn. ' +
+                'Do not call any tool. Report the findings, the exact applied or pending changes, ' +
+                'the uncertainties and the source ids you relied on. Do not paste tool output.',
+            )
+          : finalSystemPrompt;
           // A plan turn has already grounded itself; the only action the app
           // still needs is the proposal. Offer that ONE native schema so a
           // provider cannot keep choosing searches forever (measured live).
@@ -6687,8 +6768,9 @@ User's original request: "${message}"`;
                   return outstandingFileTools.includes(name) || name === 'list_project_documents';
                 })
               : [];
-          const followUpNativeTools =
-            fileFollowUpTools.length > 0
+          const followUpNativeTools = synthesisOnlyFinalStep
+            ? []
+            : fileFollowUpTools.length > 0
               ? fileFollowUpTools
               : toolsForProposalFollowUp(capability.target, cloudNativeTools);
           // A prompt obligation is advisory; naming the tool is the mechanism a
@@ -6698,8 +6780,9 @@ User's original request: "${message}"`;
           // its set is still a separate, explicit approval. A file tool WRITES a
           // new document, and its chat grant + the executor's checks already
           // authorise exactly that one file.
-          const followUpToolChoice =
-            fileFollowUpTools.length > 0
+          const followUpToolChoice = synthesisOnlyFinalStep
+            ? undefined
+            : fileFollowUpTools.length > 0
               ? 'required'
               : proposalToolChoiceForFollowUp(capability.target, followUpNativeTools);
 
@@ -6890,6 +6973,12 @@ User's original request: "${message}"`;
             ).calls;
           }
 
+          // The final step is for the answer. A tool call emitted anyway (a
+          // local model mirrors the catalogue) is not executed: the turn has no
+          // budget left to act on its result, and a receipt would again replace
+          // the synthesis.
+          if (synthesisOnlyFinalStep) followUpToolCalls = [];
+
           if (followUpToolCalls.length === 0) {
             // ── Provider-independent professional FILE intake (2026-11-10) ──
             //
@@ -7022,6 +7111,28 @@ User's original request: "${message}"`;
                 // MODEL-authored follow-up prose — the half of the visible
                 // response the claim check is entitled to judge.
                 modelOwnedParts.push(summary);
+                break;
+              }
+              // No prose at all. If this turn actually read evidence, spend one
+              // remaining step asking for the answer with tools disabled. A
+              // refusal receipt ("I did not run …") is a truthful outcome, not
+              // the synthesis the owner asked for.
+              const readEvidence = executedToolCalls.some(
+                (call) => !isWriteOperationName(String(call.name).toLowerCase()),
+              );
+              if (
+                !forceSynthesisNext &&
+                modelOwnedParts.length === 0 &&
+                readEvidence &&
+                iteration < maxToolIterations
+              ) {
+                forceSynthesisNext = true;
+                appWarn('[Atlas]', 'Evidence turn produced no model prose; forcing one synthesis step', {
+                  iteration,
+                  target: useCloud ? 'cloud' : 'local',
+                  reads: executedToolCalls.length,
+                });
+                continue;
               }
               break;
             }
@@ -7155,14 +7266,23 @@ User's original request: "${message}"`;
                 toolResult.previousState,
                 toolResult.metadata
               );
-              followUpConfirmParts.push(
-                this.buildNaturalConfirmation(
-                  effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
-                  effectiveToolCall.args,
-                  toolResult.content || '',
-                toolResult.metadata
-                )
-              );
+              const followUpIsRead =
+                !isWriteOperationName(effectiveToolCall.name.toLowerCase()) &&
+                effectiveToolCall.name.toLowerCase() !== 'get_project_overview';
+              const followUpSurface =
+                !followUpIsRead ||
+                toolResult.metadata?.notApplied === true ||
+                toolResult.metadata?.isError === true;
+              if (followUpSurface) {
+                followUpConfirmParts.push(
+                  this.buildNaturalConfirmation(
+                    effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
+                    effectiveToolCall.args,
+                    toolResult.content || '',
+                    toolResult.metadata
+                  )
+                );
+              }
               const followUpFact = buildToolFactsForModel(
                 effectiveToolCall.name,
                 toolResult.content || ''
@@ -7245,10 +7365,23 @@ User's original request: "${message}"`;
       !documentWriteTurn &&
       !contentReplacedByApp &&
       !overviewAnswerReplacedByApp &&
-      fullContent.trim().length < 400
+      modelOwnedParts.length === 0
     ) {
-      const missingSynthesis =
-        turnIntent.language === 'is'
+      // The model produced no prose. If the turn includes a completed
+      // communications review, its OWN bounded report is a useful, honest
+      // answer (coverage, proposals, evidence) — not a raw tool dump. Use it
+      // rather than leaving the owner with "I could not summarise".
+      const reviewCall = executedToolCalls.find(
+        (call) => call.name === 'review_communications' && String(call.resultContent ?? '').trim(),
+      );
+      const reviewText = String(reviewCall?.resultContent ?? '').trim();
+      const missingSynthesis = reviewText
+        ? `\n\n${reviewText}\n\n${
+            turnIntent.language === 'is'
+              ? 'Þetta er samantekt forritsins úr yfirferðinni; nákvæm verkfærasvör eru í fellingunni. Ekkert var skrifað í verkefnið nema það sem tillögurnar segja að bíði samþykkis.'
+              : 'This is the application’s own summary of the review; the exact tool output is in the collapsed diagnostics. No project row was changed — proposed updates remain pending approval.'
+          }`
+        : turnIntent.language === 'is'
           ? '\n\nÉg las gögnin sem beðið var um en gat ekki framleitt skriflega samantekt í þessari beiðni. Engu var breytt. Biddu aftur til að reyna samantektina.'
           : '\n\nI read the requested records but could not produce a written synthesis on this turn. Nothing was changed. Ask again to retry the synthesis.';
       fullContent += missingSynthesis;
@@ -7257,7 +7390,57 @@ User's original request: "${message}"`;
         turnId,
         tools: executedToolCalls.map((call) => call.name),
         chars: fullContent.length,
+        fallback: reviewText ? 'review_report' : 'notice',
       });
+    }
+
+    // A model answer that stopped before it reached the plan leaves the owner
+    // without the actionable half. When a completed communications review has
+    // pending proposals and the visible answer never names a proposal/next step,
+    // append the review's OWN proposal block (coverage + exact pending rows +
+    // evidence). App-authored, bounded, and it says nothing was applied.
+    if (!contentReplacedByApp && !overviewAnswerReplacedByApp) {
+      const reviewCall = executedToolCalls.find(
+        (call) => call.name === 'review_communications' && String(call.resultContent ?? '').trim(),
+      );
+      const reviewText = String(reviewCall?.resultContent ?? '').trim();
+      const scope = reviewText.match(/^Communications review(?: for (.+?))? \(requested now\)/i)?.[1]?.trim();
+      const findingsStart = reviewText.indexOf('• KEY FINDINGS');
+      const proposalStart = reviewText.indexOf('• PENDING PROPOSALS');
+      const findingsText =
+        findingsStart >= 0
+          ? reviewText
+              .slice(findingsStart, proposalStart > findingsStart ? proposalStart : undefined)
+              .trim()
+          : '';
+      // A short answer (often refusal receipts) is not a synthesis. The review's
+      // own model-read findings are a bounded, sourced floor — show them.
+      if (findingsText && fullContent.trim().length < 1500) {
+        const findingsBlock = `\n\n${scope ? `**${scope} — helstu niðurstöður**\n` : ''}${findingsText}`;
+        fullContent += findingsBlock;
+        noteAppOwned(findingsBlock);
+        appWarn('[Atlas]', 'The answer was too short to be a synthesis; appended the review key findings', {
+          turnId,
+          chars: findingsText.length,
+          scoped: !!scope,
+        });
+      }
+      const proposalText = proposalStart >= 0 ? reviewText.slice(proposalStart).trim() : '';
+      const answerNamesAPlan = /tillög|næstu skref|pending|samþykk|proposal|breytingar sem ég mæli/i.test(
+        fullContent,
+      );
+      if (proposalText && !answerNamesAPlan) {
+        // Keep the review's OWN scope line with the proposals. Dropping it left
+        // a short refusal + proposal list that never named the project.
+        const planBlock = `\n\n${scope ? `**${scope} — pending project updates**\n` : ''}${proposalText}`;
+        fullContent += planBlock;
+        noteAppOwned(planBlock);
+        appWarn('[Atlas]', 'The answer omitted the review plan; appended the app-authored proposal block', {
+          turnId,
+          chars: proposalText.length,
+          scoped: !!scope,
+        });
+      }
     }
 
     // A STOP during the tool/follow-up phase also ends the turn without a
@@ -7713,6 +7896,19 @@ User's original request: "${message}"`;
         // is the provider's own statement and is the only verified identity.
         ...turnModelMetadata(turnAttribution ?? localAttribution(chatModel)),
         tier: isHeavyTier ? 'heavy' : 'foreground',
+        // WHO wrote the visible answer. A review turn can legitimately end with
+        // an application-authored evidence/coverage block, and that must never
+        // be presented as proof the MODEL completed the workflow. This is
+        // computed from the structural segments, not parsed from prose.
+        answerAuthoredBy: modelOwnedText.trim()
+          ? appOwnedText.trim()
+            ? 'mixed'
+            : 'model'
+          : appOwnedText.trim()
+            ? 'application'
+            : 'none',
+        ...(modelOwnedText.trim() ? { modelAnswerChars: modelOwnedText.length } : {}),
+        ...(appOwnedText.trim() ? { appAnswerChars: appOwnedText.length } : {}),
         // B2 — the app replaced the model's prose with the deterministic
         // project overview. The chat renders it whole rather than collapsing
         // the tool result behind a disclosure.
@@ -8282,20 +8478,14 @@ User's original request: "${message}"`;
     toolResultText: string,
     metadata?: Record<string, any>
   ): string {
-    // A confirmation is composed from the REQUEST — "due → 2026-09-10" is the
-    // date that was asked for, not one that was written. When the tool refused,
-    // prepending that sentence reports work that never happened: a re-baseline of
-    // twelve tasks rendered twelve lines of `"task" updated (due → …)` directly
-    // in front of twelve `Nothing was changed.` refusals. The refusal text is
-    // already complete and tells the model how to recover, so return it alone.
-    if (!wasApplied(toolResultText, metadata)) return toolResultText;
-
-    // A successful READ is evidence, not the answer. The old default returned
-    // the ENTIRE result ("Found 34 tasks …" and every row) and appended it to
-    // the assistant body: measured live on the owner's G9 analysis, that was a
-    // 96 KB dump that buried the answer and triggered an irrelevant correction.
-    // The full text still travels in `toolCalls[].resultContent` (collapsed
-    // diagnostics) and in the model's own bounded follow-up fact block.
+    // A READ is never an "applied write", so `wasApplied()` is the wrong
+    // question for it. Read handlers legitimately end with the `wasApplied()`
+    // contract sentence ("Read-only. Nothing was changed."), and asking
+    // `wasApplied()` first classified every such read as a refusal and returned
+    // its ENTIRE result to the assistant body. That is how the live 2026-11-12
+    // email turn became a raw mailbox dump: six `read_communication` bodies were
+    // appended verbatim. The receipt builder keeps a refusal's first line, so a
+    // genuine read failure is still explained.
     // The deterministic project overview is an APPLICATION answer, not a raw
     // read: it is already a bounded, structured roll-up and its partial/failed
     // forms carry the honest UNKNOWN sections. It stays whole.
@@ -8305,6 +8495,14 @@ User's original request: "${message}"`;
     ) {
       return buildReadToolReceipt(action.toLowerCase(), toolResultText);
     }
+
+    // A confirmation is composed from the REQUEST — "due → 2026-09-10" is the
+    // date that was asked for, not one that was written. When the tool refused,
+    // prepending that sentence reports work that never happened: a re-baseline of
+    // twelve tasks rendered twelve lines of `"task" updated (due → …)` directly
+    // in front of twelve `Nothing was changed.` refusals. The refusal text is
+    // already complete and tells the model how to recover, so return it alone.
+    if (!wasApplied(toolResultText, metadata)) return toolResultText;
 
     const name = parameters?.name || parameters?.title || '';
     switch (action) {

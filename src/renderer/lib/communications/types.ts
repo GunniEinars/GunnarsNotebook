@@ -36,6 +36,7 @@ export type AssociationSource =
   | 'number'
   | 'entity'
   | 'name'
+  | 'participant'
   | 'abbreviation'
   | 'contact'
   | 'token'
@@ -295,8 +296,11 @@ export interface StoredAnalysis {
  *
  * lci-2 (3.67.0): findings can carry the bounded `loop` clause that produces an
  * open loop, so every lci-1 conclusion is re-derived rather than left without it.
+ * lci-3 (3.79.52): thread siblings are labelled `earlier`/`later`, and a later
+ * reply that answers the message being read supersedes it instead of producing a
+ * stale action. Every lci-2 conclusion is re-derived rather than trusted.
  */
-export const ANALYSIS_VERSION = 'lci-2';
+export const ANALYSIS_VERSION = 'lci-3';
 
 /**
  * Parse a STORED analysis. Returns null for anything that is not well-formed — a

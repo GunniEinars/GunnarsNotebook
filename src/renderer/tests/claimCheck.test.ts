@@ -295,14 +295,22 @@ describe('the follow-up loop can actually act', () => {
   // It is a window, not a position.
   // 2026-11-10 — the annotation follow-up obligation is inside this same loop;
   // the window is a bound on the loop source, not a byte-budget for changes.
-  const LOOP_WINDOW = 22000;
+  // 2026-11-12 — the final-answer branch added the tool-free identity prompt
+  // beside the turn prompt; the window is a bound on the loop source.
+  const LOOP_WINDOW = 26000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at
-    // all — asking for an action while advertising nothing to act with.
-    expect(loop.slice(0, LOOP_WINDOW)).toContain("finalSystemPrompt");
-    // The CALL, not the word — the comment above the fix names it deliberately.
-    expect(loop.slice(0, LOOP_WINDOW)).not.toContain("buildAtlasAgentPrompt(");
+    // all — asking for an action while advertising nothing to act with. The
+    // ONE permitted use is the tool-free final ANSWER step (`synthesisOnlyFinalStep`),
+    // where the turn has already read everything and must write prose.
+    const window = loop.slice(0, LOOP_WINDOW);
+    expect(window).toContain('finalSystemPrompt');
+    const agentPromptAt = window.indexOf('buildAtlasAgentPrompt(');
+    expect(agentPromptAt).toBeGreaterThan(-1);
+    expect(window.slice(Math.max(0, agentPromptAt - 240), agentPromptAt)).toContain(
+      'synthesisOnlyFinalStep',
+    );
   });
 
   it('runs the follow-up on the model the turn was routed to, only while its authorization is live', () => {

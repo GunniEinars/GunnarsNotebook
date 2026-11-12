@@ -3595,7 +3595,8 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/projectTextMatch.ts` | The shared five-tier "does this text concern this project" engine both watchers use |
 | `src/renderer/lib/calendarSense.ts` | **The chat-facing calendar sense**: deterministic window resolution, the computed Outlook − Dagatal diff by `outlookEntryId`, preview-first sync. The model never computes a date or a count |
 | `src/renderer/lib/assistantSituation.ts` | The bounded assistant-state block (freshness, pending analyses/proposals, ambiguity, Dagatal, Activity) injected into the chat prompt's volatile tail |
-| `src/renderer/lib/communications/reviewNow.ts` | `review_communications` — the user-invoked run of the EXISTING pipeline, with the cap reported from the queue (never silent truncation) and Local-mode honesty |
+| `src/renderer/lib/communications/reviewNow.ts` | `review_communications` — the user-invoked run of the EXISTING pipeline, with the cap reported from the queue (never silent truncation) and Local-mode honesty. Project-scoped since 3.79.50 |
+| `docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md` | **The email → project contract.** Project-scoped mailbox reads, local egress filtering, pending communications proposals, and the owner-facing answer floor |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
@@ -7385,3 +7386,102 @@ Evidence and the verbatim answer:
 and
 [`final-first-turn-answer-3.79.49-rc.1.md`](docs/acceptance-evidence/2026-11-11-project-analysis-uat/final-first-turn-answer-3.79.49-rc.1.md).
 No installer, installation, push or production write.
+
+---
+
+## 3.79.50-rc.1 — the real email-to-project workflow (2026-11-12)
+
+The owner's 2026-11-12 conversation on 3.79.49-rc.1 was reproduced from the stored transcript. Two
+requests to review the last three weeks of email for `G9 - Ölgerðin`, combine it with the prior
+project analysis and update the project failed. This release fixes retrieval, project scoping and
+the visible answer. Contract: [`docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md).
+Acceptance: [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+
+- `fetch_inbox` and `review_communications` were PORTFOLIO tools, so a project-scoped cloud grant
+  refused them with `PROJECT_NOT_AUTHORIZED` before the handler ran. They are now PROJECT reads;
+  each filters the provider result locally and binds its analysis batch to the one project.
+- `search_communications` produced no provider pass from a bare project + date. A resolved
+  project's own number/code/name words are now criteria, and its unassigned ledger rows are
+  discoverable as "association pending".
+- The project's leading code (`G9` in `G9 - Ölgerðin`) is a whole-word, name-strength identifier;
+  `G9` does not match `G9b`. `projectCodeToken()` owns it; the Jev case became `ctrl-07`.
+- Successful reads are no longer appended to the owner-facing body. The full result stays in
+  collapsed diagnostics, the follow-up receives a bounded fact block, and a single read no longer
+  renders `undefined`. The follow-up answer budget is 4,096 tokens; a final answer step uses the
+  tool-free Atlas identity; a short/refusal-only answer is completed from the review's key findings
+  and exact pending proposals.
+- Nothing is auto-applied: communications proposals are approved in Project Intelligence, and
+  `apply_workflow_proposals` remains for task proposal sets only.
+
+Acceptance on the built 3.79.50-rc.1 binary: isolated copy of the real G9 database (57 historical
+communications preserved), configured DeepSeek Direct `deepseek-flash`, real Outlook read-only, the
+exact 08:57/09:03/09:07 conversation — **24/24**. The 09:03 answer is 4,869–6,205 chars across
+runs; it names G9, states coverage honestly (24 of 47 analysed, 24 queued), cites `[id:…]`, and
+lists two pending proposals with evidence. The final run's model attempted unauthorised writes and
+produced no prose, so the application appended its deterministic review floor (key findings +
+proposals); an earlier run produced a 6,205-character model synthesis with the same facts. 0
+writes, no other project's register changed, production DB byte-identical.
+**Not full coverage** (24 queued); the 09:07 retry's model attempted unauthorized writes, which the
+executor refused, and its answer is the app-authored review report rather than model prose. Not
+live-tested: the OpenRouter DeepSeek snapshot, Gemini Direct, explicit Local, Telegram, install.
+Installer execution **NOT RUN**; installed production remains 3.79.49-rc.1.
+
+---
+
+## 3.79.51-rc.1 — the email-to-project workflow completed (2026-11-12)
+
+3.79.50 fixed retrieval and project scoping. This release completes the owner's actual workflow and
+closes the five gaps the independent gate identified. Contract:
+[`docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](docs/ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md). Acceptance:
+[`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+
+- **Complete review, resumable.** A project `review_communications` drains its queue in bounded
+  50-message batches (up to 200 per request) and reports the **project-scoped** remainder. The old
+  run analysed 24 of 47 and left 24. The remaining count is no longer the portfolio queue. Bounded
+  batches resume from the same durable queue; `(provider, externalId)` and the proposal dedupe key
+  prevent duplicates.
+- **Distinct proposals coexist.** A creation's identity is the project **plus its proposed value
+  (title)**; only an update of the same row+field supersedes across values. The old
+  `supersedePrefix` dropped the value for creations, so 44 distinct proposed tasks/risks expired as
+  "superseded" and only 2 survived. Same title still dedupes.
+- **G9 relevance without weakening isolation.** `G9b` is a scope variant of `G9` (a real `G9b`
+  project keeps its identity); `G9/G11` matches; project **participants** from the project's OWN
+  contacts and observed correspondence (`Krones`, `JTV`, `Ölgerðin`) and the sender's own domain
+  are evidence. A **person's name is never a token** (the first live pass made G9 mail ambiguous
+  because a Menningarhús contact was called Gunnar); a participant claimed by two projects is
+  ambiguous.
+- **A mailbox review is proposal-only.** `classifyTurn` marks "my email / last three weeks /
+  mailbox" as `mailboxReview`; every canonical write tool is withheld and the write envelope
+  refuses one. The model is told to use `review_communications` and report the pending updates.
+  The executor's refusal remains the backstop. The live turn no longer tries `create_rfi`.
+- **One approval step.** Project Intelligence groups pending proposals per project and offers
+  "Approve all N for <project>". Each proposal still runs revalidate → claim → the ONE executor →
+  `wasApplied` → read-back; an existing record is reported "already recorded", never duplicated.
+- **Truncated analyses get a larger budget.** The 900-token reply cap truncated two G9 meeting
+  summaries; a truncated reply now retries ONCE at 2,400 tokens with a compact JSON instruction,
+  and an explicit project review re-queues rows already failed for that cause. A still-truncated
+  reply stays truthful and retryable.
+- **Authorship is recorded.** `answerAuthoredBy` (`model` / `mixed` / `application`) and character
+  counts prevent an app-authored floor being counted as model completion. The review result carries
+  `COVERAGE — analysed=…; remaining=…; failed=…; …`.
+
+**Acceptance (final built 3.79.51-rc.1, isolated real G9 copy, real DeepSeek Direct, real Outlook
+read-only): 34/34 checks.** 09:03: 46 analysed / 0 remaining / 0 failed; 09:07: 39 / 0 / 0; final
+G9 state **107 analysed, 0 pending, 0 failed**. **94 of 107** G9 communications carry a
+G9b/G11/Krones/JTV marker; 10 newly associated. **55 distinct proposals**, **55 applied** through
+one approval step (**44 tasks + 11 risks**, 44 distinct task titles). 57 historical communications
+preserved, none reclassified, no other project changed, production DB byte-identical. The 09:03
+answer is 5,782 chars and **model-authored**: it states the exact coverage, that nothing was
+written, the 27 pending updates, the one approval step, sourced findings, contradictions and the
+two unassigned messages.
+
+**Why 3.79.50 read 194→233, 0→46, 2 pending:** the 39 were local ledger rows (2 G9, 37
+unassigned), not register writes; 46 proposal rows were raised, but the old supersede rule expired
+44 distinct items — leaving only 2 — and none was applied. 3.79.51 keeps all 55 distinct proposals
+and applies them.
+
+Gates: tsc 0; full renderer **9,845 passed / 25 skipped / 0 failed**; focused Rust
+`commands::communications::tests` **9/9**; ESLint 0 errors; version consistency 3.79.51-rc.1;
+native **34/34**. Installer built (SHA-256
+`D67F74CBF65E4018E654BE434DD62B4620EF359DC3E6046B9B54B9D8B566A999`), **not executed**. Installed
+production remains 3.79.49-rc.1. No push, tag, install or production write.

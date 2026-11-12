@@ -1,5 +1,20 @@
 # App Status — Gunnars Notebook
 
+> **2026-11-12 — installed production is 3.79.49-rc.1; candidate 3.79.51-rc.1 is packaged and NOT
+> installed.** The candidate completes the email → project workflow: a project review drains its
+> relevant queue in bounded batches; distinct proposals coexist; G9b/G9-G11/Krones/JTV
+> correspondence is associated through project-derived participants without weakening isolation;
+> a mailbox-review turn is proposal-only; and one Project Intelligence approval step applies the
+> reviewed change set through the existing proposal → human approval → the ONE executor →
+> `wasApplied` → read-back path. Acceptance: **34/34** on an isolated copy of the real G9 data with
+> real DeepSeek Direct and real Outlook (read-only): 107 G9 messages analysed with 0 pending / 0
+> failed, 55 distinct proposals, 55 applied (44 tasks + 11 risks), 57 historical communications
+> preserved, other projects unchanged, production DB byte-identical. Contract:
+> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md).
+> The 3.79.50 record (24/47 coverage, 2 pending) is preserved as history in the acceptance
+> evidence; it is superseded by this run.
+
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;
 > **no NSIS installer was built or run, no installation/upgrade occurred and installed production

@@ -86,10 +86,27 @@ export function communicationDedupeKey(input: {
   return `communication|${input.toolName}|${scope}|${input.field}|${input.valueKey}`.toLowerCase();
 }
 
-/** The prefix that identifies every proposal about one row + one field. */
+/**
+ * The prefix that selects proposals about one row + one field.
+ *
+ * It is used to SEE the other proposals for the same decision (same-value
+ * dedupe and, for an UPDATE, a newer value superseding the older one). For a
+ * CREATION the decision is the proposed VALUE itself (its title), so a different
+ * title is a DIFFERENT new record, not a newer value of one decision — step 2
+ * below therefore does not supersede across creation keys. The prefix itself
+ * stays wide so the same title is still found and deduped.
+ */
 function supersedePrefix(key: string): string {
   const parts = key.split('|');
   return `${parts.slice(0, 4).join('|')}|`;
+}
+
+/**
+ * A creation's key is scoped by `project:<id>`; an update's by its target row.
+ * `communication|create_task|project:<id>|title|<title>`.
+ */
+function isCreationKey(key: string): boolean {
+  return key.split('|')[2]?.startsWith('project:') === true;
 }
 
 /** Rows of one register, for revalidation and for the card's "Current" column. */
@@ -124,6 +141,7 @@ export async function fetchEntityRow(
 export async function raiseCommunicationProposal(input: RaiseProposalInput): Promise<RaiseProposalResult> {
   const dedupeKey = communicationDedupeKey(input);
   const prefix = supersedePrefix(dedupeKey);
+  const creation = isCreationKey(dedupeKey);
   const base: RaiseProposalResult = { created: false, proposalId: null, superseded: 0 };
 
   try {
@@ -163,26 +181,31 @@ export async function raiseCommunicationProposal(input: RaiseProposalInput): Pro
     }
 
     // 2. Same field, DIFFERENT value → the newer fact supersedes the pending one.
-    //    A live PM decision is never silently rewritten (§28).
-    for (const other of existing) {
-      if (other.dedupeKey === dedupeKey) continue;
-      if (other.status !== 'pending' && other.status !== 'approved') continue;
-      const expired = await ipc.atlasProposal
-        .expire(other.id, 'superseded by newer information')
-        .catch(() => false);
-      if (expired) {
-        base.superseded += 1;
-        recordAtlasActivity({
-          eventType: 'communication.proposal_superseded',
-          projectId: input.projectId,
-          title: 'A proposed update was replaced by newer information',
-          summary: other.reason || '',
-          sourceType: 'communication',
-          sourceId: input.communicationId,
-          entityType: other.targetType,
-          entityId: other.targetId,
-          occurrenceId: `superseded:${other.id}`,
-        });
+    //    A live PM decision is never silently rewritten (§28). This applies to an
+    //    UPDATE (the same row's field taking a newer value). A CREATION's key is
+    //    its own title: two different titles are two different new records, and
+    //    superseding one with the other silently discarded a 44-item change set.
+    if (!creation) {
+      for (const other of existing) {
+        if (other.dedupeKey === dedupeKey) continue;
+        if (other.status !== 'pending' && other.status !== 'approved') continue;
+        const expired = await ipc.atlasProposal
+          .expire(other.id, 'superseded by newer information')
+          .catch(() => false);
+        if (expired) {
+          base.superseded += 1;
+          recordAtlasActivity({
+            eventType: 'communication.proposal_superseded',
+            projectId: input.projectId,
+            title: 'A proposed update was replaced by newer information',
+            summary: other.reason || '',
+            sourceType: 'communication',
+            sourceId: input.communicationId,
+            entityType: other.targetType,
+            entityId: other.targetId,
+            occurrenceId: `superseded:${other.id}`,
+          });
+        }
       }
     }
 

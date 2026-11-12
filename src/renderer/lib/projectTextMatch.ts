@@ -14,6 +14,18 @@ export interface ProjectRef {
   id: string;
   name: string;
   projectNr?: string;
+  /**
+   * Project-specific participant tokens, read from the project's OWN canonical
+   * contacts and observed correspondence (company names and email-domain
+   * labels): `krones`, `jtv`, `olgerdin`. "Krones says the opening must move"
+   * is about this project even when it never types `G9`.
+   *
+   * These are derived from the project's records, not from a global vendor
+   * list, and they are matched only when exactly one project claims the token.
+   * Two projects with a Krones contact make the token ambiguous, never a
+   * coin-flip in favour of one.
+   */
+  participantTokens?: string[];
 }
 
 export interface TextMatch {
@@ -98,6 +110,127 @@ export function projectTokens(name: string): string[] {
 }
 
 /**
+ * A project's leading ALPHANUMERIC code, when its own name carries one.
+ *
+ * "G9 - Ölgerðin" is named by the code `G9` in almost every real subject line —
+ * "G9 - Stál í millivegg", "RE: G9 - gólfefni", "G9: Fundur í dag" — while the
+ * full name (both words) and the long token `ölgerðin` are frequently absent.
+ * The length-≥4 token rule therefore saw no project at all, and the ordinary
+ * association never reached `trusted`, so G9 mail sat unresolved and could not
+ * be analysed.
+ *
+ * The code is taken from the NAME, never generated from a guess: only the first
+ * normalised word, only `letters + digits` (`g9`, never `g9b`), and it must appear
+ * as a whole word in the text. That is an identification of the project, not a
+ * heuristic about a sentence.
+ */
+export function projectCodeToken(name: string): string {
+  const first = normalizeText(name).split(' ').find(Boolean) ?? '';
+  // `G9`, `G11`, and a real sub-project code such as `G9b` all count. The
+  // trailing-letter form is also what the scope-variant rule refuses to steal:
+  // a project whose own code IS `g9b` keeps it.
+  return /^[a-z]{1,4}\d{1,4}[a-z]{0,2}$/.test(first) ? first : '';
+}
+
+/**
+ * Tokens too generic to identify a project on their own. A participant token is
+ * a company name or an email-domain label, and the domain label of a free mail
+ * provider (or of Verkís itself, which works on every project) says nothing
+ * about WHICH project a message concerns.
+ */
+export const PARTICIPANT_STOP_TOKENS: ReadonlySet<string> = new Set([
+  'verkis',
+  'verkís',
+  'gmail',
+  'hotmail',
+  'outlook',
+  'live',
+  'icloud',
+  'yahoo',
+  'microsoft',
+  'teams',
+  'sharepoint',
+  'office',
+  'noreply',
+  'no-reply',
+  'notification',
+  'notifications',
+  'procoretech',
+  'dronedeploy',
+  'engage',
+  'mail',
+  'email',
+  'urban',
+  'general',
+  'group',
+  'services',
+  'consulting',
+  'company',
+  'ehf',
+  'hf',
+  // Material/role words that are also company names somewhere. Used as a
+  // project participant they would identify almost any construction message.
+  'stál',
+  'stal',
+  'steypa',
+  'járn',
+  'jarn',
+  'gler',
+  'viður',
+  'vidur',
+  'málmur',
+  'malmur',
+  'bygging',
+  'verk',
+  'verktaki',
+  'hönnun',
+  'honnun',
+  'ráðgjöf',
+  'radgjof',
+  'framkvæmd',
+  'framkvaemd',
+  'tækni',
+  'taekni',
+]);
+
+/** One word, normalised, when it is distinctive enough to identify a participant. */
+export function participantToken(raw: string): string {
+  const word = normalizeText(raw).split(' ').find(Boolean) ?? '';
+  if (word.length < 3 || PARTICIPANT_STOP_TOKENS.has(word)) return '';
+  return word;
+}
+
+/** The label before the public suffix of an email domain: `x@krones.com` → `krones`. */
+export function emailParticipantToken(email: string): string {
+  const value = String(email ?? '').trim().toLowerCase();
+  const at = value.lastIndexOf('@');
+  if (at < 0) return '';
+  const domain = value.slice(at + 1);
+  const parts = domain.split('.').filter(Boolean);
+  if (parts.length < 2) return '';
+  return participantToken(parts[parts.length - 2]);
+}
+
+/** Collect distinct participant tokens from company names and email addresses. */
+export function collectParticipantTokens(input: {
+  companies?: Iterable<string>;
+  emails?: Iterable<string>;
+}): string[] {
+  const out = new Set<string>();
+  for (const company of input.companies ?? []) {
+    for (const word of normalizeText(company).split(' ')) {
+      const token = participantToken(word);
+      if (token) out.add(token);
+    }
+  }
+  for (const email of input.emails ?? []) {
+    const token = emailParticipantToken(email);
+    if (token) out.add(token);
+  }
+  return [...out];
+}
+
+/**
  * "<letter> <word>" shapes in a normalised subject/body — the residue of an
  * abbreviation like "M-hus" once punctuation has been collapsed to a space.
  * Requires 3+ letters after the initial so "a of" and "3 new" cannot match.
@@ -123,7 +256,7 @@ export function matchTextToProject(
 }
 
 /** The bounded reason vocabulary, so a caller can decide what to do with it. */
-export type MatchTier = 'number' | 'name' | 'abbreviation' | 'contact' | 'token';
+export type MatchTier = 'number' | 'name' | 'participant' | 'abbreviation' | 'contact' | 'token';
 
 /**
  * Tiers strongest → weakest. THE ordering for the text engine, and the one
@@ -133,6 +266,7 @@ export type MatchTier = 'number' | 'name' | 'abbreviation' | 'contact' | 'token'
 export const MATCH_TIER_ORDER: readonly MatchTier[] = [
   'number',
   'name',
+  'participant',
   'abbreviation',
   'contact',
   'token',
@@ -190,6 +324,91 @@ export function matchAllTextToProjects(
     if (full.length >= 4 && (haystack.includes(full) || haystackFolded.includes(fullFolded))) {
       out.push({ projectId: p.id, projectName: p.name, matchedOn: 'project name', tier: 'name' });
       continue;
+    }
+
+    // 2b. The project's own leading CODE ("G9"), matched as a whole word.
+    //
+    // The code is part of the project's canonical name, so this is the same
+    // strength of identification as the name itself — not the weak single-token
+    // signal below. Whole-word equality is load-bearing: `G9` must not match the
+    // separate project `G9b`, and `g9` must not match a longer word.
+    const code = projectCodeToken(p.name);
+    if (code) {
+      const codeWords = new Set(haystack.split(' '));
+      for (const word of haystackFolded.split(' ')) codeWords.add(word);
+      if (codeWords.has(code)) {
+        out.push({
+          projectId: p.id,
+          projectName: p.name,
+          matchedOn: `project code "${code.toUpperCase()}"`,
+          tier: 'name',
+        });
+        continue;
+      }
+      // 2c. A SCOPE VARIANT of the code: `G9b`/`G9a` is how real drawings and
+      // subjects name a part of the same job ("door between G9 and G9b").
+      // Only a 1–2 letter suffix counts, and only when that longer word is NOT
+      // another project's own code — so a genuine `G9b` project keeps its
+      // identity and this can never steal its mail.
+      const otherCodes = new Set(
+        projects.map((q) => projectCodeToken(q.name)).filter((c): c is string => !!c && c !== code)
+      );
+      let variant = '';
+      for (const word of codeWords) {
+        if (word === code || !word.startsWith(code)) continue;
+        if (!/^[a-z]{1,2}$/.test(word.slice(code.length))) continue;
+        if (otherCodes.has(word)) continue;
+        variant = word;
+        break;
+      }
+      if (variant) {
+        out.push({
+          projectId: p.id,
+          projectName: p.name,
+          matchedOn: `project code variant "${variant.toUpperCase()}"`,
+          tier: 'name',
+        });
+        continue;
+      }
+    }
+
+    // 2d. A project PARTICIPANT named in the text: the project's own clients,
+    // consultants and suppliers ("Krones", "JTV", "Ölgerðin"). Derived from the
+    // project's canonical contacts and observed correspondence, never a global
+    // vendor list. Matched as a whole word and only when the token is genuinely
+    // distinctive (see `PARTICIPANT_STOP_TOKENS`).
+    const participants = p.participantTokens ?? [];
+    if (participants.length > 0) {
+      const words = new Set(haystack.split(' '));
+      for (const word of haystackFolded.split(' ')) words.add(word);
+      const hit = participants.find((raw) => {
+        const token = participantToken(raw);
+        return !!token && words.has(token);
+      });
+      if (hit) {
+        out.push({
+          projectId: p.id,
+          projectName: p.name,
+          matchedOn: `project participant "${hit}"`,
+          tier: 'participant',
+        });
+        continue;
+      }
+      // 2e. The SENDER is one of this project's participants: a JTV/ Krones/
+      // Ölgerðin address whose own domain label is a participant token. This is
+      // project-derived, not a global vendor rule, and it is how "RE: Prework -
+      // Niðurrif" (whose body only says "JTVerk" / "jtv.is") is recognised.
+      // Two projects claiming the sender domain remain ambiguous.
+      const senderToken = emailParticipantToken(senderEmail);
+      if (senderToken && participants.some((raw) => participantToken(raw) === senderToken)) {
+        out.push({
+          projectId: p.id,
+          projectName: p.name,
+          matchedOn: `sender is a project participant (${senderToken})`,
+          tier: 'participant',
+        });
+        continue;
+      }
     }
 
     // 3. An abbreviation of a compound name, read FROM the text.

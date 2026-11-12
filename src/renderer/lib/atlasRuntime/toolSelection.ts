@@ -307,7 +307,7 @@ export function applyNoWriteConstraint(
   tools: ToolSchema[],
   intent: TurnIntent
 ): { tools: ToolSchema[]; removed: string[] } {
-  if (!intent?.noWrite && !intent?.proposal) return { tools, removed: [] };
+  if (!intent?.noWrite && !intent?.proposal && !intent?.mailboxReview) return { tools, removed: [] };
   const removed: string[] = [];
   const kept = tools.filter((t) => {
     if (!isWriteOperationName(t.function.name)) return true;
@@ -348,7 +348,9 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   }
   if (noWrite.removed.length > 0) {
     reasons.push(
-      `${noWrite.removed.length} write tool(s) on a ${opts.intent.proposal ? 'proposal' : 'no-write'} request`
+      `${noWrite.removed.length} write tool(s) on a ${
+        opts.intent.mailboxReview ? 'mailbox-review' : opts.intent.proposal ? 'proposal' : 'no-write'
+      } request`
     );
   }
 

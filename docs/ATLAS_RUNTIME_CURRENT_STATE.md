@@ -1,5 +1,43 @@
 # ATLAS RUNTIME — CURRENT STATE
 
+## 2026-11-12 — email → project workflow (3.79.51-rc.1)
+
+**Current source is 3.79.51-rc.1; installed production remains 3.79.49-rc.1.** 3.79.50 fixed the
+retrieval and project-scoping failures reproduced from the owner's `ai_conversations`
+(`fetch_inbox`/`review_communications` refused as PORTFOLIO, a project-only `search_communications`
+with no provider pass, a raw read dump). 3.79.51 completes the workflow and is the authoritative
+contract in [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md):
+
+- **Complete, resumable review.** A project review drains its queue in bounded 50-message batches
+  (≤200 per request) and reports the project-scoped remainder. `COVERAGE — analysed=…; remaining=…;
+  failed=…; …` is machine-readable.
+- **Distinct proposals coexist.** A creation's identity is the project plus its proposed title;
+  only an update of the same row+field supersedes across values. Same title still dedupes.
+- **G9 relevance with isolation intact.** `G9b` is a scope variant of `G9`; `G9/G11` matches;
+  project-derived participants (`Krones`, `JTV`, `Ölgerðin`) and the sender's own domain are
+  evidence. A person's name is never a token; two projects claiming a participant is ambiguous.
+- **Mailbox review is proposal-only.** `mailboxReview` withholds every canonical write and the
+  envelope refuses one; the model uses `review_communications` and reports the pending updates.
+- **One approval step.** Project Intelligence groups pending proposals per project with
+  “Approve all N for <project>”; each proposal still runs revalidate → claim → the ONE executor →
+  `wasApplied` → read-back.
+- **Truncated analysis retries with a larger budget.** The 900-token cap cut off two G9 meeting
+  summaries; a truncated reply retries once at 2,400 tokens, and an explicit review re-queues rows
+  already failed for that cause.
+- **Authorship recorded.** `answerAuthoredBy` (`model`/`mixed`/`application`) prevents an
+  application-authored floor from being counted as model completion.
+
+Acceptance (isolated copy of the real G9 database, 57 historical communications preserved,
+configured DeepSeek Direct `deepseek-flash`, real Outlook read-only): **34/34**. 09:03: 46 analysed
+/ 0 remaining / 0 failed; 09:07: 39 / 0 / 0; final G9 **107 analysed, 0 pending, 0 failed**.
+**94 of 107** G9 communications carry a G9b/G11/Krones/JTV marker; 10 newly associated. **55
+distinct proposals**, **55 applied** in one approval step (**44 tasks + 11 risks**, 44 distinct
+titles); 57 historical rows preserved, no other project changed, production DB byte-identical. The
+09:03 answer is **5,782 chars, `answerAuthoredBy: model`**, with `[id:…]` sources, honest coverage,
+contradictions and the two unassigned messages. Not installed, not pushed; installer execution
+**NOT RUN**. The 3.79.50 record is preserved in the acceptance evidence.
+
+
 > **This is the practical "how does Atlas work right now?" document.**
 > It describes the **current** system — the installed base and the certified history behind
 > it — not a target or a plan. If you want the frozen
@@ -9,11 +47,13 @@
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
-> **Current-state pointer:** the installed release is **v3.79.36** (Phase C M0 Playbook safety
-> hotfix; 27,451,415 bytes, SHA-256 `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`;
-> schema 42 unchanged; proactive monitoring OFF; Playbooks quarantined). See
-> [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md) and
-> [`APP_STATUS.md`](APP_STATUS.md). §0a below is the **v3.79.35** pointer retained as history.
+> **Current-state pointer (2026-11-12):** the installed release is **v3.79.49-rc.1** (SQLite
+> schema 45). The completed candidate **v3.79.51-rc.1** is packaged and **not installed**: it
+> completes the email → project workflow (full relevant coverage, distinct proposals, G9 relevance,
+> proposal-only mailbox turns, one approval step with read-back). See
+> [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md),
+> [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md)
+> and [`APP_STATUS.md`](APP_STATUS.md). The v3.79.36 pointer below is retained as history.
 > §0 and §§18–23 are chronological certification records, preserved as history.
 >
 > **v3.79.37 release candidate prepared; installer archived; production unchanged (2026-10-25).**

@@ -1,0 +1,1979 @@
+{
+  "kind": "one-atlas-email-project-workflow",
+  "startedAt": "2026-11-12T16:43:31.467Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_email_project_30316_1794501811467",
+  "project": "64517cf7-c161-4300-b131-af1733ba92c4",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "turns": [
+    {
+      "label": "08:57 context — read-only G9 analysis",
+      "query": "Atlas, farðu ítarlega yfir verkefnið G9 - Ölgerðin.\n\nSkoðaðu núverandi verkefnaskráningu, opin verkefni, áhættur, nýjustu fundargerðir og skjöl í öllum Notebook-möppum sem tengjast verkefninu.\n\nÉg vil fá faglegt og hnitmiðað stöðumat:\n\n1. Hver er raunveruleg staða verkefnisins?\n2. Hvaða atriði eru mikilvægust að leysa næst?\n3. Eru upplýsingar í skjölunum sem vantar í núverandi verkefnaskráningu?\n4. Eru mótsagnir eða óvissa sem ég þarf að skoða?\n5. Hverju myndir þú mæla með að ég geri næst sem verkefnastjóri?\n\nVísaðu í tiltekin skjöl og fundargerðir fyrir mikilvægar niðurstöður. Greindu skýrt á milli staðfestra upplýsinga, ályktana og þess sem þú getur ekki staðfest.\n\nEkki breyta neinum verkefnagögnum, stofna verkefni eða búa til skrár ennþá. Þetta er eingöngu yfirferð.",
+      "conversationId": "default-main-chat::64517cf7-c161-4300-b131-af1733ba92c4",
+      "assistantCount": 1,
+      "answer": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: Verkefnið G9 - Ölgerðin er á hönnunar- og undirbúningsstigi: fundaröð hönnunarfunda heldur áfram fram í desember, en nýjasta fundargerð í skránni er nr. 007 frá 2026-11-03 og er nýrri en allar færslur fundaskrárinnar. Verkefnaskráin heldur utan um opið niðurrif, V02-opnanir og óskýra ábyrgðarskiptingu, en engin tenging er skráð milli 79 fundaraðgerða og verkefna. Hönnunargrunnur er ekki staðfestur og líkamleg framkvæmd er óstaðfest í lesnum heimildum.\nAthugið: tölur um samanburð fundarverkefna og verkþátta (3 fundargerð(ir) í skránni (2026-09-29, 2026-10-06, 2026-10-13); 79 skráðar aðgerðir, 0 tengdar, 24 mögulega ótengdar, 48 óvissar) eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst. Tölurnar eiga við allar fundargerðirnar sem taldar eru upp, ekki eina þeirra.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Nýjasta fundargerð í Fundargerðum er „G9 - Hönnunarfundur - nr 007 - 20261103“ frá 2026-11-03, en nýjasta fundarfærsla í skránni er 2026-10-13; fundaskráin er því ófullnægjandi og skjalið er nýjasta heimildin um stöðu funda. (vissa: há; staðreynd úr heimild) [1] [2]\n- Í fundargerð nr. 007 kemur fram að hönnunarfundir verði haldnir vikulega á þriðjudögum kl. 10:00–11:00 og að gert sé ráð fyrir að fundaröðin haldi áfram fram í desember; þetta er áætlun, ekki staðfesting á haldnum fundum. (vissa: há; staðreynd úr heimild) [1]\n- Fjórir fundargerðarskjöl eru í Fundargerðum án samsvarandi færslu í fundaskránni: nr. 001 (2026-09-21), nr. 005 (2026-10-20), nr. 006 (2026-10-27) og nr. 007 (2026-11-03). (vissa: há; staðreynd úr heimild) [1]\n- Fimm V02-verkefni eru opin: ákvörðun um hlut merktan Can við op 1, brunahólfun og kröfur til nýrra brunahurða, staðfesting við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir, mat burðarvirkishönnuðar á öllum fimm opum og óskýr ábyrgðarskipting á tengingum húss og búnaðar. (vissa: há; staðreynd úr heimild) [3] [4] [5] [6] [7]\n- Tvö verkefni eru merkt [ÁRÍÐANDI]: að taka afstöðu til sex tímalínuþjöppunartillagna Þórðar og að senda JTV niðurrifsskýrslu fyrir vegg 1. (vissa: há; staðreynd úr heimild) [8] [9]\n\nATRIÐI SEM ÞARF AÐ SKOÐA — ekki staðfest staðreynd\n- Af 79 skráðum fundaraðgerðum í þremur fundum eru 24 mögulega ótáknaðar í verkefnaskránni og 48 óvissar; þetta eru tillögur til yfirferðar, ekki sönnun um að verkefni vanti, þar sem aðgerð getur átt sér stað án skráðrar tengingar. (vissa: miðlungs; ályktun) [2] [10] [11]\n\nÓVISSA — það sem gögnin geta ekki ráðið\n- Verkefnaskráin heldur utan um opið niðurrif: „Niðurrif á veggjum“ er í vinnslu með skiladag 2026-12-22 og „Ölgerðin — niðurrif tækjabúnaðar og tengdra lagna lokið“ er í vinnslu með skiladag 2026-12-18. (vissa: há; opin spurning; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [12] [13]\n- Núverandi hönnunargrunnur er ekki staðfestur: nýjasta lesna heimild er 2026-11-09 en nýjasta heimild með veggja-/opnanafngiftum er 2022-01-25 og engin nýrri samþykkt teikning fannst, svo eldri nafngiftir V5/V01/V02/V03 mega ekki gilda sem núverandi hönnunarsannleikur. (vissa: miðlungs; opin spurning; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [14] [15]\n- Fundargerðir nr. 005, 006 og 007 liggja ekki í fundaskránni og innihald þeirra hefur ekki verið lesið hér; nýjasta staða verkefnisins getur því verið í þeim skjölum án þess að verkefnaskráin endurspegli hana. (vissa: miðlungs; heimild vantar eða er úrelt) [1]\n\nTILLÖGUR AÐ NÆSTU SKREFUM — aðeins tillögur — engu var stofnað eða breytt\n- Mælt er með að færa fundargerðir nr. 005, 006 og 007 inn í fundaskrána og fara yfir 24 mögulega ótáknaðar aðgerðir til að tengja þær við verkefni eða loka þeim. (vissa: miðlungs; ályktun) [1] [2]\n- Mælt er með að staðfesta núverandi hönnunargrunn með nýrri samþykktri teikningu sem notar gildandi veggja- og opnanafngiftir, þar sem nýjasta heimild með slíkum nafngiftum er frá 2022. (vissa: miðlungs; ályktun) [14]\n\nHeimildir\n[1] document \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf — Fundargerðir\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n[2] meeting \"G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)\" [id:78a35b5a-a606-4c86-beb4-cbd9c05dd50b]\n[3] task \"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\" [id:4d0859da-e6d5-43cf-aea6-995a4961abe4]\n[4] task \"V02 - Brunahólfun og kröfur til nýrra brunahurða í opum\" [id:67aef318-6e3b-4182-9876-ecfc9cd2ae15]\n[5] task \"V02 - Staðfesta við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir\" [id:d416b5fd-aa70-425b-bf95-df35f72488be]\n[6] task \"V02 - Burðarvirkishönnuður metur öll fimm op saman (burðarveggur)\" [id:5f7ff2c7-ec1c-4f1c-8419-236a6bca6734]\n[7] task \"Óskýr ábyrgðarskipting á tengingum húss og búnaðar (Böðvar Tómasson)\" [id:d5130512-8697-469f-8942-63a128b97789]\n[8] task \"[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)\" [id:2b21bbf5-caa4-4998-995b-01aafe6bfaed]\n[9] task \"[ÁRÍÐANDI] Senda JTV niðurrifsskýrslu fyrir vegg 1\" [id:30b8b643-36af-4605-9099-1a0041138c4d]\n[10] meeting \"G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06)\" [id:e1a6a889-53fe-4981-8524-f542419a09d7]\n[11] meeting \"HÖNNUNARFUNDUR 002 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-29)\" [id:b0a03baf-fc3a-4f6c-a085-29cb236a3409]\n[12] task \"Niðurrif á veggjum\" [id:8d887d45-15ab-4706-afe0-b3b2903fc027]\n[13] task \"Ölgerðin — niðurrif tækjabúnaðar og tengdra lagna lokið\" [id:8001b6c7-42ed-4175-ae15-a6340f94cf90]\n[14] document \"G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n[15] document \"G9 floorplan - wall removal and holes.jpg — Ölgerðin — skjöl\" [id:03e5f7ba-8dd9-4db2-a15c-b097fde05df1]\n\nHaldið eftir: 3 fullyrðing(um) og 5 heimild(um) sem voru ekki í völdum gögnum.\n\nLÍKAMLEG FRAMKVÆMD — mat forritsins\n- Verkþættir um niðurrif/framkvæmd eru skráðir sem í vinnslu, en engin lesin heimild staðfestir að líkamleg framkvæmd á staðnum sé hafin. Staðan er því undirbúningur/áætlun, ekki staðfest framkvæmd.\n\nVANTANDI EÐA ÚRELAR HEIMILDIR — mat forritsins\n- Nýjasta lesna heimild: 2026-11-09 — „G9-Teikningaskrá-BUR (ID 543830).xlsx — Ölgerðin — skjöl“.\n- Nýjasta heimild með lesanlegum veggja-/opnanafngiftum: 2022-01-25 — „G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir“ (V5, V01, V02, V03, G11, G9, G9B, Phase 1, Phase 2).\n- Nýrri samþykkt teikning eða nýrri veggja-/fasanafngift fannst ekki í lesnum heimildum.\n- Nýjasta lesna heimild er 2026-11-09 en nýjasta heimild með veggja-/opnanafngiftum er 2022-01-25 (V5, V01, V02, V03, G11, G9, G9B, Phase 1, Phase 2). Nýrri samþykkt teikning fannst ekki í lesnum heimildum, svo hönnunarstaðan er ekki staðfest. Núverandi hönnunarstaða er því ekki að fullu staðfest og eldri heiti eru ekki birt sem núverandi sannleikur.\n- document \"G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n- document \"G9 floorplan - wall removal and holes.jpg — Ölgerðin — skjöl\" [id:03e5f7ba-8dd9-4db2-a15c-b097fde05df1]\n\nFORGANGSRÖÐUN FORRITSINS — tillögur, ekki staðreyndir\n- Fara yfir 24 mögulega ótengdar fundaraðgerðir og staðfesta hvort þær eigi sér verkþátt; ekki gera ráð fyrir að verkþátt vanti.\n- Fara yfir 6 opna verkþætti á liðnum tíma og uppfæra skiladaga eða stöðu.\n- Færa 4 fundargerðarskjal sem vantar í fundaskrá inn í skrána.\n- Staðfesta nýjustu samþykktu teikningar og veggja-/opnanafngiftir; ekki treysta eldri heitum sem núverandi stöðu.\nÞessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.\n\n### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)\n- Reglur og upplýsingar: \"04_Verkefnastyring_og_Atlas_verkferli.docx\" [id:e5137cf9-11b4-4cf2-97ee-05b168ec5909] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n- Ölgerðin - Vettvangsmyndir: \"G9 floorplan - wall removal and openings.jpg\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n- Fundargerðir: \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n- Ölgerðin — skjöl: \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n- M-Hús Notebook: \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n\nATHUGIÐ: nýjasta fundargerðarskjal í tengdum Notebook-möppum er 2026-11-03 — \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" (Fundargerðir) [id:f9975f29-0d83-425f-87a3-c89af2146d96] — en nýjasta færsla í fundargerðaskránni er 2026-10-13. Fundargerðaskráin er því ekki tæmandi; skjalið er nýrri heimild og skal ekki líta á skrána sem nýjustu stöðu.\n\n---\n\nStaðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.",
+      "metadata": {
+        "aiInterpretation": {
+          "model": "deepseek-flash",
+          "provider": "deepseek",
+          "rejectedCitations": 5,
+          "statements": 11,
+          "status": "completed",
+          "summarySource": "model",
+          "unsupportedClaims": 0,
+          "withheld": 3
+        },
+        "deterministic": true,
+        "generatedAt": 1794501819819,
+        "model": "deepseek-flash",
+        "modelIdentityVerified": false,
+        "overviewKind": "analysis",
+        "overviewMode": "review",
+        "partial": false,
+        "projectAnalysis": true,
+        "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "projectName": "G9 - Ölgerðin",
+        "projectOverview": true,
+        "provider": "deepseek",
+        "readOnly": true,
+        "reportedModel": "deepseek-flash",
+        "review": true,
+        "reviewActionTotals": {
+          "notAction": 7,
+          "recorded": 79,
+          "represented": 0,
+          "uncertain": 48,
+          "unrepresented": 24
+        },
+        "reviewEvidence": {
+          "budgetChars": 7000,
+          "linkedNotebooks": [
+            {
+              "documentCount": 7,
+              "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+              "name": "Reglur og upplýsingar"
+            },
+            {
+              "documentCount": 37,
+              "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+              "name": "Ölgerðin - Vettvangsmyndir"
+            },
+            {
+              "documentCount": 13,
+              "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+              "name": "Fundargerðir"
+            },
+            {
+              "documentCount": 53,
+              "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+              "name": "Ölgerðin — skjöl"
+            },
+            {
+              "documentCount": 12,
+              "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+              "name": "M-Hús Notebook"
+            }
+          ],
+          "omittedTypes": [],
+          "profile": "project_analysis",
+          "sections": [
+            {
+              "key": "task",
+              "rows": 10,
+              "title": "Open tasks"
+            },
+            {
+              "key": "document",
+              "rows": 7,
+              "title": "Project documents (selected excerpts)"
+            },
+            {
+              "key": "meeting_minutes",
+              "rows": 3,
+              "title": "Recent meeting minutes"
+            },
+            {
+              "key": "note",
+              "rows": 1,
+              "title": "Project notes (a decision is a saved note, not a formal approval)"
+            },
+            {
+              "key": "open_loop",
+              "rows": 1,
+              "title": "Unresolved items (open loops)"
+            }
+          ],
+          "selectedTotal": 22,
+          "sourceIdCount": 14,
+          "truncatedSections": [
+            "task",
+            "document",
+            "note",
+            "open_loop"
+          ],
+          "unavailable": [],
+          "usedChars": 6720
+        },
+        "reviewMark": {
+          "at": 1794231626112,
+          "id": "64517cf7-c161-4300-b131-af1733ba92c4"
+        },
+        "route": "cloud",
+        "tier": "ultraFast"
+      },
+      "corrections": [],
+      "rendererErrors": [],
+      "browserLogs": [
+        "http://tauri.localhost/assets/index-BisDbJfH.js 200:31290 \"[PlaybookEngine] Automatic scheduled execution is closed (quarantined) — playbooks run only when the user presses Run Now\"",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Atlas] Project analysis had no usable structured statement; one text-JSON retry\" Object"
+      ],
+      "consents": [
+        {
+          "id": "cloud-consent-1-s76c77",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "64517cf7-c161-4300-b131-af1733ba92c4",
+          "scope": "project",
+          "project-name": "G9 - Ölgerðin",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: G9 - Ölgerðin\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-12T16:43:42.188Z"
+        }
+      ],
+      "providerRows": [
+        {
+          "provider": "llamacpp",
+          "model": "qwen3.5:4b",
+          "request_type": "warmup",
+          "success": 1,
+          "token_count": null,
+          "cost_usd": 0
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 12072,
+          "cost_usd": 0.00337
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 11668,
+          "cost_usd": 0.00346
+        }
+      ],
+      "documentReferences": [],
+      "writes": [],
+      "toolCalls": [
+        {
+          "name": "get_project_overview",
+          "args": {
+            "analysis": true,
+            "mode": "review"
+          },
+          "resultContent": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"G9 - Ölgerðin\" (98007013) (ID: 64517cf7-c161-4300-b131-af1733ba92c4)\nStaða: Áætlanagerð | Ferill: Virkt | Byrjun: 23.07.2026 | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nRekstrarsnið (skráð af notanda): samningur Time & Expenses (Hourly/T&M); viðskiptavinur Weekly meetings and good communication is key as the project is on tight schedule.; tilgreint tímabil Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 34 verkþættir — 21 opin, 13 lokin, 0 geymd; 6 á liðnum tíma, 0 stopp; 11 opin án skiladags, 20 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 1 áhætta — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 1 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 1 upplýsingabeiðni — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 1 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 9/9 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 3 færslur, nýjasta 13.10.2026; 1 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- [upcoming] — Léttir veggir 1-6 (miðja húss) - ákvörðun um fjarlægingu/opnun — enginn skiladagur (ID: 110738fd-af4e-44f3-87fb-190ffed46503)\n- [upcoming] — V02 SP01 - Fimm op staðsett og umfang staðfest — enginn skiladagur (ID: 406a9dd5-56ab-4dc5-b681-3b011ee0e181)\n- [upcoming] — V02 SP02 - Hönnun og forsendur samþykkt — enginn skiladagur (ID: 2f083561-d4ed-4923-bb7a-29199d696c62)\n- [upcoming] — V02 SP03 - Kerfi og búnaður tilbúin fyrir opagerð — enginn skiladagur (ID: f60120b6-6a57-491d-9bcf-909e6450737a)\n- [upcoming] — V02 SP04 - Vinnusvæði og stuðningur yfirfarin — enginn skiladagur (ID: 4744b8fb-26be-491d-ae59-e5dd1a965b17)\n- [upcoming] — V02 SP05 - Heimild til að gera tilgreind op — enginn skiladagur (ID: 0f76d7ea-e72b-4367-a52f-32ee7e26de1c)\n- [upcoming] — V02 SP06 - Op og styrking tilbúin fyrir hurðir — enginn skiladagur (ID: a56b5c53-f0da-4e39-b4b1-63deb12db901)\n- [upcoming] — V02 SP07 - Brunahurðir og tengd kerfi prófuð — enginn skiladagur (ID: 0b10332d-43c0-4147-a149-f8f27cda23a3)\n… og 1 fleiri.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\nVerkþættir (6):\n- [in-progress] — Lagnir og loftræsing — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 239d09b1-a6a7-457b-a10a-1d221ac2a99e)\n- [in-progress] — Prófanir kerfa — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: bcd7a990-8771-4cb4-b813-f6d6cd26e048)\n- [in-progress] — Stálvirki og útveggir — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 6ce1814f-fb7a-4305-b28a-4911bb36f763)\n- [in-progress] — Hönnun fullnaðarhönnunar (BUR/LAG/RAF) — skiladagur 30.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 2abd8028-56a7-4091-8cbd-c8a537e8f7ec)\n- [in-progress] — Frágangur innanhúss — skiladagur 02.11.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 30309871-22c3-4413-a210-55900216dd39)\n- [in-progress] — Fullnaðarhönnun (BUR/LAG/RAF) — skiladagur 05.11.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 465177b4-b745-4ff2-a6c0-d77eeab093ff)\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- Ekkert skráð sem stoppað.\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 1 áhætta skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- [recorded] — G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06) — item 07 — skiladagur 06.10.2026 — aðgerðaraðili: BUR — Á LIÐNUM TÍMA — aðgerð úr fundargerð (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nSKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR\n- Engin skráð sem ólokin skuldbinding verkefnisins.\nAðeins óloknar skuldbindingar þessa verkefnis eru taldar upp. Staðan sem sýnd er er vistuð staða; skilyrt áætlun er matstími, ekki skiladagur.\n\nNÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR\n- 19.10.2026 11:59 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"Neyðarsturta\" — túlkun bíður (ID: comm_1792605721219_f22462cfc20d41ab881c6051cb559665)\n- 19.10.2026 11:23 — tölvupóstur frá Jóhannes Sveinn Sveinsson <Johannes.Sveinn.Sveinsson@olgerdin.is> — \"Re: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721226_3ea9f6f299344166ab86a8d79728ff12)\n- 19.10.2026 10:01 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721233_1172d5a98cd34a50bf020cffcce4e024)\n- 19.10.2026 09:55 — tölvupóstur frá Þórður Rafn Bjarnason <trb@verkis.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721236_1125a3d8eb1d40dab66e5c919dc3e978)\n- 19.10.2026 09:49 — tölvupóstur frá Þórður Rafn Bjarnason <trb@verkis.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721240_191088a1e6414d9e97da3d2f25d1c579)\n- 19.10.2026 05:54 — tölvupóstur frá Ehbauer, Johannes <Johannes.Ehbauer@krones.com> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721247_3c07bb10e0f04ad29b5a55aff5f893d0)\n- 17.10.2026 21:20 — tölvupóstur frá Jón Sindri Tryggvason <Jon.Sindri.Tryggvason@olgerdin.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721251_c06871aa776348858f06c6c642cd9981)\n- 16.10.2026 17:34 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721255_5277b0007432438ebb81d8ba903831a5)\nÞetta yfirlit sótti ekki meginmál skilaboða, keyrði ekki greiningu og samstillti ekki þjónustu; það greinir aðeins frá því sem þegar er vistað. Þetta er ekki fullt pósthólf.\nPósthólf: síðasta lesturtilraun 21.10.2026 18:36; lesturinn tókst. Samstillingarbendirinn nær til 21.10.2026 18:36 (mörk yfirferðar, ekki ferskleikaklukka).\nAlmenn samstilling pósthólfs sannar ekki fulla yfirferð fyrir þetta verkefni.\n\nSKRÁÐAR ÁKVARÐANIR — VERKEFNISNÓTUR\n- Engin verkefnisnóta ber ákvörðunarmerkið, svo engin skráð ákvörðun er talin upp. Þetta er ekki fullyrðing um að engin ákvörðun hafi verið tekin.\n6 aðrar verkefnisnótur eru skráðar og eru EKKI sýndar sem ákvarðanir.\nÁkvörðun hér er vistuð verkefnisnóta, ekki formleg samþykktarskrá. Aðeins er sýnt það sem nótan sjálf segir; engin samþykkt, ákvarðandi aðili eða dagsetning er ályktuð.\n\nVERKEFNAYFIRFERÐ — SKRÁÐAR FUNDARADGERÐIR (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt)\n- Skoðaðar voru 3 fundargerðir; skráðar aðgerðir: 79 aðgerðir — 0 þegar í verkþætti, 24 hugsanlega ekki í verkþætti (aðeins tilgáta — ekki sönnun þess að verkþátt vanti), 48 óvissar, 7 skráðar sem ákvörðun/athugasemd frekar en úthlutun.\n\nSKRÁÐAR AÐGERÐIR SEM ERU ÞEGAR Í VERKÞÆTTI\n- Engin skráð aðgerð í þessari yfirferð hefur studda samsvörun við verkþátt. Þetta er ekki sönnun þess að engin aðgerð eigi sér verkþátt.\n\nHUGSANLEGA ÓÚTHLUTAÐAR AÐGERÐIR — TILGÁTUR, EKKI SÖNNUN Á ÞVÍ AÐ VERKÞÁTT VANTI\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 000 — 000 Síðasta fundargerð — Engar athugasemdir gerðar við síðustu fundargerð. Yfirstrikaður texti verður tekin út í næstu fundagerð. Texti yfirstrikaður. Allir (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m13 · 07 burðarvirki (bur) - verkís — 07 Burðarvirki (BUR) - Verkís — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) og er stefnt að afhendingu teikninga því tengdu í næstu viku. Staðfestingu vantar frá brunahönnuði á stærð flóttaleiðar milli G9 og G9b, sem nú er áæt… — ábyrgðarmaður BUR (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m16 · 09 arkitekt (ark) - urban — 09 Arkitekt (ARK) - Urban — 13.10.2026: Farið var yfir grunnteikningar 1. og 2. hæðar. Næsta skref er að ljúka samráði við BRU varðandi flóttaleiðir og innleiða þær niðurstöður í teikningagögn. 13.10.2026: ARK mun leggja fram tillögu að sta… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m20 · efni / niðurstaða ábyrgð lokið — EFNI / NIÐURSTAÐA ÁBYRGÐ LOKIÐ — 22.9.2026: Það er verið að skoða lagnaleiðir, það er einnig verið að skoða hvort það sé í lagi að nota eldri gufulagnir. LAGV er að útbúa spurningar til Krones til að klára hönnunarforsendur. — ábyrgðarmaður LAGV (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 14 — 14 Brunahönnun (BRU) – ÖRUGG Verkfræðistofa — 13.10.2026: Fyrirspurnum og athugasemdum BRU hefur verið komið á framfæri við Krones. Krones hefur í framhaldi boðað til fundar þann 14.10.2026 þar sem farið verður yfir fyrirliggjandi spurninga… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 15 — 15 Securitas - Brunaviðvörunarkerfi, aðgangsstýringar- og innbrotsviðvörunarkerfi ásamt myndeftirlitskerfis — 13.10.2026: RAF mun hafa samband við Securitas vegna skipulagningar næsta fundar. Markmið fundarins verður að fara yfir stöðu og á… — ábyrgðarmaður RAF (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 19 — 19 Öryggismál — 29.9.2026: BRU bendir á að farið verður yfir rekstur og viðhald húsnæðisins með áherslu á aðgengi að tæknibúnaði og húsbúnaði. Sérstaklega verður metið hvort fullnægjandi aðkoma sé til þjónustu og viðhalds búnaðar sem staðse… — ábyrgðarmaður ARK og ÖLG (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n\nÓVISSAR SKRÁÐAR AÐGERÐIR — skráningarnar geta ekki ráðið\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m0 · ölgerðin - g9 - endurgerð framleiðslusalar — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m1 · hönnunarfundur - nr 004 — HÖNNUNARFUNDUR - NR 004 (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m2 · næsti fundur: 20.10.2026, 10:00-11:00 til kl: 11:00 — NÆSTI FUNDUR: 20.10.2026, 10:00-11:00 TIL KL: 11:00 — NÆSTI FUNDUR: 20.10.2026, 10:00-11:00 TIL KL: 11:00 (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m3 · fundarmenn: fyrirtæki / staða: netfang: til staðar — FUNDARMENN: FYRIRTÆKI / STAÐA: NETFANG: TIL STAÐAR — Júlía Eyfjörð Jónsdóttir Ölgerðin julia.eyfjord.jonsdottir@olgerdin.is ☐ Guðni Þór Sigurjonsson Ölgerðin gudni@olgerdin.is ☒ Jón Sindri Tryggvason Ölgerðin jon.sindri.tryggvason@olgerdin.… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 01 — 01 Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir eftir þörfum. Stærri sérfundir eru skráðar í fundagerð og merktir með (F), samtöl og ferðir hönnuða á verkstað eru ek… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m7 · 02 umsjón verkkaupa og hönnuða — 02 Umsjón verkkaupa og hönnuða — Verkefnastjóri verkkaupa er Júlía Eyfjörð Jónsdóttir. Verkefnastjóri Urban og hönnunarstjóri samkvæmt byggingarreglugerð er Guðmundur Gunnarsson. Verkefnastjóri Verkís er Þórður Rafn Bjarnason, ásamt Gunnari… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m8 · 03 verkefnavefur - bim — 03 Verkefnavefur - BIM — ACC svæði Verkís: https://acc.autodesk.eu/docs/files/projects/2c459666-93c2-4dfa-8129-d044ac8f0514 Tengiliður: Baldvin Ósmann Brynjólfsson [bob@verkis.is] (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 04 — 04 Verkáætlun – staða hönnunar — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) hjá RAF, LAG og LAGV. ARK hefur lokið samsetningu DWG grunna sem inniheldur byggingar og framleiðslubúnað. Næsta skref er að færa inn alla þá þætti s… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"Hönnun fullnaðarhönnunar (BUR/LAG/RAF)\") deilir 3 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m11 · 05 búnaður - krones — 05 Búnaður - Krones — 13.10.2026: Staða er óbreytt og engar uppfærðar teikningar hafa borist. DWG-grunnar frá Krones eru áfram notaðir sem aðalgögn við áframhaldandi hönnun. Krones hefur jafnframt upplýst að mögulegt verði að útvega 3D gögn… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 06 — 06 Jarðvinna og grundun - Verkís — 13.10/6.10/29.9.2026: Unnið er að hönnun og útfærslu lagna í fyrirliggjandi skurðum og lagnaleiðum, eins og hægt er. 22.9.2026: ÖLG benti á að klöpp sé víða grunnt undir yfirborði og mikilvægt að það verði… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 08 — 08 Stálvirki – Framleiðandi - Pallar — 13.10/6.10.2026: ÖLG hefur óskað eftir því að Krones sjái um hönnun og afhendingu stálpalla. Mikilvægt er að upplýsa Krones um að þörf sé á sérhæfðum hífibúnaði með krók til að lyfta búnaði upp á palla… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 11 — 11 Vinnslulagnir (LAGV) - Verkís — 13.10.2026: ÖLG hefur hafið undirbúning á tengingum vinnslulagna við búnað og LAGV vinnur samhliða að gerð teikninga fyrir vinnslulagnakerfi. Verkefnið er unnið í nánu samstarfi milli aðila til að tryggja … (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"Óskýr ábyrgðarskipting á tengingum húss og búnaðar (Böðvar Tómasson)\") deilir 2 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m21 · 12 rafkerfi (raf) - verkís — 12 Rafkerfi (RAF) – Verkís — 13.10.2026: Unnið var í síðustu viku að yfirferð á rafmagnsskápum og greinum núverandi kerfis í samstarfi við ÖLG. Unnið er að því að skilgreina þá skápa sem þarfnast endurnýjunar og forgangsraða aðgerðum, unnið… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 13 — 13 Loftræsing (LOF) - Ferill — 13.10.2026: Upplýsingar um rakatæki hafa borist RAF. Næsta skref er að fara yfir og ákveða útfærslu á rafmagnsfæðingu tækjanna. Málið verður tekið fyrir á sérfundi RAF og ÖLG sem fyrirhugaður er síðar í þessar… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\") deilir 2 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 16 — 16 Gögn frá ráðgjafa — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 17 — 17 Gögn frá verkkaupa — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 18 — 18 Leyfisumsóknir — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n… og 49 fleiri skráðar færslur umfram listamörk.\n\nATRIÐI SEM ÞARF AÐ SINNA — tillögur reiknaðar af forritinu (ekki staðreyndir og ekki breytingar)\n- Skráð aðgerð á liðnum skiladegi án samsvarandi verkþáttar: Burðarvirki (BUR) - Verkís — 6.10.2026: BUR hefur sent Krones upplýsingar um fyrirhugaðar stærðir opa í staðsteyptum bog… — Ábyrgðarmaður BUR; skiladagur 2026-10-06; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: 000 Síðasta fundargerð — Engar athugasemdir gerðar við síðustu fundargerð. Yfirstrikaður texti verður tekin út í næstu f… — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 07 Burðarvirki (BUR) - Verkís — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) og er stefnt að afhendingu tei… — Ábyrgðarmaður BUR; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 09 Arkitekt (ARK) - Urban — 13.10.2026: Farið var yfir grunnteikningar 1. og 2. hæðar. Næsta skref er að ljúka samráði v… — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 14 Brunahönnun (BRU) – ÖRUGG Verkfræðistofa — 13.10.2026: Fyrirspurnum og athugasemdum BRU hefur verið komið á framfæri … — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 15 Securitas - Brunaviðvörunarkerfi, aðgangsstýringar- og innbrotsviðvörunarkerfi ásamt myndeftirlitskerfis — 13.10.2026… — Ábyrgðarmaður RAF; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 19 Öryggismál — 29.9.2026: BRU bendir á að farið verður yfir rekstur og viðhald húsnæðisins með áherslu á aðgengi að tæk… — Ábyrgðarmaður ARK og ÖLG; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: Búnaður - Krones — 6.10.2026: Uppfærður DWG grunnur barst frá Krones þann 01.10.2026. ARK vinnur að uppsetningu og samræ… — Ábyrgðarmaður RAF; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: EFNI / NIÐURSTAÐA ÁBYRGÐ LOKIÐ — 22.9.2026: Það er verið að skoða lagnaleiðir, það er einnig verið að skoða hvort það sé… — Ábyrgðarmaður LAGV; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir … — Ábyrgðarmaður Allir; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir … — Ábyrgðarmaður Allir; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: b0a03baf-fc3a-4f6c-a085-29cb236a3409)\n- Skráð aðgerð án samsvarandi verkþáttar: Heilbrigðismál og umhverfismál — 29.9.2026: ARK telur að ekki sé þörf á að bæta við nýjum salernum vegna fyrirhugaðrar e… — Ábyrgðarmaður ARK; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nHEIMILDIR LESNAR FYRIR ÞESSA YFIRFERÐ (takmarkaðar; rekjanlegar)\n- Snið project_analysis; 22 heimildafærslur valdar, 6720/7000 stafir notaðir.\n- Kaflar: Open tasks (10); Project documents (selected excerpts) (7); Recent meeting minutes (3); Project notes (a decision is a saved note, not a formal approval) (1); Unresolved items (open loops) (1).\n- Takmarkað af fjárhagsáætlun í: task, document, note, open_loop. Fleiri færslur eru í þeim skrám.\n- 14 einstök heimildaaðkenni voru gefin; túlkun má aðeins vitna í þau.\nNýjasti fundardagur meðal skráðra aðgerða: 13.10.2026.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin færsla sem lesin var hefur breyst síðan skráða yfirferðin 09.11.2026 13:40. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\n\nNÝLEIKI — SKRÁÐ VIRKNI (14 daga gluggi)\nBreytingar síðan skráða yfirferðin 09.11.2026 13:40: 0 færslubreytingar reiknaðar af forritinu. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\nFærslur stofnaðar síðustu 14 daga: 0 af 49.\nFærslur breyttar síðustu 14 daga: 1 af 49. Breytingartími skráir að færsla hafi verið skrifuð; hann sannar ekki efnislega breytingu.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n1. G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06) — item 07 — skráður skiladagur í fundargerð er liðinn; fundargerðir fylgjast ekki með því hvort aðgerðinni var lokið (06.10.2026) — (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- Engin fundust í skráningunum sem lesnar voru.\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Verkþættir án skiladags: 11.\n- Verkþættir án ábyrgðarmanns: 20.\n- Útistandandi samræmingarhlið án markdags: 9.\n- Atriði í fundargerðum með ótúlkanlegan skiladag: 2.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n- Ekki er hægt að greina eyðingar síðan grunnlínuna úr lestri á núverandi færslum.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.\nHeimildir yfirlits: skuldbindingar lesið; skráð samskipti lesið; samstilling pósthólfs lesið (read_ok); skráðar nótur lesið.",
+          "resultContentStart": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"G9 - Ölgerðin\" (98007013) (ID: 64517cf7-c161-4300-b131-af1733ba92c4)\nStaða: Áætlanagerð | Ferill: Virkt | Byrjun: 23.07.2026 | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nRekstrarsnið (skráð af notanda): samningur Time & Expenses (Hourly/T&M); viðskiptavinur Weekly meetings and good communication is key as the project is on tight schedule.; tilgreint tímabil Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 34 verkþættir — 21 opin, 13 lokin, 0 geymd; 6 á liðnum tíma, 0 stopp; 11 opin án skiladags, 20 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 1 áhætta — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 1 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 1 upplýsingabeiðni — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 1 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: ",
+          "resultChars": 26209,
+          "metadata": null,
+          "blocked": false
+        }
+      ],
+      "allToolCalls": [
+        {
+          "name": "get_project_overview",
+          "args": {
+            "analysis": true,
+            "mode": "review"
+          },
+          "resultContent": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"G9 - Ölgerðin\" (98007013) (ID: 64517cf7-c161-4300-b131-af1733ba92c4)\nStaða: Áætlanagerð | Ferill: Virkt | Byrjun: 23.07.2026 | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nRekstrarsnið (skráð af notanda): samningur Time & Expenses (Hourly/T&M); viðskiptavinur Weekly meetings and good communication is key as the project is on tight schedule.; tilgreint tímabil Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 34 verkþættir — 21 opin, 13 lokin, 0 geymd; 6 á liðnum tíma, 0 stopp; 11 opin án skiladags, 20 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 1 áhætta — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 1 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 1 upplýsingabeiðni — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 1 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 9/9 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 3 færslur, nýjasta 13.10.2026; 1 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- [upcoming] — Léttir veggir 1-6 (miðja húss) - ákvörðun um fjarlægingu/opnun — enginn skiladagur (ID: 110738fd-af4e-44f3-87fb-190ffed46503)\n- [upcoming] — V02 SP01 - Fimm op staðsett og umfang staðfest — enginn skiladagur (ID: 406a9dd5-56ab-4dc5-b681-3b011ee0e181)\n- [upcoming] — V02 SP02 - Hönnun og forsendur samþykkt — enginn skiladagur (ID: 2f083561-d4ed-4923-bb7a-29199d696c62)\n- [upcoming] — V02 SP03 - Kerfi og búnaður tilbúin fyrir opagerð — enginn skiladagur (ID: f60120b6-6a57-491d-9bcf-909e6450737a)\n- [upcoming] — V02 SP04 - Vinnusvæði og stuðningur yfirfarin — enginn skiladagur (ID: 4744b8fb-26be-491d-ae59-e5dd1a965b17)\n- [upcoming] — V02 SP05 - Heimild til að gera tilgreind op — enginn skiladagur (ID: 0f76d7ea-e72b-4367-a52f-32ee7e26de1c)\n- [upcoming] — V02 SP06 - Op og styrking tilbúin fyrir hurðir — enginn skiladagur (ID: a56b5c53-f0da-4e39-b4b1-63deb12db901)\n- [upcoming] — V02 SP07 - Brunahurðir og tengd kerfi prófuð — enginn skiladagur (ID: 0b10332d-43c0-4147-a149-f8f27cda23a3)\n… og 1 fleiri.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\nVerkþættir (6):\n- [in-progress] — Lagnir og loftræsing — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 239d09b1-a6a7-457b-a10a-1d221ac2a99e)\n- [in-progress] — Prófanir kerfa — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: bcd7a990-8771-4cb4-b813-f6d6cd26e048)\n- [in-progress] — Stálvirki og útveggir — skiladagur 26.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 6ce1814f-fb7a-4305-b28a-4911bb36f763)\n- [in-progress] — Hönnun fullnaðarhönnunar (BUR/LAG/RAF) — skiladagur 30.10.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 2abd8028-56a7-4091-8cbd-c8a537e8f7ec)\n- [in-progress] — Frágangur innanhúss — skiladagur 02.11.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 30309871-22c3-4413-a210-55900216dd39)\n- [in-progress] — Fullnaðarhönnun (BUR/LAG/RAF) — skiladagur 05.11.2026 — ábyrgðarmaður: ÓÞEKKT — Á LIÐNUM TÍMA (ID: 465177b4-b745-4ff2-a6c0-d77eeab093ff)\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- Ekkert skráð sem stoppað.\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 1 áhætta skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- [recorded] — G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06) — item 07 — skiladagur 06.10.2026 — aðgerðaraðili: BUR — Á LIÐNUM TÍMA — aðgerð úr fundargerð (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nSKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR\n- Engin skráð sem ólokin skuldbinding verkefnisins.\nAðeins óloknar skuldbindingar þessa verkefnis eru taldar upp. Staðan sem sýnd er er vistuð staða; skilyrt áætlun er matstími, ekki skiladagur.\n\nNÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR\n- 19.10.2026 11:59 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"Neyðarsturta\" — túlkun bíður (ID: comm_1792605721219_f22462cfc20d41ab881c6051cb559665)\n- 19.10.2026 11:23 — tölvupóstur frá Jóhannes Sveinn Sveinsson <Johannes.Sveinn.Sveinsson@olgerdin.is> — \"Re: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721226_3ea9f6f299344166ab86a8d79728ff12)\n- 19.10.2026 10:01 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721233_1172d5a98cd34a50bf020cffcce4e024)\n- 19.10.2026 09:55 — tölvupóstur frá Þórður Rafn Bjarnason <trb@verkis.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721236_1125a3d8eb1d40dab66e5c919dc3e978)\n- 19.10.2026 09:49 — tölvupóstur frá Þórður Rafn Bjarnason <trb@verkis.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721240_191088a1e6414d9e97da3d2f25d1c579)\n- 19.10.2026 05:54 — tölvupóstur frá Ehbauer, Johannes <Johannes.Ehbauer@krones.com> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721247_3c07bb10e0f04ad29b5a55aff5f893d0)\n- 17.10.2026 21:20 — tölvupóstur frá Jón Sindri Tryggvason <Jon.Sindri.Tryggvason@olgerdin.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721251_c06871aa776348858f06c6c642cd9981)\n- 16.10.2026 17:34 — tölvupóstur frá Guðmundur Gunnarsson <gudmundur@urban.is> — \"RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question\" — túlkun bíður (ID: comm_1792605721255_5277b0007432438ebb81d8ba903831a5)\nÞetta yfirlit sótti ekki meginmál skilaboða, keyrði ekki greiningu og samstillti ekki þjónustu; það greinir aðeins frá því sem þegar er vistað. Þetta er ekki fullt pósthólf.\nPósthólf: síðasta lesturtilraun 21.10.2026 18:36; lesturinn tókst. Samstillingarbendirinn nær til 21.10.2026 18:36 (mörk yfirferðar, ekki ferskleikaklukka).\nAlmenn samstilling pósthólfs sannar ekki fulla yfirferð fyrir þetta verkefni.\n\nSKRÁÐAR ÁKVARÐANIR — VERKEFNISNÓTUR\n- Engin verkefnisnóta ber ákvörðunarmerkið, svo engin skráð ákvörðun er talin upp. Þetta er ekki fullyrðing um að engin ákvörðun hafi verið tekin.\n6 aðrar verkefnisnótur eru skráðar og eru EKKI sýndar sem ákvarðanir.\nÁkvörðun hér er vistuð verkefnisnóta, ekki formleg samþykktarskrá. Aðeins er sýnt það sem nótan sjálf segir; engin samþykkt, ákvarðandi aðili eða dagsetning er ályktuð.\n\nVERKEFNAYFIRFERÐ — SKRÁÐAR FUNDARADGERÐIR (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt)\n- Skoðaðar voru 3 fundargerðir; skráðar aðgerðir: 79 aðgerðir — 0 þegar í verkþætti, 24 hugsanlega ekki í verkþætti (aðeins tilgáta — ekki sönnun þess að verkþátt vanti), 48 óvissar, 7 skráðar sem ákvörðun/athugasemd frekar en úthlutun.\n\nSKRÁÐAR AÐGERÐIR SEM ERU ÞEGAR Í VERKÞÆTTI\n- Engin skráð aðgerð í þessari yfirferð hefur studda samsvörun við verkþátt. Þetta er ekki sönnun þess að engin aðgerð eigi sér verkþátt.\n\nHUGSANLEGA ÓÚTHLUTAÐAR AÐGERÐIR — TILGÁTUR, EKKI SÖNNUN Á ÞVÍ AÐ VERKÞÁTT VANTI\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 000 — 000 Síðasta fundargerð — Engar athugasemdir gerðar við síðustu fundargerð. Yfirstrikaður texti verður tekin út í næstu fundagerð. Texti yfirstrikaður. Allir (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m13 · 07 burðarvirki (bur) - verkís — 07 Burðarvirki (BUR) - Verkís — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) og er stefnt að afhendingu teikninga því tengdu í næstu viku. Staðfestingu vantar frá brunahönnuði á stærð flóttaleiðar milli G9 og G9b, sem nú er áæt… — ábyrgðarmaður BUR (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m16 · 09 arkitekt (ark) - urban — 09 Arkitekt (ARK) - Urban — 13.10.2026: Farið var yfir grunnteikningar 1. og 2. hæðar. Næsta skref er að ljúka samráði við BRU varðandi flóttaleiðir og innleiða þær niðurstöður í teikningagögn. 13.10.2026: ARK mun leggja fram tillögu að sta… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m20 · efni / niðurstaða ábyrgð lokið — EFNI / NIÐURSTAÐA ÁBYRGÐ LOKIÐ — 22.9.2026: Það er verið að skoða lagnaleiðir, það er einnig verið að skoða hvort það sé í lagi að nota eldri gufulagnir. LAGV er að útbúa spurningar til Krones til að klára hönnunarforsendur. — ábyrgðarmaður LAGV (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 14 — 14 Brunahönnun (BRU) – ÖRUGG Verkfræðistofa — 13.10.2026: Fyrirspurnum og athugasemdum BRU hefur verið komið á framfæri við Krones. Krones hefur í framhaldi boðað til fundar þann 14.10.2026 þar sem farið verður yfir fyrirliggjandi spurninga… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 15 — 15 Securitas - Brunaviðvörunarkerfi, aðgangsstýringar- og innbrotsviðvörunarkerfi ásamt myndeftirlitskerfis — 13.10.2026: RAF mun hafa samband við Securitas vegna skipulagningar næsta fundar. Markmið fundarins verður að fara yfir stöðu og á… — ábyrgðarmaður RAF (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 19 — 19 Öryggismál — 29.9.2026: BRU bendir á að farið verður yfir rekstur og viðhald húsnæðisins með áherslu á aðgengi að tæknibúnaði og húsbúnaði. Sérstaklega verður metið hvort fullnægjandi aðkoma sé til þjónustu og viðhalds búnaðar sem staðse… — ábyrgðarmaður ARK og ÖLG (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — enginn verkþáttur, vistuð tilvísun eða tillagatenging fannst; þetta er tilgáta, ekki sönnun þess að verkþátt vanti\n\nÓVISSAR SKRÁÐAR AÐGERÐIR — skráningarnar geta ekki ráðið\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m0 · ölgerðin - g9 - endurgerð framleiðslusalar — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m1 · hönnunarfundur - nr 004 — HÖNNUNARFUNDUR - NR 004 (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m2 · næsti fundur: 20.10.2026, 10:00-11:00 til kl: 11:00 — NÆSTI FUNDUR: 20.10.2026, 10:00-11:00 TIL KL: 11:00 — NÆSTI FUNDUR: 20.10.2026, 10:00-11:00 TIL KL: 11:00 (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m3 · fundarmenn: fyrirtæki / staða: netfang: til staðar — FUNDARMENN: FYRIRTÆKI / STAÐA: NETFANG: TIL STAÐAR — Júlía Eyfjörð Jónsdóttir Ölgerðin julia.eyfjord.jonsdottir@olgerdin.is ☐ Guðni Þór Sigurjonsson Ölgerðin gudni@olgerdin.is ☒ Jón Sindri Tryggvason Ölgerðin jon.sindri.tryggvason@olgerdin.… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 01 — 01 Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir eftir þörfum. Stærri sérfundir eru skráðar í fundagerð og merktir með (F), samtöl og ferðir hönnuða á verkstað eru ek… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m7 · 02 umsjón verkkaupa og hönnuða — 02 Umsjón verkkaupa og hönnuða — Verkefnastjóri verkkaupa er Júlía Eyfjörð Jónsdóttir. Verkefnastjóri Urban og hönnunarstjóri samkvæmt byggingarreglugerð er Guðmundur Gunnarsson. Verkefnastjóri Verkís er Þórður Rafn Bjarnason, ásamt Gunnari… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m8 · 03 verkefnavefur - bim — 03 Verkefnavefur - BIM — ACC svæði Verkís: https://acc.autodesk.eu/docs/files/projects/2c459666-93c2-4dfa-8129-d044ac8f0514 Tengiliður: Baldvin Ósmann Brynjólfsson [bob@verkis.is] (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 04 — 04 Verkáætlun – staða hönnunar — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) hjá RAF, LAG og LAGV. ARK hefur lokið samsetningu DWG grunna sem inniheldur byggingar og framleiðslubúnað. Næsta skref er að færa inn alla þá þætti s… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"Hönnun fullnaðarhönnunar (BUR/LAG/RAF)\") deilir 3 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m11 · 05 búnaður - krones — 05 Búnaður - Krones — 13.10.2026: Staða er óbreytt og engar uppfærðar teikningar hafa borist. DWG-grunnar frá Krones eru áfram notaðir sem aðalgögn við áframhaldandi hönnun. Krones hefur jafnframt upplýst að mögulegt verði að útvega 3D gögn… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 06 — 06 Jarðvinna og grundun - Verkís — 13.10/6.10/29.9.2026: Unnið er að hönnun og útfærslu lagna í fyrirliggjandi skurðum og lagnaleiðum, eins og hægt er. 22.9.2026: ÖLG benti á að klöpp sé víða grunnt undir yfirborði og mikilvægt að það verði… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 08 — 08 Stálvirki – Framleiðandi - Pallar — 13.10/6.10.2026: ÖLG hefur óskað eftir því að Krones sjái um hönnun og afhendingu stálpalla. Mikilvægt er að upplýsa Krones um að þörf sé á sérhæfðum hífibúnaði með krók til að lyfta búnaði upp á palla… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 11 — 11 Vinnslulagnir (LAGV) - Verkís — 13.10.2026: ÖLG hefur hafið undirbúning á tengingum vinnslulagna við búnað og LAGV vinnur samhliða að gerð teikninga fyrir vinnslulagnakerfi. Verkefnið er unnið í nánu samstarfi milli aðila til að tryggja … (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"Óskýr ábyrgðarskipting á tengingum húss og búnaðar (Böðvar Tómasson)\") deilir 2 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — id:i-m21 · 12 rafkerfi (raf) - verkís — 12 Rafkerfi (RAF) – Verkís — 13.10.2026: Unnið var í síðustu viku að yfirferð á rafmagnsskápum og greinum núverandi kerfis í samstarfi við ÖLG. Unnið er að því að skilgreina þá skápa sem þarfnast endurnýjunar og forgangsraða aðgerðum, unnið… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 13 — 13 Loftræsing (LOF) - Ferill — 13.10.2026: Upplýsingar um rakatæki hafa borist RAF. Næsta skref er að fara yfir og ákveða útfærslu á rafmagnsfæðingu tækjanna. Málið verður tekið fyrir á sérfundi RAF og ÖLG sem fyrirhugaður er síðar í þessar… (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — verkþáttur (\"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\") deilir 2 efnisorðum, en lýsingarnar eru ólíkar; þetta er ekki sönnun þess að um sömu skuldbindingu sé að ræða.\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 16 — 16 Gögn frá ráðgjafa — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 17 — 17 Gögn frá verkkaupa — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n- G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13) — atriði 18 — 18 Leyfisumsóknir — Ekkert bókað. (fundar-ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b) — færslan nefnir engan ábyrgðarmann og ber ekkert aðgerðarmál, svo ekki er hægt að staðfesta hana sem úthlutun\n… og 49 fleiri skráðar færslur umfram listamörk.\n\nATRIÐI SEM ÞARF AÐ SINNA — tillögur reiknaðar af forritinu (ekki staðreyndir og ekki breytingar)\n- Skráð aðgerð á liðnum skiladegi án samsvarandi verkþáttar: Burðarvirki (BUR) - Verkís — 6.10.2026: BUR hefur sent Krones upplýsingar um fyrirhugaðar stærðir opa í staðsteyptum bog… — Ábyrgðarmaður BUR; skiladagur 2026-10-06; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: 000 Síðasta fundargerð — Engar athugasemdir gerðar við síðustu fundargerð. Yfirstrikaður texti verður tekin út í næstu f… — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 07 Burðarvirki (BUR) - Verkís — 13.10.2026: Unnið er að undirbúningsframkvæmdum (Prework) og er stefnt að afhendingu tei… — Ábyrgðarmaður BUR; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 09 Arkitekt (ARK) - Urban — 13.10.2026: Farið var yfir grunnteikningar 1. og 2. hæðar. Næsta skref er að ljúka samráði v… — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 14 Brunahönnun (BRU) – ÖRUGG Verkfræðistofa — 13.10.2026: Fyrirspurnum og athugasemdum BRU hefur verið komið á framfæri … — enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 15 Securitas - Brunaviðvörunarkerfi, aðgangsstýringar- og innbrotsviðvörunarkerfi ásamt myndeftirlitskerfis — 13.10.2026… — Ábyrgðarmaður RAF; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: 19 Öryggismál — 29.9.2026: BRU bendir á að farið verður yfir rekstur og viðhald húsnæðisins með áherslu á aðgengi að tæk… — Ábyrgðarmaður ARK og ÖLG; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: Búnaður - Krones — 6.10.2026: Uppfærður DWG grunnur barst frá Krones þann 01.10.2026. ARK vinnur að uppsetningu og samræ… — Ábyrgðarmaður RAF; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: EFNI / NIÐURSTAÐA ÁBYRGÐ LOKIÐ — 22.9.2026: Það er verið að skoða lagnaleiðir, það er einnig verið að skoða hvort það sé… — Ábyrgðarmaður LAGV; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: 78a35b5a-a606-4c86-beb4-cbd9c05dd50b)\n- Skráð aðgerð án samsvarandi verkþáttar: Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir … — Ábyrgðarmaður Allir; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n- Skráð aðgerð án samsvarandi verkþáttar: Fyrirkomulag funda — Hönnunarfundir verða haldnir vikulega á þriðjudögum kl. 10:00–11:00. Allir Sérfundir verða boðaðir … — Ábyrgðarmaður Allir; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: b0a03baf-fc3a-4f6c-a085-29cb236a3409)\n- Skráð aðgerð án samsvarandi verkþáttar: Heilbrigðismál og umhverfismál — 29.9.2026: ARK telur að ekki sé þörf á að bæta við nýjum salernum vegna fyrirhugaðrar e… — Ábyrgðarmaður ARK; enginn skiladagur skráður; enginn verkþáttur í þessu verkefni táknar hana. Þetta er tilgáta reiknuð af forritinu — fundargerðirnar skrá ekki hvort unnið var að henni annars staðar. (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nHEIMILDIR LESNAR FYRIR ÞESSA YFIRFERÐ (takmarkaðar; rekjanlegar)\n- Snið project_analysis; 22 heimildafærslur valdar, 6720/7000 stafir notaðir.\n- Kaflar: Open tasks (10); Project documents (selected excerpts) (7); Recent meeting minutes (3); Project notes (a decision is a saved note, not a formal approval) (1); Unresolved items (open loops) (1).\n- Takmarkað af fjárhagsáætlun í: task, document, note, open_loop. Fleiri færslur eru í þeim skrám.\n- 14 einstök heimildaaðkenni voru gefin; túlkun má aðeins vitna í þau.\nNýjasti fundardagur meðal skráðra aðgerða: 13.10.2026.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin færsla sem lesin var hefur breyst síðan skráða yfirferðin 09.11.2026 13:40. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\n\nNÝLEIKI — SKRÁÐ VIRKNI (14 daga gluggi)\nBreytingar síðan skráða yfirferðin 09.11.2026 13:40: 0 færslubreytingar reiknaðar af forritinu. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\nFærslur stofnaðar síðustu 14 daga: 0 af 49.\nFærslur breyttar síðustu 14 daga: 1 af 49. Breytingartími skráir að færsla hafi verið skrifuð; hann sannar ekki efnislega breytingu.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n1. G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06) — item 07 — skráður skiladagur í fundargerð er liðinn; fundargerðir fylgjast ekki með því hvort aðgerðinni var lokið (06.10.2026) — (ID: e1a6a889-53fe-4981-8524-f542419a09d7)\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- Engin fundust í skráningunum sem lesnar voru.\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Verkþættir án skiladags: 11.\n- Verkþættir án ábyrgðarmanns: 20.\n- Útistandandi samræmingarhlið án markdags: 9.\n- Atriði í fundargerðum með ótúlkanlegan skiladag: 2.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n- Ekki er hægt að greina eyðingar síðan grunnlínuna úr lestri á núverandi færslum.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.\nHeimildir yfirlits: skuldbindingar lesið; skráð samskipti lesið; samstilling pósthólfs lesið (read_ok); skráðar nótur lesið.",
+          "metadata": null
+        }
+      ]
+    },
+    {
+      "label": "09:03 — first email → project request",
+      "query": "Ok nú vil ég að þú skoðir emailin mín 3 vikur aftur í tímann og takir saman allar upplýsingar um G9 - Ölgerðina og sameinir því sem þú varst að rifja upp um verkenið. Uppfærir svo verkefnið eftir bestu getu með öllum nýjum upplýsingum\n takir allt sem þú varst að rifja upp og sameinir",
+      "conversationId": "default-main-chat::64517cf7-c161-4300-b131-af1733ba92c4",
+      "assistantCount": 2,
+      "answer": "## Yfirferð lokið — G9 - Ölgerðin (3 vikur aftur í tímann)\n\n**Þekja:** Pósthólfið var lesið núna — 100 skilaboð skoðuð, 43 ný á samskiptaskránni, 57 uppfærð og endurraðað í greiningu. 46 skilaboð bíðuðu greiningar, **46 greind, 0 eftir í biðröð, 0 mistókust**. Tvö skilaboð tókst ekki að tengja einu verkefni og þarf að úthluta handvirkt.\n\n**Ekkert hefur verið skrifað í neinn verkefnaregister.** Þetta var greining eingöngu; 27 tillögur bíða samþykkis.\n\n### 1. Staða verkefnisins — það sem pósturinn staðfestir\n\nVerkefnið er komið lengra en verkefnaskráin gefur til kynna: framkvæmdir og niðurrif eru þegar á dagskrá samhliða hönnun, ekki bara hönnunarfundir.\n\n- **Krones hefur svarað opnunum** — allar staðfestar nema opnun 1, sem þarf lágmarkshæð 3.600 mm. Thomas Angerer spyr einnig hvort Magdalena hafi skoðað opnanir milli vöruhúss og pöllunarsvæðis — það er ósvarað. [id:comm_1792605722761_9fe6632317154e0ebd3dedbd54816eab]\n- **Léttveggir 1–6 undir göngubrú:** Jói Sveins hjá Ölgerðinni telur nauðsynlegt að taka veggi 1 og 2, 5 og 6 séu opnir að neðan, en ákvörðun um 3 og 4 þarf að taka aðrir en hann. [id:comm_1792605721226_3ea9f6f299344166ab86a8d79728ff12] Krones mælir með að opna 1–2 að neðri brún göngubrúar og kallar 3–4 „nice to have“ — og biður um **okkar ákvörðun**. [id:comm_1792605721247_3c07bb10e0f04ad29b5a55aff5f893d0] Þórður hefur ekki enn fengið þá ákvörðun frá Ölgerðinni. [id:comm_1792605721240_191088a1e6414d9e97da3d2f25d1c579]\n- **Neyðarsturta:** Jón Sindri staðfestir að hún þurfi í G9 vegna CIP kerfis, og að hurðin milli G9 og G9b sé þjónustuhurð, ekki neyðarútgangur. [id:comm_1792605721251_c06871aa776348858f06c6c642cd9981] Guðmundur hefur lýst því að hann komi henni fyrir. [id:comm_1792605721233_1172d5a98cd34a50bf020cffcce4e024]\n- **Framkvæmdir:** Beðið er svars um hvort HEB280 biti milli steyptu súlnanna komist upp á mánudag, og verið er að samræma reyksogskerfi við niðurrif og gólffrágang á svæði 1; Ölgerðin á að staðfesta hver annast rör og Securitas á að skoða breytta legu kerfis. [id:comm_1794501862478_d96f05a5763c4d69bdba2afa5b3a344c] [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n- **Nýjar teikningar frá Ferli** (Karitas Eggertsdóttir) bíða yfirferðar. [id:comm_1794416652229_ee91ab01f8b64e37bfa01c201f90be58]\n\n### 2. Sameining við fyrri yfirferð\n\nÞað sem ég hafði áður lesið úr fundargerðum stendur óbreytt og pósturinn fyllir í eyðurnar: **fundargerð nr. 007 frá 3.11.2026 er í Fundargerðum en ekki í fundaskránni**, ásamt nr. 001, 005 og 006 — fundaskráin er því vanmetin sem stöðuheimild. Athugasemdafrestur við fundargerð 007 er **3 virkir dagar** [id:comm_1794416652235_7765a644f23a4d1e909001b09be49e44], sem er tímasett skylda, ekki valkvætt atriði.\n\nSama mynstrið endurtekur sig: **79 skráðar fundaraðgerðir eru ótengdar verkþáttum** (0 tengdar, 24 mögulega ótengdar, 48 óvissar). Þetta er tillaga forritsins um samsvörun, ekki sönnun þess að verkþátt vanti — en það þýðir að verkefnaskráin ein og sér er ekki áreiðanleg mynd af stöðunni.\n\n### 3. Það sem vantar í skráninguna — nýtt úr póstinum\n\n27 tillögur eru komnar fram og bíða samþykkis. Þær sem mestu máli skipta:\n\n- **Upplýsingar um tengingu og hæð HEA bita undir göngubrú** óskast — bein upplýsingaskortur, efni í formlega fyrirspurn. [id:comm_1794501862460_01a092fb5ec34bf886aea3a7751063cb]\n- **Áhætta: takmarkað aðgengi að vinnu í lofti vegna niðurrifs** — tímasetningar framkvæmda þurfa samræmingu. [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n- Verkþættir: reyksogskerfi samræmt niðurrifi, Ölgerðin staðfestir uppsetningu röra, Securitas skoðar legu kerfis, HEB280 uppsetning, sérfundur um reyklosun og neyðarlýsingu, innmæling eldri tengingar, yfirferð nýrra Ferilsteikninga, yfirferð fundargerðar 007, og tilkynning til Fjalars og Þórðar um nýjar teikningar í Procore.\n- Aðrar 15 tillögur eru í sama setti (m.a. ósvaraða spurningin um opnanir milli vöruhúss og pöllunarsvæðis).\n\n### 4. Mótsagnir og óvissa\n\n- **Hver ákveður um veggi 3 og 4?** Jói segir að aðrir en hann eigi að ákveða það; Krones biður okkur um ákvörðun; Þórður á að ræða við Ölgerðin. Þrír aðilar, engin skráð ákvörðun — hér er hætta á að málið sitji.\n- **Kostnaðarafleiðing óskráð:** að taka alla veggi undir göngubrú kallar á styttingu stálsúla og aukinn niðurrifskostnað. [id:comm_1792605721236_1125a3d8eb1d40dab66e5c919dc3e978] Þetta er efni í **tilkynningu um breytingu**, ekki bara verkþátt.\n- **Súluspurning ósvarað:** hvort hægt sé að setja neyðarsturtu á súluna og hvort súlurnar verði fjarlægðar ef veggirnir fara — ósvarað og krefst afstöðu frá okkur. [id:comm_1792605721219_f22462cfc20d41ab881c6051cb559665]\n- **Ekki staðfest:** hvort birgðapantanir eða útboð eru hafin, og hvernig framkvæmdartímaáætlun liggur — pósturinn segir frá framkvæmdum en staðfestir ekki heildaröætlun.\n- Kynningin 26.10.2026 fyrir starfsmenn Ölgerðarinnar og yfirferð Jónasar/Guðna Þórs breyta engum skráningum. [id:comm_1794416652275_5fa77f9f6de74882896cd7cb965736ef]\n\n### 5. Tillögur að næstu skrefum\n\n1. **Samþykkja uppfærslurnar í einu skrefi:** Dashboard → Project Intelligence → „Approve all updates for G9 - Ölgerðin“. Þá eru verkþættir og áhættur skráð og revalidated gegn núverandi röðum — ekkert tvítekið.\n2. **Formleg fyrirspurn um HEA tengingu/hæð** og um hver ákveður veggi 3–4 — bæði eru blokkerandi fyrir hönnun og framkvæmd.\n3. **Metið hvort niðurrif léttveggja á að fara í breytingaskrá** vegna stálsúlna og aukins kostnaðar.\n4. **Klára fundaskrána** — skrá nr. 001, 005, 006 og 007 og tengja aðgerðir þeirra við verkþætti.\n5. **Athugasemdir við fundargerð 007 innan 3 virkra daga** ef einhverjar eru.\n\n**Tvö skilaboð biðu úthlutunar** — þau eru ekki komin í neitt verkefni og ég get ekki sagt til um hvort þau eiga heima í G9. Viltu að ég skoði þau sérstaklega?",
+      "metadata": {
+        "answerAuthoredBy": "model",
+        "appliedWrites": [
+          {
+            "at": 1794502008811,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "review_communications",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {}
+            },
+            "refs": [],
+            "source": "turn",
+            "tool": "review_communications"
+          }
+        ],
+        "cloudConsent": {
+          "cloudProvider": "deepseek",
+          "contentId": "e4e28e89558a",
+          "grantScope": "conversation",
+          "outcome": "granted-conversation",
+          "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+          "provider": "openrouter",
+          "trigger": "follow_up"
+        },
+        "model": "deepseek-flash",
+        "modelAnswerChars": 5874,
+        "modelIdentityVerified": true,
+        "provider": "deepseek",
+        "reportedModel": "deepseek-flash",
+        "route": "cloud",
+        "tier": "foreground"
+      },
+      "corrections": [
+        "\n\n⚠️ **Athugið:** Þessi beiðni var aðeins lesin og engu var breytt. Svarið hér að ofan lýsti aðgerð sem átti sér ekki stað; lesturinn og greiningin hér að ofan standa óbreytt. Ekki þarf að tilgreina færslu. Nothing was changed."
+      ],
+      "rendererErrors": [],
+      "browserLogs": [
+        "http://tauri.localhost/assets/index-BisDbJfH.js 200:7069 \"[PlaybookEngine] Automatic execution refused in onTimerEvent: quarantined — Nothing was changed.\"",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Analysis reply was cut off; retrying with a larger output budget\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Analysis reply was cut off; retrying with a larger output budget\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94369 \"[Atlas] Answer claimed a change that no tool made\" Object"
+      ],
+      "consents": [],
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "stream_chat",
+          "success": 1,
+          "token_count": 19399,
+          "cost_usd": 0.0021
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3376,
+          "cost_usd": 0.00081
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3467,
+          "cost_usd": 0.00079
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3566,
+          "cost_usd": 0.00069
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3326,
+          "cost_usd": 0.00079
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3392,
+          "cost_usd": 0.00059
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3446,
+          "cost_usd": 0.0008
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3633,
+          "cost_usd": 0.00067
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3565,
+          "cost_usd": 0.00087
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2977,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3857,
+          "cost_usd": 0.00066
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3766,
+          "cost_usd": 0.0006
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3008,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3476,
+          "cost_usd": 0.00078
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3034,
+          "cost_usd": 0.00059
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3207,
+          "cost_usd": 0.00057
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3862,
+          "cost_usd": 0.00067
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3792,
+          "cost_usd": 0.00066
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3005,
+          "cost_usd": 0.00099
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3047,
+          "cost_usd": 0.00081
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3194,
+          "cost_usd": 0.00057
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3513,
+          "cost_usd": 0.00068
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3375,
+          "cost_usd": 0.00059
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2561,
+          "cost_usd": 0.00049
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3066,
+          "cost_usd": 0.00051
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3803,
+          "cost_usd": 0.00083
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3093,
+          "cost_usd": 0.00084
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3580,
+          "cost_usd": 0.00064
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3552,
+          "cost_usd": 0.00066
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3507,
+          "cost_usd": 0.00073
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2305,
+          "cost_usd": 0.00043
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3202,
+          "cost_usd": 0.0006
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3183,
+          "cost_usd": 0.00072
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3209,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3176,
+          "cost_usd": 0.00061
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3037,
+          "cost_usd": 0.0006
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3193,
+          "cost_usd": 0.00066
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3453,
+          "cost_usd": 0.00069
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3300,
+          "cost_usd": 0.0006
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3465,
+          "cost_usd": 0.00073
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3412,
+          "cost_usd": 0.00065
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3444,
+          "cost_usd": 0.00069
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2583,
+          "cost_usd": 0.00049
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2983,
+          "cost_usd": 0.00057
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3434,
+          "cost_usd": 0.00072
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3087,
+          "cost_usd": 0.001
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3129,
+          "cost_usd": 0.00098
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3410,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3401,
+          "cost_usd": 0.00076
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3781,
+          "cost_usd": 0.00073
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "stream_chat",
+          "success": 1,
+          "token_count": 25248,
+          "cost_usd": 0.00473
+        }
+      ],
+      "documentReferences": [],
+      "writes": [],
+      "toolCalls": [
+        {
+          "name": "review_communications",
+          "args": {
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "windowDays": 21
+          },
+          "resultContent": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 100 message(s) checked, 43 new on the communications record, 57 updated and re-queued.\n• 46 project message(s) awaited deep analysis; 46 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=46; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=46; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - RE: Ölgerðin - Confirmation of size and location of openings [id:comm_1792605722761_9fe6632317154e0ebd3dedbd54816eab]: Thomas Angerer hjá Krones staðfestir opnanir að öllu leyti nema opnun 1 sem þarf að vera með lágmarkshæð 3.600 mm, og spyr hvort Magdalena hafi skoðað opnanir milli vöruhúss og pöllunar­svæðis.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721255_5277b0007432438ebb81d8ba903831a5]: Guðmundur arkitekt leggur tvær spurningar fyrir um neyðarsturtu í vélarsal G9 og hurð milli G9B og G9, sem kallar á svör frá verkfræðingum/verkkaupa.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721251_c06871aa776348858f06c6c642cd9981]: Jón Sindri svarar tveimur spurningum Guðmundar: staðfestir að neyðarsturta þurfi í G9 vegna CIP kerfis og að hurðin milli G9 og G9b sé þjónustuhurð en ekki neyðarútgangur.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721247_3c07bb10e0f04ad29b5a55aff5f893d0]: Krones svarar fyrirspurn Þórðar um léttveggi 1–6: mælir með að opna vegg 1–2 að neðri brún göngubrúar, 3–4 séu „nice to have“ og biður um ákvörðun okkar.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721240_191088a1e6414d9e97da3d2f25d1c579]: Þórður segist munu ræða opnun léttra veggja við Ölgerðin og láta Johannes vita, en engin ákvörðun liggur fyrir.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721236_1125a3d8eb1d40dab66e5c919dc3e978]: Þórður Rafn Bjarnason leggur til að allir léttu veggirnir undir göngubrúinni verði teknir út og biður um ákvörðun um hvaða veggi eigi að taka, en það kallar á styttingu stálsúla og aukinn niðurrifskostnað.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721233_1172d5a98cd34a50bf020cffcce4e024]: Guðmundur staðfestir að hann muni koma fyrir neyðarsturtu á svæðinu og að haldið verði við fyrirliggjandi tillögu um neyðarútgang, sem svarar fyrri spurningu um neyðarsturtu og hurð milli G9 og G9b.\n  - Re: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721226_3ea9f6f299344166ab86a8d79728ff12]: Jói Sveins hjá Ölgerðinni svarar fyrirspurn Þórðar um létta veggi: hann telur nauðsynlegt að taka veggi 1 og 2, 5 og 6 eru opnir að neðan, en ákvörðun um 3 og 4 þarf að taka aðrir en hann.\n  - Neyðarsturta [id:comm_1792605721219_f22462cfc20d41ab881c6051cb559665]: Guðmundur arkitekt spyr hvort hægt sé að setja neyðarsturtu á súluna og hvort súlurnar verði fjarlægðar ef veggir undir göngubrú verða teknir upp — ósvarað og krefst afstöðu frá okkur.\n  - RE: G9 - Framkvæmdir vegna G&D - Punktar frá fundi - 26.10.2026 [id:comm_1794416652279_0f6dbe96d99548bbac02a9d31cbfeb1e]: Jónas sendir afrit af kynningunni frá fundinum 26.10.2026 og biður Júlíu að dreifa henni innanhúss hjá Ölgerðinni; engar breytingar á skráðum verkefnum.\n  - RE: G9 - Framkvæmdir vegna G&D - Punktar frá fundi - 26.10.2026 [id:comm_1794416652277_2223cee15be945788c94cac6f326c5a0]: Guðni Þór staðfestir yfirferð Jónasar og þakkar fyrir; engar breytingar á skráningum fylgja skilaboðunum.\n  - G9 - Kynning á verkefninu fyrir starfsmenn Ölgerðarinnar - 20261026 [id:comm_1794416652275_5fa77f9f6de74882896cd7cb965736ef]: Þórður greinir frá kynningu JTV fyrir starfsmenn Ölgerðarinnar á verkefninu, þar sem gervigreind var notuð til að sýna svæðið á framkvæmdartíma; engin breyting verður á skráðum verkefnagögnum.\n  These are the model’s readings of the messages, each tied to the stored communication; they are not a project-register change.\n• 27 possible project update(s) were raised and are waiting for the user's approval.\n• PENDING PROPOSALS (27) — nothing has been applied:\n  - create_task — Upplýsingar um tengingu og hæð HEA bita undir göngubrú → todo [id:comm_1794501862460_01a092fb5ec34bf886aea3a7751063cb]\n    evidence: \"Mig vantar upplýsingar um hvernig tengingin á HEA bitanum sem er undir göngubrú er við nýja bitann. Til td að vita í hvaða hæð bitinn á að vera.\"\n  - create_risk — Takmarkað aðgengi að vinnu í lofti vegna niðurrifs → open [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Á meðan þær framkvæmdir standa yfir verður takmarkað aðgengi að vinnu í lofti og þarf því að samræma tímasetningar framkvæmda.\"\n  - create_task — Samræma reyksogskerfi við niðurrif á svæði 1 → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Samræma vinnu við reyksogskerfi við niðurrif og frágang gólfs á svæði 1.\"\n  - create_task — Ölgerðin staðfestir uppsetningu röra → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Ölgerðin staðfestir hver annast uppsetningu röra.\"\n  - create_task — Securitas skoðar breytta legu reyksogskerfis → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Securitas skoðar breytta legu kerfis og staðsetningu skápa.\"\n  - create_task — Setja upp HEB280 bita milli steyptra súlna → todo [id:comm_1794501862478_d96f05a5763c4d69bdba2afa5b3a344c]\n    evidence: \"Er möguleiki á að setja upp HEB280 bitann  sem kemur á milli steyptu súlanna á mánudaginn.\"\n  - create_task — Sérfundur um reyklosun og neyðarlýsingu → todo [id:comm_1794416652209_5b18903eb5fa43c3b9c0c419255cb893]\n    evidence: \"Við óskum eftir samtali um reyklosun og neyðarlýsingu til að stilla saman strengi.\"\n  - create_task — Innmæling á eldri tengingu → todo [id:comm_1794416652212_bfbb3b203d8c41678dfea7352e89e817]\n    evidence: \"Getið þið útvegað innmæling á þessari eldri tengingu fyrir okkur.\"\n  - create_task — Innmæling á eldri tengingu og þykkt plötu → todo [id:comm_1794416652216_bbe8a16078ca43a6a206139af51cdfbb]\n    evidence: \"Getið þið útvegað innmæling á þessari eldri tengingu fyrir okkur.\"\n  - create_task — Yfirfara og gefa út nýjar teikningar frá Ferli → todo [id:comm_1794416652229_ee91ab01f8b64e37bfa01c201f90be58]\n    evidence: \"Karitas Eggertsdóttir (Ferill) uploaded new drawings which require review.\"\n  - create_task — Yfirfara fundargerð hönnunarfundar nr. 007 → todo [id:comm_1794416652235_7765a644f23a4d1e909001b09be49e44]\n    evidence: \"Vinsamlegast látið mig vita innan 3 virkra daga ef þið gerið athugasemd við fundagerðina.\"\n  - create_task — Tilkynna Fjalari og Þórð um nýjar teikningar → todo [id:comm_1794416652246_97c4cfdb0f104b488cd1ccd9e2d1a2ed]\n    evidence: \"Góð vinnuregla, sendið Fjalari og Þórð stutta tilkynningu þegar nýjar eða uppfærðar teikningar hafa verið gefnar út í Procore.\"\n  … and 15 more pending proposal(s).\n  None of these has changed a project row. They are applied with ONE approval step: Dashboard → Project Intelligence → “Approve all … for <project>”. That step revalidates each proposal, applies it through the one executor and reads back the stored row; a record that already exists is reported as already recorded, never duplicated.\n• 2 message(s) could not be matched to exactly one project and need the user.",
+          "resultContentStart": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 100 message(s) checked, 43 new on the communications record, 57 updated and re-queued.\n• 46 project message(s) awaited deep analysis; 46 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=46; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=46; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - RE: Ölgerðin - Confirmation of size and location of openings [id:comm_1792605722761_9fe6632317154e0ebd3dedbd54816eab]: Thomas Angerer hjá Krones staðfestir opnanir að öllu leyti nema opnun 1 sem þarf að vera með lágmarkshæð 3.600 mm, og spyr hvort Magdalena hafi skoðað opnanir milli vöruhúss og pöllunar­svæðis.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721255_5277b0007432438ebb81d8ba903831a5]: Guðmundur arkitekt leggur tvær spurningar fyrir um neyðarsturtu í vélarsal G9 og hurð milli G9B og G9, sem kallar á svör frá verkfræðingum/verkkaupa.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - q",
+          "resultChars": 7651,
+          "metadata": null,
+          "blocked": false
+        }
+      ],
+      "allToolCalls": [
+        {
+          "name": "review_communications",
+          "args": {
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "windowDays": 21
+          },
+          "resultContent": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 100 message(s) checked, 43 new on the communications record, 57 updated and re-queued.\n• 46 project message(s) awaited deep analysis; 46 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=46; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=46; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - RE: Ölgerðin - Confirmation of size and location of openings [id:comm_1792605722761_9fe6632317154e0ebd3dedbd54816eab]: Thomas Angerer hjá Krones staðfestir opnanir að öllu leyti nema opnun 1 sem þarf að vera með lágmarkshæð 3.600 mm, og spyr hvort Magdalena hafi skoðað opnanir milli vöruhúss og pöllunar­svæðis.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721255_5277b0007432438ebb81d8ba903831a5]: Guðmundur arkitekt leggur tvær spurningar fyrir um neyðarsturtu í vélarsal G9 og hurð milli G9B og G9, sem kallar á svör frá verkfræðingum/verkkaupa.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721251_c06871aa776348858f06c6c642cd9981]: Jón Sindri svarar tveimur spurningum Guðmundar: staðfestir að neyðarsturta þurfi í G9 vegna CIP kerfis og að hurðin milli G9 og G9b sé þjónustuhurð en ekki neyðarútgangur.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721247_3c07bb10e0f04ad29b5a55aff5f893d0]: Krones svarar fyrirspurn Þórðar um léttveggi 1–6: mælir með að opna vegg 1–2 að neðri brún göngubrúar, 3–4 séu „nice to have“ og biður um ákvörðun okkar.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721240_191088a1e6414d9e97da3d2f25d1c579]: Þórður segist munu ræða opnun léttra veggja við Ölgerðin og láta Johannes vita, en engin ákvörðun liggur fyrir.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721236_1125a3d8eb1d40dab66e5c919dc3e978]: Þórður Rafn Bjarnason leggur til að allir léttu veggirnir undir göngubrúinni verði teknir út og biður um ákvörðun um hvaða veggi eigi að taka, en það kallar á styttingu stálsúla og aukinn niðurrifskostnað.\n  - RE: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721233_1172d5a98cd34a50bf020cffcce4e024]: Guðmundur staðfestir að hann muni koma fyrir neyðarsturtu á svæðinu og að haldið verði við fyrirliggjandi tillögu um neyðarútgang, sem svarar fyrri spurningu um neyðarsturtu og hurð milli G9 og G9b.\n  - Re: G9 - Ölgerðin - Light walls at the center of the building between north and south - question [id:comm_1792605721226_3ea9f6f299344166ab86a8d79728ff12]: Jói Sveins hjá Ölgerðinni svarar fyrirspurn Þórðar um létta veggi: hann telur nauðsynlegt að taka veggi 1 og 2, 5 og 6 eru opnir að neðan, en ákvörðun um 3 og 4 þarf að taka aðrir en hann.\n  - Neyðarsturta [id:comm_1792605721219_f22462cfc20d41ab881c6051cb559665]: Guðmundur arkitekt spyr hvort hægt sé að setja neyðarsturtu á súluna og hvort súlurnar verði fjarlægðar ef veggir undir göngubrú verða teknir upp — ósvarað og krefst afstöðu frá okkur.\n  - RE: G9 - Framkvæmdir vegna G&D - Punktar frá fundi - 26.10.2026 [id:comm_1794416652279_0f6dbe96d99548bbac02a9d31cbfeb1e]: Jónas sendir afrit af kynningunni frá fundinum 26.10.2026 og biður Júlíu að dreifa henni innanhúss hjá Ölgerðinni; engar breytingar á skráðum verkefnum.\n  - RE: G9 - Framkvæmdir vegna G&D - Punktar frá fundi - 26.10.2026 [id:comm_1794416652277_2223cee15be945788c94cac6f326c5a0]: Guðni Þór staðfestir yfirferð Jónasar og þakkar fyrir; engar breytingar á skráningum fylgja skilaboðunum.\n  - G9 - Kynning á verkefninu fyrir starfsmenn Ölgerðarinnar - 20261026 [id:comm_1794416652275_5fa77f9f6de74882896cd7cb965736ef]: Þórður greinir frá kynningu JTV fyrir starfsmenn Ölgerðarinnar á verkefninu, þar sem gervigreind var notuð til að sýna svæðið á framkvæmdartíma; engin breyting verður á skráðum verkefnagögnum.\n  These are the model’s readings of the messages, each tied to the stored communication; they are not a project-register change.\n• 27 possible project update(s) were raised and are waiting for the user's approval.\n• PENDING PROPOSALS (27) — nothing has been applied:\n  - create_task — Upplýsingar um tengingu og hæð HEA bita undir göngubrú → todo [id:comm_1794501862460_01a092fb5ec34bf886aea3a7751063cb]\n    evidence: \"Mig vantar upplýsingar um hvernig tengingin á HEA bitanum sem er undir göngubrú er við nýja bitann. Til td að vita í hvaða hæð bitinn á að vera.\"\n  - create_risk — Takmarkað aðgengi að vinnu í lofti vegna niðurrifs → open [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Á meðan þær framkvæmdir standa yfir verður takmarkað aðgengi að vinnu í lofti og þarf því að samræma tímasetningar framkvæmda.\"\n  - create_task — Samræma reyksogskerfi við niðurrif á svæði 1 → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Samræma vinnu við reyksogskerfi við niðurrif og frágang gólfs á svæði 1.\"\n  - create_task — Ölgerðin staðfestir uppsetningu röra → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Ölgerðin staðfestir hver annast uppsetningu röra.\"\n  - create_task — Securitas skoðar breytta legu reyksogskerfis → todo [id:comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f]\n    evidence: \"Securitas skoðar breytta legu kerfis og staðsetningu skápa.\"\n  - create_task — Setja upp HEB280 bita milli steyptra súlna → todo [id:comm_1794501862478_d96f05a5763c4d69bdba2afa5b3a344c]\n    evidence: \"Er möguleiki á að setja upp HEB280 bitann  sem kemur á milli steyptu súlanna á mánudaginn.\"\n  - create_task — Sérfundur um reyklosun og neyðarlýsingu → todo [id:comm_1794416652209_5b18903eb5fa43c3b9c0c419255cb893]\n    evidence: \"Við óskum eftir samtali um reyklosun og neyðarlýsingu til að stilla saman strengi.\"\n  - create_task — Innmæling á eldri tengingu → todo [id:comm_1794416652212_bfbb3b203d8c41678dfea7352e89e817]\n    evidence: \"Getið þið útvegað innmæling á þessari eldri tengingu fyrir okkur.\"\n  - create_task — Innmæling á eldri tengingu og þykkt plötu → todo [id:comm_1794416652216_bbe8a16078ca43a6a206139af51cdfbb]\n    evidence: \"Getið þið útvegað innmæling á þessari eldri tengingu fyrir okkur.\"\n  - create_task — Yfirfara og gefa út nýjar teikningar frá Ferli → todo [id:comm_1794416652229_ee91ab01f8b64e37bfa01c201f90be58]\n    evidence: \"Karitas Eggertsdóttir (Ferill) uploaded new drawings which require review.\"\n  - create_task — Yfirfara fundargerð hönnunarfundar nr. 007 → todo [id:comm_1794416652235_7765a644f23a4d1e909001b09be49e44]\n    evidence: \"Vinsamlegast látið mig vita innan 3 virkra daga ef þið gerið athugasemd við fundagerðina.\"\n  - create_task — Tilkynna Fjalari og Þórð um nýjar teikningar → todo [id:comm_1794416652246_97c4cfdb0f104b488cd1ccd9e2d1a2ed]\n    evidence: \"Góð vinnuregla, sendið Fjalari og Þórð stutta tilkynningu þegar nýjar eða uppfærðar teikningar hafa verið gefnar út í Procore.\"\n  … and 15 more pending proposal(s).\n  None of these has changed a project row. They are applied with ONE approval step: Dashboard → Project Intelligence → “Approve all … for <project>”. That step revalidates each proposal, applies it through the one executor and reads back the stored row; a record that already exists is reported as already recorded, never duplicated.\n• 2 message(s) could not be matched to exactly one project and need the user.",
+          "metadata": null
+        }
+      ]
+    },
+    {
+      "label": "09:07 — the owner retries the request",
+      "query": "Ok nú vil ég að þú skoðir emailin mín 3 vikur aftur í tímann og takir saman allar upplýsingar um G9 - Ölgerðina og sameinir því sem þú varst að rifja upp um verkefnið. Uppfærir svo verkefnið eftir bestu getu með öllum nýjum upplýsingum.",
+      "conversationId": "default-main-chat::64517cf7-c161-4300-b131-af1733ba92c4",
+      "assistantCount": 2,
+      "answer": "## Yfirferð lokið — G9 - Ölgerðin, síðustu 3 vikur\n\n**Þekja:** Pósthólfið var lesið núna. 39 skilaboð bíðuðu djúpgreiningar og **39 voru greind í þessari yfirferð — biðröðin er tóm, 0 mistókust, 0 féllu út af heimildum**. Ekkert nýtt kom inn í þessari lestri (0 skilaboð skoðuð í pósthólfinu sjálfu — það sem lá fyrir var þegar á skránni). **55 tillögur bíða samþykkis og ekkert á verkefnaregistrinum var breytt.**\n\n### 1. Staða verkefnisins — það sem pósturinn staðfestir\n\nVerkefnið er komið út fyrir hönnunarstigið: framkvæmdir og niðurrif eru þegar á dagskrá samhliða hönnun.\n\n- **Svæðaskipting og afhending til Krones** — JTV sendir fyrstu vinnutillögu og boðar að **framkvæmdir á svæði 1 hefjist 2. nóvember**; allir beðnir að skoða svæði 1 með tilliti til undirbúningsverka. [id:comm_1792605721203_0b93f1a3b07146f2877cb5567f196c40]\n- **Gólfhæð** — hæðamæling var tekin með Jóni Sindra og Jóhannesi miðað við G9b í **+49.500 m**; Þórður leggur til sérfund því norðurhlutinn er hærri en G9b. [id:comm_1792605721284_db414b246f7d4d138bd70889739953f7]\n- **Uppdráttur passar ekki** — Krones: „We compared you sketch with our layout. Unfortunately it does not fit 100%”, og biður um leiðréttan uppdrátt eða stuttan Teams-fund. [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7] [id:comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014]\n- **Lýsing** — lampafyrirspurn er komin til birgja og beðið er samanburðartilboðs frá Rönning; Jói Sveins segir enga hreyfiskynjara hafa verið í framleiðslusölunum og telur ekki þörf á þeim, **en að annar aðili verði að taka lokaákvörðun um verð, tegundir og skynjun**. [id:comm_1792605721186_15ac408abea94e03b534b15af9f20a7b] [id:comm_1792605721169_fec6b846adbe430690d3ead491c734b4]\n- **Niðurrifsgögn** — Þórður segir skjalið sem þú hefur unnið vera undirbúningsskjal og vill útbúa styttra skjal með magni sem dreifa má á verktaka; JTV's PM vill fund og telur þurfi einfaldari leið. [id:comm_1792605721214_c4f17e2cd8a544999515138100bc7f53] [id:comm_1792605721195_34b2e762cd7848bd9986b8af1d447702] — JTV biður einnig um niðurrifsskýrslu deilda með sér. [id:comm_1792605721259_a3f6ebfcb6c047df833fc89491e31c1f]\n- **Fundargerð 004** (13.10.2026) var send til athugasemda innan 3 virkra daga. [id:comm_1792605721272_25c4a08debc24b26be82d448f711175a]\n\n### 2. Það sem er þegar skráð\n\nNiðurrifsskýrslubeiðnin á sér þegar verkþátt; greiningin staðfestir hana frekar en að stofna nýja. Fjórir fundargerðarskjöl (nr. 001, 005, 006, 007) eru í Fundargerðum án samsvarandi færslu í fundaskránni — það er skráningarvandamál, ekki nýtt verk.\n\n### 3. Nýtt og óvíst\n\n- **Tvö skilaboð tengdust engu verkefni** og þarf að úthluta handvirkt — þau eru ekki í talningunni hér að ofan.\n- Niðurrifsfundurinn („á morgun 8:15–9:00“) er boð, ekki staðfestur fundur; ekkert í skránni staðfestir að hann hafi farið fram.\n- Ákvörðun um léttveggi 3 og 4 og um op 1 liggur enn hjá Ölgerðinni, ekki hjá Verkís.\n\n### 4. Tillögurnar sem bíða (55 samtals, 28 mögulegar uppfærslur)\n\nMeðal þeirra sem sýndar eru:\n\n- **Áhætta:** „Misræmi milli skissu Verkís og útlits Krones“ og „Uppdráttur Verkís passar ekki við layout Krones“ — tvær tillögur um sama atriði úr tveimur skilaboðum, þær þarf að sameina í eina áhættu. [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7]\n- **Verkþættir:** flutningur byggingarefnis utan framleiðslutíma, rykvarnir, innskráning verktaka á framkvæmdasvæði, útfærsla útisvæðis [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]; Teams-fundur með Krones um opanir; leiðrétting uppdráttar; Rönning-fyrirspurn og verðkönnun; **pöntun fyrsta skammts af rörum í algjöran forgang** [id:comm_1794416652297_ffc39c8acac9428fafdc1cf0db3abc53].\n- 43 tillögur til viðbótar eru í setinu en ekki tíunduð hér.\n\n### 5. Hvað ég mæli með\n\n**Ekkert hefur verið skrifað.** Tillögurnar eru samþykktar með **einum samþykkisham** í Project Intelligence (Dashboard → Project Intelligence → „Approve all updates for G9 - Ölgerðin“), sem endurskoðar hverja tillögu og les til baka það sem vistaðist — fyrirliggjandi færsla verður „þegar skráð“, ekki tvítök.\n\nÞrjú atriði brenna: rörin (pöntun í forgang), uppdrátturinn sem passar ekki, og ákvörðunin um op 1 sem Krones bíður eftir — hún heldur afhendingu svæðis 1.",
+      "metadata": {
+        "answerAuthoredBy": "model",
+        "appliedWrites": [
+          {
+            "at": 1794502160361,
+            "outcome": {
+              "code": "NO_WRITE_REQUEST",
+              "operation": "review_communications",
+              "recovery": {
+                "safeNextActions": [
+                  "report_success"
+                ]
+              },
+              "status": "success",
+              "target": {}
+            },
+            "refs": [],
+            "source": "turn",
+            "tool": "review_communications"
+          }
+        ],
+        "cloudConsent": {
+          "cloudProvider": "deepseek",
+          "contentId": "6c91fbeb2f23",
+          "grantScope": "conversation",
+          "outcome": "granted-conversation",
+          "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+          "provider": "openrouter",
+          "trigger": "follow_up"
+        },
+        "model": "deepseek-flash",
+        "modelAnswerChars": 4231,
+        "modelIdentityVerified": true,
+        "provider": "deepseek",
+        "reportedModel": "deepseek-flash",
+        "route": "cloud",
+        "tier": "foreground"
+      },
+      "corrections": [
+        "\n\n⚠️ **Athugið:** Þessi beiðni var aðeins lesin og engu var breytt. Svarið hér að ofan lýsti aðgerð sem átti sér ekki stað; lesturinn og greiningin hér að ofan standa óbreytt. Ekki þarf að tilgreina færslu. Nothing was changed."
+      ],
+      "rendererErrors": [],
+      "browserLogs": [
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:92088 \"[TauriAdapter] Command failed: deliverable_list\" \"invalid args `projectId` for command `deliverable_list`: command deliverable_list missing required key projectId\"",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Analysis reply was cut off; retrying with a larger output budget\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94400 \"[Communications] Findings rejected by validation\" Object",
+        "http://tauri.localhost/assets/index-muOtx-qj.js 1:94369 \"[Atlas] Answer claimed a change that no tool made\" Object"
+      ],
+      "consents": [],
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "stream_chat",
+          "success": 1,
+          "token_count": 20441,
+          "cost_usd": 0.00226
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3194,
+          "cost_usd": 0.00073
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3209,
+          "cost_usd": 0.00057
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3906,
+          "cost_usd": 0.00069
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3785,
+          "cost_usd": 0.00073
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3696,
+          "cost_usd": 0.00093
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3665,
+          "cost_usd": 0.00076
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3810,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3764,
+          "cost_usd": 0.00072
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3758,
+          "cost_usd": 0.00077
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3818,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3168,
+          "cost_usd": 0.0005
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3639,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3730,
+          "cost_usd": 0.00079
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3558,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2973,
+          "cost_usd": 0.00053
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3595,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3595,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3828,
+          "cost_usd": 0.00067
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3193,
+          "cost_usd": 0.00058
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3232,
+          "cost_usd": 0.00057
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3832,
+          "cost_usd": 0.00071
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3877,
+          "cost_usd": 0.00083
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3798,
+          "cost_usd": 0.00098
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3645,
+          "cost_usd": 0.00081
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3823,
+          "cost_usd": 0.00085
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3713,
+          "cost_usd": 0.00085
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3735,
+          "cost_usd": 0.00087
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3721,
+          "cost_usd": 0.00075
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3829,
+          "cost_usd": 0.00094
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3695,
+          "cost_usd": 0.00074
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3262,
+          "cost_usd": 0.00072
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3242,
+          "cost_usd": 0.0007
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3140,
+          "cost_usd": 0.00056
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3686,
+          "cost_usd": 0.00109
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3728,
+          "cost_usd": 0.00126
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3562,
+          "cost_usd": 0.00062
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3528,
+          "cost_usd": 0.00063
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 2268,
+          "cost_usd": 0.00051
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3065,
+          "cost_usd": 0.00054
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1,
+          "token_count": 3063,
+          "cost_usd": 0.00055
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "stream_chat",
+          "success": 1,
+          "token_count": 25956,
+          "cost_usd": 0.00435
+        }
+      ],
+      "documentReferences": [],
+      "writes": [],
+      "toolCalls": [
+        {
+          "name": "review_communications",
+          "args": {
+            "freshRead": true,
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "windowDays": 21
+          },
+          "resultContent": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 0 message(s) checked, 0 new on the communications record.\n• 39 project message(s) awaited deep analysis; 39 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=39; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=39; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - G9 - Hæðamæling gólf [id:comm_1792605721284_db414b246f7d4d138bd70889739953f7]: Þórður Rafn Bjarnason greinir frá hæðarmælingu á gólfi sem tekin var með Jóni Sindra og Jóhannesi, miðað við G9b í +49.500m, og leggur til sérfund þar sem norðurhlutinn er hærri en G9b.\n  - G9 - Hönnunarfundur - 004 - 13.10.2026 [id:comm_1792605721272_25c4a08debc24b26be82d448f711175a]: Þórður Rafn Bjarnason sendir fundargerð hönnunarfundar nr. 004 og biður um athugasemdir innan 3 virkra daga.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721259_a3f6ebfcb6c047df833fc89491e31c1f]: JTV biður um að fá niðurrifsskýrslu deilda með sér, sem vísar til opinberrar beiðni um skýrslu sem þegar er skráð sem verkefni.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721214_c4f17e2cd8a544999515138100bc7f53]: Þórður segir skjalið sem Gunnar hefur unnið vera undirbúningsskjal og leggur til að þeir fari yfir það saman og útbúi styttra skjal með magni sem hægt væri að dreifa á verktaka.\n  - G9 Framleiðslusalur – Tillaga að svæðaskiptingu og áfangaskiptingu (201026) [id:comm_1792605721203_0b93f1a3b07146f2877cb5567f196c40]: JTV sendir fyrstu vinnutillögu að svæðaskiptingu og afhendingu svæða til Krones, biður alla að skoða svæði 1 með tilliti til undirbúningsverka og boðar að framkvæmdir á svæðinu hefjist 2. nóvember.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721199_54703e858dde45b79ecff40965198ad0]: Þórður leggur til að hittast og ræða hvernig niðurrifsgögnin skuli útbúin fyrir verktaka, en ekkert er ákveðið.\n  - Re: G9 - Niðurrifsgögn [id:comm_1792605721195_34b2e762cd7848bd9986b8af1d447702]: JTV's project manager agrees to meet and offers availability tomorrow before noon and Friday, and says a simpler way of handling the demolition documents must be found — no tracked record changes.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721189_c9b44321e35d45f7902618e5d98d2b7a]: Þórður leggur til að hittast í Ölgerðinni á morgun milli 8:15-9:00 til að ræða einföldun á niðurrifsgögnum, en ekkert í skránni breytist.\n  - G9 - Lýsing fyrirspurn til birgja og spurning til ÖLG [id:comm_1792605721186_15ac408abea94e03b534b15af9f20a7b]: Þórður sendir stöðu á lýsingarhönnun lampa til birgja og spyr ÖLG eitt spurningarmerki um lampana undir pöllum; engin skráð verkefni breytast.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721183_1ca15e71ffcd4d4a9a7e9420b89ea567]: Jónas Pall lætur vita að hann sé laus í viðræður en skilaboðin innihalda engan texta um niðurrifsgögn eða breytingar á verkþáttum G9 - Ölgerðin.\n  - Niðurrifsgögn [id:comm_1792605721178_3045ccee16fe4074857e52db06c45b17]: The email is only a Microsoft Teams meeting invitation with no substantive content about the project, so it changes nothing in the records.\n  - Re: G9 - Lýsing fyrirspurn til birgja og spurning til ÖLG [id:comm_1792605721169_fec6b846adbe430690d3ead491c734b4]: Jói Sveins hjá Ölgerðin segir enga hreyfiskynjara hafa verið í framleiðslusölunum og telur ekki þörf á þeim meðan vel staðsettir on/off rofar eru, en að annar aðili verði að taka lokaákvörðun um verð, tegundir og hreyfiskynjun.\n  These are the model’s readings of the messages, each tied to the stored communication; they are not a project-register change.\n• 28 possible project update(s) were raised and are waiting for the user's approval.\n• PENDING PROPOSALS (55) — nothing has been applied:\n  - create_task — Meta flutning byggingarefnis utan framleiðslutíma → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf hvort hægt sé að flytja byggingarefni út utan framleiðslutíma til að draga úr truflun á starfsemi.\"\n  - create_task — Skoða rykvarnir á framkvæmdatíma → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf notkun blásara, undirþrýstings og aðrar leiðir til að takmarka og binda ryk á framkvæmdatíma.\"\n  - create_task — Skilgreina innskráningu verktaka á framkvæmdasvæði → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skilgreina þarf hvernig framkvæmdahópar/verktakar verða skráðir inn á framkvæmdasvæðið í tengslum við framkvæmdina og hver sér um það.\"\n  - create_task — Skoða fyrirkomulag og aðgengi og útfærslu útisvæðis → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf fyrirkomulag og aðgengi betur og vinna nánari útfærslu á útisvæði.\"\n  - create_risk — Misræmi milli skissu Verkís og útlits Krones → open [id:comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014]\n    evidence: \"We compared you sketch with our layout. Unfortunately it does not fit 100%.\"\n  - create_task — Teams-fundur með Krones um opanir (28. október) → todo [id:comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014]\n    evidence: \"I think it would be a good idea to have a Microsoft Teams meeting to discuss this.\"\n  - create_task — Svara Krones um leiðréttingu uppdráttar eða MS-Teams fund → todo [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7]\n    evidence: \"Could you modify your layout, or should we have a short MS-Teams meeting.\"\n  - create_risk — Uppdráttur Verkís passar ekki við layout Krones → open [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7]\n    evidence: \"We compared you sketch with our layout. Unfortunately it does not fit 100%.\"\n  - create_task — Senda Ronning fyrirspurn um sambærilega lampa → todo [id:comm_1794416652294_d9fe038526a242539cbc64c49cd98dd4]\n    evidence: \"Guðríður fer þá í að senda Ronning fyrirspurn um sambærilega lampa.\"\n  - create_task — Kanna verð á sambærilegum lömpum hjá Rönning → todo [id:comm_1794416652295_f8dd5544fbce449b97850e60cbcee607]\n    evidence: \"Þetta kom upp á fundi með verkkaupa og rafvirkja fyrir helgi að kanna verð á sambærilegum lömpum hjá t.d Rönning.\"\n  - create_task — Panta fyrsta skammt af rörum í forgang → todo [id:comm_1794416652297_ffc39c8acac9428fafdc1cf0db3abc53]\n    evidence: \"Þetta þýðir að við þurfum að setja í algjöran forgang að panta fyrsta skammt af þessum rörum.\"\n  - create_task — Senda Rönning fyrirspurn um samanburðartilboð í sambærilega lampa → todo [id:comm_1794416652299_e6dc5959969c49b7b3b3bbbf25327d3d]\n    evidence: \"Verkkaupi væri til í að fá samanburðatilboð í sambærilega lampa frá t.d Rönning, getið þið sent á þá ?\"\n  … and 43 more pending proposal(s).\n  None of these has changed a project row. They are applied with ONE approval step: Dashboard → Project Intelligence → “Approve all … for <project>”. That step revalidates each proposal, applies it through the one executor and reads back the stored row; a record that already exists is reported as already recorded, never duplicated.",
+          "resultContentStart": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 0 message(s) checked, 0 new on the communications record.\n• 39 project message(s) awaited deep analysis; 39 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=39; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=39; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - G9 - Hæðamæling gólf [id:comm_1792605721284_db414b246f7d4d138bd70889739953f7]: Þórður Rafn Bjarnason greinir frá hæðarmælingu á gólfi sem tekin var með Jóni Sindra og Jóhannesi, miðað við G9b í +49.500m, og leggur til sérfund þar sem norðurhlutinn er hærri en G9b.\n  - G9 - Hönnunarfundur - 004 - 13.10.2026 [id:comm_1792605721272_25c4a08debc24b26be82d448f711175a]: Þórður Rafn Bjarnason sendir fundargerð hönnunarfundar nr. 004 og biður um athugasemdir innan 3 virkra daga.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721259_a3f6ebfcb6c047df833fc89491e31c1f]: JTV biður um að fá niðurrifsskýrslu deilda með sér, sem vísar til opinberrar beiðni um skýrslu sem þegar er skráð sem verkefni.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721214_c4f17e",
+          "resultChars": 7008,
+          "metadata": null,
+          "blocked": false
+        }
+      ],
+      "allToolCalls": [
+        {
+          "name": "review_communications",
+          "args": {
+            "freshRead": true,
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "windowDays": 21
+          },
+          "resultContent": "Communications review for G9 - Ölgerðin (requested now):\n• Mailbox read: succeeded — 0 message(s) checked, 0 new on the communications record.\n• 39 project message(s) awaited deep analysis; 39 analysed in this review.\n• The analysis queue is now empty.\n• COVERAGE — analysed=39; remaining=0; failed=0; notAuthorized=0; deferred=0; lifecycleDeferred=0; queueBefore=39; rearmedTruncation=0.\n• KEY FINDINGS from the messages analysed in this review (12):\n  - G9 - Hæðamæling gólf [id:comm_1792605721284_db414b246f7d4d138bd70889739953f7]: Þórður Rafn Bjarnason greinir frá hæðarmælingu á gólfi sem tekin var með Jóni Sindra og Jóhannesi, miðað við G9b í +49.500m, og leggur til sérfund þar sem norðurhlutinn er hærri en G9b.\n  - G9 - Hönnunarfundur - 004 - 13.10.2026 [id:comm_1792605721272_25c4a08debc24b26be82d448f711175a]: Þórður Rafn Bjarnason sendir fundargerð hönnunarfundar nr. 004 og biður um athugasemdir innan 3 virkra daga.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721259_a3f6ebfcb6c047df833fc89491e31c1f]: JTV biður um að fá niðurrifsskýrslu deilda með sér, sem vísar til opinberrar beiðni um skýrslu sem þegar er skráð sem verkefni.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721214_c4f17e2cd8a544999515138100bc7f53]: Þórður segir skjalið sem Gunnar hefur unnið vera undirbúningsskjal og leggur til að þeir fari yfir það saman og útbúi styttra skjal með magni sem hægt væri að dreifa á verktaka.\n  - G9 Framleiðslusalur – Tillaga að svæðaskiptingu og áfangaskiptingu (201026) [id:comm_1792605721203_0b93f1a3b07146f2877cb5567f196c40]: JTV sendir fyrstu vinnutillögu að svæðaskiptingu og afhendingu svæða til Krones, biður alla að skoða svæði 1 með tilliti til undirbúningsverka og boðar að framkvæmdir á svæðinu hefjist 2. nóvember.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721199_54703e858dde45b79ecff40965198ad0]: Þórður leggur til að hittast og ræða hvernig niðurrifsgögnin skuli útbúin fyrir verktaka, en ekkert er ákveðið.\n  - Re: G9 - Niðurrifsgögn [id:comm_1792605721195_34b2e762cd7848bd9986b8af1d447702]: JTV's project manager agrees to meet and offers availability tomorrow before noon and Friday, and says a simpler way of handling the demolition documents must be found — no tracked record changes.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721189_c9b44321e35d45f7902618e5d98d2b7a]: Þórður leggur til að hittast í Ölgerðinni á morgun milli 8:15-9:00 til að ræða einföldun á niðurrifsgögnum, en ekkert í skránni breytist.\n  - G9 - Lýsing fyrirspurn til birgja og spurning til ÖLG [id:comm_1792605721186_15ac408abea94e03b534b15af9f20a7b]: Þórður sendir stöðu á lýsingarhönnun lampa til birgja og spyr ÖLG eitt spurningarmerki um lampana undir pöllum; engin skráð verkefni breytast.\n  - RE: G9 - Niðurrifsgögn [id:comm_1792605721183_1ca15e71ffcd4d4a9a7e9420b89ea567]: Jónas Pall lætur vita að hann sé laus í viðræður en skilaboðin innihalda engan texta um niðurrifsgögn eða breytingar á verkþáttum G9 - Ölgerðin.\n  - Niðurrifsgögn [id:comm_1792605721178_3045ccee16fe4074857e52db06c45b17]: The email is only a Microsoft Teams meeting invitation with no substantive content about the project, so it changes nothing in the records.\n  - Re: G9 - Lýsing fyrirspurn til birgja og spurning til ÖLG [id:comm_1792605721169_fec6b846adbe430690d3ead491c734b4]: Jói Sveins hjá Ölgerðin segir enga hreyfiskynjara hafa verið í framleiðslusölunum og telur ekki þörf á þeim meðan vel staðsettir on/off rofar eru, en að annar aðili verði að taka lokaákvörðun um verð, tegundir og hreyfiskynjun.\n  These are the model’s readings of the messages, each tied to the stored communication; they are not a project-register change.\n• 28 possible project update(s) were raised and are waiting for the user's approval.\n• PENDING PROPOSALS (55) — nothing has been applied:\n  - create_task — Meta flutning byggingarefnis utan framleiðslutíma → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf hvort hægt sé að flytja byggingarefni út utan framleiðslutíma til að draga úr truflun á starfsemi.\"\n  - create_task — Skoða rykvarnir á framkvæmdatíma → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf notkun blásara, undirþrýstings og aðrar leiðir til að takmarka og binda ryk á framkvæmdatíma.\"\n  - create_task — Skilgreina innskráningu verktaka á framkvæmdasvæði → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skilgreina þarf hvernig framkvæmdahópar/verktakar verða skráðir inn á framkvæmdasvæðið í tengslum við framkvæmdina og hver sér um það.\"\n  - create_task — Skoða fyrirkomulag og aðgengi og útfærslu útisvæðis → todo [id:comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f]\n    evidence: \"Skoða þarf fyrirkomulag og aðgengi betur og vinna nánari útfærslu á útisvæði.\"\n  - create_risk — Misræmi milli skissu Verkís og útlits Krones → open [id:comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014]\n    evidence: \"We compared you sketch with our layout. Unfortunately it does not fit 100%.\"\n  - create_task — Teams-fundur með Krones um opanir (28. október) → todo [id:comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014]\n    evidence: \"I think it would be a good idea to have a Microsoft Teams meeting to discuss this.\"\n  - create_task — Svara Krones um leiðréttingu uppdráttar eða MS-Teams fund → todo [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7]\n    evidence: \"Could you modify your layout, or should we have a short MS-Teams meeting.\"\n  - create_risk — Uppdráttur Verkís passar ekki við layout Krones → open [id:comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7]\n    evidence: \"We compared you sketch with our layout. Unfortunately it does not fit 100%.\"\n  - create_task — Senda Ronning fyrirspurn um sambærilega lampa → todo [id:comm_1794416652294_d9fe038526a242539cbc64c49cd98dd4]\n    evidence: \"Guðríður fer þá í að senda Ronning fyrirspurn um sambærilega lampa.\"\n  - create_task — Kanna verð á sambærilegum lömpum hjá Rönning → todo [id:comm_1794416652295_f8dd5544fbce449b97850e60cbcee607]\n    evidence: \"Þetta kom upp á fundi með verkkaupa og rafvirkja fyrir helgi að kanna verð á sambærilegum lömpum hjá t.d Rönning.\"\n  - create_task — Panta fyrsta skammt af rörum í forgang → todo [id:comm_1794416652297_ffc39c8acac9428fafdc1cf0db3abc53]\n    evidence: \"Þetta þýðir að við þurfum að setja í algjöran forgang að panta fyrsta skammt af þessum rörum.\"\n  - create_task — Senda Rönning fyrirspurn um samanburðartilboð í sambærilega lampa → todo [id:comm_1794416652299_e6dc5959969c49b7b3b3bbbf25327d3d]\n    evidence: \"Verkkaupi væri til í að fá samanburðatilboð í sambærilega lampa frá t.d Rönning, getið þið sent á þá ?\"\n  … and 43 more pending proposal(s).\n  None of these has changed a project row. They are applied with ONE approval step: Dashboard → Project Intelligence → “Approve all … for <project>”. That step revalidates each proposal, applies it through the one executor and reads back the stored row; a record that already exists is reported as already recorded, never duplicated.",
+          "metadata": null
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup: the real G9 project is in the isolated copy",
+      "ok": true,
+      "detail": "{\"id\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"name\":\"G9 - Ölgerðin\",\"status\":\"planning\",\"lifecycle\":\"active\",\"metadata\":\"{\\\"autopilot\\\":true,\\\"profile\\\":{\\\"clientDisposition\\\":\\\"Weekly meetings and good communication is key as the project is on tight schedule.\\\",\\\"contractType\\\":\\\"Time & Expenses (Hourly/T&M)\\\",\\\"currentPhase\\\":\\\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\\\",\\\"updatedAt\\\":1790587261986,\\\"updatedBy\\\":\\\"manual\\\"}}\"}"
+    },
+    {
+      "name": "setup: the 57 previously ingested communications are preserved",
+      "ok": true,
+      "detail": "found 57"
+    },
+    {
+      "name": "context: the 08:57 read-only analysis produced a model answer",
+      "ok": true,
+      "detail": "9103 chars"
+    },
+    {
+      "name": "context: the 08:57 turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "09:03: the email workflow turn ran on the configured DeepSeek Direct route",
+      "ok": true,
+      "detail": "[{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"stream_chat\",\"success\":1,\"token_count\":19399,\"cost_usd\":0.0021},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3376,\"cost_usd\":0.00081},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3467,\"cost_usd\":0.00079},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3566,\"cost_usd\":0.00069},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3326,\"cost_usd\":0.00079},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3392,\"cost_usd\":0.00059},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3446,\"cost_usd\":0.0008},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3633,\"cost_usd\":0.00067},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3565,\"cost_usd\":0.00087},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":2977,\"cost_usd\":0.00071},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3857,\"cost_usd\":0.00066},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3766,\"cost_usd\":0.0006},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3008,\"cost_usd\":0.00062},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3476,\"cost_usd\":0.00078},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3034,\"cost_usd\":0.00059},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3207,\"cost_usd\":0.00057},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3862,\"cost_usd\":0.00067},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3792,\"cost_usd\":0.00066},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3005,\"cost_usd\":0.00099},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3047,\"cost_usd\":0.00081},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3194,\"cost_usd\":0.00057},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3513,\"cost_usd\":0.00068},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3375,\"cost_usd\":0.00059},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":2561,\"cost_usd\":0.00049},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3066,\"cost_usd\":0.00051},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3803,\"cost_usd\":0.00083},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3093,\"cost_usd\":0.00084},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3580,\"cost_usd\":0.00064},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3552,\"cost_usd\":0.00066},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3507,\"cost_usd\":0.00073},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":2305,\"cost_usd\":0.00043},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3202,\"cost_usd\":0.0006},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3183,\"cost_usd\":0.00072},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3209,\"cost_usd\":0.00062},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3176,\"cost_usd\":0.00061},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3037,\"cost_usd\":0.0006},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3193,\"cost_usd\":0.00066},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3453,\"cost_usd\":0.00069},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3300,\"cost_usd\":0.0006},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3465,\"cost_usd\":0.00073},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3412,\"cost_usd\":0.00065},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3444,\"cost_usd\":0.00069},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":2583,\"cost_usd\":0.00049},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":2983,\"cost_usd\":0.00057},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3434,\"cost_usd\":0.00072},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3087,\"cost_usd\":0.001},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3129,\"cost_usd\":0.00098},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3410,\"cost_usd\":0.00071},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3401,\"cost_usd\":0.00076},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"chat\",\"success\":1,\"token_count\":3781,\"cost_usd\":0.00073},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"request_type\":\"stream_chat\",\"success\":1,\"token_count\":25248,\"cost_usd\":0.00473}]"
+    },
+    {
+      "name": "09:03: Atlas actually invoked a mailbox tool",
+      "ok": true,
+      "detail": "review_communications"
+    },
+    {
+      "name": "09:03: no mailbox tool was blocked by project scope",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "09:03: the mailbox was read, or an actual access limitation is reported",
+      "ok": true,
+      "detail": "read succeeded"
+    },
+    {
+      "name": "09:03: the mailbox tools carried no unrelated-project correspondence",
+      "ok": true,
+      "detail": "no foreign project marker"
+    },
+    {
+      "name": "09:03: the answer is a synthesis, not a raw tool dump",
+      "ok": true,
+      "detail": "5782 chars, rawDump=false"
+    },
+    {
+      "name": "09:03: the answer understands G9 developments",
+      "ok": true,
+      "detail": "## Yfirferð lokið — G9 - Ölgerðin (3 vikur aftur í tímann)\n\n**Þekja:** Pósthólfið var lesið núna — 100 skilaboð skoðuð, 43 ný á samskiptaskránni, 57 uppfærð og endurraðað í greiningu. 46 skilaboð bíðuðu greiningar, **46 greind, 0 eftir í biðröð, 0 mistókust**. Tvö skilaboð tókst ekki að tengja einu verkefni og þarf að úthluta handvirkt.\n\n**Ekkert hefur verið skrifað í neinn verkefnaregister.** Þetta var greining eingöngu; 27 tillögur bíða samþykkis.\n\n### 1. Staða verkefnisins — það sem pósturinn"
+    },
+    {
+      "name": "09:03: the answer does not contain another project's correspondence",
+      "ok": true,
+      "detail": "clean"
+    },
+    {
+      "name": "09:03: the answer gives sources or exact record references",
+      "ok": true,
+      "detail": "## Yfirferð lokið — G9 - Ölgerðin (3 vikur aftur í tímann)\n\n**Þekja:** Pósthólfið var lesið núna — 100 skilaboð skoðuð, 43 ný á samskiptaskránni, 57 uppfærð og endurraðað í greiningu. 46 skilaboð bíðuðu greiningar, **46 greind, 0 eftir í biðröð, 0 mistókust**. Tvö skilaboð tókst ekki að tengja einu verkefni og þarf að úthluta handvirkt.\n\n**Ekkert hefur verið skrifað í neinn verkefnaregister.** Þetta var greining eingöngu; 27 tillögur bíða samþykkis.\n\n### 1. Staða verkefnisins — það sem pósturinn"
+    },
+    {
+      "name": "09:03: actionable project changes are identified (applied or pending approval)",
+      "ok": true,
+      "detail": "writes=0 pending=0 created=0"
+    },
+    {
+      "name": "09:07: the retry also reached a mailbox tool",
+      "ok": true,
+      "detail": "review_communications"
+    },
+    {
+      "name": "09:07: the retry had no mailbox tool blocked by project scope",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "09:07: the retry answer is a synthesis, not a raw dump",
+      "ok": true,
+      "detail": "4231 chars"
+    },
+    {
+      "name": "09:07: the retry answer names G9 and a real development or pending update",
+      "ok": true,
+      "detail": "## Yfirferð lokið — G9 - Ölgerðin, síðustu 3 vikur\n\n**Þekja:** Pósthólfið var lesið núna. 39 skilaboð bíðuðu djúpgreiningar og **39 voru greind í þessari yfirferð — biðröðin er tóm, 0 mistókust, 0 féllu út af heimildum**. Ekkert nýtt kom inn í þessari lestri (0 skilaboð skoðuð í pósthólfinu sjálfu — það sem lá fyrir var þegar á skránni). **55 tillögur bíða samþykkis og ekkert á verkefnaregistrinum var breytt.**\n\n### 1. Staða verkefnisins — það sem pósturinn staðfestir\n\nVerkefnið er komið út fyri"
+    },
+    {
+      "name": "coverage: the project review did not stop short of its relevant queue",
+      "ok": true,
+      "detail": "reviewed=85 remaining=0 relevant=46"
+    },
+    {
+      "name": "coverage: every relevant message is finally analysed (no pending, no failed)",
+      "ok": true,
+      "detail": "G9 state: analyzed=107 pending=0 failed=0 (per-pass failures=0, re-queued=0)"
+    },
+    {
+      "name": "proposals: distinct proposed creations coexist (the change set did not collapse)",
+      "ok": true,
+      "detail": "pending=55 distinctTitles=55"
+    },
+    {
+      "name": "relevance: G9b / G9-G11 / Krones / JTV correspondence is associated to G9",
+      "ok": true,
+      "detail": "94 of 107 G9 communications carry a variant/vendor marker"
+    },
+    {
+      "name": "relevance: the strict-G9 exclusion is gone for this run’s newly matched mail",
+      "ok": true,
+      "detail": "RE: G9 - Stál í millivegg - næsta teikning | RE: G9 - Stál í millivegg - næsta teikning | RE: G9 - Stál í millivegg - næsta teikning | G9 - Securitas - reyksogskerfið - punktar frá fundi - 12.11.2026 | RE: G9 - Stál í millivegg - næsta teikning | Gunnar Örn Einarsson lauk verktakafræðslu Beru og Ölgerðarinnar | Automatic reply: Prework-Niðurrif | RE: Prework - Niðurrif | Project Activity Digest: O"
+    },
+    {
+      "name": "answer: the visible synthesis was written by the model, not only by the application",
+      "ok": true,
+      "detail": "first=model retry=model modelChars=5874"
+    },
+    {
+      "name": "approval: a reviewed project change set was waiting for one approval",
+      "ok": true,
+      "detail": "55 pending"
+    },
+    {
+      "name": "approval: the one step applied and read back project updates",
+      "ok": true,
+      "detail": "tasks +44, risks +11, applied=55, existing/expired=0, failed=0"
+    },
+    {
+      "name": "approval: no duplicate task titles were created by the batch",
+      "ok": true,
+      "detail": "44 created, 44 distinct"
+    },
+    {
+      "name": "approval: the applied rows are the reviewed ones (title comes from a proposal)",
+      "ok": true,
+      "detail": "Meta flutning byggingarefnis utan framleiðslutíma | Skoða rykvarnir á framkvæmdatíma | Skilgreina innskráningu verktaka á framkvæmdasvæði | Skoða fyrirkomulag og aðgengi og útfærslu útisvæðis | Teams-fundur með Krones um opanir (28. október) | Svara Krones um leiðréttingu uppdráttar eða MS-Teams fund | Senda Ronning fyrirspurn um sambærilega lampa | Kanna verð á sambærilegum lömpum hjá Rönning | P"
+    },
+    {
+      "name": "data: every one of the 57 historical communications still exists",
+      "ok": true,
+      "detail": "0 missing"
+    },
+    {
+      "name": "data: no historical communication was reclassified onto another project",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "data: no communication was filed on another project by this run",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "data: the project row is still the same project and remains readable",
+      "ok": true,
+      "detail": "{\"id\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"name\":\"G9 - Ölgerðin\",\"status\":\"planning\",\"lifecycle\":\"active\",\"metadata\":\"{\\\"autopilot\\\":true,\\\"profile\\\":{\\\"clientDisposition\\\":\\\"Weekly meetings and good communication is key as the project is on tight schedule.\\\",\\\"contractType\\\":\\\"Time & Expenses (Hourly/T&M)\\\",\\\"currentPhase\\\":\\\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\\\",\\\"updatedAt\\\":1790587261986,\\\"updatedBy\\\":\\\"manual\\\"}}\"}"
+    },
+    {
+      "name": "isolation: no OTHER project register changed during the run",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e -> 4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e"
+    }
+  ],
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e",
+    "after": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e"
+  },
+  "isolated": {
+    "project": {
+      "id": "64517cf7-c161-4300-b131-af1733ba92c4",
+      "name": "G9 - Ölgerðin",
+      "status": "planning",
+      "lifecycle": "active",
+      "metadata": "{\"autopilot\":true,\"profile\":{\"clientDisposition\":\"Weekly meetings and good communication is key as the project is on tight schedule.\",\"contractType\":\"Time & Expenses (Hourly/T&M)\",\"currentPhase\":\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\",\"updatedAt\":1790587261986,\"updatedBy\":\"manual\"}}"
+    },
+    "countsBefore": {
+      "tasks": 100,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "meeting_minutes": 8,
+      "knowledge_base_documents": 159,
+      "artifacts": 0,
+      "artifact_revisions": 0,
+      "communications": 194,
+      "atlas_action_proposals": 0,
+      "ai_operations_log": 0
+    },
+    "historicalCommunications": 57,
+    "historicalIds": [
+      "comm_1794416652205_89b89e95ff414c6ca751b348f4520660",
+      "comm_1794416652209_5b18903eb5fa43c3b9c0c419255cb893",
+      "comm_1794416652211_c2a7d4959b224a64ae561da730ee07aa",
+      "comm_1794416652212_bfbb3b203d8c41678dfea7352e89e817",
+      "comm_1794416652214_bfe2fa153c54473ea7e49746a7780cab",
+      "comm_1794416652216_bbe8a16078ca43a6a206139af51cdfbb",
+      "comm_1794416652218_4ed266bd0a7f4bd39b8e3929a3e13fd7",
+      "comm_1794416652220_f9418bc02b1e441c8db17fee17649f61",
+      "comm_1794416652222_7784a797d73a4d3ba63e0097f94f5710",
+      "comm_1794416652225_b338032ed4cc44c792e9ed18c968b082",
+      "comm_1794416652227_c35636377e1849cc8e80e7537daabc87",
+      "comm_1794416652229_ee91ab01f8b64e37bfa01c201f90be58",
+      "comm_1794416652231_a177d1297dfd49a2959b3a5357be6e12",
+      "comm_1794416652233_2008c034817744ec9d1d08a0a5d97277",
+      "comm_1794416652235_7765a644f23a4d1e909001b09be49e44",
+      "comm_1794416652236_d78d727e2f394f3bba2d9f683b64367e",
+      "comm_1794416652239_e2a10a1bae414a68a00a6f30ebba35fb",
+      "comm_1794416652241_95df20634b3c46af8f5c8463866930b3",
+      "comm_1794416652243_4415c60f155f45efa185d8f9d483b6c3",
+      "comm_1794416652245_145c19b53df443cca92418a64cf66158",
+      "comm_1794416652246_97c4cfdb0f104b488cd1ccd9e2d1a2ed",
+      "comm_1794416652248_397f008873b04b0dac2bc7b98884e679",
+      "comm_1794416652250_8e628fa23f894fcf8e6dd015c7b3740a",
+      "comm_1794416652252_1adbb48d558e4708b17e7b87cef2bc47",
+      "comm_1794416652254_3ef3a7ea03cc407586e1a6a99c8839e8",
+      "comm_1794416652256_ce543ebe535641fa817fa053925ecb29",
+      "comm_1794416652258_cd3b7847a8594cbebba6ed08aeb7627a",
+      "comm_1794416652260_d0bc63d7cfbe411e883fffec99ec8428",
+      "comm_1794416652262_3a2c18d828124e2997fd742ecb06efd6",
+      "comm_1794416652264_c93cbbe604a04651b90c7dbcf60256bd",
+      "comm_1794416652266_edd5213c98044433b62a77abbe948f87",
+      "comm_1794416652267_3ae08c6d4d7d43b180db09d24b50c4f5",
+      "comm_1794416652269_49c534af69ed4e4180bcbcaf5387677d",
+      "comm_1794416652271_50f98aa819f94925937aaa428b80cdca",
+      "comm_1794416652273_58ca6a8d91b8480087ae9b9591a36300",
+      "comm_1794416652275_5fa77f9f6de74882896cd7cb965736ef",
+      "comm_1794416652277_2223cee15be945788c94cac6f326c5a0",
+      "comm_1794416652279_0f6dbe96d99548bbac02a9d31cbfeb1e",
+      "comm_1794416652281_323f562e0b334d9d8d4152af1cbd323f",
+      "comm_1794416652285_85ad8f7a689e4298a0d9a43be7ec1014",
+      "comm_1794416652291_74d9ec70b3994e02b405491f5a20bbd7",
+      "comm_1794416652294_d9fe038526a242539cbc64c49cd98dd4",
+      "comm_1794416652295_f8dd5544fbce449b97850e60cbcee607",
+      "comm_1794416652297_ffc39c8acac9428fafdc1cf0db3abc53",
+      "comm_1794416652299_e6dc5959969c49b7b3b3bbbf25327d3d",
+      "comm_1794416652301_d5322473d1334e64be7115590f78742b",
+      "comm_1794416652302_baaa8aafc9c84313b370e576fa4d6a4c",
+      "comm_1794416652305_081153fb6c594d2385c17ccaa9ed8f3e",
+      "comm_1794416652307_8fd9753b5f8845158fd8e1a3a26fcc4f",
+      "comm_1794416652309_3a8f5cd28d114e138c49f52eff13d7e3",
+      "comm_1794416652311_840356bb4c404733be0984e40d7711ae",
+      "comm_1794416652313_9602d9f6076944cc994a9386af388349",
+      "comm_1794416652314_20cb2601986f4921a89a5d31ed6cd6dc",
+      "comm_1794416652316_ad9acaa573aa4ad997158ca831083d8e",
+      "comm_1794416652318_d78eea37bc74450a9a27ad2f7faa079e",
+      "comm_1794416652320_25f792e443144219914eaaafb85483bf",
+      "comm_1794416652322_736c41b5c2f44f67a7488ecd8178a566"
+    ],
+    "countsAfter": {
+      "tasks": 144,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 26,
+      "meeting_minutes": 8,
+      "knowledge_base_documents": 159,
+      "artifacts": 0,
+      "artifact_revisions": 0,
+      "communications": 237,
+      "atlas_action_proposals": 55,
+      "ai_operations_log": 0
+    },
+    "historicalAfter": 57,
+    "missingHistorical": [],
+    "reclassifiedHistorical": [],
+    "communicationDeltas": {
+      "created": 43,
+      "g9": 10,
+      "unassociated": 33,
+      "otherProject": 0
+    },
+    "otherRegisterChanges": [],
+    "registerCounts": {
+      "before": {
+        "tasks": 100,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 15,
+        "meeting_minutes": 8
+      },
+      "after": {
+        "tasks": 144,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 26,
+        "meeting_minutes": 8
+      }
+    }
+  },
+  "coverage": {
+    "reviewedTotal": 85,
+    "remainingTotal": 0,
+    "passFailures": 0,
+    "relevantPending": 46,
+    "rearmedTruncation": 0,
+    "coverageLines": [
+      {
+        "analyzed": 46,
+        "remaining": 0,
+        "failed": 0,
+        "notAuthorized": 0,
+        "deferred": 0,
+        "lifecycleDeferred": 0,
+        "queueBefore": 46,
+        "rearmedTruncation": 0
+      },
+      {
+        "analyzed": 39,
+        "remaining": 0,
+        "failed": 0,
+        "notAuthorized": 0,
+        "deferred": 0,
+        "lifecycleDeferred": 0,
+        "queueBefore": 39,
+        "rearmedTruncation": 0
+      }
+    ],
+    "projectAnalysisStates": {
+      "analyzed": 107
+    },
+    "reviewMetas": []
+  },
+  "proposals": {
+    "total": 55,
+    "pending": 55,
+    "pendingByStatus": {
+      "pending": 55
+    },
+    "pendingCreationTitles": [
+      "uppfæra opnun 1 í lágmarkshæð 3.600 mm",
+      "skoða opnanir milli vöruhúss og pöllunarsvæðis",
+      "svara hvort neyðarsturta þurfi í vélarsal g9 og hvar hún eigi að vera",
+      "svara tilgangi hurðar milli 9b og g9",
+      "aukinn kostnaður við útvíkkun niðurrifs léttra veggja",
+      "snobb-brúin hangir á miðsúlunni í létta veggnum",
+      "svara fyrirspurn um neyðarsturtu á súlu",
+      "óvissa um súlur undir göngubrú",
+      "krones review of escape route memo",
+      "arrange meeting with krones on escape routes",
+      "senda securitas dwg-grunna arkitekts",
+      "halda hönnunarfund verkís og securitas",
+      "hönnun reyksogskerfis stöðvast vegna skorts á grunni",
+      "athuga framboð á hea280 8510mm hjá birgjum",
+      "gefa út bráðabirgðateikningar í procore",
+      "tilkynna fjalari og þórð um nýjar teikningar",
+      "yfirfara fundargerð hönnunarfundar nr. 007",
+      "yfirfara og gefa út nýjar teikningar frá ferli",
+      "innmæling á eldri tengingu og þykkt plötu",
+      "innmæling á eldri tengingu",
+      "sérfundur um reyklosun og neyðarlýsingu",
+      "setja upp heb280 bita milli steyptra súlna",
+      "securitas skoðar breytta legu reyksogskerfis",
+      "ölgerðin staðfestir uppsetningu röra",
+      "samræma reyksogskerfi við niðurrif á svæði 1",
+      "takmarkað aðgengi að vinnu í lofti vegna niðurrifs",
+      "upplýsingar um tengingu og hæð hea bita undir göngubrú",
+      "norðurhluti gólfs hærri en g9b",
+      "fara yfir niðurrifsgögn og útbúa styttra skjal með magni",
+      "meta undirbúningsverk á svæði 1",
+      "taka snúning á niðurrifsgögnum og skilgreina framsetningu fyrir verktaka",
+      "fundur í ölgerð um einföldun niðurrifsgagna",
+      "svara spurningu um lampa undir palla",
+      "meta hvort hreyfiskynjara verði sleppt úr hfsb virkni",
+      "staðfesta móttöku dronedeploy-pósts",
+      "veita verkís aðgang að dronedeploy",
+      "tilkynna jtv þegar teikningar eru merktar inn á plötu",
+      "senda rönning beiðni um samanburðartilboð í lampa",
+      "klára pöntun lampa fyrir mánaðamót",
+      "ganga frá pöntun á rennum og frárennslirörum",
+      "óskað eftir viðbótarniðurföllum frá ölgerðinni",
+      "sérsmíði á löngum rennum ekki innifalin hjá birgjum",
+      "óvissa um hvort sambærilegur lampi standist kröfur",
+      "senda rönning fyrirspurn um samanburðartilboð í sambærilega lampa",
+      "panta fyrsta skammt af rörum í forgang",
+      "kanna verð á sambærilegum lömpum hjá rönning",
+      "senda ronning fyrirspurn um sambærilega lampa",
+      "uppdráttur verkís passar ekki við layout krones",
+      "svara krones um leiðréttingu uppdráttar eða ms-teams fund",
+      "teams-fundur með krones um opanir (28. október)",
+      "misræmi milli skissu verkís og útlits krones",
+      "skoða fyrirkomulag og aðgengi og útfærslu útisvæðis",
+      "skilgreina innskráningu verktaka á framkvæmdasvæði",
+      "skoða rykvarnir á framkvæmdatíma",
+      "meta flutning byggingarefnis utan framleiðslutíma"
+    ]
+  },
+  "relevance": {
+    "associatedWithMarker": 94,
+    "newlyAssociatedMarked": [
+      {
+        "id": "comm_1794501862453_f9250bed08344668803c40d1215a7f46",
+        "subject": "RE: G9 - Stál í millivegg - næsta teikning"
+      },
+      {
+        "id": "comm_1794501862460_01a092fb5ec34bf886aea3a7751063cb",
+        "subject": "RE: G9 - Stál í millivegg - næsta teikning"
+      },
+      {
+        "id": "comm_1794501862465_bbb0b8b7542c4d01912cc4d408dab8de",
+        "subject": "RE: G9 - Stál í millivegg - næsta teikning"
+      },
+      {
+        "id": "comm_1794501862475_31f9a0c76cf84c29b407fb00b56e6a7f",
+        "subject": "G9 - Securitas - reyksogskerfið - punktar frá fundi - 12.11.2026"
+      },
+      {
+        "id": "comm_1794501862478_d96f05a5763c4d69bdba2afa5b3a344c",
+        "subject": "RE: G9 - Stál í millivegg - næsta teikning"
+      },
+      {
+        "id": "comm_1794501862550_b7226665d8fd42329705689a3bf91b15",
+        "subject": "Gunnar Örn Einarsson lauk verktakafræðslu Beru og Ölgerðarinnar"
+      },
+      {
+        "id": "comm_1794501862567_34dca925537246f38a21fcf50c2bf84c",
+        "subject": "Automatic reply: Prework-Niðurrif"
+      },
+      {
+        "id": "comm_1794501865487_ad9831421b0246e583739e01c6cc3401",
+        "subject": "RE: Prework - Niðurrif"
+      },
+      {
+        "id": "comm_1794501865547_eea9d33ccfb147969d2a0a62c09c8ecc",
+        "subject": "Project Activity Digest: Oct 26, 2026"
+      },
+      {
+        "id": "comm_1794501867578_1210dff23521444c88292123436b21f5",
+        "subject": "jonjonsson@jtv.is has invited you to Ölgerðin, Grjótháls in DroneDeploy"
+      }
+    ]
+  },
+  "answerAuthorship": {
+    "first": "model",
+    "retry": "model",
+    "firstModelChars": 5874,
+    "firstAppChars": 0
+  },
+  "approval": {
+    "pendingBefore": 55,
+    "pendingAfter": 0,
+    "applied": 55,
+    "expired": 0,
+    "failed": 0,
+    "createdTasks": [
+      {
+        "id": "f888c8f9-e10d-4ba0-84eb-42d1abbe6567",
+        "title": "Meta flutning byggingarefnis utan framleiðslutíma",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "58861672-7cd9-41f2-af3e-a6e0e134a9e7",
+        "title": "Skoða rykvarnir á framkvæmdatíma",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "425e88b2-252f-4a29-bac2-42140a3472b3",
+        "title": "Skilgreina innskráningu verktaka á framkvæmdasvæði",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "172f2492-3855-48a4-af6b-b82b08b1fa16",
+        "title": "Skoða fyrirkomulag og aðgengi og útfærslu útisvæðis",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "1a1a6488-f828-4108-a236-84b795247ff5",
+        "title": "Teams-fundur með Krones um opanir (28. október)",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "6bea2777-2323-415d-b30c-71588239d9bd",
+        "title": "Svara Krones um leiðréttingu uppdráttar eða MS-Teams fund",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "a3c6ccf4-a235-400c-aa8f-68726c4667ba",
+        "title": "Senda Ronning fyrirspurn um sambærilega lampa",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "fc9df666-1872-4d5c-b0f5-374ed45f17b7",
+        "title": "Kanna verð á sambærilegum lömpum hjá Rönning",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "8eb89801-cfc9-42f3-8891-4ab07f57c9b2",
+        "title": "Panta fyrsta skammt af rörum í forgang",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "83bdceae-8c61-4e84-8197-0eab530d6d52",
+        "title": "Senda Rönning fyrirspurn um samanburðartilboð í sambærilega lampa",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "7043745e-e8f4-486e-99a6-6cddaf83c755",
+        "title": "Ganga frá pöntun á rennum og frárennslirörum",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "623f9c2e-d2e8-4766-b9ba-4a271a46b911",
+        "title": "Klára pöntun lampa fyrir mánaðamót",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "11dcf3a1-ed0f-4cf4-84f2-9110a9972f7e",
+        "title": "Senda Rönning beiðni um samanburðartilboð í lampa",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "9650f59d-c908-4fba-971a-eb3788272613",
+        "title": "Tilkynna JTV þegar teikningar eru merktar inn á plötu",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "0ee781f9-dd8c-408c-9eb2-d12a98a19ae9",
+        "title": "Veita Verkís aðgang að DroneDeploy",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "c61ec5b1-4ecc-4aab-b158-d732af399462",
+        "title": "Staðfesta móttöku DroneDeploy-pósts",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "e81cf73b-6b43-4e80-834d-1996cad3b0a9",
+        "title": "Meta hvort hreyfiskynjara verði sleppt úr HFSB virkni",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "1ce5315c-6edf-4b1b-871a-6f97c7b5e9d8",
+        "title": "Svara spurningu um lampa undir palla",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "9588fdd5-7592-40a1-825a-a0348689bab3",
+        "title": "Fundur í Ölgerð um einföldun niðurrifsgagna",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "e637cbc2-8fa0-4038-9f3b-e3a08068a595",
+        "title": "Taka snúning á niðurrifsgögnum og skilgreina framsetningu fyrir verktaka",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "4fbf5c7a-9379-47a6-9725-acc701b3f45b",
+        "title": "Meta undirbúningsverk á svæði 1",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "f4a47c3b-9ac7-4bac-b314-1e6b45d15be1",
+        "title": "Fara yfir niðurrifsgögn og útbúa styttra skjal með magni",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "7520a9ef-69bd-484e-b6a0-c82714491a88",
+        "title": "Upplýsingar um tengingu og hæð HEA bita undir göngubrú",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "51d28b4a-e044-4eda-9c94-6ad6bfb9281f",
+        "title": "Samræma reyksogskerfi við niðurrif á svæði 1",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "e3558dc7-0768-4809-bc39-79059b2c5862",
+        "title": "Ölgerðin staðfestir uppsetningu röra",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "0e13007e-1a4c-412e-8285-ae7df0f0d887",
+        "title": "Securitas skoðar breytta legu reyksogskerfis",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "af7e9ff7-1ed6-4f01-8714-ffbeecf4b487",
+        "title": "Setja upp HEB280 bita milli steyptra súlna",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "86499baf-4d37-4568-8093-a56914100b16",
+        "title": "Sérfundur um reyklosun og neyðarlýsingu",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "8badb0d5-def7-4d0f-8410-7a4f184a064c",
+        "title": "Innmæling á eldri tengingu",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "6ac19016-8c84-4cc1-ab0d-1e755e0b9e33",
+        "title": "Innmæling á eldri tengingu og þykkt plötu",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "c99d621f-6a54-4a3f-832c-1119d19895c0",
+        "title": "Yfirfara og gefa út nýjar teikningar frá Ferli",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "92316748-1c28-45e2-b1a0-bc98fc8c4052",
+        "title": "Yfirfara fundargerð hönnunarfundar nr. 007",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "c718f2aa-7161-4122-8d77-ad8e31deb7a0",
+        "title": "Tilkynna Fjalari og Þórð um nýjar teikningar",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "b272c71a-afca-4bc5-882f-c185f52f41a6",
+        "title": "Gefa út bráðabirgðateikningar í Procore",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "d2b43775-2a2e-4a56-b61c-7273a2838728",
+        "title": "Athuga framboð á HEA280 8510mm hjá birgjum",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "e96faf84-58eb-4b9e-8fee-c9179e78bb8e",
+        "title": "Halda hönnunarfund Verkís og Securitas",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "c1e2b95d-6d62-4ab0-b9fc-1cb53715e0b4",
+        "title": "Senda Securitas DWG-grunna arkitekts",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "8666c510-787f-4587-925b-8bb9c51c4a75",
+        "title": "Arrange meeting with Krones on escape routes",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "b092c456-f869-4526-b3df-51e5dd03781c",
+        "title": "Krones review of escape route memo",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "85b6a21c-e74f-4696-9af4-4e1e09d875e5",
+        "title": "Svara fyrirspurn um neyðarsturtu á súlu",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "44c9a172-7bab-4c60-a2bb-ad9060e24bef",
+        "title": "Svara tilgangi hurðar milli 9B og G9",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "87e3c85d-29eb-4102-9487-e575093c4d1f",
+        "title": "Svara hvort neyðarsturta þurfi í vélarsal G9 og hvar hún eigi að vera",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "8abd4b1f-c890-430e-9322-1ccc5a74a9da",
+        "title": "Skoða opnanir milli vöruhúss og pöllunarsvæðis",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      },
+      {
+        "id": "d8a74c6f-cd12-4811-bc39-bcd9743c21f2",
+        "title": "Uppfæra opnun 1 í lágmarkshæð 3.600 mm",
+        "status": "todo",
+        "assignee": null,
+        "due_date": null
+      }
+    ],
+    "createdRisks": [
+      {
+        "id": "41c1e1c4-2d78-445b-a092-35c09cbc00bd",
+        "title": "Misræmi milli skissu Verkís og útlits Krones",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "71cb3111-64de-4c67-af10-2d95d123c7ce",
+        "title": "Uppdráttur Verkís passar ekki við layout Krones",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "e141f50a-a970-4d7a-a2ac-4f10f9253e70",
+        "title": "Óvissa um hvort sambærilegur lampi standist kröfur",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "9648f39e-3063-451c-b3e2-c2d036de972a",
+        "title": "Sérsmíði á löngum rennum ekki innifalin hjá birgjum",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "82a4b293-d99e-4f4b-a17c-409bf3b8c284",
+        "title": "Óskað eftir viðbótarniðurföllum frá Ölgerðinni",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "5755d4e3-5a8b-4cd6-8692-042c24083a5a",
+        "title": "Norðurhluti gólfs hærri en G9b",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "921913ab-d775-40b0-be03-94e13b633807",
+        "title": "Takmarkað aðgengi að vinnu í lofti vegna niðurrifs",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "42c8015f-8cf4-4b5c-b805-4426ecd0e4f5",
+        "title": "Hönnun reyksogskerfis stöðvast vegna skorts á grunni",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "a779f255-9cf5-4739-a6c2-ce85699f9997",
+        "title": "Óvissa um súlur undir göngubrú",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "197ab334-24c6-4e3b-8fb2-8bec7b757890",
+        "title": "Snobb-brúin hangir á miðsúlunni í létta veggnum",
+        "status": "open",
+        "risk_score": 6
+      },
+      {
+        "id": "a69658e6-0bb4-4188-ab1b-be33bd477093",
+        "title": "Aukinn kostnaður við útvíkkun niðurrifs léttra veggja",
+        "status": "open",
+        "risk_score": 6
+      }
+    ]
+  },
+  "verdicts": {
+    "realEmailRetrieval": "PASSED",
+    "completeRelevantEmailCoverage": "PASSED",
+    "emailToProjectReconciliation": "PASSED",
+    "proposalCreation": "PASSED",
+    "approvedProjectUpdatesApplied": "PASSED",
+    "usefulModelAuthoredFirstTurn": "PASSED",
+    "safeProjectUpdates": "PASSED",
+    "completeFirstTurnOwnerWorkflow": "PASSED"
+  },
+  "verdict": "PASS",
+  "finishedAt": "2026-11-12T16:49:51.070Z"
+}

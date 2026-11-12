@@ -827,6 +827,8 @@ fn main() {
             commands::atlas_proposal_mark_applied,
             commands::atlas_proposal_mark_failed,
             commands::atlas_proposal_deny,
+            commands::atlas_proposal_defer,
+            commands::atlas_proposal_restore,
             commands::atlas_proposal_expire,
             commands::atlas_proposal_expire_for_commitment,
             // B3 v1 — meeting-proposal storage (P-8a) and pending-source

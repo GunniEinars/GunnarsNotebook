@@ -205,13 +205,15 @@ describe('the result is citable and honest', () => {
     expect(res.content).toContain('Nothing was changed.');
   });
 
-  it('does NOT sweep the mailbox when no criterion could narrow it', async () => {
+  it('a resolved project narrows the mailbox walk by its own number/name', async () => {
     rows = [];
     const res = await run({ projectId: PROJECT });
-    // A bare project filter is not a search — reading the whole mailbox is what
-    // the release forbids. It says so instead of walking.
-    expect(providerCalls).toHaveLength(0);
-    expect(res.content).toContain('mailbox was not searched');
+    // The project IS a criterion. The walk is narrowed by its project number and
+    // distinctive name words — not a blind whole-mailbox sweep — and the result
+    // reports the coverage it achieved.
+    expect(providerCalls.length).toBeGreaterThan(0);
+    expect(String(providerCalls[0]?.searchText ?? '')).toMatch(/menningarhús|skagafirði/i);
+    expect(res.content).not.toContain('mailbox was not searched');
     expect(res.content).toContain('Nothing was changed.');
   });
 

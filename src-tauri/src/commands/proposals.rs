@@ -29,7 +29,8 @@ use tauri::command;
 use crate::database;
 
 /// `pending` → `approved` → `applied` | `failed`; or `pending` → `denied` |
-/// `expired`. Every transition is a compare-and-swap in SQL (see the commands
+/// `expired`; or `pending` ⇄ `deferred` (a review snooze, never a decision).
+/// Every transition is a compare-and-swap in SQL (see the commands
 /// below), so a double-click, a reload or a retried callback cannot apply one
 /// proposal twice. The vocabulary lives in the SQL clauses rather than a const
 /// nothing reads.
@@ -522,6 +523,37 @@ pub fn atlas_proposal_deny(id: String) -> Result<bool, String> {
     Ok(rows > 0)
 }
 
+/// DEFER a pending proposal without deciding it.
+///
+/// A review of tens of proposed updates needs a third outcome beside approve and
+/// reject: "not now". It is deliberately NOT a decision — `deferred` is not
+/// terminal, it applies nothing, and [`atlas_proposal_restore`] returns it to the
+/// same pending queue. The status vocabulary is free text in the existing column,
+/// so this needs no migration and no second store.
+#[command]
+pub fn atlas_proposal_defer(id: String) -> Result<bool, String> {
+    // Meeting proposals have their own claim/lease lifecycle; the generic
+    // surface must not move one out from under its owner.
+    let rows = database::execute(
+        "UPDATE atlas_action_proposals SET status = 'deferred' WHERE id = ?1 AND status = 'pending' AND source_kind <> 'meeting'",
+        &[&id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
+/// Return a DEFERRED proposal to the pending queue. Never resurrects a denied,
+/// applied, failed or expired proposal: those are decisions, not a snooze.
+#[command]
+pub fn atlas_proposal_restore(id: String) -> Result<bool, String> {
+    let rows = database::execute(
+        "UPDATE atlas_action_proposals SET status = 'pending' WHERE id = ?1 AND status = 'deferred' AND source_kind <> 'meeting'",
+        &[&id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
 /// Expire every still-actionable proposal belonging to one commitment.
 ///
 /// State-based expiry, never a timer: a proposal stops being actionable when the
@@ -821,5 +853,61 @@ mod tests {
         )
         .unwrap();
         assert!(other.is_empty());
+    }
+
+    /// A review snooze is reversible, applies nothing, and is not a decision.
+    #[test]
+    fn defer_and_restore_are_a_reversible_snooze() {
+        init_test_db("defer");
+        database::execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1', 'Project p1', 'active', 1, 1)",
+            &[],
+        )
+        .expect("insert project");
+        let p = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_defer",
+            "projectId": "p1",
+            "actionType": "create_task",
+            "toolName": "create_task",
+            "toolArgs": { "title": "Fresta þessu" },
+            "evidenceText": "\"fresta þessu\"",
+        }))
+        .unwrap();
+
+        assert!(atlas_proposal_defer(p.id.clone()).unwrap());
+        assert_eq!(atlas_proposal_get(p.id.clone()).unwrap().unwrap().status, "deferred");
+        // Repeating the snooze is a no-op, not a second state.
+        assert!(!atlas_proposal_defer(p.id.clone()).unwrap());
+        // It is not terminal: restore returns the SAME proposal to pending.
+        assert!(atlas_proposal_restore(p.id.clone()).unwrap());
+        assert_eq!(atlas_proposal_get(p.id.clone()).unwrap().unwrap().status, "pending");
+        assert!(!atlas_proposal_restore(p.id.clone()).unwrap());
+    }
+
+    /// Rejection is a decision; a deferred-only restore must never resurrect it.
+    #[test]
+    fn a_denied_proposal_cannot_be_deferred_or_restored() {
+        init_test_db("defer_denied");
+        database::execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1', 'Project p1', 'active', 1, 1)",
+            &[],
+        )
+        .expect("insert project");
+        let p = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_denied",
+            "projectId": "p1",
+            "actionType": "create_task",
+            "toolName": "create_task",
+            "toolArgs": { "title": "Hafna þessu" },
+            "evidenceText": "\"hafna þessu\"",
+        }))
+        .unwrap();
+
+        assert!(atlas_proposal_deny(p.id.clone()).unwrap());
+        assert!(!atlas_proposal_defer(p.id.clone()).unwrap());
+        assert!(!atlas_proposal_restore(p.id.clone()).unwrap());
+        assert_eq!(atlas_proposal_get(p.id.clone()).unwrap().unwrap().status, "denied");
     }
 }

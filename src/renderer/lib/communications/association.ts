@@ -81,7 +81,12 @@ export interface AssociationInput {
  * holding the reference is exactly the ambiguity §10 is about, and that case is
  * still refused below.
  */
-const PROJECT_IDENTIFICATION_SOURCES: readonly AssociationSource[] = ['thread', 'number', 'name'];
+const PROJECT_IDENTIFICATION_SOURCES: readonly AssociationSource[] = [
+  'thread',
+  'number',
+  'name',
+  'participant',
+];
 
 function toCandidate(c: ProjectTextCandidate): AssociationCandidate {
   return { projectId: c.projectId, projectName: c.projectName, matchedOn: c.matchedOn, source: c.tier };
@@ -272,6 +277,12 @@ const ASSOCIATION_SIGNAL_STRENGTH: Record<AssociationSource, number> = {
   thread: 5,
   number: 10,
   name: 20,
+  // A participant is the project's OWN client/consultant/supplier, derived from
+  // its canonical contacts and observed correspondence. It identifies the
+  // project (which is why it sits with `name`, not with `contact`), but a little
+  // below the project's own name. Two projects claiming the same participant is
+  // two candidates and a question, never a silent choice.
+  participant: 22,
   // `entity` sits BELOW every way a message can identify its own PROJECT, and
   // that placement is load-bearing rather than cosmetic.
   //

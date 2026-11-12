@@ -492,10 +492,15 @@ describe('coverage is reported, never inferred', () => {
     expect(renderSearchOutcome(outcome, { person: 'Guðrún Óþekkt', topic: 'eitthvað-ólíkt' })).not.toContain('complete result');
   });
 
-  it('does not sweep the mailbox when no criterion could narrow it', async () => {
+  it('a resolved project IS the criterion — the mailbox is walked for it', async () => {
+    // The live G9 failure: "read the last three weeks of mail for G9" resolved
+    // the project, then produced no provider pass at all and reported that no
+    // criterion could narrow a mailbox read. The project's own number/name words
+    // now do narrow it; the walk is still bounded and its coverage reported.
     const outcome = await search({ projectId: PROJECT_ID });
-    expect(providerCalls).toHaveLength(0);
-    expect(outcome.coverage.incompleteReason).toBe('');
+    expect(providerCalls.length).toBeGreaterThan(0);
+    expect(String(providerCalls[0]?.searchText ?? '')).toMatch(/25150001|menningarhús|skagafirði/i);
+    expect(outcome.coverage.providerRead).toBe(true);
   });
 });
 
