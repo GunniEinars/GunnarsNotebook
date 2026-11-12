@@ -271,6 +271,15 @@ export async function gatherProjectOverview(
       sources: reviewBundle.sources,
       notebooks: reviewBundle.notebooks,
       coverageSources: reviewBundle.coverageSources,
+      ...(reviewBundle.latestMeetingDocument
+        ? { latestMeetingDocument: reviewBundle.latestMeetingDocument }
+        : {}),
+      ...(reviewBundle.meetingDocumentsNotInRegister
+        ? { meetingDocumentsNotInRegister: reviewBundle.meetingDocumentsNotInRegister }
+        : {}),
+      ...(reviewBundle.newestRegisterMeetingDateIso
+        ? { newestRegisterMeetingDateIso: reviewBundle.newestRegisterMeetingDateIso }
+        : {}),
     },
   };
 }

@@ -39,7 +39,16 @@ export const REVIEW_ANALYSIS_MAX_TOKENS = 1200;
  */
 export const PROJECT_ANALYSIS_MAX_TOKENS = 2600;
 export const MAX_REVIEW_STATEMENTS = 12;
-export const MAX_PROJECT_ANALYSIS_STATEMENTS = 18;
+/**
+ * The owner's brief: a default visible analysis is ~800–1,200 Icelandic words
+ * unless more detail was asked for. A statement cap and a per-statement cap are
+ * the deterministic half of that contract; the full register inventory is
+ * rendered in collapsed diagnostics, not in the answer. Twelve statements at
+ * this length plus the short summary stays inside the brief while still leaving
+ * room for the five questions, the gaps and the uncertainties.
+ */
+export const MAX_PROJECT_ANALYSIS_STATEMENTS = 12;
+export const MAX_PROJECT_ANALYSIS_STATEMENT_CHARS = 380;
 const MAX_STATEMENT_CHARS = 400;
 
 export type ReviewAnalysisMode = 'review' | 'analysis';
@@ -89,7 +98,31 @@ export interface ReviewAnalysisInput {
     notebookId: string;
     notebookName: string;
     excerpt: string;
+    /** True when the document's own text/name names this project. */
+    projectSpecific?: boolean;
   }>;
+  /**
+   * The newest meeting DOCUMENT found in the linked Notebooks. The meeting
+   * REGISTER can lag behind the document library (by several weeks on the live
+   * G9 project); the model must be told both dates instead of treating the
+   * register's newest row as the project's newest minutes.
+   */
+  latestMeetingDocument?: {
+    id: string;
+    label: string;
+    notebookName: string;
+    dateIso: string;
+    excerpt: string;
+  };
+  /** Meeting documents in linked Notebooks with no matching register row. */
+  meetingDocumentsNotInRegister?: Array<{
+    id: string;
+    label: string;
+    notebookName: string;
+    dateIso: string;
+  }>;
+  /** The register's own newest meeting date, so the packet can state the gap. */
+  newestRegisterMeetingDateIso?: string;
   /**
    * A broad project analysis asks for a professional written assessment; a
    * review asks for an interpretation of recorded meeting actions. The prompt
@@ -138,6 +171,21 @@ function clampText(value: string, max = MAX_STATEMENT_CHARS): string {
   return chars.length <= max ? collapsed : `${chars.slice(0, max).join('')}…`;
 }
 
+/**
+ * Cut a statement at a WORD boundary. A hard character cut produced
+ * "…ekki sé staðfest í verkefnask…" in the live G9 answer: true, but it reads
+ * as a broken sentence and hides the word that carries the meaning.
+ */
+function clampStatementText(value: string, max: number): string {
+  const collapsed = String(value ?? '').replace(/\s+/gu, ' ').trim();
+  const chars = Array.from(collapsed);
+  if (chars.length <= max) return collapsed;
+  const slice = chars.slice(0, max).join('');
+  const boundary = Math.max(slice.lastIndexOf(' '), slice.lastIndexOf('\n'));
+  const cut = boundary > Math.floor(max * 0.6) ? slice.slice(0, boundary) : slice;
+  return `${cut.trimEnd()}…`;
+}
+
 function describeTimestamp(ms: number): string {
   const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   return `${weekdays[new Date(ms).getDay()]} ${formatDate(ms)}`;
@@ -153,6 +201,36 @@ export function buildReviewAnalysisPacket(input: ReviewAnalysisInput, now = Date
       deterministic_facts: input.factsDigest,
       selected_evidence: input.evidenceText,
       linked_notebooks: input.notebooks ?? [],
+      // Application-selected coverage: one real, readable document per linked
+      // folder. It is shown to the MODEL too, not only appended to the answer.
+      // The live G9 answer claimed four folders "were not shown" while the app
+      // was naming one document from each in the visible coverage block, because
+      // the packet carried the folder counts and not the selected documents.
+      coverage_sources: (input.coverageSources ?? []).map((source) => ({
+        id: source.id,
+        notebook: source.notebookName,
+        label: clampText(source.label, 160),
+        excerpt: clampText(source.excerpt, 280),
+        relevance: source.projectSpecific === false ? 'linked_notebook_only' : 'project_specific',
+      })),
+      latest_meeting_document: input.latestMeetingDocument
+        ? {
+            id: input.latestMeetingDocument.id,
+            notebook: input.latestMeetingDocument.notebookName,
+            label: clampText(input.latestMeetingDocument.label, 160),
+            date: input.latestMeetingDocument.dateIso,
+            excerpt: clampText(input.latestMeetingDocument.excerpt, 1200),
+          }
+        : null,
+      newest_register_meeting_date: input.newestRegisterMeetingDateIso ?? null,
+      meeting_documents_not_in_register: (input.meetingDocumentsNotInRegister ?? []).map(
+        (doc) => ({
+          id: doc.id,
+          notebook: doc.notebookName,
+          label: clampText(doc.label, 160),
+          date: doc.dateIso,
+        })
+      ),
       allowed_source_ids: input.sources.map((source) => ({
         id: source.id,
         type: source.type,
@@ -253,14 +331,49 @@ WHAT THE ANSWER MUST COVER
 4. Contradictions, gaps or uncertainty that a person must verify.
 5. Recommended next actions for the project manager.
 
+BE CONCISE — THE FULL REGISTER IS AN APPENDIX, NOT THE ANSWER
+- The user asked for a professional, concise status assessment. Aim for roughly
+  800–1,200 words in the whole visible answer. Do not restate the register
+  inventory, every task, every meeting action or the app's evidence listing; the
+  application shows that separately and in full.
+- Prefer the FIVE most important priorities. Do not expand a list just because
+  more rows exist. A short, prioritised answer is better than a complete one.
+- A long register dump is a failure even when every line is true.
+
+MEETING REGISTER vs MEETING DOCUMENTS — STATE THE GAP
+- The packet carries both newest_register_meeting_date and latest_meeting_document.
+  When the document is newer than the register, say so
+  explicitly: the register is incomplete, and the newest document is the source
+  for the newest status. Never present the register's newest meeting as the
+  project's newest meeting when a newer document is listed.
+- Cite latest_meeting_document when you use it. A document that is newer than
+  every register row is a material finding, not a footnote.
+- meeting_documents_not_in_register is the EXACT list and count of meeting
+  documents with no register row. Use that number and those meeting numbers; do
+  not write "four meetings (005, 006, 007)" or any other inconsistent list.
+- A recurring schedule ("weekly", "through December") is a PLAN. Do not say
+  meetings "have been held" on dates after the newest meeting document.
+
 SEPARATE THE THREE THINGS, ALWAYS
 - supported_fact: something the deterministic facts or the selected evidence
   actually states. Cite it.
 - possible_issue: a gap, risk or implication a person should examine. It is not
   an established fact.
-- uncertainty: what cannot be decided from the evidence, and why.
+- uncertainty: what the evidence cannot decide, and why.
 - suggested_follow_up: a recommended next action. It is a SUGGESTION only; you
   are not performing it and nothing will be created.
+
+SOURCE HONESTY — A LINKED FOLDER IS NOT AUTOMATICALLY THIS PROJECT'S EVIDENCE
+- A linked Notebook may contain ANOTHER project's material, or a generic
+  reference/guidance pack. A document whose own text does not name this project
+  is linked_notebook_only: use it only to show that the folder was opened, and
+  never present it as a fact about this project.
+- A generic process/guidance document (rules, methods, templates, checklists) is
+  reference material. It can explain what SHOULD be recorded; it is never proof
+  that the project has or lacks a task, approval or decision.
+- If a document was selected by the application, do not claim it was not shown.
+  If you did not use it, say it was available but not material to the finding.
+
 
 RULES THAT ARE NOT NEGOTIABLE
 1. Cite ONLY ids that appear in allowed_source_ids, copied exactly. Never invent
@@ -277,6 +390,9 @@ RULES THAT ARE NOT NEGOTIABLE
    repeat as support may be downgraded to interpretation.
 6. A meeting action with no matching task is a CANDIDATE, never proof that a
    task is missing. A document that was not read is UNKNOWN, never empty.
+   Never turn a reconciliation count into "N tasks are missing". Say
+   "N candidates for review" and state that an action may be represented
+   without an explicit link. Absence of a stored link is not absence of work.
 7. If the evidence is insufficient for a section, say so under "uncertainty"
    rather than guessing.
 8. At most ${MAX_PROJECT_ANALYSIS_STATEMENTS} statements. An empty list is better
@@ -288,6 +404,13 @@ RULES THAT ARE NOT NEGOTIABLE
    documents come from MORE THAN ONE folder, cite at least one document from
    each represented folder. If no document was selected, say so under
    "uncertainty"; never imply that a document you were not shown was read.
+11. Do NOT group different scopes under one verb. "Demolition" and "openings"
+   are different scopes in this project's own records; read each row's title and
+   description and state what that row says. Do not merge two rows into a
+   category the records do not use.
+12. Never call a generic reference document a project commitment. A rule,
+   method or template describes what should be done; it is not evidence that
+   this project has done it or failed to do it.
 
 The statements are shown to the user under an "AI INTERPRETATION" heading and
 kept separate from the application's deterministic facts. Write them so that is
@@ -337,6 +460,13 @@ function assertsCompletedChange(text: string): boolean {
  */
 const ASSERTS_DATE_OR_APPROVAL =
   /\b(?:approved|approval|signed\s+off|deadline|due\s+(?:on|by)|must\s+be\s+(?:done|completed)\s+by)\b|(?<!\p{L})(?:samþykkt\p{L}*|samþykki|skiladag\p{L}*|skilafrest\p{L}*|frest\p{L}*|lokafrest\p{L}*|verður\s+að\s+vera\s+(?:lokið|klárað))(?!\p{L})/iu;
+
+/**
+ * Words that turn a reconciliation count into a claim of absence. A count plus
+ * one of these is a candidate for review, never a proven missing task.
+ */
+const RECONCILIATION_ABSENCE =
+  /\b(?:missing|unrecorded|not\s+recorded|no\s+matching\s+task|without\s+a\s+task)\b|(?<!\p{L})(?:vantar|vanti|óskráð\p{L}*|oskrad\p{L}*|ekki\s+skráð\p{L}*|enginn\s+verkþátt\p{L}*|án\s+verkþátt\p{L}*)(?!\p{L})/iu;
 
 function normaliseKind(value: string): ReviewStatementKind | null {
   const text = String(value ?? '').trim().toLowerCase();
@@ -420,10 +550,11 @@ export interface ValidationResult {
 export function validateReviewInterpretation(
   raw: unknown,
   sources: ReviewAnalysisSource[],
-  options: { maxStatements?: number; maxSummaryChars?: number } = {}
+  options: { maxStatements?: number; maxSummaryChars?: number; maxStatementChars?: number } = {}
 ): ValidationResult {
   const maxStatements = options.maxStatements ?? MAX_REVIEW_STATEMENTS;
   const maxSummaryChars = options.maxSummaryChars ?? 400;
+  const maxStatementChars = options.maxStatementChars ?? MAX_STATEMENT_CHARS;
   const parsed = analysisSchema.safeParse(raw);
   if (!parsed.success) {
     return { interpretation: { summary: '', statements: [], withheld: 0, rejectedCitations: 0 } };
@@ -434,8 +565,8 @@ export function validateReviewInterpretation(
   let rejectedCitations = 0;
 
   for (const candidate of parsed.data.statements ?? []) {
-    const text = clampText(candidate.text);
-    const kind = normaliseKind(candidate.kind);
+    const text = clampStatementText(candidate.text, maxStatementChars);
+    let kind = normaliseKind(candidate.kind);
     if (!text || !kind) {
       withheld += 1;
       continue;
@@ -443,6 +574,14 @@ export function validateReviewInterpretation(
     if (assertsCompletedChange(text)) {
       withheld += 1;
       continue;
+    }
+    // A reconciliation is a MATCHING HYPOTHESIS, not proof of absence. The
+    // live G9 answer turned "24 candidates for review" into "24 missing tasks"
+    // in its summary and its first finding. Any supported fact that asserts
+    // something is missing while carrying a count is downgraded to what it
+    // actually is: a possible issue for a person to check.
+    if (kind === 'supported_fact' && RECONCILIATION_ABSENCE.test(text) && /\d/.test(text)) {
+      kind = 'possible_issue';
     }
     const citations: ReviewStatement['citations'] = [];
     let hadCitation = false;
@@ -546,6 +685,7 @@ export async function analyzeProjectReview(
     const validationOptions = {
       maxStatements: isAnalysis ? MAX_PROJECT_ANALYSIS_STATEMENTS : MAX_REVIEW_STATEMENTS,
       maxSummaryChars: isAnalysis ? 700 : 400,
+      maxStatementChars: isAnalysis ? MAX_PROJECT_ANALYSIS_STATEMENT_CHARS : MAX_STATEMENT_CHARS,
     };
     const requestAttempt = async (useTools: boolean) => {
       const response = await cloud.chat(
@@ -693,19 +833,45 @@ export function renderReviewInterpretation(
   if (interpretation.summary) {
     out.push(`${is ? 'Samantekt' : 'Summary'}: ${interpretation.summary}`);
   }
+  if (isAnalysis) {
+    // App-authored, not model-authored: the reconciliation totals are a matching
+    // HYPOTHESIS. The live G9 answer used them as proof of missing work, so the
+    // caveat is stated once, immediately under the summary, in every analysis.
+    out.push(
+      is
+        ? 'Athugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.'
+        : 'Note: reconciliation counts between meeting actions and tasks are hypotheses computed by the application — not proof that a task is missing or a decision was lost.'
+    );
+  }
+  // Compact citations: the full label and id appear ONCE in the source key, not
+  // after every statement. The previous format repeated a full meeting title and
+  // a 36-character id per assertion, which is most of why a 12-statement answer
+  // ran to 33,000 characters. `[id:…]` remains intact in the key, so the
+  // existing source-navigation contract is preserved.
+  const citationOrder = new Map<string, number>();
+  const citationKey: Array<{ n: number; type: string; label: string; id: string }> = [];
+  const citationMark = (statement: ReviewStatement): string => {
+    if (statement.citations.length === 0) {
+      return is ? ' (engin heimild tilgreind)' : ' (no source cited)';
+    }
+    const marks = statement.citations.map((citation) => {
+      let n = citationOrder.get(citation.id);
+      if (!n) {
+        n = citationOrder.size + 1;
+        citationOrder.set(citation.id, n);
+        citationKey.push({ n, type: citation.type, label: citation.label, id: citation.id });
+      }
+      return `[${n}]`;
+    });
+    return ` ${marks.join(' ')}`;
+  };
   const section = (kind: ReviewStatementKind, title: string, note: string) => {
     const items = interpretation.statements.filter((statement) => statement.kind === kind);
     if (items.length === 0) return;
     out.push('');
     out.push(`${title} — ${note}`);
     for (const statement of items) {
-      const cites = statement.citations.length
-        ? ` ${statement.citations
-            .map((citation) => `[${citation.type}] "${citation.label || citation.id}" [id:${citation.id}]`)
-            .join(' ')}`
-        : is
-          ? ' (engin heimild tilgreind)'
-          : ' (no source cited)';
+      const cites = citationMark(statement);
       const certainty = is
         ? ` (vissa: ${certaintyLabel(statement.certainty)}${
             statement.downgraded ? '; dagsetningar-/samþykkisfullyrðing birt sem túlkun' : ''
@@ -736,6 +902,15 @@ export function renderReviewInterpretation(
     is ? 'TILLÖGUR AÐ NÆSTU SKREFUM' : 'SUGGESTED FOLLOW-UPS',
     is ? 'aðeins tillögur — engu var stofnað eða breytt' : 'suggestions only — nothing was created or changed'
   );
+  if (citationKey.length > 0) {
+    out.push('');
+    out.push(is ? 'Heimildir' : 'Sources');
+    for (const citation of citationKey) {
+      out.push(
+        `[${citation.n}] ${citation.type} "${citation.label || citation.id}" [id:${citation.id}]`
+      );
+    }
+  }
   if (interpretation.statements.length === 0) {
     out.push(
       is

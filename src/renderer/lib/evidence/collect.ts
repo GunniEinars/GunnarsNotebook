@@ -48,6 +48,8 @@ import type {
 
 export interface CollectEvidenceInput {
   projectId: string;
+  /** The project's own name; used only for linked-document relevance. */
+  projectName?: string;
   profile: EvidenceProfile;
   requestText: string;
   explicitTargets: EvidenceTarget[];
@@ -104,6 +106,35 @@ export const COLLECT_CAPS = {
   attachmentChunksCloud: 240,
   attachmentChunksLocal: 80,
 } as const;
+
+/**
+ * Does a document's own name/text name THIS project?
+ *
+ * A linked Notebook is a FOLDER LINK, not a provenance guarantee: the live G9
+ * project has a linked "M-Hús Notebook" whose documents belong to Menningarhús.
+ * Treating every linked document as project evidence (the previous behaviour)
+ * put another project's cost estimate into a G9 analysis. This is a bounded,
+ * deterministic name match — not a content classifier and not an authority
+ * decision. A document that does not name the project is still readable
+ * coverage, but it is not presented as a fact about the project.
+ */
+function documentNamesProject(
+  projectName: string | undefined,
+  label: string,
+  text: string
+): boolean {
+  if (!projectName) return true;
+  const tokens = projectName
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token.length >= 2);
+  if (tokens.length === 0) return true;
+  const haystack = `${label} ${text}`.toLowerCase();
+  return tokens.some((token) => {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(haystack);
+  });
+}
 
 /** One attachment chunk's rendered text is clipped to this before ranking. */
 const ATTACHMENT_CANDIDATE_CLIP = 600;
@@ -1024,8 +1055,11 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
         // product" is enough to call it PROJECT EVIDENCE for a read-only
         // analysis. The artifact provenance path keeps its original fail-closed
         // classification: this stamp is analysis-only and never persisted.
+        const projectSpecific =
+          !broadAnalysis || documentNamesProject(input.projectName, name, body);
         const projectLinkedSource =
           broadAnalysis &&
+          projectSpecific &&
           !baseClassification.generated &&
           !baseClassification.artifactId &&
           baseClassification.sourceClass === 'unknown';
@@ -1046,13 +1080,19 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
         seenDocumentIds.add(docId);
         documentCandidates += 1;
         perNotebook += 1;
+        const projectOnly = broadAnalysis && !projectSpecific;
         candidates.push({
           id: docId,
           sourceType: 'document',
           // A broad ANALYSIS labels the owning linked Notebook with the document,
           // so the model can tell that the project has SEVERAL folders and cite
           // across them instead of treating one folder as the whole library.
-          title: broadAnalysis && kbName ? `${name} — ${kbName}` : name,
+          title:
+            broadAnalysis && kbName
+              ? projectOnly
+                ? `${name} — ${kbName} (linked folder; does not name this project)`
+                : `${name} — ${kbName}`
+              : name,
           status: String(doc.docType ?? ''),
           timestamp: Number(doc.createdAt ?? 0) || null,
           updatedAt: Number(doc.updatedAt ?? 0) || null,
@@ -1064,15 +1104,22 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           currentness: classification.currentness,
           modality: classification.modality,
           modelGenerated: classification.modelGenerated,
-          materiality: text ? 12 : 0,
+          materiality: text ? (projectOnly ? 2 : 12) : 0,
           open: false,
+          ...(projectOnly
+            ? {
+                note: 'linked Notebook coverage only; the document does not name this project and is not project evidence',
+              }
+            : {}),
           // A document is a revision source only when the CANONICAL classifier
           // says so: `classification.manifestEligible` grants provenance to
           // application_state / project_evidence / reference_material /
           // work_product and denies it to model_narrative, conversation and
           // UNKNOWN. It is not re-derived here — `Boolean(text)` only adds the
-          // "it must have rendered an excerpt" condition on top.
-          manifestEligible: Boolean(text) && classification.manifestEligible,
+          // "it must have rendered an excerpt" condition on top. A linked
+          // document that does not name the project is coverage only.
+          manifestEligible:
+            !projectOnly && Boolean(text) && classification.manifestEligible,
           raw: doc,
         });
       }

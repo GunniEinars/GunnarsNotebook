@@ -174,6 +174,7 @@ function resolveCitation(id) {
       ['project_risks', 'risk', 'title'],
       ['rfis', 'rfi', 'subject'],
       ['meeting_minutes', 'meeting', 'title'],
+      ['notes', 'note', 'title'],
       ['knowledge_base_documents', 'document', 'name'],
       ['artifacts', 'artifact', 'title'],
     ]) {

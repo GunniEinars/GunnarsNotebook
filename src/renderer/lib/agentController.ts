@@ -3582,11 +3582,12 @@ export class AgentController {
         }
       }
 
-      // A broad ANALYSIS is a written assessment, not a data appendix. Put the
-      // professional synthesis FIRST and keep the deterministic evidence base
-      // below it as the auditable appendix. A model can never replace a fact:
-      // every statement is citation-checked, and the register roll-up is
-      // rendered independently underneath.
+      // A broad ANALYSIS is a written assessment, not a data appendix. The
+      // professional synthesis is the VISIBLE answer; the deterministic register
+      // roll-up stays in the tool result (the collapsed diagnostics) rather than
+      // being appended to the bubble. Measured live 2026-11-11: the owner asked
+      // for a concise analysis and received 33,671 characters because the whole
+      // evidence base was inlined under a synthesis that already said it.
       if (isProjectAnalysis && analysisInterpretationText) {
         // App-authored source coverage. The model may name a document, but the
         // application is the one that knows how many linked Notebook folders
@@ -3597,9 +3598,15 @@ export class AgentController {
           const heading = analysisLanguageIs
             ? '### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)'
             : '### SOURCES FROM THE LINKED NOTEBOOKS (application-selected and read)';
-          const lines = coverageSources.map(
-            (source) => `- ${source.notebookName}: "${source.label}" [id:${source.id}]`
-          );
+          const lines = coverageSources.map((source) => {
+            const relevance =
+              source.projectSpecific === false
+                ? analysisLanguageIs
+                  ? ' (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)'
+                  : ' (linked folder; the document does not name the project — coverage only)'
+                : '';
+            return `- ${source.notebookName}: "${source.label}" [id:${source.id}]${relevance}`;
+          });
           analysisInterpretationText = `${analysisInterpretationText.trimEnd()}\n\n${heading}\n${lines.join('\n')}`;
         } else if (notebookCoverage.length > 0) {
           const names = notebookCoverage.map((notebook) => notebook.name).join(', ');
@@ -3611,10 +3618,18 @@ export class AgentController {
             : `Sources: ${notebookCoverage.length} linked Notebook folders were discovered — ${names}. ${documentSources} document(s) with a usable excerpt were in the selected evidence.`;
           analysisInterpretationText = `${analysisInterpretationText.trimEnd()}\n\n${coverageLine}`;
         }
-        const evidenceHeading = analysisLanguageIs
-          ? 'STAÐREYNDAGRUNNUR FORRITSINS — reiknað úr verkefnaskrám og völdum heimildum (AÐEINS LESIÐ)'
-          : 'APPLICATION FACTS — computed from the project registers and selected evidence (READ-ONLY)';
-        finalContent = `${analysisInterpretationText}\n\n---\n\n## ${evidenceHeading}\n\n${overviewResult.content}`;
+        const appendixNote = analysisLanguageIs
+          ? 'Staðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.'
+          : 'The application evidence base (computed from the project registers and selected sources, read-only) is available in the `get_project_overview` result below. It is not repeated in this answer.';
+        const meetingDoc = reviewAnalysisPacket?.latestMeetingDocument;
+        const registerDate = reviewAnalysisPacket?.newestRegisterMeetingDateIso;
+        if (meetingDoc && (!registerDate || meetingDoc.dateIso > registerDate)) {
+          const meetingNote = analysisLanguageIs
+            ? `ATHUGIÐ: nýjasta fundargerðarskjal í tengdum Notebook-möppum er ${meetingDoc.dateIso} — "${meetingDoc.label}" (${meetingDoc.notebookName}) [id:${meetingDoc.id}] — en nýjasta færsla í fundargerðaskránni er ${registerDate ?? 'óþekkt'}. Fundargerðaskráin er því ekki tæmandi; skjalið er nýrri heimild og skal ekki líta á skrána sem nýjustu stöðu.`
+            : `NOTE: the newest meeting document in the linked Notebooks is ${meetingDoc.dateIso} — "${meetingDoc.label}" (${meetingDoc.notebookName}) [id:${meetingDoc.id}] — while the newest meeting REGISTER row is ${registerDate ?? 'unknown'}. The register is therefore incomplete; the document is the newer source and the register must not be presented as the newest status.`;
+          analysisInterpretationText = `${analysisInterpretationText.trimEnd()}\n\n${meetingNote}`;
+        }
+        finalContent = `${analysisInterpretationText.trimEnd()}\n\n---\n\n${appendixNote}`;
       }
 
       const response: AgentResponse = {

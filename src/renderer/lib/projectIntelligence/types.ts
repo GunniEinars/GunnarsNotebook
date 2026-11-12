@@ -799,6 +799,21 @@ export interface ProjectOverview {
       notebookId: string;
       notebookName: string;
       excerpt: string;
+      projectSpecific?: boolean;
     }>;
+    latestMeetingDocument?: {
+      id: string;
+      label: string;
+      notebookName: string;
+      dateIso: string;
+      excerpt: string;
+    };
+    meetingDocumentsNotInRegister?: Array<{
+      id: string;
+      label: string;
+      notebookName: string;
+      dateIso: string;
+    }>;
+    newestRegisterMeetingDateIso?: string;
   };
 }

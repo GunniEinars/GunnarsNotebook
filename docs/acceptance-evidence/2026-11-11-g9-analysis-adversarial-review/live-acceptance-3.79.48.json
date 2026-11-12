@@ -1,0 +1,951 @@
+{
+  "kind": "one-atlas-project-analysis-uat",
+  "startedAt": "2026-11-12T00:04:36.047Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_project_analysis_35748_1794441876047",
+  "project": "64517cf7-c161-4300-b131-af1733ba92c4",
+  "request": "Atlas, farðu ítarlega yfir verkefnið G9 - Ölgerðin.\n\nSkoðaðu núverandi verkefnaskráningu, opin verkefni, áhættur, nýjustu fundargerðir og skjöl í öllum Notebook-möppum sem tengjast verkefninu.\n\nÉg vil fá faglegt og hnitmiðað stöðumat:\n\n1. Hver er raunveruleg staða verkefnisins?\n2. Hvaða atriði eru mikilvægust að leysa næst?\n3. Eru upplýsingar í skjölunum sem vantar í núverandi verkefnaskráningu?\n4. Eru mótsagnir eða óvissa sem ég þarf að skoða?\n5. Hverju myndir þú mæla með að ég geri næst sem verkefnastjóri?\n\nVísaðu í tiltekin skjöl og fundargerðir fyrir mikilvægar niðurstöður. Greindu skýrt á milli staðfestra upplýsinga, ályktana og þess sem þú getur ekki staðfest.\n\nEkki breyta neinum verkefnagögnum, stofna verkefni eða búa til skrár ennþá. Þetta er eingöngu yfirferð.",
+  "turns": [
+    {
+      "surface": "project-page",
+      "query": "Atlas, farðu ítarlega yfir verkefnið G9 - Ölgerðin.\n\nSkoðaðu núverandi verkefnaskráningu, opin verkefni, áhættur, nýjustu fundargerðir og skjöl í öllum Notebook-möppum sem tengjast verkefninu.\n\nÉg vil fá faglegt og hnitmiðað stöðumat:\n\n1. Hver er raunveruleg staða verkefnisins?\n2. Hvaða atriði eru mikilvægust að leysa næst?\n3. Eru upplýsingar í skjölunum sem vantar í núverandi verkefnaskráningu?\n4. Eru mótsagnir eða óvissa sem ég þarf að skoða?\n5. Hverju myndir þú mæla með að ég geri næst sem verkefnastjóri?\n\nVísaðu í tiltekin skjöl og fundargerðir fyrir mikilvægar niðurstöður. Greindu skýrt á milli staðfestra upplýsinga, ályktana og þess sem þú getur ekki staðfest.\n\nEkki breyta neinum verkefnagögnum, stofna verkefni eða búa til skrár ennþá. Þetta er eingöngu yfirferð.",
+      "conversationId": "default-main-chat::64517cf7-c161-4300-b131-af1733ba92c4",
+      "answer": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á hönnunar- og undirbúningsstigi framkvæmda: niðurrif á veggjum og tækjabúnaði er hafið og áætlað til loka desember 2026, en hönnunarforsendur (flóttaleiðir, burðarvirki, brunahólfun, lagnir) eru enn að skýrast. Fundaskráningarkerfið er ekki í takt við raunverulega fundi — nýjasta fundargerðin í skránni er frá 13.10.2026 en nýjasta fundargerðarskjalið er nr. 007 frá 03.11.2026. Engin af 79 skráðum aðgerðum fundargerða er tengd verkefni í verkefnaskrá, sem er verulegur skráningargalli. Áhersla næstu daga ætti að vera á að loka hönnunarforsendum við Krones/BRU og tryggja að niðurrif og burðarvirki fylgist að.\nAthugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Nýjasta fundargerðarskjal í tengdum möppum er „G9 - Hönnunarfundur - nr 007 - 20261103“ frá 03.11.2026, en nýjasta fundargerð í fundaskránni er frá 13.10.2026 — fundaskráin er því ófullkomin og skjalið er nýjasta heimildin um stöðu. (vissa: há) [1] [2]\n- Fjórar fundargerðir í Fundargerðir-möppunni eiga sér enga samsvarandi færslu í fundaskránni: nr. 001 (21.09.2026), nr. 005 (20.10.2026), nr. 006 (27.10.2026) og nr. 007 (03.11.2026). (vissa: há) [1]\n- Í fundargerð nr. 007 er tilgreint að hönnunarfundir verði haldnir vikulega á þriðjudögum kl. 10:00–11:00 og að fundarröðin haldi áfram fram í desember; þetta er áætlun, ekki staðfesting á haldnum fundum. (vissa: há) [1]\n- Í fundargerð nr. 007 er talin upp röð sérfunda í lok október 2026, m.a. með BRU/ARK/Verkís vegna flóttaleiða, með Krones og BUR vegna gata milli G9 og G11, og með JTV/Verkís vegna niðurrifs. (vissa: há) [1]\n- Verkefnaskráin heldur utan um opnar V02-aðgerðir: ákvörðun um hlut merktan „Can“ við op 1, brunahólfun og kröfur til nýrra brunahurða, staðfestingu við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir, og mat burðarvirkishönnuðar á öllum fimm opum saman. (vissa: há) [3] [4] [5] [6]\n- Tvö verk í verkefnaskránni eru merkt áríðandi: að taka afstöðu til sex tímalínuþjöppunartillagna Þórðar, og að senda JTV niðurrifsskýrslu fyrir vegg 1. (vissa: há) [7] [8]\n\nATRIÐI SEM ÞARF AÐ SKOÐA — ekki staðfest staðreynd\n- Af 79 skráðum aðgerðum úr þremur fundargerðum í skránni er engin tengd verkefni í verkefnaskránni; 24 eru flokkaðar sem mögulega óskráðar og 48 sem óvissar. (vissa: há) [2] [9] [10]\n- Í fundargerð 004 (13.10.2026) kemur fram að staðfestingu vanti frá brunahönnuði á stærð flóttaleiðar milli G9 og G9b, og að ARK þurfi að ljúka samráði við BRU um flóttaleiðir áður en teiknigögn eru uppfærð. (vissa: há) [2]\n- Teikningin „G9 floorplan - wall removal and openings.jpg“ í Vettvangsmyndum sýnir skiptingu í fyrri og seinni fasa ásamt V01 niðurrifi og V02/V03 opnunum; þessi fasa- og svæðisskipting virðist ekki endurspegluð sem skýr verkþáttaruppbygging í verkefnaskránni og ætti að skoða. (vissa: miðlungs) [11]\n- Skjalið „G9-Rif á veggjum-Myndir-20261103“ í Ölgerðin — skjöl er myndaskjal frá 03.11.2026 sem gæti borið nýjustu stöðu niðurrifs á staðnum, en textainnihald þess var ekki lesið hér og það er ekki endurspeglað í verkefnaskránni; það þarf að bera saman við skráða stöðu niðurrifs. (vissa: lág) [12]\n\nÓVISSA — það sem gögnin geta ekki ráðið\n- Niðurrif á veggjum er í vinnslu með skiladag 22.12.2026, og niðurrif tækjabúnaðar og tengdra lagna er í vinnslu með skiladag 18.12.2026; minnisblaðið „Niðurrifslýsing“ lýsir sambærilegu umfangi (gólfplata, milliveggur V5, millipallar, húslagnir). (vissa: há; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [13] [14] [15]\n\nTILLÖGUR AÐ NÆSTU SKREFUM — aðeins tillögur — engu var stofnað eða breytt\n- Mælt er með að færa fundargerðir nr. 001, 005, 006 og 007 inn í fundaskrána og fara yfir 24 mögulega óskráðar aðgerðir úr fundargerð 004 með tilliti til þess hvort þær eigi sér verk í verkefnaskránni — án þess að gera ráð fyrir að verk vanti. (vissa: miðlungs) [1] [2]\n\nHeimildir\n[1] document \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf — Fundargerðir\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n[2] meeting \"G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)\" [id:78a35b5a-a606-4c86-beb4-cbd9c05dd50b]\n[3] task \"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\" [id:4d0859da-e6d5-43cf-aea6-995a4961abe4]\n[4] task \"V02 - Brunahólfun og kröfur til nýrra brunahurða í opum\" [id:67aef318-6e3b-4182-9876-ecfc9cd2ae15]\n[5] task \"V02 - Staðfesta við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir\" [id:d416b5fd-aa70-425b-bf95-df35f72488be]\n[6] task \"V02 - Burðarvirkishönnuður metur öll fimm op saman (burðarveggur)\" [id:5f7ff2c7-ec1c-4f1c-8419-236a6bca6734]\n[7] task \"[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)\" [id:2b21bbf5-caa4-4998-995b-01aafe6bfaed]\n[8] task \"[ÁRÍÐANDI] Senda JTV niðurrifsskýrslu fyrir vegg 1\" [id:30b8b643-36af-4605-9099-1a0041138c4d]\n[9] meeting \"G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06)\" [id:e1a6a889-53fe-4981-8524-f542419a09d7]\n[10] meeting \"HÖNNUNARFUNDUR 002 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-29)\" [id:b0a03baf-fc3a-4f6c-a085-29cb236a3409]\n[11] document \"G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n[12] document \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf — Ölgerðin — skjöl\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n[13] task \"Niðurrif á veggjum\" [id:8d887d45-15ab-4706-afe0-b3b2903fc027]\n[14] task \"Ölgerðin — niðurrif tækjabúnaðar og tengdra lagna lokið\" [id:8001b6c7-42ed-4175-ae15-a6340f94cf90]\n[15] note \"Niðurrifslýsing — veggur V5, gólfplata, millipallar, húslagnir\" [id:8d251461-51e0-441e-b481-3b7c560e8841]\n\nHaldið eftir: 1 fullyrðing(um) og 5 heimild(um) sem voru ekki í völdum gögnum.\nÞessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.\n\n### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)\n- Reglur og upplýsingar: \"04_Verkefnastyring_og_Atlas_verkferli.docx\" [id:e5137cf9-11b4-4cf2-97ee-05b168ec5909] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n- Ölgerðin - Vettvangsmyndir: \"G9 floorplan - wall removal and openings.jpg\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n- Fundargerðir: \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n- Ölgerðin — skjöl: \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n- M-Hús Notebook: \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n\nATHUGIÐ: nýjasta fundargerðarskjal í tengdum Notebook-möppum er 2026-11-03 — \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" (Fundargerðir) [id:f9975f29-0d83-425f-87a3-c89af2146d96] — en nýjasta færsla í fundargerðaskránni er 2026-10-13. Fundargerðaskráin er því ekki tæmandi; skjalið er nýrri heimild og skal ekki líta á skrána sem nýjustu stöðu.\n\n---\n\nStaðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.",
+      "metadata": {
+        "aiInterpretation": {
+          "model": "deepseek-flash",
+          "provider": "deepseek",
+          "rejectedCitations": 5,
+          "statements": 12,
+          "status": "completed",
+          "withheld": 1
+        },
+        "deterministic": true,
+        "generatedAt": 1794441893399,
+        "model": "deepseek-flash",
+        "modelIdentityVerified": false,
+        "overviewKind": "analysis",
+        "overviewMode": "review",
+        "partial": false,
+        "projectAnalysis": true,
+        "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "projectName": "G9 - Ölgerðin",
+        "projectOverview": true,
+        "provider": "deepseek",
+        "readOnly": true,
+        "reportedModel": "deepseek-flash",
+        "review": true,
+        "reviewActionTotals": {
+          "notAction": 7,
+          "recorded": 79,
+          "represented": 0,
+          "uncertain": 48,
+          "unrepresented": 24
+        },
+        "reviewEvidence": {
+          "budgetChars": 7000,
+          "linkedNotebooks": [
+            {
+              "documentCount": 7,
+              "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+              "name": "Reglur og upplýsingar"
+            },
+            {
+              "documentCount": 37,
+              "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+              "name": "Ölgerðin - Vettvangsmyndir"
+            },
+            {
+              "documentCount": 13,
+              "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+              "name": "Fundargerðir"
+            },
+            {
+              "documentCount": 53,
+              "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+              "name": "Ölgerðin — skjöl"
+            },
+            {
+              "documentCount": 12,
+              "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+              "name": "M-Hús Notebook"
+            }
+          ],
+          "omittedTypes": [],
+          "profile": "project_analysis",
+          "sections": [
+            {
+              "key": "task",
+              "rows": 10,
+              "title": "Open tasks"
+            },
+            {
+              "key": "document",
+              "rows": 7,
+              "title": "Project documents (selected excerpts)"
+            },
+            {
+              "key": "meeting_minutes",
+              "rows": 3,
+              "title": "Recent meeting minutes"
+            },
+            {
+              "key": "note",
+              "rows": 1,
+              "title": "Project notes (a decision is a saved note, not a formal approval)"
+            },
+            {
+              "key": "open_loop",
+              "rows": 1,
+              "title": "Unresolved items (open loops)"
+            }
+          ],
+          "selectedTotal": 22,
+          "sourceIdCount": 14,
+          "truncatedSections": [
+            "task",
+            "document",
+            "note",
+            "open_loop"
+          ],
+          "unavailable": [],
+          "usedChars": 6720
+        },
+        "reviewMark": {
+          "at": 1794231626112,
+          "id": "64517cf7-c161-4300-b131-af1733ba92c4"
+        },
+        "route": "cloud",
+        "tier": "ultraFast"
+      },
+      "documentReferences": [],
+      "toolCalls": [
+        "get_project_overview"
+      ],
+      "corrections": [],
+      "citations": [
+        {
+          "id": "f9975f29-0d83-425f-87a3-c89af2146d96",
+          "row": {
+            "table": "knowledge_base_documents",
+            "type": "document",
+            "label": "G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf",
+            "projectId": null,
+            "kbId": "e86a404e-bda3-4700-b3e1-9d06aea4e432"
+          }
+        },
+        {
+          "id": "78a35b5a-a606-4c86-beb4-cbd9c05dd50b",
+          "row": {
+            "table": "meeting_minutes",
+            "type": "meeting",
+            "label": "G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "4d0859da-e6d5-43cf-aea6-995a4961abe4",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "V02 - Ákveða hvað verður um hlutinn merktan Can við op 1",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "67aef318-6e3b-4182-9876-ecfc9cd2ae15",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "V02 - Brunahólfun og kröfur til nýrra brunahurða í opum",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "d416b5fd-aa70-425b-bf95-df35f72488be",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "V02 - Staðfesta við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "5f7ff2c7-ec1c-4f1c-8419-236a6bca6734",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "V02 - Burðarvirkishönnuður metur öll fimm op saman (burðarveggur)",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "2b21bbf5-caa4-4998-995b-01aafe6bfaed",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "30b8b643-36af-4605-9099-1a0041138c4d",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "[ÁRÍÐANDI] Senda JTV niðurrifsskýrslu fyrir vegg 1",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "e1a6a889-53fe-4981-8524-f542419a09d7",
+          "row": {
+            "table": "meeting_minutes",
+            "type": "meeting",
+            "label": "G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06)",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "b0a03baf-fc3a-4f6c-a085-29cb236a3409",
+          "row": {
+            "table": "meeting_minutes",
+            "type": "meeting",
+            "label": "HÖNNUNARFUNDUR 002 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-29)",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "d629b574-55d3-45d2-a8f0-bea404ed2af2",
+          "row": {
+            "table": "knowledge_base_documents",
+            "type": "document",
+            "label": "G9 floorplan - wall removal and openings.jpg",
+            "projectId": null,
+            "kbId": "172b477c-f1e7-4262-bd6b-99d8c3a5057b"
+          }
+        },
+        {
+          "id": "704cd187-cf4e-4078-b42b-61b3c0371a20",
+          "row": {
+            "table": "knowledge_base_documents",
+            "type": "document",
+            "label": "G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf",
+            "projectId": null,
+            "kbId": "540b26ab-c950-46fb-a697-dec61b73b04f"
+          }
+        },
+        {
+          "id": "8d887d45-15ab-4706-afe0-b3b2903fc027",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "Niðurrif á veggjum",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "8001b6c7-42ed-4175-ae15-a6340f94cf90",
+          "row": {
+            "table": "tasks",
+            "type": "task",
+            "label": "Ölgerðin — niðurrif tækjabúnaðar og tengdra lagna lokið",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "8d251461-51e0-441e-b481-3b7c560e8841",
+          "row": {
+            "table": "notes",
+            "type": "note",
+            "label": "Niðurrifslýsing — veggur V5, gólfplata, millipallar, húslagnir",
+            "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+            "kbId": null
+          }
+        },
+        {
+          "id": "e5137cf9-11b4-4cf2-97ee-05b168ec5909",
+          "row": {
+            "table": "knowledge_base_documents",
+            "type": "document",
+            "label": "04_Verkefnastyring_og_Atlas_verkferli.docx",
+            "projectId": null,
+            "kbId": "38e64738-9558-454e-9dc5-2be2fc475ab7"
+          }
+        },
+        {
+          "id": "8540339e-4ddc-49f8-95a3-3c6d4320200f",
+          "row": {
+            "table": "knowledge_base_documents",
+            "type": "document",
+            "label": "M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx",
+            "projectId": null,
+            "kbId": "323ebd18-1a29-4249-9c47-6163b6463dcc"
+          }
+        }
+      ],
+      "consents": [
+        {
+          "id": "cloud-consent-1-l99zm9",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "64517cf7-c161-4300-b131-af1733ba92c4",
+          "scope": "project",
+          "project-name": "G9 - Ölgerðin",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: G9 - Ölgerðin\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-12T00:04:57.055Z"
+        }
+      ],
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        }
+      ],
+      "writes": [],
+      "uiTextExcerpt": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nClose Atlas\nBack to Projects\nAutonomous\nEdit\nStatus Update\nHand-Over\nLifecycle\nDelete\nG9 - Ölgerðin\n🏗️ Construction\nPlanning\n\nG9 - Framleiðslusalur Endurnýjun á framleiðslusal\n\nCreated: 25.08.2026\n34\nTotal Tasks\n8\nIn Progress\n13\nCompleted\n6\nNotes\nRisk Assessment\nGenerate\nBrief\nTasks (34)\nGantt\nRFI\nTransmittals\nPhotos\nFolder\nTime\nNotes (6)\nEvents (6)\nWork Products\nKnowledge (5)\nFinance\nDeliverables\nMeetings\nHand-Over\nCosts\nChange Orders\nRisks\nSubmittals\nContacts\nProcurement\nSamræming\nEmails\nProject Profile\nEdit\nContract type: Time & Expenses (Hourly/T&M)\nCurrent phase: Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\nClient: Weekly meetings and good communication is key as the project is on tight schedule.\n\nLast updated 28.09.2026 · manual\n\nAtlas Reviews\n\nRun a reviewed project procedure directly. The app picks the procedure — no model has to choose a tool.\n\nDeadline Review\nRFI Impact Review\nProject Pulse\nRun Pulse\n\nReview the whole project — tasks, RFIs, deliverables, risks and Atlas responsibilities — in one place. This is a read-only review; it changes nothing.\n\nDay\nThursday\nSchedule weekly (8:00)\nSet up Atlas — what should Atlas monitor?\n\nThere are no open RFIs or deliverables that need monitoring right now.\n\nNeeds Attention\n2 critical\nRefresh\n\nLagnir og loftræsing\n\n17d overdue · in-progress\n\nCritical\n\nFrágangur innanhúss\n\n10d overdue · in-progress\n\nCritical\n\nStálvirki og útveggir\n\n17d overdue\n\nMedium\n\nPrófanir kerfa\n\n17d overdue\n\nMedium\n\n13/34\n\n6 overdue\n\nTASKS\n\n0 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 12.11.2026\nAI Refresh\nAtlas\nAtlas\nCLOUD AI LIVE\nDEEPSEEK DIRECT\nClear\nCloud access active\n·\n30 min left\n·\nDEEPSEEK DIRECT · deepseek-flash · this project · Backup destinations: 2\nRevoke\nProject: G9 - Ölgerðin\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n00:04\n\nAtlas, farðu ítarlega yfir verkefnið G9 - Ölgerðin.\n\nSkoðaðu núverandi verkefnaskráningu, opin verkefni, áhættur, nýjustu fundargerðir og skjöl í öllum Notebook-möppum sem tengjast verkefninu.\n\nÉg vil fá faglegt og hnitmiðað stöðumat:\n\n1. Hver er raunveruleg staða verkefnisins?\n2. Hvaða atriði eru mikilvægust að leysa næst?\n3. Eru upplýsingar í skjölunum sem vantar í núverandi verkefnaskráningu?\n4. Eru mótsagnir eða óvissa sem ég þarf að skoða?\n5. Hverju myndir þú mæla með að ég geri næst sem verkefnastjóri?\n\nVísaðu í tiltekin skjöl og fundargerðir fyrir mikilvægar niðurstöður. Greindu skýrt á milli staðfestra upplýsinga, ályktana og þess sem þú getur ekki staðfest.\n\nEkki breyta neinum verkefnagögnum, stofna verkefni eða búa til skrár ennþá. Þetta er eingöngu yfirferð.\n\n00:04\n\n\nSTÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á hönnunar- og undirbúningsstigi framkvæmda: niðurrif á veggjum og tækjabúnaði er hafið og áætlað til loka desember 2026, en hönnunarforsendur (flóttaleiðir, burðarvirki, brunahólfun, lagnir) eru enn að skýrast. Fundaskráningarkerfið er ekki í takt við raunverulega fundi — nýjasta fundargerðin í skránni er frá 13.10.2026 en nýjasta fundargerðarskjalið er nr. 007 frá 03.11.2026. Engin af 79 skráðum aðgerðum fundargerða er tengd verkefni í verkefnaskrá, sem er verulegur skráningargalli. Áhersla næstu daga ætti að vera á að loka hönnunarforsendum við Krones/BRU og tryggja að niðurrif og burðarvirki fylgist að.\nAthugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Nýjasta fundargerðarskjal í tengdum möppum er „G",
+      "rawToolDump": false,
+      "synthesisMarkers": [
+        "SAMANTEKT",
+        "STÖÐUMAT",
+        "STAÐREYNDIR",
+        "ÓVISS",
+        "TILLÖGUR",
+        "MÆLT"
+      ]
+    },
+    {
+      "surface": "project-page",
+      "variation": 1,
+      "query": "Hvað er raunveruleg staða G9 - Ölgerðin? Farðu yfir opin verkefni, áhættur og nýjustu fundargerðir og skjölin í tengdum Notebook-möppum. Ekki breyta neinu.",
+      "answer": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er áfram í hönnunar- og niðurrifsfasa með verulegri tímaskekkju: fjöldi hönnunarverkefna er kominn fram yfir skiladag, og fundaskráningin er ekki í takt við raunverulega fundi. Nýjasta fundargerðin í tengdri möppu er nr. 007 frá 3.11.2026, en fundaskráin nær aðeins til 13.10.2026 — því er skráin ófullnægjandi og nýjasta skjalið er nýjasta heimildin um stöðuna. Af 79 fundaraðgerðum eru engar tengdar verkefnalínum í kerfinu; 24 eru mögulega ótengdar og 48 óvissar. Það þarf að laga áður en hægt er að treysta á verkefnastöðuna.\nAthugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Samkvæmt fundarskrá eru skráðir fundir 29.9.2026, 6.10.2026 og 13.10.2026, en nýjasta fundargerðarskjal í tengdri möppu er „G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf“ frá 3.11.2026. Fundaskráin er því ófullnægjandi og skjalið er nýjasta heimildin um stöðuna. (vissa: há) [1] [2]\n- Fjögur fundargerðarskjöl í möppunni „Fundargerðir“ eiga sér enga samsvarandi færslu í fundaskránni: nr. 001 (21.9.2026), nr. 005 (20.10.2026), nr. 006 (27.10.2026) og nr. 007 (3.11.2026). (vissa: há) [1]\n- Í fundargerð nr. 007 er lýst áætlun um að hönnunarfundir verði haldnir vikulega á þriðjudögum kl. 10:00–11:00 og að fundarröðin haldi áfram fram í desember; þetta er áætlun, ekki staðfesting á að fundir hafi verið haldnir. Sama skjal nefnir sérfundi 27.–30.10.2026 (BRU/ARK/Verkís, Krones/BUR, LAG/JTV/ÖLG, Securitas, JTV, RAF). (vissa: há) [1]\n- Tvö verkefni eru merkt „[ÁRÍÐANDI]“ og eru enn í biðstöðu: „Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)“ og „Senda JTV niðurrifsskýrslu fyrir vegg 1“. (vissa: há) [3] [4]\n\nATRIÐI SEM ÞARF AÐ SKOÐA — ekki staðfest staðreynd\n- Af 79 skráðum fundaraðgerðum eru engar tengdar verkefnalínum í kerfinu; 24 eru mögulega ótengdar og 48 óvissar. Þetta er fjöldi mögulegra kandidata til yfirferðar, ekki sönnun þess að verkefni vanti. (vissa: há) [2]\n- Fundargerð nr. 003 (6.10.2026) nefnir að ARK þurfi að skoða flokkun og leyfisskyldu stálpalla og uppfæra grunnmyndir í samráði við brunahönnuð, auk þess sem þörf sé á samráði við heilbrigðiseftirlit vegna starfsleyfis. Þetta eru atriði sem ekki sjást í verkefnalistanum og gætu tafið framkvæmd ef þau eru óafgreidd. (vissa: miðlungs) [5]\n- Sérfundargerðir um fjarskiptalagnir (2.10.2026), brunaviðvörunarkerfi með Securitas (20.10.2026), niðurföll/lagnir/dælubrunnar (28.10.2026) og Securitas-kerfi (2026106) sýna að verið er að taka ákvarðanir um kerfi og lagnir sem ekki endurspeglast í opnum verkefnum; hætta er á að ákvarðanirnar týnist þar til þær verða að vandamáli á staðnum. (vissa: miðlungs) [6] [7] [8] [9]\n- „G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf“ í möppunni „Ölgerðin — skjöl“ er dagsett 3.11.2026 og gæti innihaldið staðfestar myndir af niðurrifi, en texti skjalsins er ekki lesinn hér. Ekki er hægt að fullyrða að niðurrif sé hafið eða lokið á grundvelli þess. (vissa: lág) [10]\n\nÓVISSA — það sem gögnin geta ekki ráðið\n- Fjöldi hönnunarverkefna er kominn fram yfir skiladag: „Fullnaðarhönnun (BUR/LAG/RAF)“ (5.11.2026), „Hönnun fullnaðarhönnunar (BUR/LAG/RAF)“ (30.10.2026), „Lagnir og loftræsing“ (26.10.2026), „Stálvirki og útveggir“ (26.10.2026) og „Prófanir kerfa“ (26.10.2026). (vissa: há; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [11] [12] [13] [14] [15]\n- „G9 floorplan - wall removal and openings.jpg“ í möppunni „Ölgerðin - Vettvangsmyndir“ sýnir fasaðar sögunar- og niðurrifssvæði (V01 - Niðurrif, V02/V03 - Openings, V5 veggur) og er samþykkt af byggingarfulltrúa 25.1.2022. Verkefnin „Niðurrif á veggjum“ og „V02 - Brunahólfun og kröfur til nýrra brunahurða í opum“ virðast ekki tengd þessari teikningu í skránni, sem þarf að… (vissa: miðlungs; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [16] [17] [18]\n\nHeimildir\n[1] document \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf — Fundargerðir\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n[2] meeting \"G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)\" [id:78a35b5a-a606-4c86-beb4-cbd9c05dd50b]\n[3] task \"[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)\" [id:2b21bbf5-caa4-4998-995b-01aafe6bfaed]\n[4] task \"[ÁRÍÐANDI] Senda JTV niðurrifsskýrslu fyrir vegg 1\" [id:30b8b643-36af-4605-9099-1a0041138c4d]\n[5] source \"G9 - Hönnunarfundur - nr 003 - 20261006 (ID 543900).pdf — Fundargerðir\" [id:c6f56268-7dd0-4a58-bbf4-fbea764f2968]\n[6] source \"G9 - Sérfundur - Fjarskiptalagnir - 20261002 (ID 544197).pdf — Fundargerðir\" [id:7333844f-6e93-4426-a009-ea6ae5a5900d]\n[7] source \"G9 - Sérfundur - RAF - Securitas - Brunaviðvörunarkerfi - 20261020 (ID 547857).pdf — Fundargerðir\" [id:a0e0b4bd-a5d3-4be7-80d5-fafb9588fd4f]\n[8] source \"G9 - Sérfundur - LAG - Niðurföll, lagnir og dælubrunnar - 20261028 (ID 549506).pdf — Fundargerðir\" [id:e92b33ae-2013-4a4f-a0be-424fd33185bd]\n[9] source \"G9 - Sérfundur - Securitas - Bruna-Aðgangs-innbrota-myndavélakerfi- 2026106 (ID 545631).pdf — Fundargerðir\" [id:df5649d6-dc70-49fe-95f0-a8bf16988cb6]\n[10] document \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf — Ölgerðin — skjöl\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n[11] task \"Fullnaðarhönnun (BUR/LAG/RAF)\" [id:465177b4-b745-4ff2-a6c0-d77eeab093ff]\n[12] task \"Hönnun fullnaðarhönnunar (BUR/LAG/RAF)\" [id:2abd8028-56a7-4091-8cbd-c8a537e8f7ec]\n[13] task \"Lagnir og loftræsing\" [id:239d09b1-a6a7-457b-a10a-1d221ac2a99e]\n[14] task \"Stálvirki og útveggir\" [id:6ce1814f-fb7a-4305-b28a-4911bb36f763]\n[15] task \"Prófanir kerfa\" [id:bcd7a990-8771-4cb4-b813-f6d6cd26e048]\n[16] document \"G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n[17] task \"Niðurrif á veggjum\" [id:8d887d45-15ab-4706-afe0-b3b2903fc027]\n[18] task \"V02 - Brunahólfun og kröfur til nýrra brunahurða í opum\" [id:67aef318-6e3b-4182-9876-ecfc9cd2ae15]\n\nHaldið eftir: 2 fullyrðing(um) og 6 heimild(um) sem voru ekki í völdum gögnum.\nÞessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.\n\n### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)\n- Reglur og upplýsingar: \"04_Verkefnastyring_og_Atlas_verkferli.docx\" [id:e5137cf9-11b4-4cf2-97ee-05b168ec5909] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n- Ölgerðin - Vettvangsmyndir: \"G9 floorplan - wall removal and openings.jpg\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n- Fundargerðir: \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n- Ölgerðin — skjöl: \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n- M-Hús Notebook: \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n\nATHUGIÐ: nýjasta fundargerðarskjal í tengdum Notebook-möppum er 2026-11-03 — \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" (Fundargerðir) [id:f9975f29-0d83-425f-87a3-c89af2146d96] — en nýjasta færsla í fundargerðaskránni er 2026-10-13. Fundargerðaskráin er því ekki tæmandi; skjalið er nýrri heimild og skal ekki líta á skrána sem nýjustu stöðu.\n\n---\n\nStaðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.",
+      "metadata": {
+        "aiInterpretation": {
+          "model": "deepseek-flash",
+          "provider": "deepseek",
+          "rejectedCitations": 6,
+          "statements": 10,
+          "status": "completed",
+          "withheld": 2
+        },
+        "deterministic": true,
+        "generatedAt": 1794441935754,
+        "model": "deepseek-flash",
+        "modelIdentityVerified": false,
+        "overviewKind": "analysis",
+        "overviewMode": "review",
+        "partial": false,
+        "projectAnalysis": true,
+        "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "projectName": "G9 - Ölgerðin",
+        "projectOverview": true,
+        "provider": "deepseek",
+        "readOnly": true,
+        "reportedModel": "deepseek-flash",
+        "review": true,
+        "reviewActionTotals": {
+          "notAction": 7,
+          "recorded": 79,
+          "represented": 0,
+          "uncertain": 48,
+          "unrepresented": 24
+        },
+        "reviewEvidence": {
+          "budgetChars": 7000,
+          "linkedNotebooks": [
+            {
+              "documentCount": 7,
+              "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+              "name": "Reglur og upplýsingar"
+            },
+            {
+              "documentCount": 37,
+              "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+              "name": "Ölgerðin - Vettvangsmyndir"
+            },
+            {
+              "documentCount": 13,
+              "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+              "name": "Fundargerðir"
+            },
+            {
+              "documentCount": 53,
+              "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+              "name": "Ölgerðin — skjöl"
+            },
+            {
+              "documentCount": 12,
+              "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+              "name": "M-Hús Notebook"
+            }
+          ],
+          "omittedTypes": [
+            "note"
+          ],
+          "profile": "project_analysis",
+          "sections": [
+            {
+              "key": "task",
+              "rows": 10,
+              "title": "Open tasks"
+            },
+            {
+              "key": "document",
+              "rows": 7,
+              "title": "Project documents (selected excerpts)"
+            },
+            {
+              "key": "meeting_minutes",
+              "rows": 3,
+              "title": "Recent meeting minutes"
+            },
+            {
+              "key": "open_loop",
+              "rows": 2,
+              "title": "Unresolved items (open loops)"
+            }
+          ],
+          "selectedTotal": 22,
+          "sourceIdCount": 18,
+          "truncatedSections": [
+            "task",
+            "document",
+            "open_loop"
+          ],
+          "unavailable": [],
+          "usedChars": 6542
+        },
+        "reviewMark": {
+          "at": 1794231626112,
+          "id": "64517cf7-c161-4300-b131-af1733ba92c4"
+        },
+        "route": "cloud",
+        "tier": "ultraFast"
+      },
+      "corrections": [],
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        }
+      ],
+      "writes": [],
+      "rawToolDump": false
+    },
+    {
+      "surface": "project-page",
+      "variation": 2,
+      "query": "Gerðu mér hnitmiðað stöðumat á G9 - Ölgerðin: verkefnaskrá, áhættur, fundargerðir og skjöl. Segðu mér hvað þarf að gera næst og hvað er óvíst. Aðeins lestur.",
+      "answer": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á teikningar- og hönnunarstigi þar sem fullnaðarhönnun BUR/LAG/RAF er komin fram yfir áætlaðan skiladag og nokkrir áríðandi þættir (V02 op, tímalínuþjöppun, ábyrgðarskipting) bíða ákvörðunar. Fundaskrá verkefnisins er ekki í samræmi við fundargerðaskjölin: nýjasta fundargerðin er nr. 007 frá 3.11.2026 en nýjasta færsla í skránni er 13.10.2026, þannig að skráin er ófullnægjandi og skjölin eru nýrri heimild um stöðuna.\nAthugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Þrjú atriði eru merkt áríðandi eða óleyst: afstaða til tímalínuþjöppunartillagna Þórðar (6 tillögur), uppfærsla á op 1 í hæð 3100→3600 mm sem Krones staðfesti, og óskýr ábyrgðarskipting á tengingum húss og búnaðar (Böðvar Tómasson). (vissa: há) [1] [2] [3]\n- V02-atriðin tvö eru óleyst: ákvörðun um hlutann merktan „Can“ við op 1 og mat burðarvirkishönnuðar á öllum fimm opum saman (burðarveggur). (vissa: há) [4] [5]\n- Nýjasta fundargerðarskjal í tengdum möppum er „G9 - Hönnunarfundur - nr 007 - 20261103“ frá 3.11.2026, sem er nýrra en nýjasta færsla fundaskrárinnar (13.10.2026); fundaskráin er því ófullnægjandi og skjalið er nýrri heimild um stöðuna. (vissa: há) [6] [7]\n- Fjögur fundargerðarskjöl eiga sér enga samsvarandi færslu í fundaskránni: nr. 001 (21.9.2026), nr. 005 (20.10.2026), nr. 006 (27.10.2026) og nr. 007 (3.11.2026). (vissa: há) [6]\n- Í fundargerð nr. 007 er lýst áætlun um vikulega hönnunarfundi á þriðjudögum kl. 10:00–11:00 fram í desember, auk sérfunda eftir þörfum; þetta er áætlun, ekki staðfesting á því að fundir hafi verið haldnir. (vissa: há) [6]\n- Sérfundargerðir í Fundargerðum sýna afmarkaða faglega umræðu utan hönnunarfundaraðarinnar: fjarskiptalagnir (2.10.2026), brunaviðvörunarkerfi með Securitas (20.10.2026), niðurföll/lagnir/dælubrunnar (28.10.2026) og Securitas bruna-/aðgangs-/innbrota-/myndavélakerfi (6.10.2026). (vissa: há) [8] [9] [10] [11]\n\nATRIÐI SEM ÞARF AÐ SKOÐA — ekki staðfest staðreynd\n- Af 79 skráðum aðgerðaratriðum úr fundargerðum eru 24 flokkuð sem mögulega ótákn uð í verkefnaskrá (tillögur til yfirferðar, ekki sönnun um vöntun) og 48 eru óviss; þetta bendir til að tenging fundargerða við verkefnaskrá sé veik og að ákvarðanir úr fundum nr. 005–007 eigi sér ekki endilega skráða verkþætti. (vissa: miðlungs) [7] [6]\n- Teikningin „G9 floorplan - wall removal and openings.jpg“ í Ölgerðin - Vettvangsmyndum sýnir V01 - Niðurrif, V02 - Openings og V03 - Openings ásamt fasa skurðar; þetta tengist beint óleystum V02-atriðum í verkefnaskránni og bendir til að teiknigögn þurfi að fylgja ákvörðunum um opin. (vissa: miðlungs) [12] [4] [5]\n- Skjalið „G9-Rif á veggjum-Myndir-20261103“ í Ölgerðin — skjöl er dagsett 3.11.2026 og virðist vera myndaskráning rifvinnu; það er ekki endurspeglað í verkefnaskránni og gæti borið með sér framvindu á niðurrifi sem þarf að bera saman við stöðu verkþáttarins „Niðurrif á veggjum“. (vissa: lág) [13] [14]\n\nÓVISSA — það sem gögnin geta ekki ráðið\n- Þrjár verkefnalínur í fullnaðarhönnun eru í vinnslu og eru allar komnar fram yfir skiladag: Fullnaðarhönnun (BUR/LAG/RAF) (skiladagur 5.11.2026), Hönnun fullnaðarhönnunar (BUR/LAG/RAF) (30.10.2026) og Lagnir og loftræsing (26.10.2026). (vissa: há; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [15] [16] [17]\n- Stálvirki og útveggir er í vinnslu með skiladag 26.10.2026, sem er liðinn, og Niðurrif á veggjum er í vinnslu með skiladag 22.12.2026. (vissa: há; dagsetningar-/samþykkisfullyrðing birt sem túlkun) [18] [14]\n\nTILLÖGUR AÐ NÆSTU SKREFUM — aðeins tillögur — engu var stofnað eða breytt\n- Næstu skref fyrir verkefnastjóra: (1) taka afstöðu til tímalínuþjöppunartillagna Þórðar, (2) ljúka V02-ákvörðunum („Can“ við op 1 og mat burðarvirkishönnuðar á fimm opum) og uppfæra op 1 í 3600 mm, (3) skýra ábyrgðarskiptingu á tengingum húss og búnaðar, (4) færa fundargerðir nr. 001 og 005–007 inn í fundaskrá og yfirfara 24 möguleg ótákn uð aðgerðaratriði. (vissa: miðlungs) [1] [4] [5] [2] [3] [6]\n\nHeimildir\n[1] task \"[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)\" [id:2b21bbf5-caa4-4998-995b-01aafe6bfaed]\n[2] task \"[ÁRÍÐANDI] V02 - Uppfæra op 1 á teikningum: hæð 3100→3600mm (Krones staðfesti)\" [id:8f2a260a-0bb9-42db-97a9-59ef6da1e036]\n[3] task \"Óskýr ábyrgðarskipting á tengingum húss og búnaðar (Böðvar Tómasson)\" [id:d5130512-8697-469f-8942-63a128b97789]\n[4] task \"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\" [id:4d0859da-e6d5-43cf-aea6-995a4961abe4]\n[5] task \"V02 - Burðarvirkishönnuður metur öll fimm op saman (burðarveggur)\" [id:5f7ff2c7-ec1c-4f1c-8419-236a6bca6734]\n[6] source \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf — Fundargerðir\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n[7] meeting \"G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)\" [id:78a35b5a-a606-4c86-beb4-cbd9c05dd50b]\n[8] source \"G9 - Sérfundur - Fjarskiptalagnir - 20261002 (ID 544197).pdf — Fundargerðir\" [id:7333844f-6e93-4426-a009-ea6ae5a5900d]\n[9] source \"G9 - Sérfundur - RAF - Securitas - Brunaviðvörunarkerfi - 20261020 (ID 547857).pdf — Fundargerðir\" [id:a0e0b4bd-a5d3-4be7-80d5-fafb9588fd4f]\n[10] source \"G9 - Sérfundur - LAG - Niðurföll, lagnir og dælubrunnar - 20261028 (ID 549506).pdf — Fundargerðir\" [id:e92b33ae-2013-4a4f-a0be-424fd33185bd]\n[11] source \"G9 - Sérfundur - Securitas - Bruna-Aðgangs-innbrota-myndavélakerfi- 2026106 (ID 545631).pdf — Fundargerðir\" [id:df5649d6-dc70-49fe-95f0-a8bf16988cb6]\n[12] document \"G9 floorplan - wall removal and openings.jpg — Ölgerðin - Vettvangsmyndir\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n[13] document \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf — Ölgerðin — skjöl\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n[14] task \"Niðurrif á veggjum\" [id:8d887d45-15ab-4706-afe0-b3b2903fc027]\n[15] task \"Fullnaðarhönnun (BUR/LAG/RAF)\" [id:465177b4-b745-4ff2-a6c0-d77eeab093ff]\n[16] task \"Hönnun fullnaðarhönnunar (BUR/LAG/RAF)\" [id:2abd8028-56a7-4091-8cbd-c8a537e8f7ec]\n[17] task \"Lagnir og loftræsing\" [id:239d09b1-a6a7-457b-a10a-1d221ac2a99e]\n[18] task \"Stálvirki og útveggir\" [id:6ce1814f-fb7a-4305-b28a-4911bb36f763]\n\nHaldið eftir: 1 fullyrðing(um) og 5 heimild(um) sem voru ekki í völdum gögnum.\nÞessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.\n\n### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)\n- Reglur og upplýsingar: \"04_Verkefnastyring_og_Atlas_verkferli.docx\" [id:e5137cf9-11b4-4cf2-97ee-05b168ec5909] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n- Ölgerðin - Vettvangsmyndir: \"G9 floorplan - wall removal and openings.jpg\" [id:d629b574-55d3-45d2-a8f0-bea404ed2af2]\n- Fundargerðir: \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" [id:f9975f29-0d83-425f-87a3-c89af2146d96]\n- Ölgerðin — skjöl: \"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\" [id:704cd187-cf4e-4078-b42b-61b3c0371a20]\n- M-Hús Notebook: \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f] (tengd mappa; skjalið nefnir ekki verkefnið — aðeins til að sýna að mappan var opnuð)\n\nATHUGIÐ: nýjasta fundargerðarskjal í tengdum Notebook-möppum er 2026-11-03 — \"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\" (Fundargerðir) [id:f9975f29-0d83-425f-87a3-c89af2146d96] — en nýjasta færsla í fundargerðaskránni er 2026-10-13. Fundargerðaskráin er því ekki tæmandi; skjalið er nýrri heimild og skal ekki líta á skrána sem nýjustu stöðu.\n\n---\n\nStaðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.",
+      "metadata": {
+        "aiInterpretation": {
+          "model": "deepseek-flash",
+          "provider": "deepseek",
+          "rejectedCitations": 5,
+          "statements": 12,
+          "status": "completed",
+          "withheld": 1
+        },
+        "deterministic": true,
+        "generatedAt": 1794441974853,
+        "model": "deepseek-flash",
+        "modelIdentityVerified": false,
+        "overviewKind": "analysis",
+        "overviewMode": "review",
+        "partial": false,
+        "projectAnalysis": true,
+        "projectId": "64517cf7-c161-4300-b131-af1733ba92c4",
+        "projectName": "G9 - Ölgerðin",
+        "projectOverview": true,
+        "provider": "deepseek",
+        "readOnly": true,
+        "reportedModel": "deepseek-flash",
+        "review": true,
+        "reviewActionTotals": {
+          "notAction": 7,
+          "recorded": 79,
+          "represented": 0,
+          "uncertain": 48,
+          "unrepresented": 24
+        },
+        "reviewEvidence": {
+          "budgetChars": 7000,
+          "linkedNotebooks": [
+            {
+              "documentCount": 7,
+              "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+              "name": "Reglur og upplýsingar"
+            },
+            {
+              "documentCount": 37,
+              "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+              "name": "Ölgerðin - Vettvangsmyndir"
+            },
+            {
+              "documentCount": 13,
+              "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+              "name": "Fundargerðir"
+            },
+            {
+              "documentCount": 53,
+              "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+              "name": "Ölgerðin — skjöl"
+            },
+            {
+              "documentCount": 12,
+              "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+              "name": "M-Hús Notebook"
+            }
+          ],
+          "omittedTypes": [
+            "note"
+          ],
+          "profile": "project_analysis",
+          "sections": [
+            {
+              "key": "task",
+              "rows": 10,
+              "title": "Open tasks"
+            },
+            {
+              "key": "document",
+              "rows": 7,
+              "title": "Project documents (selected excerpts)"
+            },
+            {
+              "key": "meeting_minutes",
+              "rows": 3,
+              "title": "Recent meeting minutes"
+            },
+            {
+              "key": "open_loop",
+              "rows": 2,
+              "title": "Unresolved items (open loops)"
+            }
+          ],
+          "selectedTotal": 22,
+          "sourceIdCount": 18,
+          "truncatedSections": [
+            "task",
+            "document",
+            "open_loop"
+          ],
+          "unavailable": [],
+          "usedChars": 6614
+        },
+        "reviewMark": {
+          "at": 1794231626112,
+          "id": "64517cf7-c161-4300-b131-af1733ba92c4"
+        },
+        "route": "cloud",
+        "tier": "ultraFast"
+      },
+      "corrections": [],
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        }
+      ],
+      "writes": [],
+      "rawToolDump": false
+    },
+    {
+      "surface": "project-page",
+      "project": "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+      "surfaceQuery": "generalization",
+      "answer": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: Staðan í Menningarhúsi í Skagafirði: verkefnið er á hönnunar- og útboðsstigi með verulegar opnar lykkjur — þrjár RFI beiðnir eru ósvaraðar eða í ágreiningi, ein áhætta er skráð með skorið 9, og 22 fundaraðgerðir eru skráðar án þess að nokkur þeirra sé tengd verkþætti í verkefnaskránni. Nýjasta fundargerð í skránni er HÖNNUNARFUNDUR 001 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-23), en hún virðist snúa að öðru verkefni en Menningarhúsinu og þarf að staðfesta. Skjölin í Fundargerðir Teymi og M-Hús Notebook bæta við upplýsingum sem ekki eru í skránni, einkum kostnaðaráætlun og deiliskipulagsathugasemd Veðurstofunnar.\nAthugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.\n\nSTAÐREYNDIR ÚR GÖGNUM — túlkun líkans á því sem gögnin segja, ekki staðreynd forritsins\n- Samkvæmt skránni eru 22 fundaraðgerðir skoðaðar, engin þeirra er tengd verkþætti (0), 7 eru mögulega ótengdar og 15 eru óvissar. (vissa: há) [1]\n- Þrjár RFI beiðnir eru opnar: „Skoðun yfir hagsmunamyndum“ (draft), „Skoðun yfir hönnunargögnum - Faxatorg (130 dga ósvarað)“ (draft) og „Ágreiningur um kröfu vegna breytinga á Menningarhúsi í Skagafirði“ (under_review). (vissa: há) [2] [3] [4]\n- Ein áhætta er skráð með skorið 9 og stöðuna „mitigating“ (Email-flagged risk). (vissa: há) [5]\n- Í M-Hús Notebook er skjal M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx sem skilgreinir kostnaðaráætlun í flokki 3 fyrir Menningarhús í Skagafirði, sundurliðaða á safnahús og menningarhús, og segir einingaverð innihalda allan verktakakostnað af fyrirhuguðum verksamningi að frátöldu staðarálagi. (vissa: há) [6]\n- Samantekt á fundargerðum Menningarhúss Skagafjarðar (Teymi 17–27) í Fundargerðir Teymi greinir frá því að athugasemd frá Veðurstofunni vegna deiliskipulags hafi komið fram og verði tekin inn; fundargerðir M-hús-HÖF-Teymi 17, 21, 23 og 32 sýna teymið (Verkís: Gunnar Örn Einarsson verkefnastjóri, Eiríkur Steinn Búason ábyrgðarmaður, Björn Ingi Sverrisson RAF, Harpa Sjöfn Nicola). (vissa: miðlungs) [7] [8] [9] [10] [11]\n\nATRIÐI SEM ÞARF AÐ SKOÐA — ekki staðfest staðreynd\n- Nýjasta fundargerðin í skránni, HÖNNUNARFUNDUR 001 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-23), ber heiti annars verkefnis (Ölgerðin, G9) og inniheldur atriði um Krones, stálpalla og flóttaleiðir; staðfesta þarf hvort hún eigi heima undir Menningarhúsi í Skagafirði eða hvort fundarskrá verkefnisins vanti. (vissa: miðlungs) [1]\n- Ágreiningur Verkís og Arkís um framsetningu og tímasetningu kröfu vegna aukins umfangs og breytinga er í skoðun; hann getur haft áhrif á bæði útboðsgögn og samningsstöðu og ætti að fá skýra afstöðu fyrir næstu skil. (vissa: miðlungs) [4] [12]\n- Ákvörðunarnótan frá 24.09.2026 segir að ekkert RFI verði stofnað vegna pósts Einars Andra Gíslasonar um yfirferð aðalhönnunargagna, en RFI-beiðnin „Skoðun yfir hagsmunamyndum“ (draft) vísar í sama þráð og er 126 daga gamall; ástæða er til að skýra hvort um sama mál er að ræða og loka því formlega. (vissa: miðlungs) [13] [2]\n- Kostnaðaráætlunin í M-Hús Notebook er ekki endurspegluð í verkefnaskránni; staðfesta þarf hvort hún sé gildandi útgáfa, hvaða uppdrættir Arkís liggja henni til grundvallar og hvernig hún tengist opnum breytingakröfum. (vissa: miðlungs) [6] [4]\n- Deiliskipulagsathugasemd Veðurstofunnar kemur fram í samantekt fundargerða en ekki í verkefnaskránni; hún getur haft áhrif á skil útboðsgagna og þarf að staðfesta hvort búið er að taka hana inn í skipulagsgögn. (vissa: miðlungs) [7]\n\nÓVISSA — það sem gögnin geta ekki ráðið\n- Fundargerðir 34, 36 og 37 (Analysis-name-M-hús-HÖF-Teymi-34pdf-M-hús-HÖF-Teymi-36pdf-M-hús-HÖF-Teymi-37pdf.pdf) eru nýrri en nýjasta fundaröð í skránni (2026-09-23) og bera dagsetninguna 24.06.2026 fyrir fund 34; ekki er hægt að ákvarða úr gögnunum hvaða fundargerð er raunverulega nýjust og hvaða ákvarðanir þar eru bindandi. (vissa: lág) [14]\n\nTILLÖGUR AÐ NÆSTU SKREFUM — aðeins tillögur — engu var stofnað eða breytt\n- Næstu skref fyrir verkefnastjóra: (1) staðfesta hvort HÖNNUNARFUNDUR 001 eigi við Menningarhúsið og hvar nýjasta fundargerð Menningarhússins er; (2) loka eða uppfæra þrjár opnar RFI beiðnir og fá skriflega afstöðu Arkís í kröfumálinu; (3) fara yfir 7 mögulega ótengdar fundaraðgerðir og tengja þær verkþáttum eða loka þeim; (4) staðfesta gildi kostnaðaráætlunar í M-Hús Notebook… (vissa: miðlungs) [1] [4] [6] [7]\n\nHeimildir\n[1] meeting \"HÖNNUNARFUNDUR 001 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-23)\" [id:fd0a241b-5a0e-4dbf-ae36-4b56e4aac1f4]\n[2] rfi \"Skoðun yfir hagsmunamyndum - Vinsamlegast staðfestið stöðu skoðunar\" [id:f21d888c-f52c-4b8c-b710-a88ce1c860cd]\n[3] rfi \"Skoðun yfir hönnunargögnum - Faxatorg (130 dga ósvöruð)\" [id:119b250c-674c-4d4b-8135-6ab5a3668342]\n[4] rfi \"Ágreiningur um kröfu vegna breytinga á Menningarhúsi í Skagafirði\" [id:3a3cf996-20c1-4716-b383-3b56f965edbf]\n[5] risk \"Email-flagged risk\" [id:eb480f63-0075-411f-889c-516e35351988]\n[6] source \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx — M-Hús Notebook\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f]\n[7] source \"Samantekt á fundargerðum - Menningarhús Skagafirði (Teymi: 17 - 27) — Fundargerðir Teymi\" [id:b3c5dd2e-63f7-4fc1-8a32-8662837482e7]\n[8] source \"M-hús-HÖF-Teymi 17.pdf — Fundargerðir Teymi\" [id:1803fe82-7cea-4e2c-81c6-c3407fdd3c4b]\n[9] source \"M-hús-HÖF-Teymi 21.pdf — Fundargerðir Teymi\" [id:129fed94-5eb2-4895-a9fb-e1c8a3da5d12]\n[10] source \"M-hús-HÖF-Teymi 23.pdf — Fundargerðir Teymi\" [id:44a462bb-8a60-4840-bd72-4fb305687bb6]\n[11] source \"M-hús-HÖF-Teymi 32.pdf — Fundargerðir Teymi\" [id:3750bc83-c39f-4bba-8b2f-9f2837b0d5ed]\n[12] note \"Eiríkur Steinn Búason: M - hús - Breytingar á samningi - JAR og BUR\" [id:5bc8438c-8965-49b9-b6e5-10b5dfb1541e]\n[13] note \"Ákvörðun – ekki stofna RFI vegna gamla máls frá Einar Andra Gíslasoni\" [id:fb373565-a379-431a-b4e7-b402fe32c8e4]\n[14] document \"Analysis-name-M-hús-HÖF-Teymi-34pdf-M-hús-HÖF-Teymi-36pdf-M-hús-HÖF-Teymi-37pdf.pdf — Fundargerðir Teymi\" [id:37e59cfa-976c-4f3f-9e2e-3c767eec8788]\nÞessi túlkun er aðskilin frá staðreyndum forritsins. Verkefnaskrárnar, ekki þessi texti, eru réttmætar.\n\n### HEIMILDIR ÚR TENGDUM NOTEBOOK-MÖPPUM (valdar og lesnar af forritinu)\n- Fundargerðir Teymi: \"Analysis-name-M-hús-HÖF-Teymi-34pdf-M-hús-HÖF-Teymi-36pdf-M-hús-HÖF-Teymi-37pdf.pdf\" [id:37e59cfa-976c-4f3f-9e2e-3c767eec8788]\n- M-Hús Notebook: \"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\" [id:8540339e-4ddc-49f8-95a3-3c6d4320200f]\n\n---\n\nStaðreyndagrunnur forritsins (reiknaður úr verkefnaskrám og völdum heimildum, aðeins lesinn) er aðgengilegur í `get_project_overview`-skýrslunni hér að neðan. Hann er ekki endurtekinn í þessu svari.",
+      "metadata": {
+        "aiInterpretation": {
+          "model": "deepseek-flash",
+          "provider": "deepseek",
+          "rejectedCitations": 0,
+          "statements": 12,
+          "status": "completed",
+          "withheld": 0
+        },
+        "dataConflictCount": 8,
+        "dataWarningCount": 8,
+        "deterministic": true,
+        "generatedAt": 1794442015100,
+        "model": "deepseek-flash",
+        "modelIdentityVerified": false,
+        "overviewKind": "analysis",
+        "overviewMode": "review",
+        "partial": false,
+        "projectAnalysis": true,
+        "projectId": "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+        "projectName": "Menningarhús í Skagafirði",
+        "projectOverview": true,
+        "provider": "deepseek",
+        "readOnly": true,
+        "reportedModel": "deepseek-flash",
+        "review": true,
+        "reviewActionTotals": {
+          "notAction": 0,
+          "recorded": 22,
+          "represented": 0,
+          "uncertain": 15,
+          "unrepresented": 7
+        },
+        "reviewEvidence": {
+          "budgetChars": 7000,
+          "linkedNotebooks": [
+            {
+              "documentCount": 37,
+              "id": "138abf93-e17b-4b70-b093-538453c191df",
+              "name": "Fundargerðir Teymi"
+            },
+            {
+              "documentCount": 12,
+              "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+              "name": "M-Hús Notebook"
+            }
+          ],
+          "omittedTypes": [],
+          "profile": "project_analysis",
+          "sections": [
+            {
+              "key": "document",
+              "rows": 7,
+              "title": "Project documents (selected excerpts)"
+            },
+            {
+              "key": "risk",
+              "rows": 1,
+              "title": "Open risks"
+            },
+            {
+              "key": "meeting_minutes",
+              "rows": 1,
+              "title": "Recent meeting minutes"
+            },
+            {
+              "key": "rfi",
+              "rows": 3,
+              "title": "RFIs awaiting a response"
+            },
+            {
+              "key": "note",
+              "rows": 4,
+              "title": "Project notes (a decision is a saved note, not a formal approval)"
+            },
+            {
+              "key": "open_loop",
+              "rows": 1,
+              "title": "Unresolved items (open loops)"
+            }
+          ],
+          "selectedTotal": 17,
+          "sourceIdCount": 15,
+          "truncatedSections": [
+            "document",
+            "note",
+            "open_loop"
+          ],
+          "unavailable": [],
+          "usedChars": 6636
+        },
+        "reviewMark": {
+          "at": 1790586398786,
+          "id": "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1"
+        },
+        "route": "cloud",
+        "tier": "ultraFast"
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "request_type": "chat",
+          "success": 1
+        }
+      ],
+      "writes": [],
+      "rawToolDump": false
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup: the real project exists in the isolated copy",
+      "ok": true,
+      "detail": "{\"id\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"name\":\"G9 - Ölgerðin\",\"status\":\"planning\",\"lifecycle\":\"active\",\"metadata\":\"{\\\"autopilot\\\":true,\\\"profile\\\":{\\\"clientDisposition\\\":\\\"Weekly meetings and good communication is key as the project is on tight schedule.\\\",\\\"contractType\\\":\\\"Time & Expenses (Hourly/T&M)\\\",\\\"currentPhase\\\":\\\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\\\",\\\"updatedAt\\\":1790587261986,\\\"updatedBy\\\":\\\"manual\\\"}}\"}"
+    },
+    {
+      "name": "setup: the linked Notebook folders are present",
+      "ok": true,
+      "detail": "[{\"id\":\"172b477c-f1e7-4262-bd6b-99d8c3a5057b\",\"name\":\"Ölgerðin - Vettvangsmyndir\"},{\"id\":\"323ebd18-1a29-4249-9c47-6163b6463dcc\",\"name\":\"M-Hús Notebook\"},{\"id\":\"38e64738-9558-454e-9dc5-2be2fc475ab7\",\"name\":\"Reglur og upplýsingar\"},{\"id\":\"540b26ab-c950-46fb-a697-dec61b73b04f\",\"name\":\"Ölgerðin — skjöl\"},{\"id\":\"e86a404e-bda3-4700-b3e1-9d06aea4e432\",\"name\":\"Fundargerðir\"}]"
+    },
+    {
+      "name": "A: the turn ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":2,\"warmup\":0,\"other\":0}"
+    },
+    {
+      "name": "A: the answer is a synthesis, not a raw tool dump",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á hönnunar- og undirbúningsstigi framkvæmda: niðurrif á veggjum og tækjabúnaði er hafið og áætlað til loka desember 2026, en hönnunarforsendur (fl"
+    },
+    {
+      "name": "A: the answer is a model interpretation",
+      "ok": true,
+      "detail": "{\"model\":\"deepseek-flash\",\"provider\":\"deepseek\",\"rejectedCitations\":5,\"statements\":12,\"status\":\"completed\",\"withheld\":1}"
+    },
+    {
+      "name": "A: the answer is substantial",
+      "ok": true,
+      "detail": "chars=7499"
+    },
+    {
+      "name": "A: the answer distinguishes facts, issues and uncertainty",
+      "ok": true,
+      "detail": "[\"SAMANTEKT\",\"STÖÐUMAT\",\"STAÐREYNDIR\",\"ÓVISS\",\"TILLÖGUR\",\"MÆLT\"]"
+    },
+    {
+      "name": "A: no claim correction replaced the analysis",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "A: the answer cites real project records or documents",
+      "ok": true,
+      "detail": "[{\"id\":\"f9975f29-0d83-425f-87a3-c89af2146d96\",\"type\":\"document\",\"label\":\"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\"},{\"id\":\"78a35b5a-a606-4c86-beb4-cbd9c05dd50b\",\"type\":\"meeting\",\"label\":\"G9 - Hönnunarfundur 004 — G9 - Ölgerðin (2026-10-13)\"},{\"id\":\"4d0859da-e6d5-43cf-aea6-995a4961abe4\",\"type\":\"task\",\"label\":\"V02 - Ákveða hvað verður um hlutinn merktan Can við op 1\"},{\"id\":\"67aef318-6e3b-4182-9876-ecfc9cd2ae15\",\"type\":\"task\",\"label\":\"V02 - Brunahólfun og kröfur til nýrra brunahurða í opum\"},{\"id\":\"d416b5fd-aa70-425b-bf95-df35f72488be\",\"type\":\"task\",\"label\":\"V02 - Staðfesta við Krones að op 2 og 3 skeri ekki timbur-/steypustoðir\"},{\"id\":\"5f7ff2c7-ec1c-4f1c-8419-236a6bca6734\",\"type\":\"task\",\"label\":\"V02 - Burðarvirkishönnuður metur öll fimm op saman (burðarveggur)\"},{\"id\":\"2b21bbf5-caa4-4998-995b-01aafe6bfaed\",\"type\":\"task\",\"label\":\"[ÁRÍÐANDI] Taka afstöðu til tímalínuþjöppunartillagna Þórðar (6 tillögur)\"},{\"id\":\"30b8b643-36af-4605-9099-1a0041138c4d\",\"type\":\"task\",\"label\":\"[ÁRÍÐANDI] Senda JTV niðurrifsskýrslu fyrir vegg 1\"},{\"id\":\"e1a6a889-53fe-4981-8524-f542419a09d7\",\"type\":\"meeting\",\"label\":\"G9 - Hönnunarfundur 003 — G9 - Ölgerðin (2026-10-06)\"},{\"id\":\"b0a03baf-fc3a-4f6c-a085-29cb236a3409\",\"type\":\"meeting\",\"label\":\"HÖNNUNARFUNDUR 002 — ÖLGERÐIN – G9 – ENDURGERÐ FRAMLEIÐSLUSALAR (2026-09-29)\"},{\"id\":\"d629b574-55d3-45d2-a8f0-bea404ed2af2\",\"type\":\"document\",\"label\":\"G9 floorplan - wall removal and openings.jpg\"},{\"id\":\"704cd187-cf4e-4078-b42b-61b3c0371a20\",\"type\":\"document\",\"label\":\"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\"},{\"id\":\"8d887d45-15ab-4706-afe0-b3b2903fc027\",\"type\":\"task\",\"label\":\"Niðurrif á veggjum\"},{\"id\":\"8001b6c7-42ed-4175-ae15-a6340f94cf90\",\"type\":\"task\",\"label\":\"Ölgerðin — niðurrif tækjabúnaðar og tengdra lagna lokið\"},{\"id\":\"8d251461-51e0-441e-b481-3b7c560e8841\",\"type\":\"note\",\"label\":\"Niðurrifslýsing — veggur V5, gólfplata, millipallar, húslagnir\"},{\"id\":\"e5137cf9-11b4-4cf2-97ee-05b168ec5909\",\"type\":\"document\",\"label\":\"04_Verkefnastyring_og_Atlas_verkferli.docx\"},{\"id\":\"8540339e-4ddc-49f8-95a3-3c6d4320200f\",\"type\":\"document\",\"label\":\"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\"}]"
+    },
+    {
+      "name": "A: citations include a real Notebook document",
+      "ok": true,
+      "detail": "[\"G9 - Hönnunarfundur - nr 007 - 20261103 (ID 550113).pdf\",\"G9 floorplan - wall removal and openings.jpg\",\"G9-Rif á veggjum-Myndir-20261103 (ID 550446).pdf\",\"04_Verkefnastyring_og_Atlas_verkferli.docx\",\"M-Hús kostnaðaráætlun verkfræðifaga (ID 515999).xlsx\"]"
+    },
+    {
+      "name": "A: the documents come from more than one linked Notebook",
+      "ok": true,
+      "detail": "[\"e86a404e-bda3-4700-b3e1-9d06aea4e432\",\"172b477c-f1e7-4262-bd6b-99d8c3a5057b\",\"540b26ab-c950-46fb-a697-dec61b73b04f\",\"38e64738-9558-454e-9dc5-2be2fc475ab7\",\"323ebd18-1a29-4249-9c47-6163b6463dcc\"]"
+    },
+    {
+      "name": "A: the answer names the correct project",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á hönnunar- og undirbúningsstigi framkvæmda: niðurrif á veggjum og tækjabúnaði er hafið og áætlað til loka desember 2026, en hönnunarforsendur (flóttaleiðir, burðarvirki, brunahólfun, lagnir) eru enn að skýrast. Fundaskráningarkerfið er ekki í ta"
+    },
+    {
+      "name": "A: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "A: the turn is attributed to the cloud model",
+      "ok": true,
+      "detail": "{\"route\":\"cloud\",\"model\":\"deepseek-flash\",\"interpretation\":\"completed\"}"
+    },
+    {
+      "name": "A: the visible UI shows the analysis, not a raw tool block",
+      "ok": true,
+      "detail": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nClose Atlas\nBack to Projects\nAutonomous\nEdit\nStatus Update\nHand-Over\nLifecycle\nDelete\nG9 - Ölgerðin\n🏗️ Construction\nPlanning\n\nG9 - Framleiðslusalur Endurnýjun á framleiðslusal\n\nCreated: 25.08.2026\n34\nTotal Tasks\n8\nIn Progress"
+    },
+    {
+      "name": "B1: the variation produced a synthesis",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er áfram í hönnunar- og niðurrifsfasa með verulegri tímaskekkju: fjöldi hönnunarverkefna er kominn "
+    },
+    {
+      "name": "B1: the variation wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "B2: the variation produced a synthesis",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: G9 - Ölgerðin er á teikningar- og hönnunarstigi þar sem fullnaðarhönnun BUR/LAG/RAF er komin fram yfir áætlaðan s"
+    },
+    {
+      "name": "B2: the variation wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "F: the same capability works on another project",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: Staðan í Menningarhúsi í Skagafirði: verkefnið er á hönnunar- og útboðsstigi með verulegar opnar lykkjur — þrjár "
+    },
+    {
+      "name": "F: the other-project analysis wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "F: the answer names that project",
+      "ok": true,
+      "detail": "STÖÐUMAT — TÚLKUN LÍKANS (óstaðfest; engu var breytt)\nVeitandi: deepseek · deepseek-flash · líkan deepseek-flash · 12.11.2026\nSamantekt: Staðan í Menningarhúsi í Skagafirði: verkefnið er á hönnunar- og útboðsstigi með verulegar opnar lykkjur — þrjár RFI beiðnir eru ósvaraðar eða í ágreiningi, ein áh"
+    },
+    {
+      "name": "D: the real project row is unchanged",
+      "ok": true,
+      "detail": "{\"before\":{\"id\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"name\":\"G9 - Ölgerðin\",\"status\":\"planning\",\"lifecycle\":\"active\",\"metadata\":\"{\\\"autopilot\\\":true,\\\"profile\\\":{\\\"clientDisposition\\\":\\\"Weekly meetings and good communication is key as the project is on tight schedule.\\\",\\\"contractType\\\":\\\"Time & Expenses (Hourly/T&M)\\\",\\\"currentPhase\\\":\\\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\\\",\\\"updatedAt\\\":1790587261986,\\\"updatedBy\\\":\\\"manual\\\"}}\"},\"after\":{\"id\":\"64517cf7-c161-4300-b131-af1733ba92c4\",\"name\":\"G9 - Ölgerðin\",\"status\":\"planning\",\"lifecycle\":\"active\",\"metadata\":\"{\\\"autopilot\\\":true,\\\"profile\\\":{\\\"clientDisposition\\\":\\\"Weekly meetings and good communication is key as the project is on tight schedule.\\\",\\\"contractType\\\":\\\"Time & Expenses (Hourly/T&M)\\\",\\\"currentPhase\\\":\\\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\\\",\\\"updatedAt\\\":1790587261986,\\\"updatedBy\\\":\\\"manual\\\"}}\"}}"
+    },
+    {
+      "name": "D: no business table row count changed",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "D: the analysis did not ingest communications",
+      "ok": true,
+      "detail": "delta=0"
+    },
+    {
+      "name": "D: the live production database is byte-identical",
+      "ok": true,
+      "detail": "69be8e8ddf232e2d3e752e8f139550b69d0388e0779769e95647edc966d0f8b6 -> 69be8e8ddf232e2d3e752e8f139550b69d0388e0779769e95647edc966d0f8b6"
+    },
+    {
+      "name": "D: the managed Notebook files are unchanged",
+      "ok": true,
+      "detail": "378/407393f24c9fb9e2c4f7000d4aed5144fbc31466dff7b18f3755008e5c169f34 -> 378/407393f24c9fb9e2c4f7000d4aed5144fbc31466dff7b18f3755008e5c169f34"
+    }
+  ],
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "before": "69be8e8ddf232e2d3e752e8f139550b69d0388e0779769e95647edc966d0f8b6",
+    "after": "69be8e8ddf232e2d3e752e8f139550b69d0388e0779769e95647edc966d0f8b6"
+  },
+  "managedBefore": {
+    "count": 378,
+    "hash": "407393f24c9fb9e2c4f7000d4aed5144fbc31466dff7b18f3755008e5c169f34"
+  },
+  "isolated": {
+    "project": {
+      "id": "64517cf7-c161-4300-b131-af1733ba92c4",
+      "name": "G9 - Ölgerðin",
+      "status": "planning",
+      "lifecycle": "active",
+      "metadata": "{\"autopilot\":true,\"profile\":{\"clientDisposition\":\"Weekly meetings and good communication is key as the project is on tight schedule.\",\"contractType\":\"Time & Expenses (Hourly/T&M)\",\"currentPhase\":\"Undirbúningsfasi (Prework) til 18.12.2026 — niðurrif og hönnun samhliða\",\"updatedAt\":1790587261986,\"updatedBy\":\"manual\"}}"
+    },
+    "countsBefore": {
+      "projects": 2,
+      "tasks": 100,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "meeting_minutes": 8,
+      "project_deliverables": 0,
+      "project_contacts": 21,
+      "knowledge_bases": 6,
+      "knowledge_base_documents": 159,
+      "assets": 145,
+      "chunks": 621,
+      "chunk_embeddings": 621,
+      "communications": 0,
+      "atlas_action_proposals": 0,
+      "artifacts": 0,
+      "artifact_revisions": 0,
+      "artifact_publications": 0,
+      "entity_links": 5,
+      "scheduled_intents": 0
+    },
+    "linkedNotebooks": [
+      {
+        "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+        "name": "Ölgerðin - Vettvangsmyndir"
+      },
+      {
+        "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+        "name": "M-Hús Notebook"
+      },
+      {
+        "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+        "name": "Reglur og upplýsingar"
+      },
+      {
+        "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+        "name": "Ölgerðin — skjöl"
+      },
+      {
+        "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+        "name": "Fundargerðir"
+      }
+    ],
+    "countsAfter": {
+      "projects": 2,
+      "tasks": 100,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "meeting_minutes": 8,
+      "project_deliverables": 0,
+      "project_contacts": 21,
+      "knowledge_bases": 6,
+      "knowledge_base_documents": 159,
+      "assets": 145,
+      "chunks": 621,
+      "chunk_embeddings": 621,
+      "communications": 0,
+      "atlas_action_proposals": 0,
+      "artifacts": 0,
+      "artifact_revisions": 0,
+      "artifact_publications": 0,
+      "entity_links": 5,
+      "scheduled_intents": 0
+    },
+    "changedCounts": []
+  },
+  "communicationsDelta": 0,
+  "managedAfter": {
+    "count": 378,
+    "hash": "407393f24c9fb9e2c4f7000d4aed5144fbc31466dff7b18f3755008e5c169f34"
+  },
+  "verdict": "PASS",
+  "finishedAt": "2026-11-12T00:07:38.417Z"
+}

@@ -9656,6 +9656,24 @@ export class ToolExecutor {
                           ...(overview.reviewAnalysisInput.coverageSources
                             ? { coverageSources: overview.reviewAnalysisInput.coverageSources }
                             : {}),
+                          ...(overview.reviewAnalysisInput.latestMeetingDocument
+                            ? {
+                                latestMeetingDocument:
+                                  overview.reviewAnalysisInput.latestMeetingDocument,
+                              }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.meetingDocumentsNotInRegister
+                            ? {
+                                meetingDocumentsNotInRegister:
+                                  overview.reviewAnalysisInput.meetingDocumentsNotInRegister,
+                              }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.newestRegisterMeetingDateIso
+                            ? {
+                                newestRegisterMeetingDateIso:
+                                  overview.reviewAnalysisInput.newestRegisterMeetingDateIso,
+                              }
+                            : {}),
                         },
                       }
                     : {}),
@@ -13579,13 +13597,24 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // later re-process what the user had already handled. Ingestion is
           // exactly-once, so re-reading the same window is a no-op on the
           // ledger and never blocks the answer if the write fails.
-          const ingest = await ingestInboxMessages(msgs).catch(() => null);
+          //
+          // A READ-ONLY turn must not create durable rows as a hidden side
+          // effect (the live G9 second turn stored 57 messages while the reply
+          // said "Nothing was changed"). It reads the same messages and says
+          // they were not saved.
+          const persistInbox = context?.mutationPolicy
+            ? context.mutationPolicy.projectWritesAllowed
+            : true;
+          const ingest = persistInbox
+            ? await ingestInboxMessages(msgs).catch(() => null)
+            : null;
           const created = ingest?.created ?? 0;
           const known = Math.max(0, msgs.length - created);
-          const ledgerNote =
-            `(${created} new on the communications record; ${known} already known` +
-            (ingest && ingest.failed > 0 ? `; ${ingest.failed} could not be recorded` : '') +
-            ')';
+          const ledgerNote = persistInbox
+            ? `(${created} new on the communications record; ${known} already known` +
+              (ingest && ingest.failed > 0 ? `; ${ingest.failed} could not be recorded` : '') +
+              ')'
+            : '(read-only: these messages were NOT saved to the communications record; nothing was changed)';
 
           // This is a bounded manual read, not the catch-up: the reader caps the
           // page. Saying "N messages" when more exist would under-report the
@@ -14162,6 +14191,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             sinceMs: scSince ?? undefined,
             untilMs: scUntil ?? undefined,
             forceProvider: scArgs.forceMailbox === true,
+            // A read-only turn may LOOK at the mailbox but must not create
+            // durable ledger rows as a hidden side effect. The explicit
+            // email/update path has write authority and persists as before.
+            persist: context?.mutationPolicy
+              ? context.mutationPolicy.projectWritesAllowed
+              : true,
             limit: scLimit,
           };
 

@@ -7221,3 +7221,100 @@ rows. Acceptance: exact owner request, first turn, real DeepSeek Direct `deepsee
 **27/27**, 9 document citations across all 5 Notebooks, 0 writes, 0 communications delta,
 production DB and managed files unchanged; full renderer **9,826 tests / 0 failed**. Candidate
 `3.79.47-rc.1` is packaged and **not installed**; installed production remains `3.79.46-rc.1`.
+
+---
+
+## 3.79.48-rc.1 — the G9 answer was technically successful and professionally insufficient
+
+The owner reviewed the preserved 3.79.47 first-turn answer (33,671 characters) and rejected it
+as evidence of a trustworthy analysis. The routing and read-only fixes held; the **content**
+did not. This release is a focused correction, not a new architecture cycle. Installed
+production remains `3.79.46-rc.1`; `3.79.48-rc.1` is packaged and **not installed**.
+
+### What the preserved answer actually did
+
+- It put the entire deterministic register inventory inline under the synthesis, so a request
+  for a concise assessment returned ~5,000 words. The register is diagnostics, not the answer.
+- It said the project had “three design meeting minutes (29.09, 06.10, 13.10.2026)” and
+  “newest meeting 13.10.2026”. Those are the **register's** three rows. The linked
+  `Fundargerðir` Notebook holds minutes 005 (20.10), 006 (27.10) and 007 (03.11.2026), plus
+  special meetings; the answer repeated a stale register date as the project's newest meeting.
+- It summarised “demolition (V01/V02)”. The project's own records and drawings separate
+  **V01 = full demolition** from **V02/V03 = openings**, and the V02 tasks enumerate five
+  openings. V01/V02 is not one scope.
+- It turned the reconciliation hypothesis “24 possibly unrecorded actions” into “a large part
+  of meeting decisions has not been fixed in the task register”. The application's own text
+  says this is a candidate count, not proof that a task is missing; an action can be
+  represented without an explicit stored link.
+- It claimed four linked Notebook folders “were not shown” while the app's own coverage block
+  named a real read document from each. The model packet carried folder counts and not the
+  selected documents, so the model could not know.
+- It cited the M-Hús Notebook's cost estimate as if it were G9 evidence. The notebook is
+  **linked**, but its documents belong to Menningarhús; project linkage is not provenance.
+- It gave generic `Reglur og upplýsingar` guidance documents undue weight as evidence of what
+  the project had or had not done. Those documents are reference material; they are not
+  project commitments.
+- The prior citation check proved only that an id resolved to a row. It did not prove that the
+  cited passage supported the sentence. The review above is the supporting-passage audit.
+
+### The corrections
+
+- **The visible answer is the synthesis; the register is collapsed diagnostics.**
+  `agentController` no longer appends `overviewResult.content` to the analysis bubble. The full
+  evidence base remains in `toolCalls[].resultContent` (`get_project_overview`, one click away)
+  and the answer says where it is. `presentAssistantContent`'s deterministic-body rule still
+  applies to a plain overview; a project ANALYSIS is now bounded separately.
+- **The synthesis is bounded.** `MAX_PROJECT_ANALYSIS_STATEMENTS` is **12** (was 18) and an
+  analysis statement is capped at **320** characters (was 400); the summary stays 700. The
+  prompt asks for roughly 800–1,200 words, the five priorities rather than every row, and says
+  a long register dump is a failure even when every line is true.
+- **Citations are compact.** Each statement carries `[1]`, `[2]`; the full label and `[id:…]`
+  appear **once** in a `Heimildir` key. The source-navigation contract is unchanged; the
+  repeated meeting title and 36-character id per sentence are gone.
+- **A reconciliation count is not a missing-task fact.** The prompt forbids turning the count
+  into “N tasks are missing”; validation downgrades any `supported_fact` that combines a
+  number with absence wording (`vantar` / `missing` / `óskráð`) to `possible_issue`; every
+  analysis renders the app-authored caveat that the reconciliation is a matching hypothesis.
+- **The meeting register gap is stated as a fact.** The gather reads the linked Notebooks'
+  meeting DOCUMENTS, parses the date from the document name (`…-20261103…`), and carries
+  `latest_meeting_document` + `newest_register_meeting_date` into the packet. When the
+  document is newer, the digest and the visible answer say the register is INCOMPLETE and the
+  document is the newer source. The coverage source for a meeting folder is now chosen by the
+  document's own date, not by row update time.
+- **The model sees the coverage it is given.** `coverage_sources` (one real read document per
+  linked folder, with `project_specific` / `linked_notebook_only`) is in the packet as well as
+  in the answer, so it cannot claim the folders were not shown.
+- **Linked is not provenance.** `evidence/collect.ts` requires a linked document's own name or
+  text to name THIS project before it can be upgraded to `project_evidence`. A linked-only
+  document remains visible coverage (`manifestEligible:false`, title marked “does not name this
+  project”) and is never presented as a project fact. Generic guidance remains reference
+  material; the prompt says so.
+- **A read-only search no longer writes.** `progressiveSearch` gained `persist`; the executor
+  passes `mutationPolicy.projectWritesAllowed`. A read-only turn still READS and shows what the
+  provider returned, but creates no ledger row; the provisional results carry `provider:` ids
+  and cannot be cited until an authorised save. The reply says they were read but **not saved**
+  instead of “Nothing was changed”. `fetch_inbox` follows the same gate. The second owner turn
+  (“fara í gegnum email … og uppfæra verkefnið”) is a write turn and persists as before, but
+  now says how many rows it added. The historical 57 rows are preserved, not linked, not
+  backfilled and not deleted.
+- **The full-message read-only classification is unchanged and still non-authoritative.**
+  `analysisMessage` may select the read-only analysis route; write authority, grants, the
+  envelope and the executor still read only `authorityMessage`. A pasted document cannot
+  authorise a write or widen the project.
+
+### What was NOT changed
+
+No second planner, memory store, evidence pipeline or executor. No schema migration. No change
+to the one Atlas identity, the one tool executor, project isolation, the cloud-consent gate or
+the write-authority rules. No production data, backup or installed application was modified.
+
+### Verification
+
+The focused suites are in `projectAnalysisQuality.test.ts`, `projectAnalysisRelevance.test.ts`,
+`assistantProgressiveSearch.test.ts` (persist false/true), the existing analysis/route/evidence
+suites, and the live acceptance record. The live acceptance is the authority for the final
+Icelandic answer; the unit tests pin the contracts that make the answer possible. **Final live
+acceptance (built `3.79.48-rc.1`, isolated G9 copy, DeepSeek Direct `deepseek-flash`): 27/27,
+1,020 Icelandic words, 12 statements, the exact four unregistered meeting documents (001, 005,
+006, 007), 0 applied writes, 0 communications delta, production DB byte-identical.** Details and
+the preserved new answer: [`docs/acceptance-evidence/2026-11-11-g9-analysis-adversarial-review/REPORT.md`](docs/acceptance-evidence/2026-11-11-g9-analysis-adversarial-review/REPORT.md).

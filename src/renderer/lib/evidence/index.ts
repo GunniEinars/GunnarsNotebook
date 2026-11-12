@@ -79,6 +79,13 @@ export { anchorSearchTerms, collectProjectEvidence, COLLECT_CAPS } from './colle
 
 export interface BuildEvidenceInput {
   projectId: string;
+  /**
+   * The project's own name, used ONLY to decide whether a document from a
+   * linked Notebook actually names THIS project. A linked folder can contain
+   * another project's material; project linkage alone must not promote unknown
+   * provenance to project evidence.
+   */
+  projectName?: string;
   /** The work-product profile, or an artifact type to derive it from. */
   profile: EvidenceProfileId | { artifactType: string };
   requestText: string;
@@ -134,6 +141,7 @@ export async function buildEvidenceBundle(input: BuildEvidenceInput): Promise<Ev
     explicitTargets: query.explicitTargets,
     now: query.now,
     mode: query.mode,
+    projectName: input.projectName,
     materialText: input.materialText,
     attachments: input.attachments,
     ...(input.excludeArtifactId ? { excludeArtifactId: input.excludeArtifactId } : {}),

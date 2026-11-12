@@ -126,6 +126,14 @@ export interface CommunicationSearchClues {
   limit?: number;
   /** Skip the ledger and go straight to the provider (rare, explicit). */
   forceProvider?: boolean;
+  /**
+   * Whether provider messages may be written to the local communications
+   * ledger. A READ-ONLY turn must not create durable rows just because it looked
+   * at the mailbox: the live G9 second turn stored 57 messages while the reply
+   * said "Nothing was changed". Default true for the explicit email/update
+   * paths; the executor passes false when the turn has no write authority.
+   */
+  persist?: boolean;
   /** Test seams. */
   fetchBatch?: (request: Parameters<typeof fetchInboxBatch>[0]) => Promise<InboxBatchResult>;
   ingest?: (messages: InboxMessage[]) => Promise<IngestResult>;
@@ -168,6 +176,12 @@ export interface CommunicationSearchOutcome {
   providerMatches: number;
   created: number;
   alreadyKnown: number;
+  /**
+   * True when the provider messages this search found were written to the local
+   * ledger. False means the results are PROVISIONAL (`provider:` ids) and can be
+   * read but not cited until an authorized save.
+   */
+  persisted: boolean;
   coverage: ProviderCoverage;
   /**
    * Enough for the model to reason from, as a DECISION rather than a hope: at
@@ -1018,6 +1032,7 @@ export async function progressiveCommunicationSearch(
       providerMatches: 0,
       created: 0,
       alreadyKnown: 0,
+      persisted: false,
       coverage: { ...EMPTY_COVERAGE, complete: true, windowLabel: 'the communications record' },
       sufficientEvidence: true,
       strategies,
@@ -1121,14 +1136,20 @@ export async function progressiveCommunicationSearch(
   }
 
   // ── 3. Ingest once, read the canonical rows back ──────────────────────────
+  // Only when this turn may persist. A read-only search still SHOWS what it
+  // found (provisional rows below), so "the mailbox had it" is not hidden, but
+  // it creates no durable row and nothing provisional can be cited.
+  const persist = clues.persist !== false;
   let created = 0;
   let alreadyKnown = 0;
-  if (state.messages.length > 0) {
+  let persisted = false;
+  if (persist && state.messages.length > 0) {
     const ingest = clues.ingest ?? ingestInboxMessages;
     try {
       const result = await ingest(state.messages);
       created = result.created;
       alreadyKnown = result.seen - result.created;
+      persisted = true;
     } catch (e) {
       appWarn('[Assistant]', 'Could not record the messages a search found', { error: String(e) });
     }
@@ -1203,6 +1224,7 @@ export async function progressiveCommunicationSearch(
     providerMatches: state.messages.length,
     created,
     alreadyKnown,
+    persisted,
     coverage,
     sufficientEvidence: sufficient,
     strategies,
@@ -1451,6 +1473,8 @@ export function renderSearchOutcome(
     (outcome.created > 0
       ? `\nNo project register was changed. ${outcome.created} message(s) were added to the local communications ledger so they could be read` +
         (outcome.alreadyKnown > 0 ? `; ${outcome.alreadyKnown} were already on record.` : '.')
-      : '\nNothing was changed.')
+      : outcome.providerMatches > 0
+        ? `\nNo project register was changed. ${outcome.providerMatches} message(s) were READ from the mailbox but NOT saved to the local communications ledger — this turn had read-only authority. The results are provisional and cannot be cited until they are saved by an authorised request.`
+        : '\nNothing was changed.')
   );
 }

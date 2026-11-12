@@ -715,3 +715,43 @@ describe('the review fixes hold', () => {
     expect(passes.some((p) => p.criteria.text === 'RFI-031')).toBe(true);
   });
 });
+
+describe('read-only searches do not persist a mailbox side effect', () => {
+  it('shows what the provider returned but writes nothing and cannot cite it', async () => {
+    const outcome = await search({
+      person: 'Hekla Birna',
+      topic: 'brunahólfun í kjallara',
+      persist: false,
+    });
+
+    // The mailbox was read and the mail was found — an absence would be a lie.
+    expect(outcome.providerMatches).toBeGreaterThan(0);
+    expect(outcome.candidates.length).toBeGreaterThan(0);
+    // But no durable row was created and no canonical id was produced.
+    expect(outcome.created).toBe(0);
+    expect(outcome.persisted).toBe(false);
+    expect(ledger).toHaveLength(0);
+    expect(outcome.candidates.some((c) => String(c.communication.id).startsWith('provider:'))).toBe(
+      true
+    );
+
+    // The user-facing text must say the messages were read but NOT saved.
+    const text = renderSearchOutcome(outcome, {
+      person: 'Hekla Birna',
+      topic: 'brunahólfun í kjallara',
+    });
+    expect(text).toContain('NOT saved to the local communications ledger');
+    expect(text).not.toContain('Nothing was changed.');
+  });
+
+  it('persists when the turn has write authority', async () => {
+    const outcome = await search({
+      person: 'Hekla Birna',
+      topic: 'brunahólfun í kjallara',
+      persist: true,
+    });
+    expect(outcome.persisted).toBe(true);
+    expect(outcome.created).toBeGreaterThan(0);
+    expect(ledger.length).toBeGreaterThan(0);
+  });
+});
