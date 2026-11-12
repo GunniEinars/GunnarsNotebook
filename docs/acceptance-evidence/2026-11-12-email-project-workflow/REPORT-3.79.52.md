@@ -122,7 +122,15 @@ Source commits (local, not pushed):
 
 - `2f86807` — complete email-to-project review + selective approval (3.79.52 source).
 - `2ef035d` — require a reviewed proposal set, not bulk approval.
-- `4882b49` — keep the local directive inside its reserve (HEAD; build inputs clean).
+- `4882b49` — keep the local directive inside its reserve (code HEAD; build inputs clean).
+- `1a53eb1` — audit, evidence and release-note documentation.
+- `fbae3f1` — build-provenance record (current HEAD; docs only, no build input changed).
+
+Gates: `tsc` 0; full renderer **9,859 passed / 25 skipped / 0 failed**; Rust proposal suite
+**10/10**; ESLint **0 errors** (158 standing warnings on the changed files); native selective
+**42/42**; live DeepSeek **34/34**. The earlier full run had one failure — the documented-hash
+length guard — caused by a 63-character hash in this report; it was corrected and the guard now
+passes 4/4.
 
 Artifacts (built from HEAD `4882b49`):
 
