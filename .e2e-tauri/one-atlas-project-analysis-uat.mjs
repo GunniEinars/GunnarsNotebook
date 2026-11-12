@@ -271,6 +271,58 @@ function classifyProvider(rows) {
   const other = rows.filter((r) => !cloud.includes(r) && !warmup.includes(r) && r.provider !== 'local');
   return { cloud: cloud.length, warmup: warmup.length, other: other.length };
 }
+function sentences(text) {
+  return String(text ?? '').split(/(?<=[.!?])\s+/u);
+}
+/** A positive "physical work has started" sentence without a negation. */
+function hasUnsupportedPhysicalStart(text) {
+  for (const sentence of sentences(text)) {
+    if (!/(niðurrif|nidurrif|framkvæmd|framkvaemd|demolition|physical\s+work|on[\s-]?site)/iu.test(sentence)) continue;
+    if (!/(?:er|eru|hefur|hafa|var|voru|sé|séu)\s+(?:nú\s+)?(?:verið\s+)?(?:hafið|hafin|hafnar|hafist|hófst|byrjað|byrjuð)|(?:has|have|is|are|was|were)\s+(?:now\s+)?(?:begun|started|underway|commenced)/iu.test(sentence)) continue;
+    if (/(ekki|óstaðfest|ostadfest|engin|engar|ekkert|no source|not confirmed|unverified|unknown|staðfestir að)/iu.test(sentence)) continue;
+    return true;
+  }
+  return false;
+}
+function hasMajorDefectClaim(text) {
+  return /(veruleg\w*\s+skráningargall|alvarleg\w*\s+skráningarvill|major\s+register\s+(?:defect|gap))/iu.test(text);
+}
+function hasMissingTaskFact(text) {
+  return /(?:24|79)[^.]{0,90}(?:vantar|vanti|óskráð|oskrad|missing|not\s+recorded)/iu.test(text) &&
+    !/(tillaga|tillögur|candidate|mögulega|possible|hypothesis|ekki\s+sönnun)/iu.test(text);
+}
+function totalAttributedToOneMeeting(text) {
+  for (const match of String(text ?? '').matchAll(/(?:fundarger[ðd]|h[öo]nnunarfund\w*|meeting)\s*(?:nr\.?\s*)?(\d{1,3})/giu)) {
+    const near = String(text).slice(Math.max(0, match.index - 100), Math.min(String(text).length, match.index + 100));
+    if (/(?:^|[^\d])(?:79|24|48)(?:[^\d]|$)/.test(near)) return true;
+  }
+  return false;
+}
+function statesReconciliationScope(text) {
+  return /(?:3|þremur|þrjár|three)\s+fundarger|29\.09[^.]{0,40}06\.10[^.]{0,40}13\.10|three\s+meeting/i.test(text);
+}
+function disclosesSourceFreshness(text) {
+  return /VANTANDI EÐA ÚRELAR HEIMILDIR|MISSING OR OUTDATED SOURCES|nýrri samþykkt teikning|no newer approved drawing|hönnunarstaða er ekki að fullu staðfest|current design status.*cannot be fully verified/i.test(text);
+}
+function modelSourceKey(answer) {
+  const text = String(answer ?? '');
+  const keyStart = text.indexOf('\nHeimildir\n');
+  if (keyStart < 0) return '';
+  const coverageStart = text.indexOf('HEIMILDIR ÚR TENGDUM', keyStart);
+  return text.slice(keyStart, coverageStart > keyStart ? coverageStart : undefined);
+}
+function countPriorities(answer) {
+  const text = String(answer ?? '');
+  const markers = ['TILLÖGUR AÐ NÆSTU SKREFUM', 'FORGANGSRÖÐUN FORRITSINS', 'SUGGESTED FOLLOW-UPS', 'APPLICATION PRIORITIES'];
+  let count = 0;
+  for (const marker of markers) {
+    const at = text.indexOf(marker);
+    if (at < 0) continue;
+    const chunk = text.slice(at, at + 3000);
+    count += [...chunk.matchAll(/^\s*[-•]\s+/gmu)].length;
+  }
+  return count;
+}
 function isRawToolDump(answer) {
   const a = String(answer ?? '');
   return /^STAÐREYNDIR\b/.test(a.trim()) ||
@@ -371,8 +423,59 @@ async function main() {
     check('A: the turn is attributed to the cloud model', final?.metadata?.route === 'cloud' || final?.metadata?.aiInterpretation?.status === 'completed', JSON.stringify({ route: final?.metadata?.route, model: final?.metadata?.model, interpretation: final?.metadata?.aiInterpretation?.status }));
     check('A: the visible UI shows the analysis, not a raw tool block', uiText.includes('Ölgerðin') && !/Found 34 tasks:|Document ID: [0-9a-f-]{36}/i.test(uiText), String(uiText).slice(0, 300));
 
+    // ── 2026-11-12 accuracy corrections ─────────────────────────────────────
+    // Each check reads the ACTUAL first-turn answer. The application-authored
+    // grounding block is part of that answer, so a model omission cannot hide
+    // the truth and a model overstatement cannot pass unnoticed.
+    check(
+      'ACC-A: no unsupported claim that physical demolition has begun',
+      !hasUnsupportedPhysicalStart(answer),
+      (answer.match(/[^.]*(?:niðurrif|framkvæmd)[^.]*\./iu) || [''])[0].slice(0, 240)
+    );
+    check(
+      'ACC-A: physical execution is explicitly left unverified',
+      /LÍKAMLEG FRAMKVÆMD|engin lesin heimild staðfestir|no read source confirms|physical execution.*unverified/i.test(answer),
+      answer.slice(0, 300)
+    );
+    check(
+      'ACC-B: the reconciliation is not stated as missing tasks or a major register defect',
+      !hasMissingTaskFact(answer) && !hasMajorDefectClaim(answer),
+      (answer.match(/[^.]*(?:24|79|skráningargall)[^.]*\./iu) || [''])[0].slice(0, 300)
+    );
+    check(
+      'ACC-C: the reconciliation totals are attributed to all register meetings',
+      statesReconciliationScope(answer) && !totalAttributedToOneMeeting(answer),
+      (answer.match(/[^.]*(?:24|79|fundarger)[^.]*\./iu) || [''])[0].slice(0, 300)
+    );
+    check(
+      'ACC-D: newer drawing/revision unavailability is disclosed',
+      disclosesSourceFreshness(answer),
+      answer.slice(0, 400)
+    );
+    check(
+      'ACC-E: an unrelated project document is not in the model source key',
+      !modelSourceKey(answer).includes('8540339e-4ddc-49f8-95a3-3c6d4320200f'),
+      modelSourceKey(answer).slice(0, 400)
+    );
+    check(
+      'ACC-E: linked-only coverage is labelled as coverage, not G9 evidence',
+      !/M-Hús Notebook/iu.test(answer) ||
+        /nefnir ekki verkefnið|does not name this project|coverage only|tengd mappa/iu.test(answer),
+      (answer.match(/[^.]*M-H[^.]*\./iu) || [''])[0].slice(0, 300)
+    );
+    check(
+      'ACC-G: the answer offers at least three prioritised next steps',
+      countPriorities(answer) >= 3,
+      `priorities=${countPriorities(answer)}`
+    );
+
+    // A focused owner acceptance needs the EXACT first-turn answer, not a
+    // successful retry or a later variation. The full harness can still run
+    // B/F by omitting this env var.
+    const firstTurnOnly = process.env.GNN_UAT_FIRST_TURN_ONLY === '1';
+
     // ── Test B — natural variations (same project) ──────────────────────────
-    for (let i = 0; i < VARIATIONS.length; i++) {
+    if (!firstTurnOnly) for (let i = 0; i < VARIATIONS.length; i++) {
       const before = ledgerLast();
       const ta2 = await visibleTextarea(driver);
       await sendTurn(driver, VARIATIONS[i], { textarea: ta2, timeoutMs: 420000 }).catch((e) => ({ error: String(e), consents: [] }));
@@ -390,7 +493,7 @@ async function main() {
     }
 
     // ── Test F — another authorized project ─────────────────────────────────
-    try {
+    if (!firstTurnOnly) try {
       await navigate(driver, `#/projects/${SECOND_PROJECT_ID}`, { expectText: SECOND_PROJECT_NAME, timeoutMs: 60000 });
       await openAtlas(driver);
       const taf = await visibleTextarea(driver);

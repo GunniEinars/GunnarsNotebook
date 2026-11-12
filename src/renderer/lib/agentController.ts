@@ -56,6 +56,7 @@ import { commitCompletedProjectReview } from './projectIntelligence';
 import {
   analyzeProjectReview,
   buildReviewAnalysisPrompt,
+  renderAnalysisGrounding,
   renderReviewInterpretation,
   reviewAnalysisRuntime,
   type ReviewAnalysisInput,
@@ -3531,6 +3532,15 @@ export class AgentController {
                   {
                     language: analysisLanguageIs ? 'is' : 'en',
                     mode: isProjectAnalysis ? 'analysis' : 'review',
+                    ...(reviewAnalysisPacket?.reconciliationScope
+                      ? { reconciliationScope: reviewAnalysisPacket.reconciliationScope }
+                      : {}),
+                    ...(reviewAnalysisPacket?.sourceFreshness
+                      ? { sourceFreshness: reviewAnalysisPacket.sourceFreshness }
+                      : {}),
+                    ...(reviewAnalysisPacket?.deterministicPriorities
+                      ? { deterministicPriorities: reviewAnalysisPacket.deterministicPriorities }
+                      : {}),
                   }
                 );
                 if (isProjectAnalysis) {
@@ -3555,6 +3565,8 @@ export class AgentController {
                     statements: outcome.interpretation.statements.length,
                     withheld: outcome.interpretation.withheld,
                     rejectedCitations: outcome.interpretation.rejectedCitations,
+                    unsupportedClaims: outcome.interpretation.unsupportedClaims ?? 0,
+                    summarySource: outcome.interpretation.summarySource ?? 'model',
                   },
                 };
               } else {
@@ -3580,6 +3592,27 @@ export class AgentController {
               : '\n\nAI interpretation was NOT produced (the interpretation step failed). The deterministic review above stands and nothing was changed.';
           }
         }
+      }
+
+      // App-authored grounding is shown even when the interpretation is denied,
+      // unavailable or failed. The source-freshness and physical-execution
+      // findings do not depend on the model, and hiding them behind a failed
+      // model turn would leave only the older register view.
+      if (isProjectAnalysis && !analysisInterpretationText) {
+        const grounding = renderAnalysisGrounding({
+          language: analysisLanguageIs ? 'is' : 'en',
+          ...(reviewAnalysisPacket?.reconciliationScope
+            ? { reconciliationScope: reviewAnalysisPacket.reconciliationScope }
+            : {}),
+          ...(reviewAnalysisPacket?.sourceFreshness
+            ? { sourceFreshness: reviewAnalysisPacket.sourceFreshness }
+            : {}),
+          ...(reviewAnalysisPacket?.deterministicPriorities
+            ? { deterministicPriorities: reviewAnalysisPacket.deterministicPriorities }
+            : {}),
+          includeReconciliation: true,
+        });
+        if (grounding) finalContent += `\n\n${grounding}`;
       }
 
       // A broad ANALYSIS is a written assessment, not a data appendix. The

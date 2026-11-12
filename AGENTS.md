@@ -7778,3 +7778,70 @@ acceptance (built `3.79.48-rc.1`, isolated G9 copy, DeepSeek Direct `deepseek-fl
 1,020 Icelandic words, 12 statements, the exact four unregistered meeting documents (001, 005,
 006, 007), 0 applied writes, 0 communications delta, production DB byte-identical.** Details and
 the preserved new answer: [`docs/acceptance-evidence/2026-11-11-g9-analysis-adversarial-review/REPORT.md`](docs/acceptance-evidence/2026-11-11-g9-analysis-adversarial-review/REPORT.md).
+
+---
+
+## 3.79.49-rc.1 — source-truth and analysis-accuracy correction (2026-11-12)
+
+The owner reviewed the preserved `3.79.48-rc.1` first-turn G9 answer and found material
+overstatements. This is a focused correction to the existing analysis/evidence path; no new agent,
+executor, memory store or validation framework was added. Installed production remains
+`3.79.46-rc.1`; `3.79.49-rc.1` is packaged and **not installed**.
+
+### The four demonstrated overstatements
+
+- **Physical demolition was not a fact.** The answer said `niðurrif ... er hafið` because two tasks
+  were `in progress` with December due dates. A task status and a due date are not a start date.
+  `projectIntelligence/physicalWork.ts` now recognises a positive past/perfect assertion only, and
+  an analysis statement may keep it only when the CITED passage itself states a physical start.
+  Otherwise the statement is withheld and the application states that execution is unverified.
+  The scanner is global and advances; a non-advancing regex hung the renderer for 300 s during the
+  first 3.79.49 acceptance attempt, hence the explicit loop guard and termination test.
+- **The reconciliation is a hypothesis, not a register defect.** `24 missing tasks` and
+  `verulegur skráningargalli` are withheld/downgraded. Absence wording in a `supported_fact` becomes
+  `possible_issue`; the app states “candidates for review, not proof that a task is missing”.
+- **The 79/24 totals span three meetings.** `ReviewReconciliationScope` (meeting count, dates,
+  totals) travels in the packet, the rendered caveat and the validator. A total attributed to one
+  meeting while more than one was considered is withheld; the answer names 29.09, 06.10 and
+  13.10.2026.
+- **Old drawing names are not current design truth.** `assessSourceFreshness` reads the
+  project-specific drawing sources, extracts revision/wall/phase tokens, compares dates and renders
+  a `VANTANDI EÐA ÚRELAR HEIMILDIR` block. The G9 corpus contains `V5`, `V01`, `V02`, `V03`,
+  `G9/G9b/G11` and `Fasi/Phase 1–2`, but **no V05, no six-opening split and no real Y6 token**; no
+  newer approved drawing exists. The answer says so and leaves the current baseline unverified.
+  Generic guidance (`Reglur og upplýsingar`) and M-Hús are excluded from the freshness corpus; a
+  linked-only document is labelled coverage, never project evidence.
+- **Meeting freshness is selected by the date in the document name**, not the row ingest time. An
+  undated Securitas minutes row ingested on 09.11.2026 had been reported as the “newest meeting”
+  over meeting 007 (03.11.2026); the corrected selection names 007.
+
+### Claim basis and summary honesty
+
+Every statement carries an app-derived `basis`: `verified_source_fact`, `inference`,
+`open_question` or `missing_or_outdated_source`. The basis is derived from the section the statement
+is rendered in, so a statement in `ATRIÐI SEM ÞARF AÐ SKOÐA` cannot be labelled a verified fact. A
+citation id is not semantic proof; the validator checks the cited rendered passage for the narrow
+high-risk classes above. A model summary that overstates is withheld and replaced by an
+application-authored summary; the app-authored physical and freshness blocks render even when the
+model fails.
+
+### Acceptance
+
+Built `3.79.49-rc.1`, isolated VACUUM copy of the real G9 database, configured DeepSeek Direct
+`deepseek-flash`, owner's original instruction, **first turn only, no retry**:
+
+- **28/28 checks passed**, including every accuracy check (A–E, G).
+- 0 writes; project row unchanged; 0 communications delta; production DB byte-identical
+  (`69be8e8d…f8b6`); 378 managed files unchanged (`407393f2…9f34`).
+- The summary, the 79/24 scope, the meeting-007 gap and the outdated design baseline are stated
+  correctly; old wall names are explicitly not presented as current truth.
+- Full renderer: **9,825 passed / 25 skipped / 0 failed**; focused analysis suites **31/31**;
+  `tsc` 0; changed-file ESLint 0 errors.
+- Focused final run skipped the B/F variations and the second project. They are **NOT VERIFIED**
+  on this exact binary; the earlier full run was interrupted by the scanner hang, now fixed.
+
+Evidence and the verbatim answer:
+[`docs/acceptance-evidence/2026-11-11-project-analysis-uat/REPORT-3.79.49-rc.1.md`](docs/acceptance-evidence/2026-11-11-project-analysis-uat/REPORT-3.79.49-rc.1.md)
+and
+[`final-first-turn-answer-3.79.49-rc.1.md`](docs/acceptance-evidence/2026-11-11-project-analysis-uat/final-first-turn-answer-3.79.49-rc.1.md).
+No installer, installation, push or production write.

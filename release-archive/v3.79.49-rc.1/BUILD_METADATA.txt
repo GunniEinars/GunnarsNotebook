@@ -1,0 +1,20 @@
+# Build metadata — 3.79.49-rc.1
+
+- Version: 3.79.49-rc.1
+- Generated: 2026-11-12
+- Source base: branch `feat/atlas-b2-project-intelligence`, HEAD `6902083` (tree `0cd6b88`)
+- Source state: reviewed source changes committed in the candidate closeout commit; unrelated
+  untracked evidence/scripts from earlier sessions remained in the worktree and are not build inputs.
+- Build command: `powershell -ExecutionPolicy Bypass -File ./build.ps1`
+- Toolchain: MSYS2 MingW64, Rust `x86_64-pc-windows-gnu`, Node + Vite, Tauri v2
+- Application schema: 45 (no migration in this candidate)
+- Installer: `Gunnars Notebook_3.79.49-rc.1_x64-setup.exe`
+  - bytes: 44,457,756
+  - SHA-256: `A5359E029C3D7922874F125CADA2096F0288BED3A86432B3606FA0C32E3004E9`
+  - signature: unsigned
+- Standalone executable: `gunnars-notebook.exe`
+  - bytes: 29,123,799
+  - SHA-256: `5D6B70A7A7BA2B3EC9F33E2D4137B165AB345D7A4F9CD12BD83F428B9AA4D08F`
+- Acceptance: focused first-turn G9 acceptance 28/28 on the standalone executable; full renderer
+  unit suite 9,827 passed / 25 skipped / 0 failed; tsc 0; changed-file ESLint 0 errors.
+- Installer execution: NOT RUN. This candidate is **not installed**.

@@ -1,0 +1,42 @@
+{
+  "version": "3.79.49-rc.1",
+  "generatedAt": "2026-11-12",
+  "branch": "feat/atlas-b2-project-intelligence",
+  "sourceBaseCommit": "6902083899a85cc003b7779b706c8a8481c25208",
+  "sourceBaseTree": "0cd6b8808492320877c0ba4a5910b88b32e0501c",
+  "worktreeClean": false,
+  "buildInputsClean": true,
+  "worktreeNote": "Reviewed source changes were committed in the candidate closeout. Unrelated untracked evidence and harness scripts from earlier sessions remained in the worktree and are not build inputs.",
+  "buildCommand": "powershell -ExecutionPolicy Bypass -File ./build.ps1",
+  "target": "x86_64-pc-windows-gnu",
+  "toolchain": "MSYS2 MingW64; Tauri v2; Rust release profile",
+  "schemaVersion": 45,
+  "artifacts": {
+    "installer": {
+      "file": "Gunnars Notebook_3.79.49-rc.1_x64-setup.exe",
+      "bytes": 44457756,
+      "sha256": "A5359E029C3D7922874F125CADA2096F0288BED3A86432B3606FA0C32E3004E9",
+      "signed": false,
+      "executed": false
+    },
+    "standaloneExecutable": {
+      "file": "gunnars-notebook.exe",
+      "bytes": 29123799,
+      "sha256": "5D6B70A7A7BA2B3EC9F33E2D4137B165AB345D7A4F9CD12BD83F428B9AA4D08F"
+    }
+  },
+  "acceptance": {
+    "focusedFirstTurn": "28/28",
+    "unitSuite": "9827 passed / 25 skipped / 0 failed",
+    "typescript": "0 errors",
+    "changedFileEslint": "0 errors",
+    "report": "docs/acceptance-evidence/2026-11-11-project-analysis-uat/REPORT-3.79.49-rc.1.md",
+    "verbatimAnswer": "docs/acceptance-evidence/2026-11-11-project-analysis-uat/final-first-turn-answer-3.79.49-rc.1.md"
+  },
+  "production": {
+    "installedVersion": "3.79.46-rc.1",
+    "changed": false,
+    "installed": false,
+    "pushed": false
+  }
+}

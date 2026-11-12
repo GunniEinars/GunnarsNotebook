@@ -280,6 +280,10 @@ export async function gatherProjectOverview(
       ...(reviewBundle.newestRegisterMeetingDateIso
         ? { newestRegisterMeetingDateIso: reviewBundle.newestRegisterMeetingDateIso }
         : {}),
+      reconciliationScope: reviewBundle.reconciliationScope,
+      ...(reviewBundle.sourceFreshness ? { sourceFreshness: reviewBundle.sourceFreshness } : {}),
+      deterministicSummary: reviewBundle.deterministicSummary,
+      deterministicPriorities: reviewBundle.deterministicPriorities,
     },
   };
 }

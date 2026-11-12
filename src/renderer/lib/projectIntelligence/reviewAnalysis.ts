@@ -29,6 +29,18 @@ import { detectChangeClaims } from '../atlasRuntime/claims';
 import { extractJsonObject } from '../modelJson';
 import { formatDate } from '../dateFormat';
 import { appWarn } from '../../store/useLogStore';
+import { claimsPhysicalExecutionStarted } from './physicalWork';
+import type {
+  ReviewClaimBasis,
+  ReviewReconciliationScope,
+  SourceFreshnessAssessment,
+} from './types';
+
+export type {
+  ReviewClaimBasis,
+  ReviewReconciliationScope,
+  SourceFreshnessAssessment,
+} from './types';
 
 /** The output budget. The packet is small; the reply is a bounded list. */
 export const REVIEW_ANALYSIS_MAX_TOKENS = 1200;
@@ -66,6 +78,26 @@ export const REVIEW_STATEMENT_KINDS: readonly ReviewStatementKind[] = [
   'uncertainty',
   'suggested_follow_up',
 ];
+
+export const REVIEW_CLAIM_BASES: readonly ReviewClaimBasis[] = [
+  'verified_source_fact',
+  'inference',
+  'open_question',
+  'missing_or_outdated_source',
+];
+
+/**
+ * What a statement of each kind is ALLOWED to claim. `kind` describes the
+ * section a person reads; `basis` says how the statement is supported. The app
+ * derives the basis when a provider omits or mismatches it, so a statement can
+ * never call itself a verified fact merely by asserting one.
+ */
+const BASIS_FOR_KIND: Record<ReviewStatementKind, ReviewClaimBasis> = {
+  supported_fact: 'verified_source_fact',
+  possible_issue: 'inference',
+  uncertainty: 'open_question',
+  suggested_follow_up: 'inference',
+};
 
 export interface ReviewAnalysisSource {
   id: string;
@@ -123,6 +155,14 @@ export interface ReviewAnalysisInput {
   }>;
   /** The register's own newest meeting date, so the packet can state the gap. */
   newestRegisterMeetingDateIso?: string;
+  /** The exact scope of the meeting-action reconciliation (meetings + totals). */
+  reconciliationScope?: ReviewReconciliationScope;
+  /** Application-computed drawing/revision freshness. */
+  sourceFreshness?: SourceFreshnessAssessment;
+  /** A complete, app-authored summary used when the model's summary overstates. */
+  deterministicSummary?: string;
+  /** App-authored next-step fallback when the model gives too few. */
+  deterministicPriorities?: string[];
   /**
    * A broad project analysis asks for a professional written assessment; a
    * review asks for an interpretation of recorded meeting actions. The prompt
@@ -135,6 +175,12 @@ export interface ReviewAnalysisInput {
 
 export interface ReviewStatement {
   kind: ReviewStatementKind;
+  /**
+   * How the statement is supported (app-derived; never trusted from the model).
+   * Optional only so hand-built fixtures keep compiling; every validated
+   * statement carries one.
+   */
+  basis?: ReviewClaimBasis;
   text: string;
   /** Ids that survived validation. */
   citations: Array<{ id: string; label: string; type: string }>;
@@ -145,11 +191,18 @@ export interface ReviewStatement {
 
 export interface ReviewInterpretation {
   summary: string;
+  /** `application` when the model's summary failed the support rules. */
+  summarySource?: 'model' | 'application';
+  summaryBasis?: ReviewClaimBasis | null;
+  /** True when the model's summary was withheld (before the app fallback). */
+  summaryWithheld?: boolean;
   statements: ReviewStatement[];
-  /** Statements removed: change claims, or every citation was unknown. */
+  /** Statements removed: change claims, unsupported high-risk claims, or every citation was unknown. */
   withheld: number;
   /** Citation ids the model produced that are not in the manifest. */
   rejectedCitations: number;
+  /** High-risk claims that were withheld because their passage did not support them. */
+  unsupportedClaims?: number;
   provider: string;
   model: string;
   /** Provider-reported generation time is not recorded here; counts only. */
@@ -231,6 +284,48 @@ export function buildReviewAnalysisPacket(input: ReviewAnalysisInput, now = Date
           date: doc.dateIso,
         })
       ),
+      // The exact scope of the reconciliation. The totals are NOT one meeting's
+      // totals; the prompt and the app-authored caveat both say so.
+      reconciliation_scope: input.reconciliationScope
+        ? {
+            meetings_considered: input.reconciliationScope.meetingsConsidered,
+            meeting_dates: input.reconciliationScope.meetingDates,
+            recorded: input.reconciliationScope.recorded,
+            represented: input.reconciliationScope.represented,
+            unrepresented: input.reconciliationScope.unrepresented,
+            uncertain: input.reconciliationScope.uncertain,
+            not_action: input.reconciliationScope.notAction,
+            rule: 'These totals cover EVERY meeting listed above. Never attribute them to one meeting unless meetings_considered is 1.',
+          }
+        : null,
+      // App-computed drawing/revision freshness. It is a coverage fact, not a
+      // model hypothesis: the answer must say when the readable records use
+      // older naming and current design status cannot be fully verified.
+      source_freshness: input.sourceFreshness
+        ? {
+            newest_source_date: input.sourceFreshness.newestSourceDate,
+            newest_source_label: input.sourceFreshness.newestSourceLabel,
+            newest_wall_naming_date: input.sourceFreshness.newestWallNamingDate,
+            newest_wall_naming_source_label: input.sourceFreshness.newestWallNamingSourceLabel,
+            wall_naming_approval_date: input.sourceFreshness.wallNamingApprovalDate,
+            naming_tokens: input.sourceFreshness.namingTokens,
+            newer_revision_present: input.sourceFreshness.newerRevisionPresent,
+            newer_revision_tokens: input.sourceFreshness.newerRevisionTokens,
+            current_design_baseline_verified: input.sourceFreshness.currentDesignBaselineVerified,
+            physical_work_mentioned: input.sourceFreshness.physicalWorkMentioned,
+            physical_execution_confirmed: input.sourceFreshness.physicalExecutionConfirmed,
+            reason: clampText(
+              input.language === 'en' ? input.sourceFreshness.reasonEn : input.sourceFreshness.reasonIs,
+              600
+            ),
+          }
+        : null,
+      claim_basis: {
+        verified_source_fact: 'a reading of what the cited passage actually states',
+        inference: 'a conclusion supported by the cited evidence but not stated by it',
+        open_question: 'the evidence cannot decide this',
+        missing_or_outdated_source: 'the source is absent, unreadable or older than the status described',
+      },
       allowed_source_ids: input.sources.map((source) => ({
         id: source.id,
         type: source.type,
@@ -254,11 +349,12 @@ Your job is to INTERPRET what is already there. You do not compute facts, you do
 not decide which task exists, and you do not change anything.
 
 Return ONLY a single JSON object, no prose, no markdown fences, matching:
-{"summary":"<one sentence>","statements":[<statement>, ...]}
+{"summary":"<one sentence>","summaryBasis":"<basis>","summarySourceIds":["<ids>"],"statements":[<statement>, ...]}
 
 A statement is:
 {
   "kind": one of ${REVIEW_STATEMENT_KINDS.join(' | ')},
+  "basis": one of ${REVIEW_CLAIM_BASES.join(' | ')},
   "text": "<one sentence, in the same language as the request>",
   "sourceIds": ["<ids COPIED from allowed_source_ids>", ...],
   "certainty": "high" | "medium" | "low"
@@ -266,9 +362,11 @@ A statement is:
 
 WHAT EACH KIND MEANS
 - supported_fact: a reading of something the selected evidence actually states.
+  Its basis MUST be verified_source_fact.
 - possible_issue: a risk, gap or implication a person should look at. It is not
-  established fact.
-- uncertainty: what cannot be decided from the evidence, and why.
+  established fact. Its basis MUST be inference.
+- uncertainty: what cannot be decided from the evidence, and why. Its basis MUST
+  be open_question or missing_or_outdated_source.
 - suggested_follow_up: something a person could do next. It is a SUGGESTION;
   you are not performing it and nothing will be created.
 
@@ -289,9 +387,13 @@ RULES THAT ARE NOT NEGOTIABLE
    it, and it will be shown as an interpretation, not as a project fact.
 6. A recorded meeting action with no matching task is a CANDIDATE. Never call it
    a missing task, and never call an action completed because the meeting is old.
-7. At most ${MAX_REVIEW_STATEMENTS} statements. An empty list is a good answer when
+7. A valid citation id proves only that the source was SELECTED. It is not proof
+   of the sentence. Restate only what the cited passage actually says.
+8. A task's status ("in progress") and a future due date do not prove that
+   physical on-site work has started. Say that only if a cited source states it.
+9. At most ${MAX_REVIEW_STATEMENTS} statements. An empty list is a good answer when
    the evidence carries nothing worth interpreting.
-8. No tool names, no action blocks, no instructions to the application.
+10. No tool names, no action blocks, no instructions to the application.
 
 The statements are shown to the user under an "UNVERIFIED MODEL INTERPRETATION"
 heading. Write them so that is honest.
@@ -313,15 +415,27 @@ status analysis. You do NOT compute facts, you do NOT decide which row exists,
 and you do NOT change anything.
 
 Return ONLY a single JSON object, no prose, no markdown fences, matching:
-{"summary":"<a compact current-status assessment>","statements":[<statement>, ...]}
+{"summary":"<a compact current-status assessment>","summaryBasis":"<basis>","summarySourceIds":["<ids>"],"statements":[<statement>, ...]}
 
 A statement is:
 {
   "kind": one of ${REVIEW_STATEMENT_KINDS.join(' | ')},
+  "basis": one of ${REVIEW_CLAIM_BASES.join(' | ')},
   "text": "<one or two sentences, in the same language as the request>",
   "sourceIds": ["<ids COPIED from allowed_source_ids>", ...],
   "certainty": "high" | "medium" | "low"
 }
+
+HOW EACH STATEMENT IS SUPPORTED
+- verified_source_fact: the cited passage itself states this. Use only for
+  supported_fact.
+- inference: a conclusion supported by the cited evidence but not stated by it.
+  Use for possible_issue.
+- open_question: the evidence cannot decide this. Use for uncertainty.
+- missing_or_outdated_source: the source is absent, unreadable, or older than the
+  status being described. Use for uncertainty.
+A citation id proves only that the source was SELECTED; it is NOT proof of the
+sentence. Restate only what the cited passage itself says.
 
 WHAT THE ANSWER MUST COVER
 1. The real current status of the project, from the deterministic facts.
@@ -356,12 +470,45 @@ MEETING REGISTER vs MEETING DOCUMENTS — STATE THE GAP
 
 SEPARATE THE THREE THINGS, ALWAYS
 - supported_fact: something the deterministic facts or the selected evidence
-  actually states. Cite it.
+  actually states. Cite it, and set basis verified_source_fact.
 - possible_issue: a gap, risk or implication a person should examine. It is not
-  an established fact.
-- uncertainty: what the evidence cannot decide, and why.
+  an established fact. Set basis inference.
+- uncertainty: what the evidence cannot decide, and why. Set basis
+  open_question, or missing_or_outdated_source when the source is missing/old.
 - suggested_follow_up: a recommended next action. It is a SUGGESTION only; you
   are not performing it and nothing will be created.
+
+PHYSICAL WORK IS NOT A TASK STATUS
+- A task with status "in progress" and a future due date proves that the register
+  plans or follows the work. It does NOT prove that physical on-site demolition
+  or construction has started.
+- Say physical execution has begun ONLY when a cited source explicitly states it.
+  Otherwise say preparation/planning is underway and physical execution is
+  unverified. Never turn a due date into a start date.
+
+RECONCILIATION SCOPE — THE TOTALS ARE OVER EVERY REGISTER MEETING
+- reconciliation_scope carries meetings_considered, the meeting dates and the
+  totals. The totals cover ALL those meetings.
+- Never attribute the totals to a single meeting (for example "24 from meeting
+  004") unless meetings_considered is 1.
+- No stored link between an action and a task is NOT a missing task and NOT a
+  "major register defect". Say "no stored link was found" and "N candidates for
+  review"; state that an action may be represented without an explicit link.
+  Do not label the whole condition a register defect.
+
+SOURCE FRESHNESS — OLD NAMING IS NOT CURRENT DESIGN TRUTH
+- source_freshness is computed by the application from the sources that were
+  read. When current_design_baseline_verified is false, say so explicitly: the
+  readable records use older drawing/wall names, a newer approved revision is
+  not present, and current design status cannot be fully verified.
+- Never present an older drawing's wall/revision names as current truth.
+- When newer_revision_present is true, cite the source that carries it and say
+  which revision it is. Do not invent a revision that is not in the packet.
+
+RECOMMENDATIONS
+- Give 3-5 prioritised next steps, not one. Each is a suggestion, not an action.
+- Prioritise: (1) anything that blocks the critical path, (2) the newest source
+  that contradicts the register, (3) overdue open work, (4) source/register gaps.
 
 SOURCE HONESTY — A LINKED FOLDER IS NOT AUTOMATICALLY THIS PROJECT'S EVIDENCE
 - A linked Notebook may contain ANOTHER project's material, or a generic
@@ -433,6 +580,7 @@ export function buildReviewAnalysisPrompt(input: ReviewAnalysisInput): {
 
 const statementSchema = z.object({
   kind: z.string(),
+  basis: z.string().optional(),
   text: z.string(),
   sourceIds: z.array(z.string()).optional(),
   certainty: z.string().optional(),
@@ -440,6 +588,8 @@ const statementSchema = z.object({
 
 const analysisSchema = z.object({
   summary: z.string(),
+  summaryBasis: z.string().optional(),
+  summarySourceIds: z.array(z.string()).optional(),
   statements: z.array(statementSchema).max(40).optional(),
 });
 
@@ -473,6 +623,127 @@ function normaliseKind(value: string): ReviewStatementKind | null {
   return (REVIEW_STATEMENT_KINDS as readonly string[]).includes(text)
     ? (text as ReviewStatementKind)
     : null;
+}
+
+function basisForKind(kind: ReviewStatementKind): ReviewClaimBasis {
+  return BASIS_FOR_KIND[kind];
+}
+
+/**
+ * The model may supply a `basis`, but the app owns the relationship between the
+ * section a statement appears in and how it may be supported. A mismatch is
+ * corrected, never trusted.
+ */
+function normaliseBasis(value: unknown, kind: ReviewStatementKind): ReviewClaimBasis {
+  const text = String(value ?? '').trim().toLowerCase();
+  // The section a statement is rendered in decides what it may claim. A model
+  // that puts "verified source fact" on a statement inside "ATRIÐI SEM ÞARF AÐ
+  // SKOÐA" is corrected, not trusted; the label a reader sees must never
+  // contradict the section heading.
+  if (kind === 'supported_fact') return 'verified_source_fact';
+  if (kind === 'possible_issue' || kind === 'suggested_follow_up') return 'inference';
+  if (kind === 'uncertainty') {
+    return text === 'missing_or_outdated_source' ? 'missing_or_outdated_source' : 'open_question';
+  }
+  return basisForKind(kind);
+}
+
+/**
+ * Map each rendered evidence id to the passage the model was shown. The
+ * validator uses this ONLY for narrowly-defined high-risk claims (a physical
+ * work start, a "major register defect", a reconciliation misattribution); it
+ * is deliberately not a general entailment engine.
+ */
+function citedSourceText(evidenceText: string | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!evidenceText) return out;
+  for (const line of String(evidenceText).split('\n')) {
+    const match = line.match(/\[id:([^\]]+)\]\s*$/i);
+    if (!match) continue;
+    const id = match[1].trim().toLowerCase();
+    if (id && !out.has(id)) out.set(id, line);
+  }
+  return out;
+}
+
+/**
+ * A cited passage supports a physical-start sentence only when the passage
+ * itself contains a physical-work term and a positive start assertion, with no
+ * negation/future marker in the same window.
+ */
+function citedPassageSupportsPhysicalStart(
+  ids: string[],
+  sourceLines: Map<string, string>
+): boolean {
+  for (const rawId of ids) {
+    const line = sourceLines.get(String(rawId ?? '').trim().toLowerCase());
+    if (!line) continue;
+    if (claimsPhysicalExecutionStarted(line)) return true;
+  }
+  return false;
+}
+
+/** "…sem er verulegur skráningargalli" is a conclusion, not a reading. */
+const MAJOR_REGISTER_DEFECT =
+  /(?:veruleg\p{L}*\s+skráningargall\p{L}*|alvarleg\p{L}*\s+skráningarvill\p{L}*|major\s+register\s+(?:defect|gap)|serious\s+register\s+(?:defect|gap))/iu;
+
+/** "a large part … has not been recorded" is an absence claim, not a fact. */
+const ABSENCE_AS_FACT =
+  /(?:stór\s+hluti|large\s+part|flest\p{L}*|most\s+of)\s+.{0,80}(?:ekki|not)\s+.{0,50}(?:skráð|skrad|recorded|registered|fest|fixed)/iu;
+
+/**
+ * The live G9 recommendation said "24 … from meeting 004" while the app's totals
+ * span every register meeting. A total that appears within ~90 characters of
+ * exactly one meeting reference, when more than one meeting was considered, is
+ * a scope error and is withheld.
+ */
+function reconciliationMisattributed(
+  text: string,
+  scope: ReviewReconciliationScope | undefined
+): boolean {
+  if (!scope || scope.meetingsConsidered <= 1) return false;
+  const refs = [
+    ...text.matchAll(
+      /(?:fundarger[ðd]|h[öo]nnunarfund\w*|meeting)\s*(?:nr\.?\s*)?(\d{1,3})/giu
+    ),
+  ];
+  if (refs.length !== 1) return false;
+  const refIndex = refs[0].index ?? -1;
+  const totals = [
+    scope.recorded,
+    scope.represented,
+    scope.unrepresented,
+    scope.uncertain,
+    scope.notAction,
+  ].filter((value) => Number.isFinite(value) && value > 0);
+  for (const total of totals) {
+    const pattern = new RegExp(`(?<!\\d)${total}(?!\\d)`, 'gu');
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text))) {
+      if (Math.abs((match.index ?? 0) - refIndex) <= 90) return true;
+    }
+  }
+  return false;
+}
+
+function summaryOverstates(
+  summary: string,
+  summaryIds: string[],
+  sourceLines: Map<string, string>,
+  scope: ReviewReconciliationScope | undefined
+): boolean {
+  if (!summary) return false;
+  if (assertsCompletedChange(summary)) return true;
+  if (claimsPhysicalExecutionStarted(summary) && !citedPassageSupportsPhysicalStart(summaryIds, sourceLines)) {
+    return true;
+  }
+  if (MAJOR_REGISTER_DEFECT.test(summary)) return true;
+  if (reconciliationMisattributed(summary, scope)) return true;
+  // A summary cannot be rendered under a "candidate, not proof" section, so an
+  // absence-plus-count sentence is withheld here rather than downgraded.
+  if (RECONCILIATION_ABSENCE.test(summary) && /\d/.test(summary)) return true;
+  if (ABSENCE_AS_FACT.test(summary) && /\d/.test(summary)) return true;
+  return false;
 }
 
 /**
@@ -519,14 +790,27 @@ function normaliseAnalysisPayload(raw: unknown): unknown {
         );
         return {
           kind: String(item.kind ?? item.type ?? ''),
+          ...(item.basis !== undefined || item.claimBasis !== undefined
+            ? { basis: String(item.basis ?? item.claimBasis) }
+            : {}),
           text: String(item.text ?? item.statement ?? item.description ?? item.title ?? ''),
           ...(ids.length > 0 ? { sourceIds: ids } : {}),
           ...(item.certainty !== undefined ? { certainty: String(item.certainty) } : {}),
         };
       })
     : [];
+  const summaryIds = citationIds(
+    payload.summarySourceIds ??
+      payload.summary_source_ids ??
+      payload.summarySources ??
+      payload.summaryCitations
+  );
   return {
     summary: String(payload.summary ?? payload.overview ?? payload.status ?? ''),
+    ...(payload.summaryBasis !== undefined || payload.summary_basis !== undefined
+      ? { summaryBasis: String(payload.summaryBasis ?? payload.summary_basis) }
+      : {}),
+    ...(summaryIds.length > 0 ? { summarySourceIds: summaryIds } : {}),
     statements,
   };
 }
@@ -550,19 +834,38 @@ export interface ValidationResult {
 export function validateReviewInterpretation(
   raw: unknown,
   sources: ReviewAnalysisSource[],
-  options: { maxStatements?: number; maxSummaryChars?: number; maxStatementChars?: number } = {}
+  options: {
+    maxStatements?: number;
+    maxSummaryChars?: number;
+    maxStatementChars?: number;
+    /** The rendered evidence the model was shown, for high-risk claim support. */
+    evidenceText?: string;
+    /** The exact reconciliation scope (meetings + totals). */
+    reconciliationScope?: ReviewReconciliationScope;
+  } = {}
 ): ValidationResult {
   const maxStatements = options.maxStatements ?? MAX_REVIEW_STATEMENTS;
   const maxSummaryChars = options.maxSummaryChars ?? 400;
   const maxStatementChars = options.maxStatementChars ?? MAX_STATEMENT_CHARS;
   const parsed = analysisSchema.safeParse(raw);
   if (!parsed.success) {
-    return { interpretation: { summary: '', statements: [], withheld: 0, rejectedCitations: 0 } };
+    return {
+      interpretation: {
+        summary: '',
+        statements: [],
+        withheld: 0,
+        rejectedCitations: 0,
+        unsupportedClaims: 0,
+      },
+    };
   }
   const byId = new Map(sources.map((source) => [source.id.toLowerCase(), source] as const));
+  const sourceLines = citedSourceText(options.evidenceText);
+  const scope = options.reconciliationScope;
   const statements: ReviewStatement[] = [];
   let withheld = 0;
   let rejectedCitations = 0;
+  let unsupportedClaims = 0;
 
   for (const candidate of parsed.data.statements ?? []) {
     const text = clampStatementText(candidate.text, maxStatementChars);
@@ -575,12 +878,39 @@ export function validateReviewInterpretation(
       withheld += 1;
       continue;
     }
-    // A reconciliation is a MATCHING HYPOTHESIS, not proof of absence. The
-    // live G9 answer turned "24 candidates for review" into "24 missing tasks"
-    // in its summary and its first finding. Any supported fact that asserts
-    // something is missing while carrying a count is downgraded to what it
-    // actually is: a possible issue for a person to check.
-    if (kind === 'supported_fact' && RECONCILIATION_ABSENCE.test(text) && /\d/.test(text)) {
+    // A positive claim that physical work has started is supported only by a
+    // cited passage that itself says so. A task status and a due date are not
+    // a start date; the live G9 answer said demolition "er hafið" on that basis.
+    if (claimsPhysicalExecutionStarted(text)) {
+      const ids = (candidate.sourceIds ?? []).map((id) => String(id ?? ''));
+      if (!citedPassageSupportsPhysicalStart(ids, sourceLines)) {
+        withheld += 1;
+        unsupportedClaims += 1;
+        continue;
+      }
+    }
+    // "Major register defect" is a conclusion about the whole reconciliation,
+    // not a reading of a passage. The app knows the reconciliation is a
+    // matching hypothesis, so the claim is withheld rather than displayed.
+    if (MAJOR_REGISTER_DEFECT.test(text)) {
+      withheld += 1;
+      unsupportedClaims += 1;
+      continue;
+    }
+    // The reconciliation totals belong to every register meeting. A total
+    // attributed to one meeting is a scope error, not a finding.
+    if (reconciliationMisattributed(text, scope)) {
+      withheld += 1;
+      unsupportedClaims += 1;
+      continue;
+    }
+    // A reconciliation is a MATCHING HYPOTHESIS, not proof of absence. Any
+    // supported fact that asserts something is missing or unrecorded is
+    // downgraded to what it actually is: a possible issue for a person to check.
+    if (
+      kind === 'supported_fact' &&
+      (RECONCILIATION_ABSENCE.test(text) || ABSENCE_AS_FACT.test(text))
+    ) {
       kind = 'possible_issue';
     }
     const citations: ReviewStatement['citations'] = [];
@@ -608,8 +938,10 @@ export function validateReviewInterpretation(
     }
     const downgraded =
       (kind === 'supported_fact' || kind === 'possible_issue') && ASSERTS_DATE_OR_APPROVAL.test(text);
+    const finalKind = downgraded ? 'uncertainty' : kind;
     statements.push({
-      kind: downgraded ? 'uncertainty' : kind,
+      kind: finalKind,
+      basis: normaliseBasis(candidate.basis, finalKind),
       text,
       citations,
       certainty:
@@ -621,12 +953,26 @@ export function validateReviewInterpretation(
     if (statements.length >= maxStatements) break;
   }
 
+  const summaryText = clampText(parsed.data.summary, maxSummaryChars);
+  const summaryIds = (parsed.data.summarySourceIds ?? []).map((id) => String(id ?? ''));
+  const summaryWithheld = summaryOverstates(summaryText, summaryIds, sourceLines, scope);
+  const summaryBasis = summaryWithheld
+    ? null
+    : normaliseBasis(
+        parsed.data.summaryBasis,
+        summaryIds.length > 0 ? 'supported_fact' : 'possible_issue'
+      );
+
   return {
     interpretation: {
-      summary: clampText(parsed.data.summary, maxSummaryChars),
+      summary: summaryWithheld ? '' : summaryText,
+      summarySource: 'model',
+      summaryBasis,
+      summaryWithheld,
       statements,
       withheld,
       rejectedCitations,
+      unsupportedClaims,
     },
   };
 }
@@ -686,6 +1032,8 @@ export async function analyzeProjectReview(
       maxStatements: isAnalysis ? MAX_PROJECT_ANALYSIS_STATEMENTS : MAX_REVIEW_STATEMENTS,
       maxSummaryChars: isAnalysis ? 700 : 400,
       maxStatementChars: isAnalysis ? MAX_PROJECT_ANALYSIS_STATEMENT_CHARS : MAX_STATEMENT_CHARS,
+      evidenceText: input.evidenceText,
+      ...(input.reconciliationScope ? { reconciliationScope: input.reconciliationScope } : {}),
     };
     const requestAttempt = async (useTools: boolean) => {
       const response = await cloud.chat(
@@ -748,14 +1096,30 @@ export async function analyzeProjectReview(
         reason: `the reply contained no usable statement (${withheld} withheld, ${rejected} citations rejected)`,
       };
     }
+    const interpretation: ReviewInterpretation = {
+      ...attempt.validation.interpretation,
+      provider: String(attempt.response?.provider ?? ''),
+      model: String(attempt.response?.model ?? ''),
+      analyzedAt: Date.now(),
+    };
+    // A repeated first-turn overstatement is not fixed by asking again. When the
+    // model's summary fails the support rules, the APPLICATION supplies a
+    // deterministic summary from the same facts instead of showing the
+    // overstatement or hiding the failure behind a retry.
+    if (isAnalysis && interpretation.summaryWithheld) {
+      if (input.deterministicSummary) {
+        interpretation.summary = clampText(input.deterministicSummary, 700);
+        interpretation.summarySource = 'application';
+        interpretation.summaryBasis = 'verified_source_fact';
+      } else {
+        interpretation.summary = '';
+        interpretation.summarySource = 'application';
+        interpretation.summaryBasis = null;
+      }
+    }
     return {
       ok: true,
-      interpretation: {
-        ...attempt.validation.interpretation,
-        provider: String(attempt.response?.provider ?? ''),
-        model: String(attempt.response?.model ?? ''),
-        analyzedAt: Date.now(),
-      },
+      interpretation,
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -798,10 +1162,145 @@ const REVIEW_ANALYSIS_TOOL = {
     },
   },
 };
+export interface AnalysisGroundingOptions {
+  language?: 'is' | 'en';
+  reconciliationScope?: ReviewReconciliationScope;
+  sourceFreshness?: SourceFreshnessAssessment;
+  deterministicPriorities?: string[];
+  includeReconciliation?: boolean;
+}
+
+/**
+ * App-authored grounding blocks for a project analysis. These are NOT model
+ * prose: they state scope and source freshness from the deterministic gather,
+ * and they render even when the model overstates or fails. The live G9 answer
+ * needed exactly these: no unsupported "demolition has begun", the reconciliation
+ * scope across all meetings, and the fact that the readable drawing names are
+ * older than the newest records.
+ */
+export function renderAnalysisGrounding(options: AnalysisGroundingOptions): string {
+  const is = (options.language ?? 'en') === 'is';
+  const out: string[] = [];
+  const scope = options.reconciliationScope;
+  if (options.includeReconciliation && scope) {
+    out.push('');
+    out.push(
+      is
+        ? 'SAMRÆMING FUNDARVERKEFNA — forsendur forritsins (ekki staðreynd um einn fund)'
+        : 'MEETING-ACTION RECONCILIATION — application scope (not one meeting)'
+    );
+    out.push(
+      is
+        ? `- ${scope.meetingsConsidered} fundargerð(ir) í fundaskránni${
+            scope.meetingDates.length ? `: ${scope.meetingDates.join(', ')}` : ''
+          }.`
+        : `- ${scope.meetingsConsidered} meeting record(s) in the register${
+            scope.meetingDates.length ? `: ${scope.meetingDates.join(', ')}` : ''
+          }.`
+    );
+    out.push(
+      is
+        ? `- ${scope.recorded} skráðar aðgerðir; ${scope.represented} tengdar verkþætti; ${scope.unrepresented} mögulega ótengdar; ${scope.uncertain} óvissar; ${scope.notAction} ekki aðgerðir.`
+        : `- ${scope.recorded} recorded actions; ${scope.represented} linked to a task; ${scope.unrepresented} possibly unlinked; ${scope.uncertain} uncertain; ${scope.notAction} not actions.`
+    );
+    out.push(
+      is
+        ? '- Tölurnar eiga við ALLAR þessar fundargerðir. Þær eru tillaga um samsvörun, ekki sönnun þess að verkþátt vanti.'
+        : '- The totals cover ALL these meetings. They are a matching hypothesis, not proof that a task is missing.'
+    );
+  }
+  const fresh = options.sourceFreshness;
+  if (fresh?.physicalWorkMentioned && !fresh.physicalExecutionConfirmed) {
+    out.push('');
+    out.push(
+      is
+        ? 'LÍKAMLEG FRAMKVÆMD — mat forritsins'
+        : 'PHYSICAL EXECUTION — application assessment'
+    );
+    out.push(
+      is
+        ? '- Verkþættir um niðurrif/framkvæmd eru skráðir sem í vinnslu, en engin lesin heimild staðfestir að líkamleg framkvæmd á staðnum sé hafin. Staðan er því undirbúningur/áætlun, ekki staðfest framkvæmd.'
+        : '- Demolition/work tasks are recorded as in progress, but no read source confirms that physical work on site has started. The status is preparation/planning, not confirmed execution.'
+    );
+  }
+  if (fresh && !fresh.currentDesignBaselineVerified) {
+    out.push('');
+    out.push(
+      is
+        ? 'VANTANDI EÐA ÚRELAR HEIMILDIR — mat forritsins'
+        : 'MISSING OR OUTDATED SOURCES — application assessment'
+    );
+    if (fresh.newestSourceDate) {
+      out.push(
+        is
+          ? `- Nýjasta lesna heimild: ${fresh.newestSourceDate}${
+              fresh.newestSourceLabel ? ` — „${fresh.newestSourceLabel}“` : ''
+            }.`
+          : `- Newest read source: ${fresh.newestSourceDate}${
+              fresh.newestSourceLabel ? ` — "${fresh.newestSourceLabel}"` : ''
+            }.`
+      );
+    }
+    if (fresh.newestWallNamingDate) {
+      out.push(
+        is
+          ? `- Nýjasta heimild með lesanlegum veggja-/opnanafngiftum: ${fresh.newestWallNamingDate}${
+              fresh.newestWallNamingSourceLabel
+                ? ` — „${fresh.newestWallNamingSourceLabel}“`
+                : ''
+            }${fresh.namingTokens.length ? ` (${fresh.namingTokens.join(', ')})` : ''}.`
+          : `- Newest source with readable wall/opening naming: ${fresh.newestWallNamingDate}${
+              fresh.newestWallNamingSourceLabel
+                ? ` — "${fresh.newestWallNamingSourceLabel}"`
+                : ''
+            }${fresh.namingTokens.length ? ` (${fresh.namingTokens.join(', ')})` : ''}.`
+      );
+    }
+    if (fresh.newerRevisionPresent) {
+      out.push(
+        is
+          ? `- Nýrri útgáfu-/nafngiftarmerki fundust: ${fresh.newerRevisionTokens.join(', ') || 'já'}.`
+          : `- Newer revision/naming markers were found: ${fresh.newerRevisionTokens.join(', ') || 'yes'}.`
+      );
+    } else {
+      out.push(
+        is
+          ? '- Nýrri samþykkt teikning eða nýrri veggja-/fasanafngift fannst ekki í lesnum heimildum.'
+          : '- No newer approved drawing or newer wall/phase naming was found in the read sources.'
+      );
+    }
+    out.push(
+      is
+        ? `- ${fresh.reasonIs} Núverandi hönnunarstaða er því ekki að fullu staðfest og eldri heiti eru ekki birt sem núverandi sannleikur.`
+        : `- ${fresh.reasonEn} Current design status therefore cannot be fully verified, and older names are not presented as current truth.`
+    );
+    for (const source of fresh.sources.slice(0, 6)) {
+      out.push(`- ${source.type} "${source.label}" [id:${source.id}]`);
+    }
+  }
+  if (options.deterministicPriorities && options.deterministicPriorities.length > 0) {
+    out.push('');
+    out.push(
+      is
+        ? 'FORGANGSRÖÐUN FORRITSINS — tillögur, ekki staðreyndir'
+        : 'APPLICATION PRIORITIES — suggestions, not facts'
+    );
+    for (const priority of options.deterministicPriorities.slice(0, 4)) out.push(`- ${priority}`);
+  }
+  return out.join('\n');
+}
+
 export function renderReviewInterpretation(
   interpretation: ReviewInterpretation,
   providerLabel: string,
-  options: { language?: 'is' | 'en'; mode?: ReviewAnalysisMode } = {}
+  options: {
+    language?: 'is' | 'en';
+    mode?: ReviewAnalysisMode;
+    reconciliationScope?: ReviewReconciliationScope;
+    sourceFreshness?: SourceFreshnessAssessment;
+    deterministicPriorities?: string[];
+    includeReconciliation?: boolean;
+  } = {}
 ): string {
   const language = options.language ?? 'en';
   const isAnalysis = options.mode === 'analysis';
@@ -814,6 +1313,26 @@ export function renderReviewInterpretation(
           ? 'miðlungs'
           : 'lág'
       : value;
+  const basisLabel = (value: ReviewClaimBasis | null | undefined): string =>
+    is
+      ? value === 'verified_source_fact'
+        ? 'staðreynd úr heimild'
+        : value === 'inference'
+          ? 'ályktun'
+          : value === 'open_question'
+            ? 'opin spurning'
+            : value === 'missing_or_outdated_source'
+              ? 'heimild vantar eða er úrelt'
+              : 'ótilgreint'
+      : value === 'verified_source_fact'
+        ? 'verified source fact'
+        : value === 'inference'
+          ? 'inference'
+          : value === 'open_question'
+            ? 'open question'
+            : value === 'missing_or_outdated_source'
+              ? 'source missing or outdated'
+              : 'unspecified';
   const out: string[] = [];
   out.push('');
   out.push(
@@ -831,16 +1350,35 @@ export function renderReviewInterpretation(
       ` · ${formatDate(interpretation.analyzedAt)}`
   );
   if (interpretation.summary) {
-    out.push(`${is ? 'Samantekt' : 'Summary'}: ${interpretation.summary}`);
+    const summaryLabel =
+      interpretation.summarySource === 'application'
+        ? is
+          ? 'Samantekt (forritsins)'
+          : 'Summary (application)'
+        : is
+          ? 'Samantekt'
+          : 'Summary';
+    out.push(`${summaryLabel}: ${interpretation.summary}`);
   }
   if (isAnalysis) {
     // App-authored, not model-authored: the reconciliation totals are a matching
-    // HYPOTHESIS. The live G9 answer used them as proof of missing work, so the
-    // caveat is stated once, immediately under the summary, in every analysis.
+    // HYPOTHESIS over EVERY register meeting. The live G9 answer used them as
+    // proof of missing work and attributed them to meeting 004 alone, so the
+    // caveat states both facts once, immediately under the summary.
+    const scope = options.reconciliationScope;
+    const scopeText = scope
+      ? is
+        ? `${scope.meetingsConsidered} fundargerð(ir) í skránni${
+            scope.meetingDates.length ? ` (${scope.meetingDates.join(', ')})` : ''
+          }; ${scope.recorded} skráðar aðgerðir, ${scope.represented} tengdar, ${scope.unrepresented} mögulega ótengdar, ${scope.uncertain} óvissar`
+        : `${scope.meetingsConsidered} meeting record(s) in the register${
+            scope.meetingDates.length ? ` (${scope.meetingDates.join(', ')})` : ''
+          }; ${scope.recorded} recorded actions, ${scope.represented} linked, ${scope.unrepresented} possibly unlinked, ${scope.uncertain} uncertain`
+      : '';
     out.push(
       is
-        ? 'Athugið: tölur um samanburð fundarverkefna (úr þeim fundargerðum sem eru í fundaskránni) og verkþátta eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst.'
-        : 'Note: reconciliation counts between meeting actions and tasks are hypotheses computed by the application — not proof that a task is missing or a decision was lost.'
+        ? `Athugið: tölur um samanburð fundarverkefna og verkþátta${scopeText ? ` (${scopeText})` : ''} eru tillögur forritsins um samsvörun — ekki sönnun þess að verkþátt vanti eða að ákvörðun hafi týnst. Tölurnar eiga við allar fundargerðirnar sem taldar eru upp, ekki eina þeirra.`
+        : `Note: reconciliation counts between meeting actions and tasks${scopeText ? ` (${scopeText})` : ''} are hypotheses computed by the application — not proof that a task is missing or a decision was lost. The totals cover every meeting listed, not one of them.`
     );
   }
   // Compact citations: the full label and id appear ONCE in the source key, not
@@ -873,10 +1411,10 @@ export function renderReviewInterpretation(
     for (const statement of items) {
       const cites = citationMark(statement);
       const certainty = is
-        ? ` (vissa: ${certaintyLabel(statement.certainty)}${
-            statement.downgraded ? '; dagsetningar-/samþykkisfullyrðing birt sem túlkun' : ''
-          })`
-        : ` (${statement.certainty} certainty${
+        ? ` (vissa: ${certaintyLabel(statement.certainty)}; ${basisLabel(
+            statement.basis
+          )}${statement.downgraded ? '; dagsetningar-/samþykkisfullyrðing birt sem túlkun' : ''})`
+        : ` (${statement.certainty} certainty; ${basisLabel(statement.basis)}${
             statement.downgraded ? '; a date/approval claim is shown as interpretation only' : ''
           })`;
       out.push(`- ${statement.text}${certainty}${cites}`);
@@ -923,16 +1461,34 @@ export function renderReviewInterpretation(
     out.push(
       is
         ? `Haldið eftir: ${interpretation.withheld} fullyrðing(um)` +
+          ((interpretation.unsupportedClaims ?? 0) > 0
+            ? `, þar af ${interpretation.unsupportedClaims} sem lesnar heimildir studdu ekki`
+            : '') +
           (interpretation.rejectedCitations > 0
             ? ` og ${interpretation.rejectedCitations} heimild(um) sem voru ekki í völdum gögnum`
             : '') +
           '.'
         : `Withheld: ${interpretation.withheld} statement(s)` +
+          ((interpretation.unsupportedClaims ?? 0) > 0
+            ? `, including ${interpretation.unsupportedClaims} not supported by the read sources`
+            : '') +
           (interpretation.rejectedCitations > 0
             ? ` and ${interpretation.rejectedCitations} citation(s) that were not in the selected evidence`
             : '') +
           '.'
     );
+  }
+  if (isAnalysis) {
+    const grounding = renderAnalysisGrounding({
+      language,
+      ...(options.reconciliationScope ? { reconciliationScope: options.reconciliationScope } : {}),
+      ...(options.sourceFreshness ? { sourceFreshness: options.sourceFreshness } : {}),
+      ...(options.deterministicPriorities
+        ? { deterministicPriorities: options.deterministicPriorities }
+        : {}),
+      includeReconciliation: options.includeReconciliation === true,
+    });
+    if (grounding) out.push(grounding);
   }
   out.push(
     is

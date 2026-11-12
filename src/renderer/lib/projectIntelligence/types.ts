@@ -276,6 +276,74 @@ export interface ReviewSourceStatus {
 }
 
 /** The bounded evidence selection the review (and an authorised model) may use. */
+/**
+ * HOW a statement is supported. The four states the owner's brief requires,
+ * kept apart from `kind` so the answer cannot present an inference as a
+ * verified fact:
+ *   • verified_source_fact — a reading of a cited passage;
+ *   • inference — a conclusion supported by the cited evidence but not stated;
+ *   • open_question — the evidence cannot decide;
+ *   • missing_or_outdated_source — the source is absent, unreadable or older
+ *     than the status being described.
+ */
+export type ReviewClaimBasis =
+  | 'verified_source_fact'
+  | 'inference'
+  | 'open_question'
+  | 'missing_or_outdated_source';
+
+/**
+ * The exact scope of the meeting-action reconciliation. The live G9 answer
+ * attributed the 79/24 totals to meeting 004 alone although the application
+ * computes them across every register meeting. Carrying the scope in the packet
+ * and in the rendered caveat prevents that error from being invisible.
+ */
+export interface ReviewReconciliationScope {
+  meetingsConsidered: number;
+  meetingDates: string[];
+  meetingLabels: string[];
+  recorded: number;
+  represented: number;
+  unrepresented: number;
+  uncertain: number;
+  notAction: number;
+}
+
+/**
+ * Application-computed drawing/revision freshness. This is NOT a model claim:
+ * it compares the dates and naming tokens of the sources that were actually
+ * read. It exists because a project can keep an old approved drawing while its
+ * newer records use newer names, and the answer must not present the old naming
+ * as current design truth.
+ */
+export interface SourceFreshnessAssessment {
+  /** Newest readable source date in the analysed set (ISO), or null. */
+  newestSourceDate: string | null;
+  newestSourceLabel: string | null;
+  /** Newest source that carries readable wall/drawing naming (ISO), or null. */
+  newestWallNamingDate: string | null;
+  newestWallNamingSourceLabel: string | null;
+  /** Explicit approval date stated inside a drawing (ISO), when present. */
+  wallNamingApprovalDate: string | null;
+  /** Revision / wall / phase tokens found in the readable drawing sources. */
+  namingTokens: string[];
+  /** True when a revision-like token newer than the oldest drawing is present. */
+  newerRevisionPresent: boolean;
+  /** The newer revision-like tokens found, if any. */
+  newerRevisionTokens: string[];
+  /** The app cannot verify the current design baseline from readable sources. */
+  currentDesignBaselineVerified: boolean;
+  /** Physical demolition/work is named in the project records. */
+  physicalWorkMentioned: boolean;
+  /** A read source explicitly states physical work has begun. */
+  physicalExecutionConfirmed: boolean;
+  /** App-authored reasons, in both supported answer languages. */
+  reasonIs: string;
+  reasonEn: string;
+  /** Citable sources the assessment used. */
+  sources: Array<{ id: string; type: string; label: string }>;
+}
+
 export interface ReviewEvidenceSelection {
   profile: 'project_brief' | 'project_analysis';
   budgetChars: number;
@@ -815,5 +883,13 @@ export interface ProjectOverview {
       dateIso: string;
     }>;
     newestRegisterMeetingDateIso?: string;
+    /** The exact reconciliation scope (meetings, totals) the answer must keep. */
+    reconciliationScope?: ReviewReconciliationScope;
+    /** Application-computed drawing/revision freshness. */
+    sourceFreshness?: SourceFreshnessAssessment;
+    /** A complete summary the app can render when the model's summary overstates. */
+    deterministicSummary?: string;
+    /** Deterministic next-step suggestions used only as a fallback. */
+    deterministicPriorities?: string[];
   };
 }

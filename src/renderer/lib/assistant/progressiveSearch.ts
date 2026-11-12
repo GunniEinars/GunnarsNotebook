@@ -1473,8 +1473,13 @@ export function renderSearchOutcome(
     (outcome.created > 0
       ? `\nNo project register was changed. ${outcome.created} message(s) were added to the local communications ledger so they could be read` +
         (outcome.alreadyKnown > 0 ? `; ${outcome.alreadyKnown} were already on record.` : '.')
-      : outcome.providerMatches > 0
-        ? `\nNo project register was changed. ${outcome.providerMatches} message(s) were READ from the mailbox but NOT saved to the local communications ledger — this turn had read-only authority. The results are provisional and cannot be cited until they are saved by an authorised request.`
-        : '\nNothing was changed.')
+      : outcome.alreadyKnown > 0
+        // A repeat search re-read the message but wrote no new durable row.
+        // That is the `wasApplied()` "nothing changed" case, not a read-only
+        // turn that refused to save: the row is already on the record.
+        ? `\nNothing was changed. ${outcome.alreadyKnown} message(s) were already on the local communications ledger.`
+        : outcome.providerMatches > 0
+          ? `\nNo project register was changed. ${outcome.providerMatches} message(s) were READ from the mailbox but NOT saved to the local communications ledger — this turn had read-only authority. The results are provisional and cannot be cited until they are saved by an authorised request.`
+          : '\nNothing was changed.')
   );
 }

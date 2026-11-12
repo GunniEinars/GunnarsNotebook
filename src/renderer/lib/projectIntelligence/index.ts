@@ -33,6 +33,7 @@ export {
   analyzeProjectReview,
   buildReviewAnalysisPacket,
   buildReviewAnalysisPrompt,
+  renderAnalysisGrounding,
   renderReviewInterpretation,
   validateReviewInterpretation,
   REVIEW_ANALYSIS_MAX_TOKENS,

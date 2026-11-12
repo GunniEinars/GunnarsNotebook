@@ -9674,6 +9674,27 @@ export class ToolExecutor {
                                   overview.reviewAnalysisInput.newestRegisterMeetingDateIso,
                               }
                             : {}),
+                          ...(overview.reviewAnalysisInput.reconciliationScope
+                            ? {
+                                reconciliationScope:
+                                  overview.reviewAnalysisInput.reconciliationScope,
+                              }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.sourceFreshness
+                            ? { sourceFreshness: overview.reviewAnalysisInput.sourceFreshness }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.deterministicSummary
+                            ? {
+                                deterministicSummary:
+                                  overview.reviewAnalysisInput.deterministicSummary,
+                              }
+                            : {}),
+                          ...(overview.reviewAnalysisInput.deterministicPriorities
+                            ? {
+                                deterministicPriorities:
+                                  overview.reviewAnalysisInput.deterministicPriorities,
+                              }
+                            : {}),
                         },
                       }
                     : {}),
