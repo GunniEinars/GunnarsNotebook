@@ -152,8 +152,11 @@ The final first-turn acceptance ran against a disposable VACUUM copy of the real
 
 ## Git / release status
 
-- The working tree contains the reviewed source changes, the new accuracy suite, the extended harness
-  and this evidence.
+- Reviewed source changes: `6962766` — `fix(atlas): correct G9 analysis source truth and freshness`
+  (tree `8a08a8b`).
+- Candidate provenance record: `dfbaf95` — `docs(release): record 3.79.49-rc.1 candidate provenance`.
+- The candidate was built from the same reviewed working tree before those two commits; only the
+  provenance text changed after the build.
 - No push, tag, installer execution, installation or production launch was performed.
 - Installed production remains **3.79.46-rc.1**, schema unchanged, launch state unchanged.
 - The packaged candidate is `3.79.49-rc.1`; installation is a separate owner decision.
