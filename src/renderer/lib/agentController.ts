@@ -4689,7 +4689,7 @@ export class AgentController {
           'Call `review_communications` with this project (and the review window) to read and analyse the mail.',
           'Do NOT call create_*, update_*, delete_*, log_email, or any other canonical write. The application has withheld them and the write envelope refuses them.',
           'The project changes the mail supports are raised as PENDING PROPOSALS by the review, not written by you.',
-          'Answer the owner in prose: what the mail establishes, what is already tracked, what is new or uncertain, and the exact pending changes. Say plainly that nothing on a project register has been changed and that the pending updates are applied with ONE approval step in Project Intelligence (Dashboard → Project Intelligence → Approve all updates for the project). Cite the message [id:…] for each material finding.',
+          'Answer the owner in prose: what the mail establishes, what is already tracked, what is new or uncertain, and the exact pending changes. Say plainly that nothing on a project register has been changed. Tell the owner to REVIEW the pending proposals in Project Intelligence (Dashboard → Project Intelligence) and approve, reject or defer each one — or an appropriate group — before applying. Do NOT recommend or imply that "Approve all" is the way to handle an unreviewed set; the review surface shows the source evidence, the proposed value, a possible existing record, a similar pending proposal and any later reply in the thread. Cite the message [id:…] for each material finding.',
           'If the review reports messages still queued, say how many and that another review continues them. Never imply full coverage when the review says it stopped short.',
         ].join(' ')
       : '';
