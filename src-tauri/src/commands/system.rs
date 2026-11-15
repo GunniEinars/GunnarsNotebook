@@ -1726,96 +1726,53 @@ pub fn outlook_fetch_inbox(
     include_subfolders: Option<bool>,
     include_archive: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     const SCRIPT: &str = include_str!("../../../scripts/outlook_inbox.ps1");
 
-    // Write to a per-run temp file. `-Command -` via stdin would avoid the file,
-    // but a script this size hits PowerShell's command-line parsing limits and
-    // mangles the here-strings.
-    //
-    // The name carries a RANDOM component and the file is created with
-    // `create_new`, so a local process cannot pre-plant this path (a junction or
-    // a file we would then follow) or race-overwrite the script between our
-    // write and the `-ExecutionPolicy Bypass` run. A predictable
-    // `gn_outlook_inbox_<pid>.ps1` was creatable by anything running as the same
-    // user before the app got there.
-    let mut path = std::env::temp_dir();
-    path.push(format!("gn_outlook_inbox_{}_{}.ps1", std::process::id(), uuid::Uuid::new_v4().simple()));
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
-        f.write_all(SCRIPT.as_bytes())
-            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
-    }
-
-    // Resolve PowerShell by ABSOLUTE path. The packaged app does not inherit a
-    // shell PATH, so a bare "powershell.exe" fails with "program not found" —
-    // verified against the real build before this was added.
-    let ps_exe = {
-        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-        let candidates = [
-            format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-            format!(r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-        ];
-        candidates
-            .iter()
-            .find(|c| std::path::Path::new(c).exists())
-            .cloned()
-            .unwrap_or_else(|| "powershell.exe".to_string())
-    };
-
-    let mut cmd = Command::new(&ps_exe);
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-    ])
-    .arg(&path)
-    .arg("-HoursBack")
-    .arg(hours_back.unwrap_or(24).to_string())
-    .arg("-MaxItems")
-    .arg(max_items.unwrap_or(25).to_string())
-    .arg("-MaxScan")
-    .arg(max_scan.unwrap_or(50_000).to_string())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    // PowerShell argument list. The staging, the absolute PowerShell path, the
+    // hard timeout and the guaranteed kill live in `outlook_session.rs`: ONE
+    // process-wide gate serializes this reader with the calendar and attachment
+    // readers, and a timeout kills THIS child instead of leaving it running
+    // with an Outlook MAPI session.
+    let mut args: Vec<String> = vec![
+        "-HoursBack".to_string(),
+        hours_back.unwrap_or(24).to_string(),
+        "-MaxItems".to_string(),
+        max_items.unwrap_or(25).to_string(),
+        "-MaxScan".to_string(),
+        max_scan.unwrap_or(50_000).to_string(),
+    ];
 
     // Explicit window bounds override HoursBack, and a continuation cursor
     // resumes a page chain exactly after the last returned message.
     if let Some(since) = since_ms {
-        cmd.arg("-SinceMs").arg(since.to_string());
+        args.push("-SinceMs".to_string());
+        args.push(since.to_string());
     }
     if let Some(until) = until_ms {
-        cmd.arg("-UntilMs").arg(until.to_string());
+        args.push("-UntilMs".to_string());
+        args.push(until.to_string());
     }
     if let Some(cursor_ms) = cursor_time_ms {
-        cmd.arg("-CursorTimeMs").arg(cursor_ms.to_string());
+        args.push("-CursorTimeMs".to_string());
+        args.push(cursor_ms.to_string());
     }
     if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("-CursorEntryId").arg(cursor_id);
+        args.push("-CursorEntryId".to_string());
+        args.push(cursor_id.to_string());
     }
 
     if unread_only.unwrap_or(false) {
-        cmd.arg("-UnreadOnly");
+        args.push("-UnreadOnly".to_string());
     }
 
     // Folder scope. Inbox-only remains the default; a caller that knows the mail
     // may have been filed asks for more. Deleted Items and Junk are excluded in
     // the script itself, not here.
     if include_subfolders.unwrap_or(false) {
-        cmd.arg("-IncludeSubfolders");
+        args.push("-IncludeSubfolders".to_string());
     }
     if include_archive.unwrap_or(false) {
-        cmd.arg("-IncludeArchive");
+        args.push("-IncludeArchive".to_string());
     }
 
     // Provider-side search filters — free text the MODEL chose, and the model
@@ -1833,51 +1790,22 @@ pub fn outlook_fetch_inbox(
         ("-SubjectText", subject_text.as_deref()),
     ] {
         if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
-            cmd.arg(format!("{}:{}", flag, v));
+            args.push(format!("{}:{}", flag, v));
         }
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — no console flash
-    }
+    let output = run_outlook_script("inbox", SCRIPT, &args, READ_TIMEOUT)
+        .map_err(OutlookRunError::message)?;
 
-    let child = cmd.spawn().map_err(|e| format!("Could not start PowerShell: {}", e))?;
-
-    // A wedged Outlook COM call can block past the script's own bounds, and this
-    // runs on a Tauri command thread — so wait with a ceiling rather than
-    // letting a stuck mailbox hang the app.
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-
-    let output = match rx.recv_timeout(Duration::from_secs(90)) {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("PowerShell failed: {}", e));
-        }
-        Err(_) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(
-                "Outlook did not respond within 90 seconds. It may be showing a prompt that nothing can see \
-                 — open classic Outlook, clear any dialog, and try again."
-                    .to_string(),
-            );
-        }
-    };
-    let _ = std::fs::remove_file(&path);
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let trimmed = stdout.trim();
-
+    let trimmed = output.stdout.trim();
     if trimmed.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
             "The Outlook reader produced no output. {}",
-            if stderr.trim().is_empty() { "No error was reported." } else { stderr.trim() }
+            if output.stderr.trim().is_empty() {
+                "No error was reported."
+            } else {
+                output.stderr.trim()
+            }
         ));
     }
 
@@ -1957,11 +1885,6 @@ pub fn outlook_fetch_calendar(
     window_start_ms: Option<i64>,
     window_end_ms: Option<i64>,
 ) -> Result<serde_json::Value, String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     // TEST SEAM ONLY — the same boundary `GNN_ATTACHMENT_FIXTURE` uses, now
     // CONTAINED to an isolated data root. On an ordinary production launch the
     // variable is ignored and the real Outlook reader runs; only a native
@@ -1975,106 +1898,55 @@ pub fn outlook_fetch_calendar(
 
     const SCRIPT: &str = include_str!("../../../scripts/outlook_calendar.ps1");
 
-    let mut path = std::env::temp_dir();
-    path.push(format!("gn_outlook_calendar_{}_{}.ps1", std::process::id(), uuid::Uuid::new_v4().simple()));
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
-        f.write_all(SCRIPT.as_bytes())
-            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
-    }
-
-    let ps_exe = {
-        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-        let candidates = [
-            format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-            format!(r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-        ];
-        candidates
-            .iter()
-            .find(|c| std::path::Path::new(c).exists())
-            .cloned()
-            .unwrap_or_else(|| "powershell.exe".to_string())
-    };
-
-    let mut cmd = Command::new(&ps_exe);
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-    ])
-    .arg(&path)
-    .arg("-DaysAhead")
-    .arg(days_ahead.unwrap_or(14).to_string())
-    .arg("-MaxItems")
-    .arg(max_items.unwrap_or(50).to_string())
-    .arg("-MaxScan")
-    .arg(max_scan.unwrap_or(5_000).to_string())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    // One process-wide Outlook gate and one bounded child. See
+    // `outlook_session.rs`: the inbox reader, this reader and the attachment
+    // reader never open simultaneous MAPI sessions, and a timeout kills THIS
+    // helper rather than leaving it running.
+    let mut args: Vec<String> = vec![
+        "-DaysAhead".to_string(),
+        days_ahead.unwrap_or(14).to_string(),
+        "-MaxItems".to_string(),
+        max_items.unwrap_or(50).to_string(),
+        "-MaxScan".to_string(),
+        max_scan.unwrap_or(5_000).to_string(),
+    ];
 
     if let Some(cursor_ms) = cursor_start_ms {
-        cmd.arg("-CursorStartMs").arg(cursor_ms.to_string());
+        args.push("-CursorStartMs".to_string());
+        args.push(cursor_ms.to_string());
     }
     if let Some(occurrence_ms) = cursor_occurrence_start_ms {
-        cmd.arg("-CursorOccurrenceStartMs").arg(occurrence_ms.to_string());
+        args.push("-CursorOccurrenceStartMs".to_string());
+        args.push(occurrence_ms.to_string());
     }
     if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("-CursorEntryId").arg(cursor_id);
+        args.push("-CursorEntryId".to_string());
+        args.push(cursor_id.to_string());
     }
     // Explicit bounded interval. Both bounds are required together: a lone start
     // with no end would silently mean "start here, run to the default forward
     // horizon", which is not the interval the caller asked for.
     if let (Some(start), Some(end)) = (window_start_ms, window_end_ms) {
         if end > start {
-            cmd.arg("-WindowStartMs").arg(start.to_string());
-            cmd.arg("-WindowEndMs").arg(end.to_string());
+            args.push("-WindowStartMs".to_string());
+            args.push(start.to_string());
+            args.push("-WindowEndMs".to_string());
+            args.push(end.to_string());
         }
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — no console flash
-    }
+    let output = run_outlook_script("calendar", SCRIPT, &args, READ_TIMEOUT)
+        .map_err(OutlookRunError::message)?;
 
-    let child = cmd.spawn().map_err(|e| format!("Could not start PowerShell: {}", e))?;
-
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-
-    let output = match rx.recv_timeout(Duration::from_secs(90)) {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("PowerShell failed: {}", e));
-        }
-        Err(_) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(
-                "Outlook did not respond within 90 seconds. It may be showing a prompt that nothing can see \
-                 — open classic Outlook, clear any dialog, and try again."
-                    .to_string(),
-            );
-        }
-    };
-    let _ = std::fs::remove_file(&path);
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let trimmed = stdout.trim();
-
+    let trimmed = output.stdout.trim();
     if trimmed.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
             "The Outlook calendar reader produced no output. {}",
-            if stderr.trim().is_empty() { "No error was reported." } else { stderr.trim() }
+            if output.stderr.trim().is_empty() {
+                "No error was reported."
+            } else {
+                output.stderr.trim()
+            }
         ));
     }
 

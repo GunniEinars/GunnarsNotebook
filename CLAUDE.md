@@ -1930,6 +1930,29 @@ reads classic Outlook over COM and emits JSON; `outlook_fetch_inbox` (in `system
   everything else needs a human decision. Bounded at 90s so a wedged COM call cannot hang the app.
 - Tools: `fetch_inbox`, then `log_email` to file it into the Email Register.
 
+### One Outlook session at a time, and it never starts Outlook (2026-11-15)
+
+A live incident produced repeated "Outlook has exhausted all shared resources" dialogs: three
+parallel Atlas reads each spawned a PowerShell process and opened its own MAPI session, and a
+90-second timeout returned an error but left its child running. The contract now:
+
+- **`commands/outlook_session.rs` is the ONE entry point** for `outlook_fetch_inbox`,
+  `outlook_fetch_calendar` and `outlook_read_attachment`. A process-wide gate allows one COM read
+  at a time; a second caller waits, it does not open a second session.
+- **A timeout KILLS its own child.** `child.kill()` is applied only to the helper this call
+  spawned; the staged script is removed on every exit path. Never reintroduce
+  `recv_timeout` + `wait_with_output`: that shape leaks the PowerShell process and its MAPI session.
+- **A timeout arms a 60-second cool-down**, so a model turn or watcher cannot retry into a wedged
+  Outlook and produce another dialog. The refusal names the action to take.
+- **The readers never start Outlook.** All three scripts check for ONE running classic Outlook and
+  use `GetActiveObject` (falling back to `New-Object` only after that check). With Outlook closed
+  they return `ok:false` / `outlook_unavailable` and launch nothing.
+- **A dialog is not a read.** `MainWindowTitle` containing `Outlook Data File` or starting with
+  `Opening - ` is refused before COM. A COM call that still hangs is caught by the timeout + kill.
+- **This does not change the read-only, paging or project-scoping contracts.** It only controls
+  how many Outlook sessions exist and what happens to a helper that stops responding.
+- Guard: `outlookSessionSafety.test.ts` plus the Rust `outlook_session::tests`.
+
 ### The inbound sense runs on a timer — [`inboxWatcher.ts`](src/renderer/lib/inboxWatcher.ts)
 
 `fetch_inbox` lets Atlas read mail when it decides to. That still leaves the interesting case

@@ -285,32 +285,22 @@ if ($FixturePath) {
         foreach ($r in $parsed) { $fixtureRows += $r }
     }
 } else {
-    # --- Ensure classic Outlook is up, bounded so we never hang the caller ----
-    if (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
-        $exe = (Get-Command outlook.exe -ErrorAction SilentlyContinue).Source
-        if (-not $exe) {
-            foreach ($c in @(
-                "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
-                "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE"
-            )) { if (Test-Path $c) { $exe = $c; break } }
-        }
-        if (-not $exe) {
-            Fail "Classic Outlook is not installed on this machine. The mail API only exists there - new Outlook has no COM interface."
-        }
-
-        Start-Process -FilePath $exe -ArgumentList '/recycle' -WindowStyle Minimized | Out-Null
-        $startedByUs = $true
-
-        $deadline = (Get-Date).AddSeconds(30)
-        $up = $false
-        while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Milliseconds 750
-            $p = Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue
-            if ($p -and $p.Responding) { Start-Sleep -Seconds 2; $up = $true; break }
-        }
-        if (-not $up) {
-            Fail "Outlook did not finish starting within 30 seconds, so the calendar could not be read."
-        }
+    # --- Classic Outlook must ALREADY be running. This reader never starts it. --
+    # The Rust caller serializes every Outlook read and kills a timed-out child;
+    # this check makes the no-auto-start boundary explicit in the reader itself.
+    $outlookProcs = @(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)
+    if ($outlookProcs.Count -eq 0) {
+        Fail "Classic Outlook is not running. Open Outlook and try again; the calendar reader never starts it."
+    }
+    if ($outlookProcs.Count -gt 1) {
+        Fail "Several Outlook instances are running ($($outlookProcs.Count)). Close all but one and try again."
+    }
+    $outlookProc = $outlookProcs[0]
+    if (-not $outlookProc.Responding) {
+        Fail "Outlook is not responding. Close any Outlook dialog or restart Outlook, then try again."
+    }
+    if ($outlookProc.MainWindowTitle -match 'Outlook Data File' -or $outlookProc.MainWindowTitle -match '^Opening - ') {
+        Fail "Outlook is still opening or showing a warning ('$($outlookProc.MainWindowTitle)'). Wait for Outlook to finish, or restart it, then try again."
     }
 }
 
@@ -320,7 +310,10 @@ try {
     $windowEndDate = [DateTimeOffset]::FromUnixTimeMilliseconds($script:WindowEnd).LocalDateTime
 
     if (-not $FixturePath) {
-        $outlook = New-Object -ComObject Outlook.Application
+        # GetActiveObject attaches to the RUNNING instance and never starts one.
+        $outlook = $null
+        try { $outlook = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { }
+        if ($null -eq $outlook) { $outlook = New-Object -ComObject Outlook.Application }
         $ns = $outlook.GetNamespace('MAPI')
         $calendar = $ns.GetDefaultFolder(9)     # 9 = olFolderCalendar
 

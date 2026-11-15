@@ -67,6 +67,13 @@ anything.
 pending proposals.
 
 ## Invariants
+- **One Outlook session at a time; the reader never launches Outlook.** `fetch_inbox`,
+  `check_calendar` and attachment reads go through `commands/outlook_session.rs`: a process-wide
+  gate serializes them, a timeout kills only the helper it started, and a timeout arms a 60-second
+  cool-down. All three scripts require an already-running classic Outlook, refuse while it is
+  opening or showing a data-file dialog, and never start it. This prevents a wedged Outlook from
+  producing one "exhausted all shared resources" dialog per parallel read. The read-only, paging
+  and project-scoping contracts are unchanged.
 
 - **The mailbox is local; the cloud gets evidence.** Provider messages are read through the existing
   Outlook COM reader. Project filtering happens before any message is returned or ingested for the

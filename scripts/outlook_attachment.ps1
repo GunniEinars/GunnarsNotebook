@@ -92,9 +92,22 @@ try {
     }
 
     # -------------------------------------------------------------- live COM
+    # Classic Outlook must already be running. This reader never starts it.
+    $outlookProcs = @(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)
+    if ($outlookProcs.Count -eq 0) { Fail 'outlook_unavailable' 'classic Outlook is not running' }
+    if ($outlookProcs.Count -gt 1) { Fail 'outlook_unavailable' "several Outlook instances are running ($($outlookProcs.Count))" }
+    if (-not $outlookProcs[0].Responding) { Fail 'outlook_unavailable' 'Outlook is not responding' }
+    if ($outlookProcs[0].MainWindowTitle -match 'Outlook Data File' -or $outlookProcs[0].MainWindowTitle -match '^Opening - ') {
+        Fail 'outlook_unavailable' "Outlook is showing '$($outlookProcs[0].MainWindowTitle)'"
+    }
+
     $outlook = $null
-    try { $outlook = New-Object -ComObject Outlook.Application }
-    catch { Fail 'outlook_unavailable' 'could not start Outlook COM' }
+    # GetActiveObject attaches to the RUNNING instance and never starts one.
+    try { $outlook = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { }
+    if ($null -eq $outlook) {
+        try { $outlook = New-Object -ComObject Outlook.Application }
+        catch { Fail 'outlook_unavailable' 'could not start Outlook COM' }
+    }
 
     $ns = $null
     try { $ns = $outlook.GetNamespace('MAPI') }

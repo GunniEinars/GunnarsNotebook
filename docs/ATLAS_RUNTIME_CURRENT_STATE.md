@@ -1,5 +1,43 @@
 # ATLAS RUNTIME — CURRENT STATE
 
+## 2026-11-15 — Outlook COM session safety (source fix; not installed)
+
+A live incident produced repeated "Outlook has exhausted all shared resources" dialogs, three at a
+time. The proximate cause was a separate `C:\Users\goe\my-agent` scheduled task, but the app had
+three real defects that made any wedged Outlook worse:
+
+- **Parallel readers.** `fetch_inbox`, `check_calendar` and attachment reads could each spawn a
+  PowerShell process and open their own MAPI session.
+- **A timeout that did not kill.** `recv_timeout` returned an error but left the PowerShell child
+  (and its MAPI session) running.
+- **Auto-start.** Both readers launched classic Outlook when it was not running, which is exactly
+  how a data-file warning becomes a repeated dialog.
+
+The contract is now in [`outlook_session.rs`](../src-tauri/src/commands/outlook_session.rs):
+
+- **One gate, one COM read at a time**, across inbox, calendar and attachment. A second caller
+  waits; it does not open a second session.
+- **A hard timeout that kills only its own child.** The staged script is removed on every exit
+  path. A timeout arms a 60-second cool-down, so a model turn or watcher cannot retry into a
+  wedged Outlook and produce another dialog.
+- **No auto-start.** All three scripts require ONE running classic Outlook, attach with
+  `GetActiveObject`, and refuse with a sentence when Outlook is closed, showing
+  `Outlook Data File` or still `Opening - `.
+- **Unchanged:** read-only behaviour, lossless paging, the shared stop/tail order, project scoping,
+  the communications ledger and every provider contract.
+
+**Evidence (source tree, not a release build):** `cargo test outlook_session::tests` **5/5**
+(serialization, cool-down, output, kill-on-timeout); `outlookReader.test.ts` **15/15** (real
+scripts through the fixture seam); `outlookSessionSafety.test.ts` **9/9**; direct script runs with
+Outlook closed returned `ok:false` / `outlook_unavailable` and launched no OUTLOOK.EXE.
+
+**Limitations:** the real email/project workflow was not re-run because Outlook's own store is
+corrupt (`HKCU\Software\Microsoft\Office\16.0\Outlook\PST\LastCorruptStore` names
+`goe@verkis.is.ost`; a restart ends with "Cannot start Microsoft Outlook. Cannot open the Outlook
+window. The set of folders cannot be opened."). No app build, installer, installation or
+production database write was performed. Re-test against a healthy Outlook before treating the
+live workflow as re-verified.
+
 ## 2026-11-12 — email → project workflow and proposal audit (3.79.52-rc.1)
 
 **Current source is 3.79.52-rc.1; installed production remains 3.79.49-rc.1.** 3.79.50 fixed the

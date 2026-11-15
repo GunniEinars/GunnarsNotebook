@@ -1392,13 +1392,6 @@ impl Drop for TempDirGuard {
     }
 }
 
-struct TempFileGuard(PathBuf);
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// Best-effort sweep of crash residue from previous runs. Bounded: at most
 /// 4096 directory entries examined, at most 32 removals, only names this module
 /// creates, only entries older than a day.
@@ -1429,19 +1422,6 @@ fn sweep_stale_attachment_dirs() {
     }
 }
 
-fn powershell_path() -> String {
-    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-    let candidates = [
-        format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-        format!(r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", sysroot),
-    ];
-    candidates
-        .iter()
-        .find(|c| std::path::Path::new(c).exists())
-        .cloned()
-        .unwrap_or_else(|| "powershell.exe".to_string())
-}
-
 /// Acquire the bytes of one attachment. The temp path is OURS; the attachment's
 /// own name is passed only as a comparison value (`-ExpectName`), never as a
 /// path component. `fixture_path` is the test seam (see the command).
@@ -1451,11 +1431,6 @@ fn acquire_attachment(
     expected_name: &str,
     fixture_path: Option<&str>,
 ) -> Result<Acquired, (String, String)> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     sweep_stale_attachment_dirs();
 
     const SCRIPT: &str = include_str!("../../../scripts/outlook_attachment.ps1");
@@ -1465,75 +1440,48 @@ fn acquire_attachment(
     let _dir_guard = TempDirGuard(dir.clone());
     let payload = dir.join("payload.bin");
 
-    let script_path = std::env::temp_dir().join(format!(
-        "gn_outlook_attachment_{}_{}.ps1",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&script_path)
-            .map_err(|e| ("internal_error".to_string(), e.to_string()))?;
-        f.write_all(SCRIPT.as_bytes())
-            .map_err(|e| ("internal_error".to_string(), e.to_string()))?;
-    }
-    let _script_guard = TempFileGuard(script_path.clone());
-
-    let mut cmd = Command::new(powershell_path());
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-    ])
-    .arg(&script_path)
     // Colon form: every value binds verbatim whatever it contains. The payload
     // path is OURS and extensionless on purpose -- the declared type never
     // decides how the bytes are handled.
-    .arg(format!("-EntryId:{}", entry_id))
-    .arg(format!("-Index:{}", index))
-    .arg(format!("-OutPath:{}", payload.to_string_lossy()))
-    .arg(format!("-MaxBytes:{}", MAX_ATTACHMENT_BYTES))
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    let mut args: Vec<String> = vec![
+        format!("-EntryId:{}", entry_id),
+        format!("-Index:{}", index),
+        format!("-OutPath:{}", payload.to_string_lossy()),
+        format!("-MaxBytes:{}", MAX_ATTACHMENT_BYTES),
+    ];
     if !expected_name.is_empty() {
-        cmd.arg(format!("-ExpectName:{}", expected_name));
+        args.push(format!("-ExpectName:{}", expected_name));
     }
     if let Some(fixture) = fixture_path {
-        cmd.arg(format!("-FixturePath:{}", fixture));
+        args.push(format!("-FixturePath:{}", fixture));
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-
-    let child = cmd.spawn().map_err(|e| ("internal_error".to_string(), e.to_string()))?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let output = match rx.recv_timeout(Duration::from_secs(60)) {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => return Err(("internal_error".to_string(), e.to_string())),
-        Err(_) => {
-            return Err((
-                "outlook_unavailable".to_string(),
-                "the attachment reader did not respond within 60 seconds".to_string(),
-            ))
+    // The ONE Outlook gate: an attachment read cannot overlap an inbox or
+    // calendar read, and a timeout kills THIS helper (and only this helper).
+    // A busy/cooling Outlook is reported as `outlook_unavailable`, which the
+    // caller already renders as an actionable sentence.
+    let output = match run_outlook_script("attachment", SCRIPT, &args, ATTACHMENT_TIMEOUT) {
+        Ok(o) => o,
+        Err(e) => {
+            let (code, detail) = match e {
+                OutlookRunError::Busy(m) | OutlookRunError::Timeout(m) => {
+                    ("outlook_unavailable".to_string(), m)
+                }
+                OutlookRunError::Failed(m) => ("internal_error".to_string(), m),
+            };
+            return Err((code, detail));
         }
     };
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let trimmed = stdout.trim();
+    let trimmed = output.stdout.trim();
     if trimmed.is_empty() {
         return Err((
             "internal_error".to_string(),
-            "the attachment reader produced no output".to_string(),
+            if output.stderr.trim().is_empty() {
+                "the attachment reader produced no output".to_string()
+            } else {
+                output.stderr.trim().to_string()
+            },
         ));
     }
     let parsed: ScriptResult = serde_json::from_str(trimmed)
