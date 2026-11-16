@@ -39,7 +39,8 @@ const ROOT = join(os.tmpdir(), `gn_email_project_${process.pid}_${Date.now()}`);
 const DB_PATH = join(ROOT, 'database', 'gunnars.db');
 const PROFILE = join(ROOT, 'webview2');
 const OUT_DIR = join(REPO, 'docs', 'acceptance-evidence', '2026-11-12-email-project-workflow');
-const OUT_PATH = join(OUT_DIR, 'real-email-project-workflow-3.79.52.json');
+const OUT_PATH =
+  process.env.GNN_EMAIL_PROJECT_OUT || join(OUT_DIR, 'real-email-project-workflow-3.79.52.json');
 const PROJECT_ID = '64517cf7-c161-4300-b131-af1733ba92c4';
 const PROJECT_NAME = 'G9 - Ölgerðin';
 const PROVIDER = 'deepseek';
