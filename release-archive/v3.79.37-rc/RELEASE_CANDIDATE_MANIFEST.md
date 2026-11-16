@@ -69,3 +69,25 @@ No installer construction or execution, no installation/upgrade, no installed-pr
 no production database/Settings/schema write, no model or llama.cpp replacement, no cloud inference
 and no Git push. Installer + first launch are a separate authorisation gate with the backup/restore
 drill and rollback archive in the preparation report §12–§13.
+
+---
+
+## Addendum — 2026-10-25: installer built later and archived
+
+The statement above — "No NSIS installer was built" — remains true **for the preparation that
+produced this candidate**. An NSIS installer was built afterwards, at 18:03:59Z on 2026-10-25, and
+is now archived separately:
+
+| Item | Value |
+|---|---|
+| Archive | [`release-archive/v3.79.37/`](../v3.79.37/) |
+| Installer | `Gunnars Notebook_3.79.37_x64-setup.exe` |
+| Bytes / SHA-256 | 9,446,896 / `7B86FDF51F655AC44EB44767DB6BC321C3D95AA9AA26DE635462CE8B4C0D6D6C` |
+| Signature | **NotSigned** |
+| Execution status | **Never executed; not installed; not launched.** |
+
+The installer is **not** byte-reproducible from this unbundled candidate (`AFFF29BE…B35E2`); the
+build-output executable is `984D845E…0045B`. The expected installed payload `B9BD44E6…D1F0`
+remains **UNVERIFIED**. Nothing in this addendum changes the candidate's acceptance status or
+authorises installation. See
+[`release-archive/v3.79.37/RELEASE_MANIFEST.md`](../v3.79.37/RELEASE_MANIFEST.md).

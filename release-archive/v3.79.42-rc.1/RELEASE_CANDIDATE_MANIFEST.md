@@ -24,6 +24,13 @@ independent review and not a production upgrade. The installed application remai
 |---|---|---|
 | Standalone executable (`gunnars-notebook-3.79.42-rc.1.exe`) | 28,777,841 | `E4F17F1ED0512CCC43EFB2BFE78F5B8A4109F5DCAE076A0C4029576717470FA0` |
 | NSIS installer (`Gunnars Notebook_3.79.42-rc.1_x64-setup.exe`) | 10,005,754 | `D2A97D4F4002807A881ED13CB07F7B399385EFC255010747EEEFC16966937F5A` |
+| WebView2 loader (`WebView2Loader.dll`) | 160,320 | `8427B1FC58EC707813E5C0A51EB5D69397BB333250A7B891BE4D3B123F1E0F1C` |
+
+The standalone executable **is not self-contained**: it requires `WebView2Loader.dll` beside it. The
+installer bundles that loader (the installed application has the same 160,320-byte file). The
+loader was added to this archive after the acceptance run below, so the standalone can be launched
+without installing; the executable and installer hashes are unchanged. Launching the standalone
+without the loader fails before the window appears.
 
 The standalone executable was built from the committed HEAD before any uncommitted professional
 file-tool work was compiled. Two untracked, non-imported test drafts that sat under `src/` during
@@ -43,6 +50,13 @@ Embedded `FileVersion` / `ProductVersion`: `3.79.42-rc.1`.
   update, one new task, no duplicate. Verdict: PASS WITH MODEL-QUALITY GAPS (the conflicting
   recommendation was not proposed, and one claim was corrected by the app). Report:
   `docs/acceptance-evidence/2026-11-09-notebook-reconciliation/live-deepseek-reconciliation.json`.
+- **Cross-entry-point live acceptance (DeepSeek Direct, configured route): 43/43 on this RC
+  binary.** Dashboard (portfolio consent + project list), Calendar (meeting selected, project
+  consent + meeting found), Notebook dock (project source scope across TWO linked folders; both
+  documents cited), Project Detail (deterministic overview, a live cloud analysis, and exactly one
+  canonical task creation with operation-log read-back). Conversation identities, navigation and
+  restart persistence passed; the production database was byte-identical. Report:
+  `docs/acceptance-evidence/2026-11-10-one-atlas-entrypoints/live-deepseek-entrypoints-3.79.42-rc.1.json`.
 - Focused and full gates recorded in
   `docs/acceptance-evidence/2026-11-10-one-atlas-unified-experience/REPORT.md` and the closeout.
 
@@ -69,9 +83,17 @@ Embedded `FileVersion` / `ProductVersion`: `3.79.42-rc.1`.
 
 ## Known limitations
 
-- Dashboard and Calendar **cloud entry points** were not exercised live in this closeout; the
-  Notebook dock multi-folder turn and the project-page live turns were.
+- Dashboard and Calendar cloud entry points **are now exercised live** (43/43, above). The earlier
+  closeout's "not exercised" note applied to the previous acceptance run only.
+- The RC logs the startup local-model warmup as `request_type: 'chat'` in the AI performance
+  ledger. It is a readiness warmup, not a local answer; the live attribution showed the turn's
+  `route: 'cloud'` and `reportedModel: 'deepseek-flash'`. The next increment (`3.79.43-rc.1`)
+  labels the row `warmup`.
+- Installer execution is **NOT RUN** because no disposable Windows environment is available:
+  Windows Sandbox is not installed, Hyper-V services are absent, WSL is not installed, and the
+  session is non-elevated. The only profile is production. See the owner runbook in this archive.
 - Meeting Minutes cloud review remains single-source (multi-source is not implemented).
 - The historical U+000C fixture failure in `docs/acceptance-evidence/2026-11-04-full-system-audit/`
   remains identified separately and is not touched here.
-- The uncommitted professional file-tool work (PDF annotation) is **NOT** in this candidate.
+- The uncommitted professional file-tool work (PDF annotation) is **NOT** in this candidate. It is
+  being prepared as the separate `3.79.43-rc.1` increment.

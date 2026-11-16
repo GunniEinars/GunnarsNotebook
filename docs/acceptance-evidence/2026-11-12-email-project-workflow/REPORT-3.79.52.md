@@ -1,8 +1,9 @@
 # ONE ATLAS — 3.79.52-rc.1 final proposal audit and selective-approval acceptance
 
-**Status:** builder acceptance of the release candidate. The installed application remains
-**3.79.49-rc.1**; **3.79.52-rc.1** is packaged and **not installed**. No push, tag or production
-write. This is not an independent review.
+**Status:** builder acceptance of the release candidate. **3.79.52-rc.1 was installed for real owner
+UAT on 2026-11-12**; the installed selective review and live workflow are recorded in
+[`../2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md`](../2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md).
+No push, tag or production write. This is not an independent review.
 
 **Source:** code HEAD `4882b49a78dbb27f86e1e330fe0b303bccebaf61`, tree
 `dc6f6ee8d6206969ea099adf342b86e952f10a25`. The following commit `1a53eb1` is docs/evidence

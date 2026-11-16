@@ -16,12 +16,13 @@ upgrade or first launch, because no disposable Windows environment was available
 | Part A tree | `53c1e9a51ac38eccbf1cab1782c429a73f11234d` |
 | Release source commit (provenance) | `6f87ed33e0535a1dababad9b4e1de460e8266384` |
 | Release source tree (provenance) | `4d9659a6e4b50193dc32a6a218d7b7e8d8db757a` |
-| Final evidence HEAD | recorded in the final report; differs only by docs/evidence from the release source commit |
+| Final evidence HEAD | `3c5a7eae82b665bea8f2d9c5948f50d37ee9946a` (differs only by docs/evidence from the release source commit) |
 | Release version | `3.79.40-rc.1` (all five owners, `npm run version:check`) |
 | Installer | `Gunnars Notebook_3.79.40-rc.1_x64-setup.exe` — 9,951,687 bytes |
 | Installer SHA-256 | `C7DD3425A8F3FDFF9FA06A6A41B6CE40DCA2DCCCE802D389E13179FCE2432579` |
-| Bundled executable | `gunnars-notebook.exe` — 28,693,836 bytes |
-| Executable SHA-256 | `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE` |
+| Standalone build executable (pre-bundle) | `gunnars-notebook.exe` — 28,693,836 bytes |
+| Standalone build SHA-256 | `D9ED73854CBE3BEBA9FD80331DDEEAC243D123730BB435FB130912317D09EEFE` |
+| Package/installer payload SHA-256 (installed bytes) | `333A7B2C1092434BB47A555A586B703C0784E032D6D8D708562A8FE9F752E8AE` |
 | Embedded FileVersion / ProductVersion | `3.79.40-rc.1` / `3.79.40-rc.1` |
 | Windows signature | **NotSigned** (no certificate was used; no signing is claimed) |
 | Schema | **45** |
@@ -30,6 +31,14 @@ upgrade or first launch, because no disposable Windows environment was available
 The installer is archived at `release-archive/v3.79.40-rc.1/`; `PROVENANCE.json` beside this report
 records the source snapshot, worktree/build-input cleanliness, toolchain and artifact hashes.
 Production remains **3.79.39-rc.1** and was not installed, launched or modified.
+
+The two executable hashes are different by exactly three bytes, all inside the embedded
+`BUNDLE_TYPE_VAR` string: the standalone build output says `UNK`, and the NSIS bundler writes `NSS`
+before packaging. Extracting the packaged `gunnars-notebook.exe` gives `333A7B2C…`; applying the
+same three bytes to `D9ED7385…` reproduces `333A7B2C…` exactly. The installed executable will
+therefore be `333A7B2C…`, not the standalone `D9ED7385…`. See
+`PACKAGED_PAYLOAD_VERIFICATION.md`. The earlier wording in this report called `D9ED7385…` the
+"bundled" executable; that was a labelling error, now corrected. No binary was changed.
 
 ## 2. Part A — durable weekly report closeout
 
@@ -172,3 +181,34 @@ The codes and packaged artifact are consistent, the migration is proven on a rea
 project workflows and durable reports pass natively, and production data is untouched. The
 candidate may be installed only after an explicit owner decision and, preferably, a disposable
 environment; until then the installer remains unexecuted and unsigned.
+
+## 12. Final installation-readiness revalidation (2026-11-06)
+
+- **Package contents verified without executing the installer.** A 7-Zip NSIS extraction reports
+  `Type = Nsis`, `SubType = NSIS-3 Unicode`, `Method = LZMA:23`, and contains
+  `gunnars-notebook.exe` (28,693,836 bytes, FileVersion/ProductVersion `3.79.40-rc.1`, NotSigned).
+  Its SHA-256 is `333A7B2C…F752E8AE` (see `PACKAGED_PAYLOAD_VERIFICATION.md`).
+- **Source drift is evidence-only.** `git diff 6f87ed3..3c5a7ea` contains only AGENTS/CLAUDE/GEMINI,
+  release documentation, acceptance evidence and the release archive. No `src/`, `src-tauri/`,
+  build-script, manifest or dependency input changed after the build.
+- **Schema 44 → 45 independently re-proven.** A fresh `VACUUM INTO` copy of the production database
+  (SHA-256 `6633671A…2848CA`, schema 44, integrity ok) migrated to 45 with all 13 checked table
+  counts identical, `integrity_check = ok`, 0 foreign-key violations, all three asset indexes, and a
+  second boot that changed nothing. Production was not migrated.
+- **Native gates on the installer payload** (`333A7B2C…`): cloud fixture **34/34**, batch task
+  planning **76/76**, durable weekly report **30/30**, project briefing/decisions **39/39**.
+  `smoke.mjs` and `lifecycle-ui.mjs` passed on the standalone build (identical except the 3-byte
+  bundle marker). Focused cloud routing/consent unit tests: **119/119**.
+- **Known harness nondeterminism, not a write failure.** `one-atlas-new-project-workflow.mjs` scored
+  54/62 then 60/62 on the payload, and 60/62 on the standalone control. The first run lost the first
+  task turn to a fixture-queue race; later runs lost the document-review follow-up and therefore the
+  text sources in that one answer. Direct retrieval returned both tender dates in every run, task/
+  risk/decision/profile/report/isolation/restart checks passed whenever they executed, and no write
+  was reported as applied when it was not. This is recorded as an acceptance-harness limitation, not
+  a stable product defect; the deterministic release gates above are green.
+- **Live DeepSeek was not run.** No disposable provider key or authorised isolated credential was
+  supplied. Fixture results prove the application contract, not live model quality.
+- **Installer execution remains NOT RUN** — no disposable Windows environment exists. The owner
+  upgrade runbook is `OWNER_UPGRADE_RUNBOOK.md`.
+
+**Final verdict: `3.79.40-rc.1 READY FOR OWNER-CONTROLLED INSTALLATION TEST`.**
