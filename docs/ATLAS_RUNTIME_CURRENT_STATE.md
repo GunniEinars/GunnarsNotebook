@@ -12,7 +12,7 @@ gate (`80f446d`) and the version identity only; no other product behaviour chang
   **unproven** — an empty account and an incomplete sync are both possible. The Groups-cache
   `LastCorruptStore` marker (`goe@verkis.is(3).nst`, 16.8 MB) remained and caused no dialog. No
   OST/NST/profile/registry change was made in this pass.
-- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+- **Reminders:** scheduled runs through 01:39:51 returned result 0 with no overlap, orphan or
   dialog. One worker at **00:51:50** exceeded the 75-second supervisor limit under heavy local
   CPU load; it was killed, no orphan remained, and later runs returned 0. With a scratch Word
   document open, real Inbox/Calendar reads and the 01:04:51 scheduled run succeeded; Word and

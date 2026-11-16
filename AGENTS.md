@@ -8120,7 +8120,7 @@ the version identity only.
 - **Outlook:** one running classic Outlook, no data-file dialog. Inbox 164, Sent Items 244,
   Calendar 136, Contacts 0; the first full sync was still running (`SyncObjects.LastSyncTime`
   empty). Contacts remain unproven (empty account vs. incomplete sync).
-- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+- **Reminders:** scheduled runs through 01:39:51 returned result 0 with no overlap, orphan or
   dialog. One worker at 00:51:50 exceeded the 75-second supervisor limit under heavy CPU load and
   was killed cleanly. With a scratch Word document open, a real read and the 01:04:51 run
   succeeded; Word and Outlook stayed responsive.

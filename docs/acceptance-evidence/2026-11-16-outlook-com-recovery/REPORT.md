@@ -124,7 +124,7 @@ dialog.
   bytes); `SyncObjects.LastSyncTime` was still empty. Contacts remain unproven (empty account vs.
   incomplete sync). The Groups-cache `LastCorruptStore` marker remained; no further OST/NST/
   profile/registry change was made.
-- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+- **Reminders:** scheduled runs through 01:39:51 returned result 0 with no overlap, orphan or
   dialog. One worker at 00:51:50 exceeded 75 seconds under heavy CPU load and was killed by the
   supervisor; no orphan remained and later runs returned 0.
 - **Word coexistence:** with a scratch Word document open, real Inbox/Calendar reads and the

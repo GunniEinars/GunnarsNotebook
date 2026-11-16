@@ -39,7 +39,7 @@ The my-agent scheduled task remains `Ready`, `MultipleInstances=IgnoreNew`,
 75-second worker timeout.
 
 - Scheduled results observed as **0** at 00:34:51, 00:54:51, 00:59:51,
-  01:04:51, 01:09:51, 01:14:52, 01:24:51 and 01:29:51 (plus the four recovery
+  01:04:51, 01:09:51, 01:14:52, 01:24:51 and 01:39:51 (plus the four recovery
   runs at 00:14/19/24/29).
 - At **00:51:50** the worker exceeded 75 seconds (PID 29212) while the machine
   was under heavy test/build load. The supervisor terminated it; the PID was
