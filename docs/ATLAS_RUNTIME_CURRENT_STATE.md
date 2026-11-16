@@ -31,12 +31,19 @@ The contract is now in [`outlook_session.rs`](../src-tauri/src/commands/outlook_
 scripts through the fixture seam); `outlookSessionSafety.test.ts` **9/9**; direct script runs with
 Outlook closed returned `ok:false` / `outlook_unavailable` and launched no OUTLOOK.EXE.
 
-**Limitations:** the real email/project workflow was not re-run because Outlook's own store is
-corrupt (`HKCU\Software\Microsoft\Office\16.0\Outlook\PST\LastCorruptStore` names
-`goe@verkis.is.ost`; a restart ends with "Cannot start Microsoft Outlook. Cannot open the Outlook
-window. The set of folders cannot be opened."). No app build, installer, installation or
-production database write was performed. Re-test against a healthy Outlook before treating the
-live workflow as re-verified.
+**Recovery (2026-11-16):** the owner approved a backed-up OST rebuild. The original
+`goe@verkis.is.ost` (2,101,682,176 bytes, SHA-256 `2E507F2D1039813F8C869209B8ABACB1C8464E611E2D01017E243D8860C238C6`)
+was moved to `C:\Users\goe\GunnarsNotebook-Backups\outlook-ost-repair-20261115-234857\`; the `PST`
+key was exported before clearing only `LastCorruptStore`; Word (a saved document) was the remaining
+MAPI holder and was closed by the owner. Outlook reopened, recreated the OST (still completing its
+first full sync: 1.57 GB at the last check, Inbox 164, Calendar 136), and no dialogs appeared. The
+reminder task was re-enabled and four scheduled runs completed with result 0 with no leftover
+processes; one labelled Telegram delivery test succeeded. Sent Items/Contacts were not yet populated
+at the last check, `LastCorruptStore` now names the separate Groups cache
+`goe@verkis.is(3).nst` (16.8 MB, updating, no dialog), and the full email/project workflow has not
+been re-run. No app build, installer, installation, push or production database write was performed.
+Full record:
+[`acceptance-evidence/2026-11-16-outlook-com-recovery/REPORT.md`](acceptance-evidence/2026-11-16-outlook-com-recovery/REPORT.md).
 
 ## 2026-11-12 — email → project workflow and proposal audit (3.79.52-rc.1)
 
