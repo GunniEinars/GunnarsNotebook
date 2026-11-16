@@ -38,8 +38,9 @@ key was exported before clearing only `LastCorruptStore`; Word (a saved document
 MAPI holder and was closed by the owner. Outlook reopened, recreated the OST (still completing its
 first full sync: 1.57 GB at the last check, Inbox 164, Calendar 136), and no dialogs appeared. The
 reminder task was re-enabled and four scheduled runs completed with result 0 with no leftover
-processes; one labelled Telegram delivery test succeeded. Sent Items/Contacts were not yet populated
-at the last check, `LastCorruptStore` now names the separate Groups cache
+processes; one labelled Telegram delivery test succeeded. Sent Items were 46 and Contacts 0 at the
+last check while the first full sync was still running, `LastCorruptStore` now names the separate
+Groups cache
 `goe@verkis.is(3).nst` (16.8 MB, updating, no dialog), and the full email/project workflow has not
 been re-run. No app build, installer, installation, push or production database write was performed.
 Full record:

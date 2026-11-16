@@ -78,8 +78,8 @@ dialog.
 - **MAPI:** connects through the running instance; `New-Object` succeeds. `GetActiveObject` returns
   `MK_E_UNAVAILABLE` on this session, so the readers' `New-Object` fallback is required and is
   present.
-- **Data accessible:** Inbox **164** items (9 subfolders), Calendar **136** items. Sent Items and
-  Contacts were **0** at the last check while the first full sync was still running.
+- **Data accessible:** Inbox **164** items (9 subfolders), Calendar **136** items, Sent Items
+  **46**. Contacts were **0** at the last check while the first full sync was still running.
 - **Synchronization:** the new OST grew through 16.8 MB, 100 MB, 367 MB, 1.0 GB, 1.3 GB and
   1.57 GB; `SyncObjects` reports one "All Accounts" object whose `LastSyncTime` was still empty
   (first full sync not complete). The Inbox count grew 64 → 91 → 164, proof that sync is active.
@@ -98,8 +98,8 @@ dialog.
 
 ## Residual limits
 
-- The main OST's first full synchronization was still in progress. Sent Items and Contacts were not
-  yet populated at the last check; re-check after the sync settles.
+- The main OST's first full synchronization was still in progress. Sent Items had populated (46);
+  Contacts were 0 at the last check; re-check after the sync settles.
 - `LastCorruptStore` now names the Groups cache `goe@verkis.is(3).nst`. It is updating and caused no
   dialog. If a dialog returns, a separate backed-up Groups-cache rebuild needs owner approval.
 - The full Gunnars Notebook email/project workflow (`review_communications` → proposals → approval)
