@@ -92,9 +92,11 @@ mailbox read-only, and the configured DeepSeek Direct route (`deepseek-flash`):
 - **0 writes to production**; the production database hash was unchanged; no
   cross-project leak; no hung helper.
 
-Evidence: `email-project-workflow-3.79.53-final.json` (kept locally because it
-contains live correspondence-derived reply text; the committed record is this
-report and the aggregate results above).
+Evidence: the full JSON (`email-project-workflow-3.79.53-final.json`, plus the earlier
+`email-project-workflow-3.79.53.json`) contains live correspondence-derived reply text and was moved
+out of the repository to
+`C:\Users\goe\GunnarsNotebook-Backups\one-atlas-3.79.53-rc.1-evidence\`. The committed record is
+this report and the aggregate results above.
 
 ### 3c. Regression gates
 
