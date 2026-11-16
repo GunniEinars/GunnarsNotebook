@@ -3,8 +3,11 @@
 **Status:** implemented in **3.79.52-rc.1**; the 3.79.50 retrieval/scoping fixes and the 3.79.51
 complete-review fixes are preserved. 3.79.52 adds thread-aware analysis and a reviewed,
 selective proposal workflow. Builder-accepted on an isolated copy of the real G9 data with the real
-configured DeepSeek Direct route and the real Outlook mailbox (read-only). **Not installed and not
-independently reviewed.**
+configured DeepSeek Direct route and the real Outlook mailbox (read-only). **Installed for real
+owner UAT on 2026-11-12; not independently reviewed.** The same workflow was re-verified **34/34**
+on the **3.79.53-rc.1** candidate (which adds the Outlook session gate); that candidate is **not
+installed**, so the installed 3.79.52 still lacks the gate. Candidate acceptance:
+[`docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
 Acceptance: [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md)
 (3.79.51 workflow), [`REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
 (this review), and [`proposal-audit-55.json`](acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json)
@@ -67,6 +70,10 @@ anything.
 pending proposals.
 
 ## Invariants
+
+- **The mailbox is local; the cloud gets evidence.** Provider messages are read through the existing
+  Outlook COM reader. Project filtering happens before any message is returned or ingested for the
+  turn. A foreign-project row is never included.
 - **One Outlook session at a time; the reader never launches Outlook.** `fetch_inbox`,
   `check_calendar` and attachment reads go through `commands/outlook_session.rs`: a process-wide
   gate serializes them, a timeout kills only the helper it started, and a timeout arms a 60-second
@@ -74,10 +81,6 @@ pending proposals.
   opening or showing a data-file dialog, and never start it. This prevents a wedged Outlook from
   producing one "exhausted all shared resources" dialog per parallel read. The read-only, paging
   and project-scoping contracts are unchanged.
-
-- **The mailbox is local; the cloud gets evidence.** Provider messages are read through the existing
-  Outlook COM reader. Project filtering happens before any message is returned or ingested for the
-  turn. A foreign-project row is never included.
 - **Project identity comes from the project row.** `projectCodeToken()` treats the leading code in
   the project's own name (`G9` in `G9 - Ölgerðin`) as a whole-word, name-strength identifier.
   `G9/G11` normalises to two words and matches. A **scope suffix** `G9b`/`G9a` is the same project

@@ -1,7 +1,7 @@
 # Build Status — Gunnars Notebook
 
-> **2026-11-12 — 3.79.52-rc.1 proposal audit and selective review (packaged, NOT installed).**
-> Installed production is **3.79.49-rc.1**. The candidate preserves the 3.79.50/3.79.51 workflow and
+> **2026-11-12 — 3.79.52-rc.1 proposal audit and selective review (installed for owner UAT).**
+> Installed production is **3.79.52-rc.1**. It preserves the 3.79.50/3.79.51 workflow and
 > adds the owner-required audit and selective review: **34 of the audited 55 proposals are
 > justified; 21 are removed** as duplicates, stale, non-actions or already-satisfied requests.
 > Project Intelligence supports per-proposal Approve / Defer / Reject and group Approve-all /
@@ -15,6 +15,16 @@
 > `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; execution **NOT RUN**.
 > Contract: [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
 > [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md).
+
+> **2026-11-16 — 3.79.53-rc.1 candidate prepared and verified, NOT installed.** Installed
+> production remains **3.79.52-rc.1** and does not contain the Outlook session gate. Candidate:
+> gate acceptance **13/13** on the final binary; live DeepSeek email → project workflow **34/34**
+> on an isolated real-G9 copy; renderer **9,868 / 25 skipped / 0 failed**; Rust **856 / 0 failed /
+> 13 ignored**; native smoke PASS; candidate launch smoke **8/8**; production schema/count parity
+> (schema 45, 81 tables, 0 differences). Executable SHA-256
+> `3175EF64C5C14C466E72A8CADBD2A1A9C39B6F84577BF46C2C24A8D03C9A680B`; installer SHA-256
+> `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`; execution **NOT RUN**.
+> Evidence: [`acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
 
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;

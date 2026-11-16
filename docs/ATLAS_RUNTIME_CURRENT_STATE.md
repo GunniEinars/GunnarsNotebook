@@ -1,5 +1,40 @@
 # ATLAS RUNTIME — CURRENT STATE
 
+## 2026-11-16 — Outlook recovery verification and 3.79.53-rc.1 candidate (prepared, not installed)
+
+**Candidate 3.79.53-rc.1 is prepared and verified; NOT installed.** Installed production remains
+**3.79.52-rc.1** and does **not** contain the Outlook session gate. The candidate adds the committed
+gate (`80f446d`) and the version identity only; no other product behaviour changed.
+
+- **Outlook environment:** one running classic Outlook, no `Outlook Data File` dialog. Inbox 164,
+  Sent Items 244, Calendar 136, Contacts 0. The first full sync was still running
+  (`SyncObjects.LastSyncTime` empty; the OST was still growing at 1.83 GB). Contacts remain
+  **unproven** — an empty account and an incomplete sync are both possible. The Groups-cache
+  `LastCorruptStore` marker (`goe@verkis.is(3).nst`, 16.8 MB) remained and caused no dialog. No
+  OST/NST/profile/registry change was made in this pass.
+- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+  dialog. One worker at **00:51:50** exceeded the 75-second supervisor limit under heavy local
+  CPU load; it was killed, no orphan remained, and later runs returned 0. With a scratch Word
+  document open, real Inbox/Calendar reads and the 01:04:51 scheduled run succeeded; Word and
+  Outlook stayed responsive.
+- **Outlook gate acceptance:** **13/13** on the final binary (SHA-256
+  `3175EF64C5C14C466E72A8CADBD2A1A9C39B6F84577BF46C2C24A8D03C9A680B`): real Inbox, calendar,
+  a 700,310-byte DOCX attachment (status `complete`, 28 chunks), concurrent reads serialized, no
+  staged `gn_outlook_` helper survived, production DB byte-identical.
+- **Live email → project workflow:** **34/34** on an isolated VACUUM copy of the real G9 database,
+  real Outlook read-only, configured DeepSeek Direct `deepseek-flash`: 7 reviewed / 0 remaining /
+  0 failed; final G9 state 150 analysed / 0 pending / 0 failed; 3 reviewed tasks applied exactly
+  once in the copy; 57 historical communications preserved; no other project changed; production
+  DB byte-identical.
+- **Regression:** tsc 0; renderer **9,868 passed / 25 skipped / 0 failed**; Rust **856 passed /
+  0 failed / 13 ignored**; native smoke PASS; candidate launch smoke 8/8; production-copy schema
+  45, integrity ok, 0 FK violations, 81 tables, **0 count differences**; packaged worker
+  `pdf.create` verified.
+- **Candidate:** installer 44,464,486 bytes SHA-256
+  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`, unsigned, **not executed**.
+  Archive `release-archive/v3.79.53-rc.1/`; evidence
+  [`acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
+
 ## 2026-11-15 — Outlook COM session safety (source fix; not installed)
 
 A live incident produced repeated "Outlook has exhausted all shared resources" dialogs, three at a
@@ -48,7 +83,8 @@ Full record:
 
 ## 2026-11-12 — email → project workflow and proposal audit (3.79.52-rc.1)
 
-**Current source is 3.79.52-rc.1; installed production remains 3.79.49-rc.1.** 3.79.50 fixed the
+**Current source is 3.79.52-rc.1; installed production is 3.79.52-rc.1 (installed 2026-11-12 for
+owner UAT).** 3.79.50 fixed the
 retrieval and project-scoping failures reproduced from the owner's `ai_conversations`
 (`fetch_inbox`/`review_communications` refused as PORTFOLIO, a project-only `search_communications`
 with no provider pass, a raw read dump). 3.79.51 completed the workflow. 3.79.52 adds the audited
@@ -78,14 +114,17 @@ and a reviewed, not bulk, approval guidance. The authoritative contract remains
   application-authored floor from being counted as model completion.
 
 Acceptance (isolated copy of the real G9 database, 57 historical communications preserved,
-configured DeepSeek Direct `deepseek-flash`, real Outlook read-only): **34/34**. 09:03: 46 analysed
-/ 0 remaining / 0 failed; 09:07: 39 / 0 / 0; final G9 **107 analysed, 0 pending, 0 failed**.
-**94 of 107** G9 communications carry a G9b/G11/Krones/JTV marker; 10 newly associated. **55
-distinct proposals**, **55 applied** in one approval step (**44 tasks + 11 risks**, 44 distinct
-titles); 57 historical rows preserved, no other project changed, production DB byte-identical. The
-09:03 answer is **5,782 chars, `answerAuthoredBy: model`**, with `[id:…]` sources, honest coverage,
-contradictions and the two unassigned messages. Not installed, not pushed; installer execution
-**NOT RUN**. The 3.79.50 record is preserved in the acceptance evidence.
+configured DeepSeek Direct `deepseek-flash`, real Outlook read-only): **34/34**. **144/144 relevant
+G9 messages analysed** (0 pending, 0 failed; the two per-request coverage lines are 143 + 1).
+**123 of 144** G9 communications carry a G9b/G11/Krones/JTV marker. The pre-install run produced
+**46 distinct proposals**; the installed-binary run produced **47** and applied them in its
+disposable copy (**36 tasks + 11 risks** read back). Selective review on the audited 55 is
+**42/42** (34 applied, 21 denied, 26 tasks + 8 risks read back). In every run the 57 historical
+rows were preserved, no other project changed and the production database was byte-identical. The
+09:03 installed answer is **6,493 chars, `answerAuthoredBy: model`**, with `[id:…]` sources, honest
+coverage and the pending proposals. Installed 2026-11-12; not pushed. Installation evidence:
+[`acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md`](acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md). The 3.79.50 record is preserved in the
+acceptance evidence.
 
 
 > **This is the practical "how does Atlas work right now?" document.**
@@ -97,10 +136,13 @@ contradictions and the two unassigned messages. Not installed, not pushed; insta
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
-> **Current-state pointer (2026-11-12):** the installed release is **v3.79.49-rc.1** (SQLite
-> schema 45). The completed candidate **v3.79.51-rc.1** is packaged and **not installed**: it
-> completes the email → project workflow (full relevant coverage, distinct proposals, G9 relevance,
-> proposal-only mailbox turns, one approval step with read-back). See
+> **Current-state pointer (2026-11-16):** the installed release is **v3.79.52-rc.1** (SQLite
+> schema 45), installed for real owner UAT. A verified **v3.79.53-rc.1** candidate is prepared but
+> **NOT installed**; it adds the Outlook session gate (`80f446d`). The installed 3.79.52 does not
+> contain that gate. The 3.79.52 workflow completes the email → project workflow (full
+> relevant coverage, distinct proposals, G9 relevance, proposal-only mailbox turns, one approval
+> step with read-back) and adds the audited 55-proposal set with per-row Approve / Defer / Reject
+> and group controls. See
 > [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md),
 > [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT.md)
 > and [`APP_STATUS.md`](APP_STATUS.md). The v3.79.36 pointer below is retained as history.

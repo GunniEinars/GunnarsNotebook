@@ -8066,8 +8066,8 @@ production remains 3.79.49-rc.1. No push, tag, install or production write.
 
 The 3.79.51 workflow was accepted but applied **55** proposals in one bulk step. The owner required a
 per-proposal audit and a real alternative to “Approve all”. This release is those two things; it
-adds no agent, executor, router, memory store or auto-approval. Installed production remains
-3.79.49-rc.1; the 3.79.52-rc.1 candidate is **not installed**.
+adds no agent, executor, router, memory store or auto-approval. **Installed production is
+3.79.52-rc.1 (installed 2026-11-12 for real owner UAT); the installation closeout is below.**
 
 ### The audit (55 → 34)
 
@@ -8125,7 +8125,7 @@ evidence quote and reason is in
   inside its reserve). Rust proposal suite **10/10**; `tsc` 0; ESLint 0 errors on changed files.
 - Candidate: **3.79.52-rc.1**, executable 29,138,799 bytes SHA-256
   `0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B`; NSIS installer 44,460,945
-  bytes SHA-256 `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; **not executed**.
+  bytes SHA-256 `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; **installed 2026-11-12 for owner UAT** (see the installation closeout below).
   Source commits: `2f86807` (workflow/review), `2ef035d` (reviewed-approval prompt), `4882b49`
   (local directive reserve).
 
@@ -8137,3 +8137,48 @@ run produced 46 new proposals that are preserved for owner review and are not in
 but no semantic auto-suppression; 21 of 55 were duplicates/stale. `SELECTIVE APPROVAL ACCEPTED` —
 42/42 native. `READY FOR OWNER INSTALLATION` — with the explicit condition that the pending
 proposals are reviewed individually or in groups, never approved as an unreviewed whole.
+
+### Installation closeout (2026-11-12)
+
+- **Installed production is 3.79.52-rc.1** (per-user, no elevation, exit code 0). Installed
+  executable 29,138,799 bytes, SHA-256 `11935FAD…B291AE` — the standalone
+  `0F944BFF…C2439B` plus exactly the documented 3-byte NSIS marker at offsets
+  20,820,485–20,820,487; packaged worker 8,686,344 bytes SHA-256 `32104012…037AE`.
+- Pre-upgrade backup: `C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.52-rc.1-20261112-192517`
+  (all checks true; 2.07 GB / 3,543 files; DB `4FC0638F…C2E8E`; 57 historical communications).
+- Production preserved: database byte-identical, 194 communications (57 historical), no managed
+  file differences, DeepSeek Direct still configured; no test proposal imported.
+- Installed acceptance on disposable data: selective review **42/42** (per-row Approve/Defer/Reject,
+  apply approved only, read-back, isolation); live email workflow **34/34** (144/144 analysed,
+  47 proposals, model-authored synthesis, production byte-identical).
+- **Handoff:** the owner tests the live G9 workflow through the desktop shortcut. No proposal was
+  approved or applied in production. Evidence:
+  `docs/acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md`.
+- Verdicts: **INSTALLATION PASSED · PRODUCTION PRESERVED · READY FOR OWNER EMAIL-TO-PROJECT UAT**.
+
+### 2026-11-16 — Outlook recovery verification and 3.79.53-rc.1 candidate
+
+**Candidate prepared and verified; NOT installed. Installed production remains 3.79.52-rc.1 and
+does not contain the Outlook session gate.** The candidate adds the committed gate (`80f446d`) and
+the version identity only.
+
+- **Outlook:** one running classic Outlook, no data-file dialog. Inbox 164, Sent Items 244,
+  Calendar 136, Contacts 0; the first full sync was still running (`SyncObjects.LastSyncTime`
+  empty). Contacts remain unproven (empty account vs. incomplete sync).
+- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+  dialog. One worker at 00:51:50 exceeded the 75-second supervisor limit under heavy CPU load and
+  was killed cleanly. With a scratch Word document open, a real read and the 01:04:51 run
+  succeeded; Word and Outlook stayed responsive.
+- **Gate acceptance:** 13/13 on the final binary (real inbox, calendar, 700 KB DOCX attachment,
+  concurrent reads, no helper leftovers, production DB byte-identical).
+- **Live workflow:** 34/34 on an isolated copy of the real G9 database with real Outlook
+  (read-only) and configured DeepSeek Direct: 7/7 reviewed, 150/150 finally analysed, 3 reviewed
+  tasks applied exactly once in the copy, 57 historical communications preserved, no other
+  project changed.
+- **Gates:** tsc 0; renderer 9,868 passed / 25 skipped / 0 failed; Rust 856 passed / 0 failed / 13
+  ignored; native smoke PASS; candidate launch smoke 8/8; schema 45, integrity ok, 0 FK
+  violations, 81 tables, 0 count differences.
+- **Candidate:** 3.79.53-rc.1, installer 44,464,486 bytes SHA-256
+  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`, unsigned, **not executed**.
+  Archive `release-archive/v3.79.53-rc.1/`; evidence
+  `docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`.

@@ -2,8 +2,8 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
-> **Current state (2026-11-12): installed production is `3.79.49-rc.1` (SQLite schema 45);
-> the completed release candidate is `3.79.52-rc.1`, packaged but NOT installed or pushed.**
+> **Current state (2026-11-12): installed production is `3.79.52-rc.1` (SQLite schema 45),
+> installed for real owner UAT; it is not pushed.**
 > 3.79.52 preserves the 3.79.50/3.79.51 workflow and adds the owner-required proposal audit and
 > selective review: **34 of the audited 55 proposals are justified; 21 were duplicates, stale,
 > non-actions or already-satisfied requests and are removed.** Project Intelligence now supports
@@ -18,8 +18,12 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > evidence:
 > [`docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](docs/acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
 > and [`proposal-audit-55.json`](docs/acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
-> Installer execution and installation remain **NOT RUN**; no production data, settings or
-> application was modified. The longer release history below is retained as history.
+> **Installed 2026-11-12 for real owner UAT** with production data preserved. The next candidate,
+> **3.79.53-rc.1**, is prepared and verified but **NOT installed**: it adds the Outlook session gate
+> (`80f446d`) and the version identity only. Installed production does **not** contain the gate yet.
+> Candidate evidence:
+> [`docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
+> The longer release history below is retained as history.
 
 > **Personal, single-user, single-machine.** Gunnars Notebook is a private application built for
 > its owner and the existing Windows workstation. It is not a commercial product, not intended for

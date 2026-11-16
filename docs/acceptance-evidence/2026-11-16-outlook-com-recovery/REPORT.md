@@ -102,10 +102,12 @@ dialog.
   Contacts were 0 at the last check; re-check after the sync settles.
 - `LastCorruptStore` now names the Groups cache `goe@verkis.is(3).nst`. It is updating and caused no
   dialog. If a dialog returns, a separate backed-up Groups-cache rebuild needs owner approval.
-- The full Gunnars Notebook email/project workflow (`review_communications` → proposals → approval)
-  was **not** re-run after recovery. The live Outlook reader path was exercised by the reminder
-  scan, the attachment path by its guards/tests, and the Rust gate by `outlook_session::tests`.
-- No app build, installer, installation, push or production database write was performed.
+- At the time of this report the full Gunnars Notebook email/project workflow had **not** been
+  re-run. The live Outlook reader path was exercised by the reminder scan, the attachment path by
+  its guards/tests, and the Rust gate by `outlook_session::tests`. **Follow-up (2026-11-16): it was
+  re-run on 3.79.53-rc.1 and passed 34/34** — see below.
+- No app build, installer, installation, push or production database write was performed at the
+  time of this report. The follow-up built a candidate but did not install it.
 
 ## Evidence locations
 
@@ -114,3 +116,20 @@ dialog.
 - Reminder log: `C:\Users\goe\my-agent\telegram\state\meeting-reminders.log`
 - Telegram send log: `C:\Users\goe\my-agent\telegram\logs\sent.log`
 - Repo commits: `80f446d` (Gunnars Notebook), `a885609` and `04bb776` (my-agent)
+
+## Follow-up verification (2026-11-16, later)
+
+- **Environment:** Outlook remained open and responsive, no `Outlook Data File` dialog. Inbox 164,
+  Sent Items **244**, Calendar 136, Contacts **0**. The OST was still growing (1,834,819,584
+  bytes); `SyncObjects.LastSyncTime` was still empty. Contacts remain unproven (empty account vs.
+  incomplete sync). The Groups-cache `LastCorruptStore` marker remained; no further OST/NST/
+  profile/registry change was made.
+- **Reminders:** scheduled runs through 01:29:51 returned result 0 with no overlap, orphan or
+  dialog. One worker at 00:51:50 exceeded 75 seconds under heavy CPU load and was killed by the
+  supervisor; no orphan remained and later runs returned 0.
+- **Word coexistence:** with a scratch Word document open, real Inbox/Calendar reads and the
+  01:04:51 scheduled run succeeded; Word and Outlook stayed responsive and no dialog appeared.
+- **Candidate:** 3.79.53-rc.1 was built (installer SHA-256
+  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`) and **not installed**.
+  Outlook gate **13/13** and live email/project workflow **34/34** on the final binary. Full record:
+  [`../2026-11-16-outlook-gate/REPORT.md`](../2026-11-16-outlook-gate/REPORT.md).

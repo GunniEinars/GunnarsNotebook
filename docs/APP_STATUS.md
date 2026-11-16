@@ -1,7 +1,7 @@
 # App Status — Gunnars Notebook
 
-> **2026-11-12 — installed production is 3.79.49-rc.1; candidate 3.79.52-rc.1 is packaged and NOT
-> installed.** 3.79.52 completes the email → project workflow and adds the owner-required audit and
+> **2026-11-12 — installed production is 3.79.52-rc.1, installed for real owner UAT.**
+> 3.79.52 completes the email → project workflow and adds the owner-required audit and
 > selective review. **34 of the audited 55 proposals are justified; 21 are removed as duplicates,
 > stale, non-actions or already-satisfied requests.** Project Intelligence supports per-proposal
 > Approve / Defer / Reject and group Approve-all / Defer-all / Reject-all, with source evidence, a
@@ -14,6 +14,16 @@
 > [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md)
 > and [`proposal-audit-55.json`](acceptance-evidence/2026-11-12-email-project-workflow/proposal-audit-55.json).
 > The 3.79.50/3.79.51 records are preserved as history in the acceptance evidence.
+
+> **2026-11-16 — candidate 3.79.53-rc.1 prepared and verified, NOT installed.** Installed
+> production remains **3.79.52-rc.1** and does not contain the Outlook session gate. The candidate
+> adds the committed gate (`80f446d`) and the version identity only: Outlook gate acceptance
+> **13/13** on the final binary, live DeepSeek email → project workflow **34/34** on an isolated
+> real-G9 copy (7 analysed / 0 remaining / 0 failed in the review, 3 reviewed tasks applied
+> exactly once, 57 historical communications preserved, production DB byte-identical), renderer
+> **9,868 passed / 25 skipped / 0 failed**, Rust **856 passed / 0 failed / 13 ignored**, native
+> smoke PASS. Installer execution **NOT RUN**. Evidence:
+> [`acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
 
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;
