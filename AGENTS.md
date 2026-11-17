@@ -8111,29 +8111,53 @@ proposals are reviewed individually or in groups, never approved as an unreviewe
   `docs/acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md`.
 - Verdicts: **INSTALLATION PASSED · PRODUCTION PRESERVED · READY FOR OWNER EMAIL-TO-PROJECT UAT**.
 
-### 2026-11-16 — Outlook recovery verification and 3.79.53-rc.1 candidate
+### 2026-11-16 — Outlook session gate installed: production is 3.79.53-rc.1
 
-**Candidate prepared and verified; NOT installed. Installed production remains 3.79.52-rc.1 and
-does not contain the Outlook session gate.** The candidate adds the committed gate (`80f446d`) and
-the version identity only.
+**Installed production is 3.79.53-rc.1** (schema 45), installed per-user on 2026-11-16 over
+3.79.52-rc.1. It contains the committed Outlook session gate (`80f446d`) and the version identity.
+The pre-install candidate verification is preserved below; installation, backup and installed-binary
+verification are recorded in
+`docs/acceptance-evidence/2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md`.
 
-- **Outlook:** one running classic Outlook, no data-file dialog. Inbox 164, Sent Items 244,
-  Calendar 136, Contacts 0; the first full sync was still running (`SyncObjects.LastSyncTime`
-  empty). Contacts remain unproven (empty account vs. incomplete sync).
+- **Installation:** archive installer SHA-256
+  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF` matched exactly; per-user
+  `/S` install exit 0 with no elevation. Installed executable 29,112,812 bytes SHA-256
+  `7664B96A3807250B2040F545366193B83C9759B1117214ECCE428B8BFC8289D0`, FileVersion/ProductVersion
+  `3.79.53-rc.1`; the file differs from the standalone `3175EF64…A680B` by exactly the documented
+  3-byte NSIS marker. Packaged worker 8,686,344 bytes SHA-256
+  `3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE`, 941 files.
+- **Backup:** `C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.53-rc.1-20261116-015814` — all checks
+  true, 3,532 files / ~2.03 GB, database 68,898,816 bytes SHA-256
+  `5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD`, schema 45, integrity ok, 0 FK
+  violations; 238 communications, 65 proposals, 15 conversations, 159 documents and all managed
+  trees preserved; 135 external originals copied and 16 missing recorded; both installers kept.
+- **Installed verification (isolated data):** worker self-tests **ALL PASSED**
+  (PDF/DOCX/XLSX/PPTX/image); launch smoke **8/8**; Notebook + route **6/6**; Outlook gate **13/13**;
+  selective review **42/42**; live email → project workflow **34/34** on DeepSeek Direct. Production
+  DB byte-identical throughout.
+- **Outlook / autonomy:** the existing Outlook instance stayed responsive; no new instance was
+  launched, no staged helper remained, and OST/NST were untouched. Proactive monitoring is off
+  (`autonomousAgentEnabled=false`); the owner-configured inbox/calendar watcher flags remain true and
+  are polled only by the loop. No automatic production ingestion or approval occurred.
+- **Pre-install candidate verification (historical):** one running classic Outlook, no data-file
+  dialog. Inbox 164, Sent Items 244, Calendar 136, Contacts 0; the first full sync was still running
+  (`SyncObjects.LastSyncTime` empty). Contacts remain unproven (empty account vs. incomplete sync).
+  The Groups-cache `LastCorruptStore` marker remained and caused no dialog.
 - **Reminders:** scheduled runs through 01:39:51 returned result 0 with no overlap, orphan or
   dialog. One worker at 00:51:50 exceeded the 75-second supervisor limit under heavy CPU load and
   was killed cleanly. With a scratch Word document open, a real read and the 01:04:51 run
   succeeded; Word and Outlook stayed responsive.
-- **Gate acceptance:** 13/13 on the final binary (real inbox, calendar, 700 KB DOCX attachment,
-  concurrent reads, no helper leftovers, production DB byte-identical).
+- **Gate acceptance:** 13/13 on the final candidate binary (real inbox, calendar, 700 KB DOCX
+  attachment, concurrent reads, no helper leftovers, production DB byte-identical).
 - **Live workflow:** 34/34 on an isolated copy of the real G9 database with real Outlook
   (read-only) and configured DeepSeek Direct: 7/7 reviewed, 150/150 finally analysed, 3 reviewed
   tasks applied exactly once in the copy, 57 historical communications preserved, no other
   project changed.
-- **Gates:** tsc 0; renderer 9,868 passed / 25 skipped / 0 failed; Rust 856 passed / 0 failed / 13
-  ignored; native smoke PASS; candidate launch smoke 8/8; schema 45, integrity ok, 0 FK
+- **Candidate regression:** tsc 0; renderer 9,868 passed / 25 skipped / 0 failed; Rust 856 passed /
+  0 failed / 13 ignored; native smoke PASS; candidate launch smoke 8/8; schema 45, integrity ok, 0 FK
   violations, 81 tables, 0 count differences.
-- **Candidate:** 3.79.53-rc.1, installer 44,464,486 bytes SHA-256
-  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`, unsigned, **not executed**.
-  Archive `release-archive/v3.79.53-rc.1/`; evidence
-  `docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`.
+- **Installed:** 3.79.53-rc.1, installer 44,464,486 bytes SHA-256
+  `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`, unsigned (expected),
+  installed 2026-11-16. Archive `release-archive/v3.79.53-rc.1/`; pre-install evidence
+  `docs/acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`; installation and installed
+  verification `docs/acceptance-evidence/2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md`.

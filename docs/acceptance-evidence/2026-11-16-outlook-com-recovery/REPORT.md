@@ -1,8 +1,10 @@
 # Outlook COM recovery — 2026-11-15/16
 
 **Status:** recovery complete enough to re-enable reminders; the main OST is still completing its
-first full synchronization. No Gunnars Notebook build, installer or installation was performed.
-Installed production remains 3.79.52-rc.1.
+first full synchronization. No Gunnars Notebook build, installer or installation was performed in
+this recovery pass. Installed production at that time was 3.79.52-rc.1. **It is now 3.79.53-rc.1**
+(installed 2026-11-16; see
+[`../2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md`](../2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md)).
 
 ## Symptom
 

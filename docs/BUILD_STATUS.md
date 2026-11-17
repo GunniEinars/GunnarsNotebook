@@ -1,7 +1,9 @@
 # Build Status — Gunnars Notebook
 
-> **2026-11-12 — 3.79.52-rc.1 proposal audit and selective review (installed for owner UAT).**
-> Installed production is **3.79.52-rc.1**. It preserves the 3.79.50/3.79.51 workflow and
+> **2026-11-12 — 3.79.52-rc.1 proposal audit and selective review (previous release; superseded
+> by 3.79.53-rc.1 on 2026-11-16).**
+> Installed production at that time was **3.79.52-rc.1** (now superseded). It preserves the
+> 3.79.50/3.79.51 workflow and
 > adds the owner-required audit and selective review: **34 of the audited 55 proposals are
 > justified; 21 are removed** as duplicates, stale, non-actions or already-satisfied requests.
 > Project Intelligence supports per-proposal Approve / Defer / Reject and group Approve-all /
@@ -12,19 +14,26 @@
 > G9 messages, 46 proposals preserved for owner review). Full renderer **9,859 passed / 25 skipped /
 > 0 failed**; `tsc` 0; Rust proposal suite **10/10**. Executable SHA-256
 > `0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B`; installer SHA-256
-> `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; execution **NOT RUN**.
+> `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`; installed 2026-11-12.
 > Contract: [`ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md`](ONE_ATLAS_EMAIL_PROJECT_WORKFLOW.md); evidence:
 > [`acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md`](acceptance-evidence/2026-11-12-email-project-workflow/REPORT-3.79.52.md).
 
-> **2026-11-16 — 3.79.53-rc.1 candidate prepared and verified, NOT installed.** Installed
-> production remains **3.79.52-rc.1** and does not contain the Outlook session gate. Candidate:
-> gate acceptance **13/13** on the final binary; live DeepSeek email → project workflow **34/34**
-> on an isolated real-G9 copy; renderer **9,868 / 25 skipped / 0 failed**; Rust **856 / 0 failed /
-> 13 ignored**; native smoke PASS; candidate launch smoke **8/8**; production schema/count parity
-> (schema 45, 81 tables, 0 differences). Executable SHA-256
-> `3175EF64C5C14C466E72A8CADBD2A1A9C39B6F84577BF46C2C24A8D03C9A680B`; installer SHA-256
-> `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`; execution **NOT RUN**.
-> Evidence: [`acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
+> **2026-11-16 — installed production is 3.79.53-rc.1 (schema 45), per-user, no elevation.** It
+> contains the Outlook session gate (`80f446d`) and the version identity. Verified pre-upgrade
+> backup: `C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.53-rc.1-20261116-015814` (all checks
+> true; DB 68,898,816 bytes SHA-256 `5412523F…FE5BDD`; schema 45, integrity ok, 0 FK violations).
+> Installed-binary verification on isolated data: worker self-tests **ALL PASSED**
+> (PDF/DOCX/XLSX/PPTX/image); launch smoke **8/8**; Notebook + route **6/6**; Outlook gate
+> **13/13**; selective review **42/42**; live DeepSeek email → project workflow **34/34**.
+> Production DB, managed files, salt and settings remained byte-identical; no automatic ingestion
+> or approval occurred. Installed executable 29,112,812 bytes SHA-256 `7664B96A…89D0`
+> (FileVersion/ProductVersion `3.79.53-rc.1`; normalised to `3175EF64…A680B` by the documented
+> 3-byte NSIS marker); packaged worker 8,686,344 bytes SHA-256 `32104012…037AE`; installer SHA-256
+> `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`. Owner first launch and
+> live UAT remain pending. Evidence:
+> [`acceptance-evidence/2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md`](acceptance-evidence/2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md);
+> pre-install evidence
+> [`acceptance-evidence/2026-11-16-outlook-gate/REPORT.md`](acceptance-evidence/2026-11-16-outlook-gate/REPORT.md).
 
 > **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
 > remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;

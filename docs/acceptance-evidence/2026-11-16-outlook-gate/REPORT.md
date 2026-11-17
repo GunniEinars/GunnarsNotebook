@@ -1,9 +1,13 @@
 # ONE ATLAS - Outlook recovery integration and 3.79.53-rc.1 closeout
 
-**Date:** 2026-11-16. **Status: candidate prepared and verified; NOT installed.**
-Installed production remains **3.79.52-rc.1** and does **not** contain the Outlook
+> **Post-install status (2026-11-16): 3.79.53-rc.1 IS INSTALLED.** The text below records the
+> pre-install candidate verification as it stood before execution. See §6 for the installed-binary
+> verification and the installation report linked there.
+
+**Date:** 2026-11-16. **Status at the time of this report: candidate prepared and verified; NOT installed.**
+Installed production then was **3.79.52-rc.1** and did **not** contain the Outlook
 session gate. No installer was executed and no production database, OST, NST,
-profile or registry was modified.
+profile or registry was modified in that pre-install pass.
 
 The source candidate is commit `6fa8aec` (tree `46de24d`), version
 `3.79.53-rc.1`, schema 45. The only product change since the accepted 3.79.52
@@ -151,3 +155,17 @@ that one reminder worker timed out safely under CPU load.
 
 **Not claimed:** the installed application contains these fixes. It does not
 until 3.79.53-rc.1 is installed and first-launch verified.
+
+## 6. Post-install addendum (2026-11-16)
+
+**3.79.53-rc.1 is now installed** (per-user, no elevation, exit code 0) and the installed binary
+was verified against isolated data. The gate acceptance was re-run on the installed executable
+(29,112,812 bytes, SHA-256 `7664B96A…89D0`, FileVersion/ProductVersion `3.79.53-rc.1`): **13/13**
+(inbox 25, calendar 1, concurrent reads serialized, attachment `complete` with SHA-256 prefix
+`d7ded91e6f4a`, no staged helper survived, production DB byte-identical). The installed worker
+passed its PDF/DOCX/XLSX/PPTX/image self-tests; launch smoke 8/8; Notebook + route 6/6; selective
+review 42/42; live email → project workflow 34/34. Production data remained byte-identical.
+
+The installer was executed on 2026-11-16; the owner's first launch and live UAT remain pending.
+Full record:
+[`acceptance-evidence/2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md`](../2026-11-16-one-atlas-3.79.53-rc.1-install/REPORT.md).
