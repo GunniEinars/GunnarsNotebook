@@ -112,19 +112,23 @@ describe.runIf(
     'release',
     'gunnars-notebook.exe'
   );
-  const buf = fs.readFileSync(p);
+  // Read lazily, inside the tests. `describe.runIf(false)` still RUNS this callback
+  // during collection, so an eager read here crashed the whole file on any checkout
+  // without a build output (a fresh clone, CI, or after a `cargo clean`).
+  const readBuild = (): Buffer => fs.readFileSync(p);
 
   // The v3.79.20 certified constants are a HISTORICAL record (asserted in the
   // documented-contract block above). A rebuilt artifact is a DIFFERENT build,
   // so the durable invariant here is not "equals the frozen hash" but "is a
   // pre-bundle build output" — the check that the marker contract rests on.
   it('is a pre-bundle build output, distinct from the frozen v3.79.20 artifact', () => {
+    const buf = readBuild();
     expect(sha256(buf)).not.toBe(CERTIFIED_STANDALONE);
     expect(findBundleTypeMarkers(buf).at(-1)?.token).toBe('UNK');
   });
 
   it('carries the UNK bundle-type marker (pre-bundle), not NSS', () => {
-    const markers = findBundleTypeMarkers(buf);
+    const markers = findBundleTypeMarkers(readBuild());
     expect(markers.at(-1)?.token).toBe('UNK');
   });
 });
