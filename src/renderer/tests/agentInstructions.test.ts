@@ -30,6 +30,9 @@ const ADAPTER_MAX_LINES = 12;
 const RULE_FILE_MAX_CHARS = 28_000;
 // BUILD.md is a how-to, not a diary: it had grown a v2.1-v3.0.3 changelog and stale versions.
 const BUILD_GUIDE_MAX_CHARS = 8_000;
+// README.md had grown to 483 lines of stacked "current state" banners and release diary that
+// contradicted each other. Release state lives in docs/APP_STATUS.md, not here.
+const README_MAX_CHARS = 10_000;
 
 function readUtf8(path: string): string {
   const bytes = readFileSync(path);
@@ -107,6 +110,14 @@ describe('agent instructions', () => {
     expect(diaryHeadings).toEqual([]);
     expect(build).not.toMatch(/_\d+\.\d+\.\d+(-[\w.]+)?_x64-setup/);
     expect(build).not.toMatch(/schema (version )?(is |: )?\d+/i);
+  });
+
+  it('README.md stays a short entry point with no release diary or pinned release state', () => {
+    const readme = readUtf8(join(ROOT, 'README.md'));
+    expect(readme.length).toBeLessThanOrEqual(README_MAX_CHARS);
+    expect(readme).not.toMatch(/\b[0-9A-F]{32,}\b/);
+    expect(readme).not.toMatch(/installed (production|release)\b[^.\n]{0,40}\b\d+\.\d+\.\d+/i);
+    expect(readme).not.toMatch(/\bschema (v|version )?\d{2}\b/i);
   });
 
   it.each(ruleFiles())('%s is UTF-8, scoped by real paths and within budget', (name) => {
