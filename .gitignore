@@ -90,3 +90,6 @@ checkpoints/
 
 # 2026-11-10 - generated professional file worker (built by build.ps1; never committed)
 src-tauri/resources/file-tools/
+
+# Rollback sets are full copies of production app data (databases, photos); never commit them
+release-archive/rollback-*/
