@@ -16,6 +16,9 @@ Never switch to MSVC.
 | Node.js | `C:\Users\goe\nodejs` | `npm install` pulls the Tauri CLI |
 | Python | on `PATH`, or set `GUNNARS_FILE_PYTHON` | only for the packaged file worker; needs PyInstaller, PyMuPDF (`fitz`), Pillow, python-docx, openpyxl, python-pptx, pywin32 |
 
+Last verified working (2026-11-18): Node 24.12, Rust 1.97.1 (`stable-x86_64-pc-windows-gnu`), MSYS2 GCC
+15.2 and clang 21.1, Python 3.12 for the file worker. On a fresh clone, run `npm ci` first.
+
 `src-tauri/.cargo/config.toml` pins the target and linker. `build.ps1` and `dev.ps1` set `PATH`,
 `LIBRARY_PATH`, `CPATH` and `CARGO_BUILD_TARGET` themselves, so they work from any shell.
 
