@@ -1,0 +1,26 @@
+# Line endings are decided by the repo, not by each machine's Git settings.
+# Without this, a fresh checkout on Windows with default Git settings (core.autocrlf=true)
+# turns every source file into CRLF and ~12 tests that search for "\n" fail
+# (visionTransport, documentWriteTurn, projectIntelligenceB3, atlasPrompt size, ...).
+* text=auto eol=lf
+
+# Binary: never convert.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.webp binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.db binary
+*.sqlite binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
