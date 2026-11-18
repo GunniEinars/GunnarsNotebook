@@ -1,9 +1,12 @@
-# PROJECT RULES
+# PROJECT RULES (historical)
 
-This document defines the non-negotiable rules governing how this project is designed, modified, and extended.
+> **Historical context, not instruction — superseded 2026-11-17.** The rules for every agent are in the
+> root [`AGENTS.md`](../AGENTS.md), which states the precedence order. Its §1 carries this file's still-valid
+> change discipline. Section 8 below is **wrong** for the current app: the local text model runs on
+> llama-server :8080, not Ollama, and the renderer must never call AI endpoints with `fetch`/`axios`
+> (all backend access goes through Tauri IPC).
 
-All contributors (human or AI) must follow these rules at all times.
-If a request conflicts with these rules, the rules take precedence.
+This document originally defined rules governing how this project is designed, modified, and extended.
 
 ---
 

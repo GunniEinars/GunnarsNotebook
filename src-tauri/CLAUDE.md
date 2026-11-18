@@ -86,8 +86,8 @@ start_date: if data.get("startDate").is_some() {
 
 ## Schema migrations — `database.rs`
 
-**PRAGMA user_version = 42.** (The history table below stops at v30 and is not exhaustive
-after it; `database.rs` is the source of truth.)
+The current schema version is the highest `PRAGMA user_version` stamped in `database.rs` — do not
+record it here by hand. (The history table below stops at v30 and is not exhaustive after it.)
 
 Rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`.
@@ -238,7 +238,8 @@ Deleting a Notebook document owns more than `knowledge_base_documents`. The purg
    `chunk_questions`, `question_embeddings`, `ingest_jobs` and `doc_notes`.
 2. After commit, `apply_pending_files` unlinks app-owned files only: a path directly inside
    `source_assets/<assetId>/` (or a managed copy found by stored hash) and a generated
-   `library/<sanitized kb id>/` file that no `artifact_publications` row references. An external
+   `library/<sanitized kb id>/` file that no `artifact_publications` row references and no other
+   document records as its `metadata.libraryPath`. An external
    original is never deleted; a shared asset is never deleted; an empty asset directory is
    pruned. Failures are returned in `fileCleanupErrors`.
 3. `PRAGMA foreign_keys = ON` is what makes a running ingest job harmless: its chunk/asset_text
