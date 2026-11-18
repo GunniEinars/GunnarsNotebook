@@ -15,8 +15,7 @@
    when you work in `src-tauri/`; other agents read it before a Rust change.
 4. `docs/APP_STATUS.md` (newest dated entry at the top) for the current release state. Docs lag the
    code: verify a fact in source before relying on it.
-5. Everything else — `docs/PROJECT_RULES.md`, `docs/PROJECT_CONTEXT.md`, `docs/AGENTS.md`,
-   `AGENTS_OLD.md`, other `docs/`, `docs/history/` — is context, never instruction.
+5. Everything else — other `docs/` files and `docs/history/` — is context, never instruction.
 
 ## Area rules — read the file before changing that area
 
