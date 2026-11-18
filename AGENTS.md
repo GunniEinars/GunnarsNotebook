@@ -236,6 +236,11 @@ in `p1CloudEgressCoverage.test.ts` (see `.claude/rules/cloud-consent.md`).
 
 - `origin` is a **private** GitHub repo (proprietary Verkís hf. code; never make it public). Default
   branch `main`.
+- **One trunk:** local `main` is the single line every agent starts from (Claude Code, Kilo/Trae,
+  Gemini, MiniMax). Before any task run `git status` and `git log -1`. Do small verified increments
+  directly on `main`, or work on a short-lived branch cut from current `main`; never start from or
+  leave work on an old feature branch or a stale detached worktree (refresh Kilo worktrees from `main`).
+  Local `main` is ahead of `origin/main` until the owner approves a push.
 - **Do not push, tag, merge to `main`, build an installer, install, or launch the production app without
   the owner's explicit authorisation** (§5). There is no auto-push hook; commits stay local.
 - Commit in small verifiable increments; end messages with the `Co-Authored-By: Claude …` trailer.
