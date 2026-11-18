@@ -28,6 +28,8 @@ const ADAPTER_MAX_LINES = 12;
 // The largest area file (atlas-runtime.md) was ~26.6k at the split. Past this,
 // split the area into two files with narrower `paths:` instead of raising it.
 const RULE_FILE_MAX_CHARS = 28_000;
+// BUILD.md is a how-to, not a diary: it had grown a v2.1-v3.0.3 changelog and stale versions.
+const BUILD_GUIDE_MAX_CHARS = 8_000;
 
 function readUtf8(path: string): string {
   const bytes = readFileSync(path);
@@ -94,6 +96,17 @@ describe('agent instructions', () => {
     const onDisk = ruleFiles().map((name) => `.claude/rules/${name}`);
     const mapped = Array.from(agents.matchAll(/`(\.claude\/rules\/[a-z0-9-]+\.md)`/g), (m) => m[1]);
     expect([...new Set(mapped)].sort()).toEqual(onDisk);
+  });
+
+  it('BUILD.md stays a short how-to with no changelog or pinned versions', () => {
+    const build = readUtf8(join(ROOT, 'BUILD.md'));
+    expect(build.length).toBeLessThanOrEqual(BUILD_GUIDE_MAX_CHARS);
+    const diaryHeadings = build
+      .split(/\r?\n/)
+      .filter((line) => /^#{1,4}\s+(changelog\b|v?\d+\.\d+\.\d+|20\d\d-\d\d-\d\d)/i.test(line));
+    expect(diaryHeadings).toEqual([]);
+    expect(build).not.toMatch(/_\d+\.\d+\.\d+(-[\w.]+)?_x64-setup/);
+    expect(build).not.toMatch(/schema (version )?(is |: )?\d+/i);
   });
 
   it.each(ruleFiles())('%s is UTF-8, scoped by real paths and within budget', (name) => {
