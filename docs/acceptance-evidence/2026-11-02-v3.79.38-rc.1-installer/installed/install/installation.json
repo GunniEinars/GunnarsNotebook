@@ -1,0 +1,47 @@
+{
+  "date": "2026-11-02",
+  "sourceHead": "98c9958f4aa3a10ded3128bf8e7e97d1ed97f6a2",
+  "installer": {
+    "path": "release-archive/v3.79.38-rc.1/Gunnars Notebook_3.79.38-rc.1_x64-setup.exe",
+    "bytes": 9732693,
+    "sha256": "32D076A9BAE18A407BA6AD61159275D3B5634B43082AC012CB095DD537CC7CE7",
+    "authenticode": "NotSigned",
+    "installMode": "currentUser"
+  },
+  "installationBoundary": {
+    "kind": "separate-directory currentUser NSIS installation",
+    "installDirectory": "C:\\Users\\goe\\AppData\\Local\\GunnarsNotebook-3.79.38-rc.1",
+    "existingInstallPreserved": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook (v3.79.36, exe hash 49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F)",
+    "sharedRegistrationSnapshottedAndRestored": true,
+    "dataIsolation": "GUNNARS_DATA_DIR per launch; whole data root, database, WAL/SHM, library, photos and WebView2 profile",
+    "productionDatabaseUntouched": true
+  },
+  "installed": {
+    "exe": "C:\\Users\\goe\\AppData\\Local\\GunnarsNotebook-3.79.38-rc.1\\gunnars-notebook.exe",
+    "bytes": 28316060,
+    "sha256": "0AAD47137E8E3F36D28D200B92D7560EDB00E4DA8DB5615C05A399A4125D12D7",
+    "version": "3.79.38-rc.1",
+    "standaloneBuildSha256": "D51B1B2566F4E8630AF6F1D09BCF35F65853E12990BB00ECD8720EF628D963A0",
+    "bundleMarkerDiff": "Only bytes 20118389-20118391 differ: UNK -> NSS (Tauri NSIS bundle-type marker).",
+    "startMenuShortcutCreated": true,
+    "desktopShortcutCreated": true
+  },
+  "production": {
+    "databaseSha256Before": "17E03585CC26EAC68334D91F7A7583057D1163E58011ED8DD0165DDC9AA5FAF0",
+    "databaseSha256AfterAllTests": "17E03585CC26EAC68334D91F7A7583057D1163E58011ED8DD0165DDC9AA5FAF0",
+    "schemaBefore": 42,
+    "schemaAfter": 42,
+    "walBytes": 0,
+    "shmBytes": 32768,
+    "roamingContentDiff": 0,
+    "localProfileContentDiff": 0,
+    "localProfileFiles": 5508,
+    "note": "The pre-install backup copy had its zero-byte WAL and SHM sidecars normalised when the backup database was opened read-only for integrity checks; the database file itself is byte-identical."
+  },
+  "uninstallReinstall": {
+    "defaultSilentUninstall": "exit 0; rc.1 directory, uninstall registration and shortcuts removed; production database hash unchanged",
+    "reinstall": "exit 0; installed exe hash identical to the first install",
+    "reinstalledBoot": "reached Dashboard on a fresh isolated data root; schema 44; integrity ok; clean quit",
+    "finalState": "rc.1 uninstalled; v3.79.36 registration, Start Menu shortcut and Desktop shortcut restored from the pre-install snapshot"
+  }
+}

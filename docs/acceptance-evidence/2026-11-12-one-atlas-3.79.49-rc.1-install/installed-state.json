@@ -1,0 +1,154 @@
+{
+  "installedVersion": "3.79.49-rc.1",
+  "installer": {
+    "path": "release-archive/v3.79.49-rc.1/Gunnars Notebook_3.79.49-rc.1_x64-setup.exe",
+    "bytes": 44457756,
+    "sha256": "A5359E029C3D7922874F125CADA2096F0288BED3A86432B3606FA0C32E3004E9",
+    "signed": false,
+    "exitCode": 0,
+    "mode": "per-user (currentUser), silent"
+  },
+  "installedExecutable": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+    "bytes": 29123799,
+    "sha256": "BEA5FA4B5B47B05307D9C954E038809E1F125ECE80E8CD7CB3BE02ACF55FCE33",
+    "fileVersion": "3.79.49-rc.1",
+    "productVersion": "3.79.49-rc.1"
+  },
+  "installedWorker": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\resources\\file-tools\\file-tools.exe",
+    "bytes": 8686344,
+    "sha256": "3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE",
+    "selfTest": "ALL FILE WORKER SELF-TESTS PASSED (PDF/DOCX/XLSX/PPTX/image)"
+  },
+  "registry": {
+    "DisplayName": "Gunnars Notebook",
+    "DisplayVersion": "3.79.49-rc.1",
+    "InstallLocation": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook",
+    "Publisher": "gunnar"
+  },
+  "rollback": {
+    "installer": "release-archive/v3.79.46-rc.1/Gunnars Notebook_3.79.46-rc.1_x64-setup.exe",
+    "bytes": 44449592,
+    "sha256": "D0F1A9F72236BA83A0AE645F4BF105C8180F7B3E3B50309DD87F7488ECA5B278",
+    "available": true
+  },
+  "production": {
+    "databasePath": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "databaseBytes": 68186112,
+    "databaseSha256": "69BE8E8DDF232E2D3E752E8F139550B69D0388E0779769E95647EDC966D0F8B6",
+    "schemaVersion": 45,
+    "integrity": "ok",
+    "foreignKeyViolations": 0,
+    "tables": 81,
+    "counts": {
+      "projects": 2,
+      "tasks": 100,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "meeting_minutes": 8,
+      "knowledge_base_documents": 159,
+      "assets": 145,
+      "chunks": 621,
+      "ai_conversations": 15,
+      "communications": 194,
+      "atlas_action_proposals": 17,
+      "project_contacts": 21,
+      "artifacts": 0
+    },
+    "communicationsLedger": {
+      "totalOutlookRows": 194,
+      "historicalRowsCreated20261111": 57,
+      "allRowsDigest": "C6305A672EDCB3C6D7DDF26B825D40D4A610D55EEC94427D06370D6C6A59586E",
+      "historicalDigest": "0231509C6856C4740B821B4E93D5E39E498AF162E2DA1D0263E3CE8772665732",
+      "unchangedByInstallation": true
+    },
+    "managedFiles": 378,
+    "managedFilesUnchanged": true,
+    "saltPath": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook\\.encryption_salt",
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+    "credentialsPresent": {
+      "deepseek": true,
+      "gemini": true,
+      "openrouter": true,
+      "openai": false,
+      "anthropic": false
+    },
+    "credentialCiphertextDigest": "28CC50A78C7BDD5F4D892F3ED22455B964E5867E9B3030F3A3E33B2A1AA09BAF",
+    "settingsRouting": {
+      "ai_provider": "openrouter",
+      "cloud_provider": "deepseek",
+      "deepseek_model": "deepseek-flash",
+      "gemini_model": "gemini-3.1-flash-lite",
+      "open_router_model": "google/gemini-3.1-flash-lite",
+      "foreground_model": "qwen3.5:4b"
+    }
+  },
+  "backup": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.49-rc.1-20261112-073724",
+    "verified": true,
+    "checks": {
+      "allSumsVerified": true,
+      "liveDbEqualsCold": true,
+      "coldIntegrityOk": true,
+      "vacuumIntegrityOk": true,
+      "ledgerEqual": true,
+      "historical57Present": true,
+      "ledgerDigestEqual": true,
+      "historicalDigestEqual": true,
+      "credentialsEqual": true,
+      "managedAllMatch": true,
+      "saltEqual": true
+    },
+    "filesInSums": 1597,
+    "coldDatabaseSha256": "69BE8E8DDF232E2D3E752E8F139550B69D0388E0779769E95647EDC966D0F8B6",
+    "vacuumDatabaseSha256": "6279AD3BF3E29A4B62AFAE20DC6D666EC38824437B7853DCE034EEA539D3B43A",
+    "snapshot": "SNAPSHOT.txt",
+    "verification": "VERIFICATION-FINAL.json"
+  },
+  "smoke": {
+    "report": "docs/acceptance-evidence/2026-11-12-one-atlas-3.79.49-rc.1-install\\installed-g9-uat.json",
+    "verdict": "PASS",
+    "checksPassed": 18,
+    "checksTotal": 18,
+    "ownerRequestFile": "docs/acceptance-evidence/2026-11-12-one-atlas-3.79.49-rc.1-install\\owner-request.txt",
+    "providerRows": [
+      {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "request_type": "chat",
+        "success": 1
+      },
+      {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "request_type": "chat",
+        "success": 1
+      }
+    ],
+    "writes": [],
+    "visibleAnswerHasSynthesis": true,
+    "visibleAnswerHasAppTruthBlocks": true,
+    "productionByteIdentical": true
+  },
+  "fileTools": {
+    "installedCommand": "file_tools_execute (present in installed executable)",
+    "catalogTests": "toolInvariant 9/9 + assistantCoverage 41/41 = 50/50",
+    "workerSelfTest": "ALL FILE WORKER SELF-TESTS PASSED"
+  },
+  "limitations": [
+    "DeepSeek Direct does not self-report a model id, so modelIdentityVerified is false even though the requested and reported model are deepseek-flash. The app records this truthfully rather than overclaiming.",
+    "In this smoke the model's own summary was withheld and the application-authored summary was used (summarySource=application); the 12 model statements and the app truth blocks were present. This is the designed truthful fallback.",
+    "The owner's own assessment of the live first-turn G9 answer is the next acceptance gate; this smoke used an isolated VACUUM copy.",
+    "The 3.79.46-era read-only harness's stricter identity assertion is not applicable to DeepSeek Direct; the corrected installed-app harness passed 18/18.",
+    "Installer is unsigned and was executed silently on the authorised machine; no disposable Windows environment was available for installer-isolation testing.",
+    "The production application was not launched against live data in this smoke; the owner will do that through the desktop shortcut."
+  ],
+  "verdicts": {
+    "installation": "INSTALLATION PASSED",
+    "production": "PRODUCTION PRESERVED",
+    "ownerUat": "READY FOR OWNER REAL-PROJECT UAT"
+  }
+}

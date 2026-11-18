@@ -1,0 +1,40 @@
+﻿{
+    "checkedAt":  "2026-11-11T16:29:00.2366724Z",
+    "trees":  [
+                  {
+                      "tree":  "library",
+                      "files":  328,
+                      "bytes":  24234393,
+                      "checked":  328
+                  },
+                  {
+                      "tree":  "source_assets",
+                      "files":  45,
+                      "bytes":  138037851,
+                      "checked":  45
+                  },
+                  {
+                      "tree":  "photos",
+                      "files":  1,
+                      "bytes":  1730151,
+                      "checked":  1
+                  },
+                  {
+                      "tree":  "task_attachments",
+                      "files":  4,
+                      "bytes":  394719,
+                      "checked":  4
+                  },
+                  {
+                      "tree":  "telegram_downloads",
+                      "files":  0,
+                      "bytes":  null,
+                      "checked":  0
+                  }
+              ],
+    "saltLiveSha256":  "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+    "saltBackupSha256":  "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+    "mismatches":  [
+
+                   ]
+}

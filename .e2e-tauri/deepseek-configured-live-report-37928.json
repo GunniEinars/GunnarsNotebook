@@ -1,0 +1,693 @@
+{
+  "kind": "deepseek-configured-live",
+  "startedAt": "2026-10-21T18:02:59.523Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+  "installedApp": null,
+  "original": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "credentialConfigured": true,
+    "openRouterModel": "google/gemini-3.1-flash-lite"
+  },
+  "runs": [
+    {
+      "label": "deepseek-narrow-edit-paragraph-edit-checklist",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "narrow": true,
+      "startedAt": 1792605788051,
+      "verifiedAt": 1792605795449,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 0,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "not_applicable",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "not_applicable",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "not_applicable",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "not_applicable",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "not_applicable",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_723f534fe355421dafcfb797",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 140,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+            "providerGenerationId": "gen-1792605788-PE0KzlZJds8tYzoxW2Ds",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_16245697ad444507bb400507",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 135,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+            "providerGenerationId": "gen-1792605791-efbbKwcJk3AnKJo1LwUo",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "not_applicable"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "not_applicable"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "not_applicable"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "not_applicable"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "not_applicable"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": {
+        "calls": [
+          {
+            "advertisedTools": [
+              "list_projects",
+              "list_tasks",
+              "global_search",
+              "show_result",
+              "list_rfis",
+              "list_risks",
+              "list_artifacts",
+              "read_artifact",
+              "edit_artifact",
+              "publish_artifact",
+              "extract_artifact_actions"
+            ],
+            "generationId": "gen-1792605788-PE0KzlZJds8tYzoxW2Ds",
+            "index": 1,
+            "latencyMs": 3477,
+            "maxTokens": 768,
+            "ok": true,
+            "profile": "document_generation",
+            "providerIdentity": "verified",
+            "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+            "requestedModel": "deepseek/deepseek-v4.1-flash-1017"
+          },
+          {
+            "advertisedTools": [
+              "list_projects",
+              "list_tasks",
+              "global_search",
+              "show_result",
+              "list_rfis",
+              "list_risks",
+              "list_artifacts",
+              "read_artifact",
+              "edit_artifact",
+              "publish_artifact",
+              "extract_artifact_actions"
+            ],
+            "generationId": "gen-1792605791-efbbKwcJk3AnKJo1LwUo",
+            "index": 2,
+            "latencyMs": 3844,
+            "maxTokens": 768,
+            "ok": true,
+            "profile": "document_generation",
+            "providerIdentity": "verified",
+            "reportedModel": "deepseek/deepseek-v4.1-flash-1017",
+            "requestedModel": "deepseek/deepseek-v4.1-flash-1017"
+          }
+        ],
+        "finishedAt": 1792605795460,
+        "maxProviderCalls": 15,
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "startedAt": 1792605788091,
+        "stopped": "completed",
+        "targetKey": "openrouter|deepseek/deepseek-v4.1-flash-1017|"
+      },
+      "ledger": {
+        "calls": 2,
+        "successful": 2,
+        "inputTokens": 33356,
+        "outputTokens": 275,
+        "reportedCostUsd": 0.00258,
+        "estimatedCostUsd": 0.0034731000000000002
+      }
+    },
+    {
+      "label": "deepseek-full-six-dimensions",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "narrow": false,
+      "startedAt": 1792605798311,
+      "verifiedAt": 1792605856703,
+      "stale": false,
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 80,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_a624dfc1c86a4a08b838351f",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 140,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+            "providerGenerationId": "gen-1792605835-8nUvVz2lRhwv6N034Roe",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_304764cc2c974227a84295c4",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 135,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+            "providerGenerationId": "gen-1792605837-zrrBGpinO05smMlwZpMb",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": null,
+      "ledger": {
+        "calls": 18,
+        "successful": 18,
+        "inputTokens": 271354,
+        "outputTokens": 7450,
+        "reportedCostUsd": 0.02255,
+        "estimatedCostUsd": 0.030860400000000003
+      }
+    },
+    {
+      "label": "gemini-full-six-dimensions",
+      "target": {
+        "provider": "openrouter",
+        "model": "google/gemini-3.1-flash-lite"
+      },
+      "narrow": false,
+      "startedAt": 1792605863247,
+      "verifiedAt": 1792605877565,
+      "stale": false,
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "google/gemini-3.1-flash-lite"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 80,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_203092",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 110,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "google/gemini-3.1-flash-lite",
+            "providerGenerationId": "gen-1792605870-kBIYwyUHRShY3Aeq1wLJ",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_1924333",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "finishReason": "tool_calls",
+            "completionTokens": 99,
+            "reasoningTokens": 0,
+            "requests": 1,
+            "providerModel": "google/gemini-3.1-flash-lite",
+            "providerGenerationId": "gen-1792605872-j3Y2XW1kip95ZSx2DIkH",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": null,
+      "ledger": {
+        "calls": 12,
+        "successful": 12,
+        "inputTokens": 189096,
+        "outputTokens": 905,
+        "reportedCostUsd": 0.04863,
+        "estimatedCostUsd": 0.019271600000000003
+      }
+    }
+  ],
+  "restored": null,
+  "checks": [
+    {
+      "label": "the app is running on its NORMAL data root (not isolated)",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook"
+    },
+    {
+      "label": "the configured OpenRouter credential is present (boolean only; value never read)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "configuration applied: DeepSeek 1017",
+      "ok": true,
+      "detail": "openrouter / openrouter / deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "deepseek-narrow-edit-paragraph-edit-checklist: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-narrow-edit-paragraph-edit-checklist: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-narrow-edit-paragraph-edit-checklist: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "narrow: both document-edit cases are present and passed",
+      "ok": true,
+      "detail": "edit-paragraph:true,edit-checklist:true"
+    },
+    {
+      "label": "edit-paragraph: edit_artifact selected",
+      "ok": true,
+      "detail": "edit_artifact"
+    },
+    {
+      "label": "edit-paragraph: execution + exact read-back",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "edit-paragraph: provider identity is not a mismatch",
+      "ok": true,
+      "detail": "verified"
+    },
+    {
+      "label": "edit-checklist: edit_artifact selected",
+      "ok": true,
+      "detail": "edit_artifact"
+    },
+    {
+      "label": "edit-checklist: execution + exact read-back",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "edit-checklist: provider identity is not a mismatch",
+      "ok": true,
+      "detail": "verified"
+    },
+    {
+      "label": "narrow: provider identity is not a mismatch and does not name Gemini",
+      "ok": true,
+      "detail": "verified / deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "narrow: the total session stayed within 16 provider requests",
+      "ok": true,
+      "detail": "2 runner / 2 ledger"
+    },
+    {
+      "label": "narrow: no budget/mismatch/auth stop",
+      "ok": true,
+      "detail": "completed"
+    },
+    {
+      "label": "deepseek-full-six-dimensions: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-full-six-dimensions: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-full-six-dimensions: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "full DeepSeek: all six dimensions verified",
+      "ok": true,
+      "detail": "conversation=verified tool_use=verified tool_result_followup=verified canonical_read=verified artifact_create=verified artifact_edit=verified"
+    },
+    {
+      "label": "full DeepSeek: provider identity verified (not Gemini)",
+      "ok": false,
+      "detail": "unverified / deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "configuration applied: Gemini Flash-Lite",
+      "ok": true,
+      "detail": "openrouter / openrouter / google/gemini-3.1-flash-lite"
+    },
+    {
+      "label": "gemini-full-six-dimensions: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "gemini-full-six-dimensions: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "gemini-full-six-dimensions: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "full Gemini: all six dimensions verified",
+      "ok": true,
+      "detail": "conversation=verified tool_use=verified tool_result_followup=verified canonical_read=verified artifact_create=verified artifact_edit=verified"
+    },
+    {
+      "label": "full Gemini: provider identity is not a mismatch",
+      "ok": true,
+      "detail": "unverified / google/gemini-3.1-flash-lite"
+    }
+  ],
+  "failures": [
+    "full DeepSeek: provider identity verified (not Gemini) (unverified / deepseek/deepseek-v4.1-flash-1017)"
+  ],
+  "blocked": null,
+  "verdict": "DEEPSEEK COMPATIBILITY BLOCKED - SPECIFIC CAUSE",
+  "finishedAt": "2026-10-21T18:04:39.753Z"
+}

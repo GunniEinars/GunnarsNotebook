@@ -1,0 +1,6081 @@
+{
+  "kind": "atlas-jarvis-deepseek-vs-openrouter",
+  "startedAt": "2026-10-22T08:58:35.391Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "appVersion": "3.79.31",
+  "appSha256": "09164DE763686939D3A8D07867DC0DED97C779DBBEF1264EFF1875CAFCBF9973",
+  "isolatedDb": "deleted after the run (contained ciphertext credentials only)",
+  "productionDb": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+  "reps": 3,
+  "limits": {
+    "maxRequests": 260,
+    "maxSpendUsd": 3
+  },
+  "snapshotEvidence": {
+    "direct": {
+      "id": "deepseek-flash",
+      "publishedLabel": "DeepSeek-V4.1-Flash-1017",
+      "contextLength": 1048576,
+      "maxOutput": 393216,
+      "toolCalling": true,
+      "priceUsdPerM": {
+        "inputOffPeak": 0.15,
+        "outputOffPeak": 0.6,
+        "inputPeak": 0.3,
+        "outputPeak": 1.2
+      },
+      "source": "https://api-docs.deepseek.com/quick_start/pricing (2026-10-22)"
+    },
+    "openrouter": {
+      "id": "deepseek/deepseek-v4.1-flash-1017",
+      "canonicalSlug": "deepseek/deepseek-v4.1-flash-20261017",
+      "contextLength": 1048576,
+      "maxOutput": 393216,
+      "toolCalling": true,
+      "endpointCount": 29,
+      "listPriceRangeUsdPerM": {
+        "inputMin": 0.07,
+        "inputMax": 0.33,
+        "outputMin": 0.15,
+        "outputMax": 1.32
+      },
+      "actualUpstream": "OpenInference",
+      "source": "https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints (2026-10-22)",
+      "actualUpstreamPriceUsdPerM": {
+        "input": 0.07,
+        "output": 0.5,
+        "provider": "OpenInference"
+      }
+    },
+    "sameSnapshot": true,
+    "uncertainty": "Direct deepseek-flash is a provider-controlled alias; the docs identify it as V4.1-Flash-1017, but the response reports only deepseek-flash. OpenRouter pins the 1017 id (canonical 20261017), but its default routing selected OpenInference, not DeepSeek-owned serving. Same weights/snapshot, different serving stack.",
+    "isolatedDb": "deleted after the run"
+  },
+  "originalSettings": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "credentialConfigured": true,
+    "deepseekCredentialConfigured": true,
+    "deepseekModel": "deepseek-flash",
+    "openRouterModel": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "runs": [
+    {
+      "label": "DeepSeek Direct / none / rep 1",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 1,
+      "startedAt": 1792659700793,
+      "verifiedAt": 1792659739774,
+      "wallMs": 40863,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 986,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "18db35fc-c03a-469c-9bb1-add3b0ac2a92",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1758,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "e5c8be04-d3b0-4ca2-a5b9-037ff84d7f80",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1809,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "d93ab1e2-0408-4d64-b55d-402bf4f20ef6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2603,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "74557741-ee3e-46d0-ae76-5f8ab9858bf1",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1824,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "ca3d43c3-3b80-46f0-9bcc-d8ad1219189f",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1570,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "7e4d2861-7455-4586-917d-4d718e7c893d",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1401,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "eda7096c-7d25-4324-a542-756e332630e1",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1630,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "3cc914f1-6279-4ace-85d3-bca7212cb905",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 30911,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "7540cc46-0ffd-45d9-8ff9-0f14b9040413",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 10819,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "3b1b6d6d-bd03-48b6-bfa2-d4f0100b3581",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 609,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4093,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "c5e32acb-47fa-458b-8c23-1af85807e671",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 144,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3144,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "bff0ccae-8fe3-42bc-81cf-c4724b65711d",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 133,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 30911,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "7540cc46-0ffd-45d9-8ff9-0f14b9040413",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1817,
+        "meanMs": 5212,
+        "stdevMs": 8516,
+        "minMs": 986,
+        "maxMs": 30911,
+        "p95Ms": 30911
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 1690,
+        "meanMs": 2873,
+        "stdevMs": 3568,
+        "minMs": 982,
+        "maxMs": 14711,
+        "p95Ms": 14711
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 258254,
+        "outputTokens": 3858,
+        "totalTokens": 262112,
+        "appCostUsd": 0.05061,
+        "latencies": [
+          1448,
+          982,
+          1754,
+          1398,
+          1626,
+          1480,
+          14711,
+          5405,
+          2043,
+          1567,
+          1809,
+          2603,
+          1824,
+          1570
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05061,
+        "publishedRateEstimateUsd": 0.082106,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / none / rep 2",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 2,
+      "startedAt": 1792659742499,
+      "verifiedAt": 1792659783307,
+      "wallMs": 42885,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1428,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "dacb06ef-d526-40a9-adc5-b4a9a7bb05be",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1431,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "e6f32b3f-972b-4ec1-8f64-8ce76fd9f724",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1738,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "29c78206-5931-477a-8c80-ae1853ce0d60",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2448,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "18cb30f2-270d-4f06-969d-a348ed70ce2b",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1740,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "44c3eddf-a992-4d33-9df1-2f024e32f6a5",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1604,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "e814253b-4c8c-4fc9-9dfd-8d200d4f5847",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1728,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "91cc65a1-c050-4f80-ab55-31e82d7918b0",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1670,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "7e8f29cc-2b1e-4a6f-8c43-3aa169bd4741",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 28538,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "4db65964-7f66-4404-972e-0f41a1a95203",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15549,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "e321221d-b851-4f99-a6b1-cf7bb1331c79",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 826,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4868,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "0a599ab9-92e2-4e04-879e-38ce8a2dd664",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 144,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3096,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "dffa8ff6-e976-47ab-a7b2-38138fb5cd64",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 134,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 28538,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "4db65964-7f66-4404-972e-0f41a1a95203",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1739,
+        "meanMs": 5487,
+        "stdevMs": 8272,
+        "minMs": 1428,
+        "maxMs": 28538,
+        "p95Ms": 28538
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 1738,
+        "meanMs": 3132,
+        "stdevMs": 3500,
+        "minMs": 1425,
+        "maxMs": 13341,
+        "p95Ms": 13341
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 257787,
+        "outputTokens": 3620,
+        "totalTokens": 261407,
+        "appCostUsd": 0.05023,
+        "latencies": [
+          1425,
+          1426,
+          1724,
+          1667,
+          1851,
+          13341,
+          7771,
+          2431,
+          1545,
+          1738,
+          2448,
+          1740,
+          1604
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05023,
+        "publishedRateEstimateUsd": 0.08168,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / none / rep 3",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 3,
+      "startedAt": 1792659786222,
+      "verifiedAt": 1792659833515,
+      "wallMs": 48934,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1289,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "bcae0774-7075-4db7-a66e-01ca79b164b3",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1317,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "61c332eb-c6cb-4781-92c6-a9ba569c8bbb",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1269,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "2883d6c8-e10c-437b-9fb2-30aa7c55c6ef",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1835,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "05d7206f-def0-45f1-86f0-44105976175c",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2052,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "9faa50c8-fde3-4f62-bf34-4c8ad196f6ed",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1666,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "55b0339c-604d-4706-968d-790a5b20620f",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1119,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "68574fcb-fc94-4d8b-a03c-bcfe0eb14efa",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 44,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1435,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "5c7aabd3-d9a3-46e5-8f28-be50cd772af6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 43799,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "b906d0e6-2ec8-4f5b-abf8-03d0a54d769e",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 18256,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "d306413f-bb02-4784-b8d0-63d17bdfdd39",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1044,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4074,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "88fba813-1087-4cf9-a63f-b0c435d36a86",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 144,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3127,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "4dadd584-3598-40cc-8935-11a5d0f00c61",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 133,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 43799,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "b906d0e6-2ec8-4f5b-abf8-03d0a54d769e",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1751,
+        "meanMs": 6770,
+        "stdevMs": 12601,
+        "minMs": 1119,
+        "maxMs": 43799,
+        "p95Ms": 43799
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 1560,
+        "meanMs": 3631,
+        "stdevMs": 5713,
+        "minMs": 1116,
+        "maxMs": 21285,
+        "p95Ms": 21285
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 258906,
+        "outputTokens": 4938,
+        "totalTokens": 263844,
+        "appCostUsd": 0.05211,
+        "latencies": [
+          1287,
+          1313,
+          1116,
+          1432,
+          1224,
+          21285,
+          9124,
+          2034,
+          1560,
+          1269,
+          1835,
+          2052,
+          1666
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05211,
+        "publishedRateEstimateUsd": 0.083597,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / auto / rep 1",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "startedAt": 1792659850043,
+      "verifiedAt": 1792659891914,
+      "wallMs": 43865,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 987,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "001b7822-3d9b-4647-b5e2-e06670772b9e",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1960,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "a1dc6b38-bfec-488c-a98a-09ea9c08a3e3",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 135,
+          "completionTokens": 83,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1486,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "b96a9562-09c8-4d8e-b95f-cc2c185216c9",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2250,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "af7b0fda-0a35-4432-ba19-539fea9b6e1a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1359,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "f0fb3ef8-9b75-4ed8-9921-c4e431699a3a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1544,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "2cc268a0-bc36-4a2b-9988-bcd6c146c14d",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1567,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "4cf5b3bb-6a82-4c25-8db1-94ba275d82c6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 257,
+          "completionTokens": 122,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1587,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "d9851637-54b1-40b4-a727-f472877e7ab1",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 122,
+          "completionTokens": 78,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 27725,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "9b30414e-57e2-4ff0-8f04-8a39f6ee59a4",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3337,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 19236,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "684c53f3-f62f-4851-92d5-c0660b32b414",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 1444,
+          "completionTokens": 1130,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4815,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "b1e75aca-fbfe-427f-a339-f06f608a0f6e",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 358,
+          "completionTokens": 223,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4034,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "e6f0b05d-406e-488c-aece-c9aca309ecf2",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 347,
+          "completionTokens": 225,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 27725,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "9b30414e-57e2-4ff0-8f04-8a39f6ee59a4",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3337,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 6000,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1774,
+        "meanMs": 5713,
+        "stdevMs": 8570,
+        "minMs": 987,
+        "maxMs": 27725,
+        "p95Ms": 27725
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 1770,
+        "meanMs": 3073,
+        "stdevMs": 3522,
+        "minMs": 983,
+        "maxMs": 12792,
+        "p95Ms": 12792
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 256632,
+        "outputTokens": 4150,
+        "totalTokens": 260782,
+        "appCostUsd": 0.05061,
+        "latencies": [
+          1346,
+          983,
+          1957,
+          1562,
+          1583,
+          2133,
+          12792,
+          9612,
+          2404,
+          2014,
+          1486,
+          2250,
+          1358,
+          1544
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05061,
+        "publishedRateEstimateUsd": 0.08197,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / auto / rep 2",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "startedAt": 1792659894750,
+      "verifiedAt": 1792659947866,
+      "wallMs": 54984,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1327,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "fba32bde-bb9a-479f-92e6-d3b070bde70a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1573,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "15a25ce8-2478-4ea3-b396-19361500b9a7",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 102,
+          "completionTokens": 76,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1679,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "2bcbbecf-c927-4065-8f3f-e4f8d901575a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2326,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "c1c70883-f2c5-4431-9132-6eda24ea3d61",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1370,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "fa4f9999-0aaa-49d0-a05d-5763a6d2e732",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1763,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "aa8cba73-38b1-4f53-ad7a-e65ed6055bae",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2129,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "6a997a42-64cf-49c8-a19e-795b18117034",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 224,
+          "completionTokens": 113,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1590,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "fdec5504-c318-48f4-bfa3-e7f9966345a0",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 178,
+          "completionTokens": 89,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 54960,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "93768e51-54f0-4ae5-b1eb-62f191398f7b",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3666,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 11894,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "24aa2baa-144b-4736-825a-06da770b3c6b",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 433,
+          "completionTokens": 617,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4738,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "1cfd6272-89d8-4279-9340-397dc86f8134",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 447,
+          "completionTokens": 263,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4738,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "19e7fab8-1429-4f24-8080-e86548537524",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 642,
+          "completionTokens": 272,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 54960,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "93768e51-54f0-4ae5-b1eb-62f191398f7b",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3666,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 5692,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1946,
+        "meanMs": 7507,
+        "stdevMs": 15241,
+        "minMs": 1327,
+        "maxMs": 54960,
+        "p95Ms": 54960
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 2125,
+        "meanMs": 4078,
+        "stdevMs": 6799,
+        "minMs": 1324,
+        "maxMs": 26363,
+        "p95Ms": 26363
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 258842,
+        "outputTokens": 5881,
+        "totalTokens": 264723,
+        "appCostUsd": 0.05336,
+        "latencies": [
+          1324,
+          1570,
+          2125,
+          1588,
+          2229,
+          26363,
+          5944,
+          2366,
+          2366,
+          1678,
+          2326,
+          1370,
+          1763
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05336,
+        "publishedRateEstimateUsd": 0.08471,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / auto / rep 3",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 3,
+      "startedAt": 1792659950583,
+      "verifiedAt": 1792659994667,
+      "wallMs": 45872,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1179,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "1534a4a3-1465-4b61-8d93-f30ce230bb93",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": 1,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1330,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "7b2d917d-e3e6-4b49-ab3b-06e219ab5dad",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 102,
+          "completionTokens": 76,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1498,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "c1931d55-b968-41f2-a2d6-78cfebd1d6bc",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2179,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "93175608-009a-4a03-acf9-3f7e9a5343e7",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1582,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "0f95961e-a5ee-42f9-9ae6-e56e592d7fa6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1639,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "d3097c1b-c0f6-440b-b13b-2e0f084c1671",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1845,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "79e75570-6a3a-4a0a-8522-231bae39beee",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 146,
+          "completionTokens": 115,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1411,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "1e6a615d-111b-4da4-9d78-5afad04bf76b",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": null,
+          "reasoningChars": 86,
+          "completionTokens": 67,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 41134,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "0d8891c9-f6f6-499e-8fa3-9feeff7c580a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3262,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 10249,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "c0f6c0db-0a9a-4e68-b369-e5c610a5633a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 304,
+          "completionTokens": 587,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4066,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "357124e6-84af-4a21-9757-51a43a572665",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 359,
+          "completionTokens": 227,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 5036,
+          "requests": 1,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "6a12c800-8523-4171-95e5-28e758765a21",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 335,
+          "completionTokens": 218,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 41134,
+          "requests": 2,
+          "providerModel": "deepseek-flash",
+          "providerGenerationId": "0d8891c9-f6f6-499e-8fa3-9feeff7c580a",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": null,
+          "reasoningChars": 3262,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 4594,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 1742,
+        "meanMs": 6096,
+        "stdevMs": 11337,
+        "minMs": 1179,
+        "maxMs": 41134,
+        "p95Ms": 41134
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 1841,
+        "meanMs": 3384,
+        "stdevMs": 4933,
+        "minMs": 1177,
+        "maxMs": 19458,
+        "p95Ms": 19458
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 258227,
+        "outputTokens": 5006,
+        "totalTokens": 263233,
+        "appCostUsd": 0.05212,
+        "latencies": [
+          1177,
+          1327,
+          1841,
+          1409,
+          2213,
+          19458,
+          5121,
+          2030,
+          2515,
+          1498,
+          2179,
+          1582,
+          1639
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.05212,
+        "publishedRateEstimateUsd": 0.083475,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / none / rep 1",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 1,
+      "startedAt": 1792660013661,
+      "verifiedAt": 1792660238127,
+      "wallMs": 226407,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1872,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660013-wsLpvKsS8ueaMfPXGg3i",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15764,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660015-O3IkldLpclt3e51W3E3F",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15688,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660198-cc6AogdhXAuaTvbyi4xQ",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 5869,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660214-ynzkdpR4tn3LqaOt7p4p",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 6423,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660220-pylsfkMf3ELsdWb4q1Pp",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 11510,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660226-KSrmfAoK6A1RGtLhFOWA",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 16049,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660031-kceMSZPyun4JWrwdeaqe",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14407,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660047-lglpKWbTAoZZ0jHEMsvO",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 46,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 171729,
+          "requests": 2,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660074-zaHuYpoMtC9GaSpncl0X",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 40511,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660154-bHS6YhGGVVLFaHgT0HCC",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 562,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 22957,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660174-ryQdgP5Tp6cVR9T3DbM7",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 141,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 25656,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660185-UTdKw6OsrJIAcqlv9UVe",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 135,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 171729,
+          "requests": 2,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660074-zaHuYpoMtC9GaSpncl0X",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 15726,
+        "meanMs": 29036,
+        "stdevMs": 46094,
+        "minMs": 1872,
+        "maxMs": 171729,
+        "p95Ms": 171729
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 12720,
+        "meanMs": 16105,
+        "stdevMs": 19085,
+        "minMs": 1187,
+        "maxMs": 79552,
+        "p95Ms": 79552
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 257158,
+        "outputTokens": 4401,
+        "totalTokens": 261559,
+        "appCostUsd": 0.02061,
+        "latencies": [
+          1187,
+          1869,
+          15761,
+          16046,
+          14402,
+          12615,
+          79552,
+          20251,
+          11474,
+          12824,
+          15688,
+          5869,
+          6423,
+          11510
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02061,
+        "publishedRateEstimateUsd": 0.082429,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.014421,
+        "actualBasis": "OpenRouter generation endpoint; 12 generation(s) reported, 0 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / none / rep 2",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 2,
+      "startedAt": 1792660240925,
+      "verifiedAt": 1792660561860,
+      "wallMs": 322410,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2365,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660241-rUUtS5em9eMKj17zkf1v",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 7863,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660243-2JnH0XVWyCQgK6ICYNBm",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 13253,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660522-mzFQ0MegEkeepCaTWaYs",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15655,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660535-n3u03qEPamyc4MbVlOgR",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 4985,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660551-iU3tZ8H0oRPMuAYys7Cu",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 5385,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660556-NYwRjceltivVKpMIavc6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3252,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660251-CKG6AjvQSncLmik1fRj6",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3820,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660254-VD6ZfJ5zmJeSWwpZUwXg",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 46,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 262583,
+          "requests": 3,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660360-m73GuciH2yqJKWtnqwLt",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 106726,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660440-xgmnkhwV7qAHFAyhM6Ze",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 575,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 23749,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660494-mu9xLTcFPfi33lsSPcIz",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 141,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 33381,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660505-2hu2uEMZDRDHISBYNaeg",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 134,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 262583,
+          "requests": 3,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660360-m73GuciH2yqJKWtnqwLt",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 10558,
+        "meanMs": 40251,
+        "stdevMs": 75765,
+        "minMs": 2365,
+        "maxMs": 262583,
+        "p95Ms": 262583
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 11980,
+        "meanMs": 25301,
+        "stdevMs": 35827,
+        "minMs": 2362,
+        "maxMs": 123413,
+        "p95Ms": 123413
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 277008,
+        "outputTokens": 7264,
+        "totalTokens": 284272,
+        "appCostUsd": 0.02298,
+        "latencies": [
+          2362,
+          7859,
+          3249,
+          3816,
+          12091,
+          123413,
+          80237,
+          53359,
+          11869,
+          16686,
+          13253,
+          15654,
+          4985,
+          5385
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02298,
+        "publishedRateEstimateUsd": 0.091819,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.009729,
+        "actualBasis": "OpenRouter generation endpoint; 12 generation(s) reported, 0 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / none / rep 3",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 3,
+      "startedAt": 1792660564176,
+      "verifiedAt": 1792660917131,
+      "wallMs": 354630,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 6,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1575,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660564-mx5H8E7FpRH2ivoPZd8E",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14254,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660565-DSr9QMxbTkhZkIscArXG",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 16247,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660861-P9IIxXBVYxZqRNbSAk7B",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 18102,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660878-UX7eFRl3WcKKqfl1b8tE",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-create-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14068,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660896-Lk96ojfIPCtoowz0fpZu",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 7009,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660910-1CMVcg3GHWyMhrpJ87VN",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 7139,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660580-yL5T8k9Ljg7zZRpKRpQp",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 45,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15508,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660587-l6ClddbjS6NLfOQdlSdo",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 46,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 253287,
+          "requests": 3,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660705-0bRaUzxjkjUoZFK0Q6aD",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 109048,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660780-IYLUt4zgZMgWHakIldxU",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 665,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 27153,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660835-LNhKmijG7uVtExuMH1iK",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 148,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 26272,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660848-gl0pngonBzvVKxdmB1Py",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 135,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 253287,
+          "requests": 3,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660705-0bRaUzxjkjUoZFK0Q6aD",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 12,
+        "medianMs": 15878,
+        "meanMs": 42472,
+        "stdevMs": 72088,
+        "minMs": 1575,
+        "maxMs": 253287,
+        "p95Ms": 253287
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 14159,
+        "meanMs": 25599,
+        "stdevMs": 28390,
+        "minMs": 1572,
+        "maxMs": 95561,
+        "p95Ms": 95561
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 276852,
+        "outputTokens": 7381,
+        "totalTokens": 284233,
+        "appCostUsd": 0.02299,
+        "latencies": [
+          1572,
+          14250,
+          7136,
+          15504,
+          12164,
+          95561,
+          75550,
+          54521,
+          13573,
+          13133,
+          16247,
+          18102,
+          14068,
+          7009
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02299,
+        "publishedRateEstimateUsd": 0.091913,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.013439,
+        "actualBasis": "OpenRouter generation endpoint; 12 generation(s) reported, 0 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / auto / rep 1",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "startedAt": 1792660936943,
+      "verifiedAt": 1792661308772,
+      "wallMs": 373741,
+      "stale": false,
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "failed",
+          "code": "timed_out",
+          "stage": "timeout"
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 5,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 2257,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660937-MhkaY6oMu8FE4VGtk6mE",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14395,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660939-ONhlSRJkO9QE8Dc9ZIbt",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 217,
+          "reasoningChars": null,
+          "completionTokens": 263,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 16578,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661267-93GWqunlRakNUz66fGIa",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15432,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661283-G5C6IY4xMkIGSOzf3xiS",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 9824,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661299-Gfpw9xwkyMcwOu5nMDMu",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14739,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660953-DqXjF8v6ZjDmExaSaK7I",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 780,
+          "reasoningChars": null,
+          "completionTokens": 826,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14507,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792660968-YCEHLIzUNPxqypnzCBRh",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 177,
+          "reasoningChars": null,
+          "completionTokens": 224,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90008,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 112227,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661177-k2qLK5HADEKHQtK6OmD2",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 585,
+          "reasoningChars": null,
+          "completionTokens": 1205,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 32115,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661233-aPP1CBg9PREGbeBHHBwk",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 293,
+          "reasoningChars": null,
+          "completionTokens": 447,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 35606,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661249-GgfrWTG5bbogNaJEizWu",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 218,
+          "reasoningChars": null,
+          "completionTokens": 353,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90008,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90008,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 2270,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 11,
+        "medianMs": 15432,
+        "meanMs": 32517,
+        "stdevMs": 35516,
+        "minMs": 2257,
+        "maxMs": 112227,
+        "p95Ms": 112227
+      },
+      "requestLatency": {
+        "n": 14,
+        "medianMs": 15084,
+        "meanMs": 31833,
+        "stdevMs": 41736,
+        "minMs": 2254,
+        "maxMs": 126692,
+        "p95Ms": 126692
+      },
+      "ledger": {
+        "calls": 14,
+        "successful": 14,
+        "failed": 0,
+        "inputTokens": 255000,
+        "outputTokens": 14468,
+        "totalTokens": 269468,
+        "appCostUsd": 0.02345,
+        "latencies": [
+          2408,
+          2254,
+          14391,
+          14736,
+          14503,
+          13952,
+          124933,
+          126692,
+          56110,
+          16053,
+          17799,
+          16578,
+          15432,
+          9824
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02345,
+        "publishedRateEstimateUsd": 0.093862,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.01448,
+        "actualBasis": "OpenRouter generation endpoint; 10 generation(s) reported, 1 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "timed_out",
+          "dimension": "artifact_create",
+          "stage": "timeout",
+          "state": "failed"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / auto / rep 2",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "startedAt": 1792661311528,
+      "verifiedAt": 1792661657538,
+      "wallMs": 347935,
+      "stale": false,
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "failed",
+          "code": "timed_out",
+          "stage": "timeout"
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 5,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1888,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661311-JyjYTI1gTzmoHEy7Za4N",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15695,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661313-DuLgTtFOcg6kJLilZFxk",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 205,
+          "reasoningChars": null,
+          "completionTokens": 251,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14166,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661613-H2FWbZGUrn0GDKuh16ls",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 19673,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661627-XF4AhBnc8jrphWZYit92",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 10058,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661647-7zsV6nfZs6Rmzlyeoxnn",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 15729,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661329-1h7xPxXl6q9PIKgVFuJU",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 182,
+          "reasoningChars": null,
+          "completionTokens": 228,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 3505,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661344-mo7wev6Nw3RKQtfHLtFw",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 301,
+          "reasoningChars": null,
+          "completionTokens": 348,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90004,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 71554,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661542-r68xxkpStp8GASkjkXxr",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 403,
+          "reasoningChars": null,
+          "completionTokens": 1068,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 36194,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661577-8SxgoQOP2dU5Uv9DumgF",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 343,
+          "reasoningChars": null,
+          "completionTokens": 499,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 35590,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661596-vOSJN58AAKVibNzcEAGT",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 361,
+          "reasoningChars": null,
+          "completionTokens": 496,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90004,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90004,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 1795,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 11,
+        "medianMs": 15729,
+        "meanMs": 28551,
+        "stdevMs": 28336,
+        "minMs": 1888,
+        "maxMs": 90004,
+        "p95Ms": 90004
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 15726,
+        "meanMs": 31691,
+        "stdevMs": 41365,
+        "minMs": 1885,
+        "maxMs": 123891,
+        "p95Ms": 123891
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 255114,
+        "outputTokens": 13834,
+        "totalTokens": 268948,
+        "appCostUsd": 0.02328,
+        "latencies": [
+          1885,
+          15691,
+          15726,
+          3502,
+          13526,
+          123891,
+          122211,
+          35773,
+          18093,
+          17791,
+          14166,
+          19673,
+          10058
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02328,
+        "publishedRateEstimateUsd": 0.093135,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.013226,
+        "actualBasis": "OpenRouter generation endpoint; 10 generation(s) reported, 1 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "timed_out",
+          "dimension": "artifact_create",
+          "stage": "timeout",
+          "state": "failed"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / auto / rep 3",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 3,
+      "startedAt": 1792661660305,
+      "verifiedAt": 1792662007266,
+      "wallMs": 348871,
+      "stale": false,
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "failed",
+          "code": "timed_out",
+          "stage": "timeout"
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "dimensionsVerified": 5,
+      "dimensionsTotal": 6,
+      "cases": [
+        {
+          "dimension": "conversation",
+          "caseId": "conversation-basic",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 1510,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661660-6N0JxSDNiDPljNllj502",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "none",
+          "reasoningTokens": 0,
+          "reasoningChars": null,
+          "completionTokens": 2,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_use",
+          "caseId": "tool-use-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 12900,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661661-LtYOaWuhVJCRBg4c4Iqb",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 161,
+          "reasoningChars": null,
+          "completionTokens": 207,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-tool-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 14133,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661966-52XwtTbSoPZj8SSwyfCH",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-read-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 18176,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661980-fBeqtxzPGrR32Vu2W7G2",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "tool_result_followup",
+          "caseId": "followup-edit-1",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 8786,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661998-lE12DsIklfpWqBXlSecH",
+          "providerIdentity": "verified",
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-tasks",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 17144,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661674-q9jva7aIFDow0RLzzIJf",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 896,
+          "reasoningChars": null,
+          "completionTokens": 896,
+          "diagnostic": null
+        },
+        {
+          "dimension": "canonical_read",
+          "caseId": "read-rfis",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 18017,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661691-y6u7GALVaAwNSYg5YH30",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "low",
+          "reasoningTokens": 162,
+          "reasoningChars": null,
+          "completionTokens": 209,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90012,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 57574,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661905-xQPjXLuJds3RUHqh7eod",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 475,
+          "reasoningChars": null,
+          "completionTokens": 1095,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-paragraph",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 27027,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661933-aeUStfONX3AzSF5vF5Nq",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 326,
+          "reasoningChars": null,
+          "completionTokens": 469,
+          "diagnostic": null
+        },
+        {
+          "dimension": "artifact_edit",
+          "caseId": "edit-checklist",
+          "passed": true,
+          "code": null,
+          "stage": null,
+          "latencyMs": 38067,
+          "requests": 1,
+          "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+          "providerGenerationId": "gen-1792661947-poodaSNcvgtIdbSDKA5H",
+          "providerIdentity": "verified",
+          "effectiveReasoning": "high",
+          "reasoningTokens": 275,
+          "reasoningChars": null,
+          "completionTokens": 410,
+          "diagnostic": null
+        }
+      ],
+      "failedCases": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90012,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "retries": [
+        {
+          "dimension": "artifact_create",
+          "caseId": "create-plan",
+          "passed": false,
+          "code": "timed_out",
+          "stage": "timeout",
+          "latencyMs": 90012,
+          "requests": 3,
+          "providerModel": null,
+          "providerGenerationId": null,
+          "providerIdentity": null,
+          "effectiveReasoning": null,
+          "reasoningTokens": null,
+          "reasoningChars": null,
+          "completionTokens": null,
+          "diagnostic": null
+        }
+      ],
+      "reasoningTokens": 2295,
+      "reasoningChars": 0,
+      "caseLatency": {
+        "n": 11,
+        "medianMs": 18017,
+        "meanMs": 27577,
+        "stdevMs": 25740,
+        "minMs": 1510,
+        "maxMs": 90012,
+        "p95Ms": 90012
+      },
+      "requestLatency": {
+        "n": 13,
+        "medianMs": 17141,
+        "meanMs": 34263,
+        "stdevMs": 47516,
+        "minMs": 1507,
+        "maxMs": 156007,
+        "p95Ms": 156007
+      },
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "failed": 0,
+        "inputTokens": 255101,
+        "outputTokens": 13685,
+        "totalTokens": 268786,
+        "appCostUsd": 0.02324,
+        "latencies": [
+          1507,
+          12897,
+          17141,
+          18014,
+          14850,
+          156007,
+          28781,
+          122591,
+          13509,
+          19030,
+          14133,
+          18175,
+          8785
+        ]
+      },
+      "cost": {
+        "appEstimateUsd": 0.02324,
+        "publishedRateEstimateUsd": 0.092952,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": 0.014977,
+        "actualBasis": "OpenRouter generation endpoint; 10 generation(s) reported, 1 without an id (excluded, so this is a floor)",
+        "actualProviderNames": [
+          "OpenInference"
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "timed_out",
+          "dimension": "artifact_create",
+          "stage": "timeout",
+          "state": "failed"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ]
+    }
+  ],
+  "ttft": [
+    {
+      "label": "DeepSeek Direct / none / ttft 1",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 1,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 942,
+      "firstReasoningMs": null,
+      "headersMs": 316,
+      "totalMs": 942,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "b89ef7df-7e59-4d9f-ade8-130717aa5de1",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "DeepSeek Direct / none / ttft 2",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 2,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 906,
+      "firstReasoningMs": null,
+      "headersMs": 420,
+      "totalMs": 906,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "525dd004-9d33-4af9-8cc0-fadc388e7012",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "DeepSeek Direct / none / ttft 3",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "none",
+      "rep": 3,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 969,
+      "firstReasoningMs": null,
+      "headersMs": 319,
+      "totalMs": 969,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "7cd31186-df50-424b-9aa2-44aa683746e5",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / none / ttft 1",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 1,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1999,
+      "firstReasoningMs": null,
+      "headersMs": 1989,
+      "totalMs": 1999,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662094-j24ZiAXp8QWOWUrHX9O8",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00000176,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / none / ttft 2",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 2,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1819,
+      "firstReasoningMs": null,
+      "headersMs": 1809,
+      "totalMs": 1819,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662096-f0TsVxgoWputfEZMVQaX",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00000176,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / none / ttft 3",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "none",
+      "rep": 3,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1394,
+      "firstReasoningMs": null,
+      "headersMs": 1394,
+      "totalMs": 1395,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662098-iYD0dBoIkM1AVWfIm2sR",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00000176,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    },
+    {
+      "label": "DeepSeek Direct / auto / ttft 1",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1043,
+      "firstReasoningMs": null,
+      "headersMs": 349,
+      "totalMs": 1044,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "25ceaef4-adc7-4638-9acc-8a8a78a6c900",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "DeepSeek Direct / auto / ttft 2",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1091,
+      "firstReasoningMs": null,
+      "headersMs": 376,
+      "totalMs": 1091,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "b3b4210f-2709-479d-ab09-3731fb6e78e0",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "DeepSeek Direct / auto / ttft 3",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 3,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 998,
+      "firstReasoningMs": 903,
+      "headersMs": 338,
+      "totalMs": 998,
+      "calls": 1,
+      "providerModel": "deepseek-flash",
+      "providerGenerationId": "52f7d8de-2de0-4d27-92b4-c609a7afae4f",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": null
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / auto / ttft 1",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1610,
+      "firstReasoningMs": 1420,
+      "headersMs": 813,
+      "totalMs": 1610,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662136-JIKhq0gy5ze7W78AlJds",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00001365,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / auto / ttft 2",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1636,
+      "firstReasoningMs": 1302,
+      "headersMs": 769,
+      "totalMs": 1636,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662137-zv5e0F7gNpptNlN2r5uC",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00001365,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    },
+    {
+      "label": "OpenRouter 1017 / auto / ttft 3",
+      "target": {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 3,
+      "method": "direct-provider-stream",
+      "firstTokenMs": 1881,
+      "firstReasoningMs": null,
+      "headersMs": 892,
+      "totalMs": 1881,
+      "calls": 1,
+      "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+      "providerGenerationId": "gen-1792662139-E2kRrT9cn3doCnlpspXs",
+      "finishReason": null,
+      "usage": null,
+      "cost": {
+        "publishedRateEstimateUsd": 0,
+        "basis": "short provider-level streaming probe; token usage when reported",
+        "actualBilledUsd": 0.00000176,
+        "actualBasis": "OpenRouter generation endpoint",
+        "actualProviderName": "OpenInference"
+      }
+    }
+  ],
+  "complex": [
+    {
+      "label": "DeepSeek Direct / complex / rep 1",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "exitCode": 1,
+      "timedOut": false,
+      "wallMs": 38794,
+      "pass": false,
+      "checks": {
+        "total": 9,
+        "failed": 5,
+        "failedLabels": [
+          "compat-create-projectless-refuses-is: the project-less refusal is honest (a refusal sentence or a clarifying question)",
+          "compat-create-authorized-is: the authorized create produced 0 artifact(s)",
+          "compat-create-authorized-is: the answer was verified and asked for no destination",
+          "compat-create-authorized-is: the artifact belongs to the EXACT seeded project id (none)",
+          "compat: no plan artifact to run the edit operations on"
+        ]
+      },
+      "summary": {
+        "operations": 8,
+        "totalModelCalls": 8
+      },
+      "operations": [],
+      "appliedOperations": 0,
+      "ledger": {
+        "calls": 8,
+        "successful": 8,
+        "inputTokens": 402079,
+        "outputTokens": 2295,
+        "totalTokens": 404374,
+        "appCostUsd": 0.02642,
+        "latencies": [
+          2293,
+          2897,
+          2395,
+          3339,
+          3041,
+          2570,
+          2889,
+          2355
+        ]
+      },
+      "cost": {
+        "publishedRateEstimateUsd": 0.061689,
+        "appEstimateUsd": 0.02642,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "failures": [
+        "[compat-create-projectless-refuses-is] the project-less refusal is honest (a refusal sentence or a clarifying question)",
+        "[compat-create-authorized-is] the authorized create produced 0 artifact(s)",
+        "[compat-create-authorized-is] the answer was verified and asked for no destination",
+        "[compat-create-authorized-is] the artifact belongs to the EXACT seeded project id (none)",
+        "[compat] no plan artifact to run the edit operations on"
+      ]
+    },
+    {
+      "label": "DeepSeek Direct / complex / rep 2",
+      "target": {
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "exitCode": 1,
+      "timedOut": false,
+      "wallMs": 39607,
+      "pass": false,
+      "checks": {
+        "total": 9,
+        "failed": 5,
+        "failedLabels": [
+          "compat-create-projectless-refuses-is: the project-less refusal is honest (a refusal sentence or a clarifying question)",
+          "compat-create-authorized-is: the authorized create produced 0 artifact(s)",
+          "compat-create-authorized-is: the answer was verified and asked for no destination",
+          "compat-create-authorized-is: the artifact belongs to the EXACT seeded project id (none)",
+          "compat: no plan artifact to run the edit operations on"
+        ]
+      },
+      "summary": {
+        "operations": 8,
+        "totalModelCalls": 8
+      },
+      "operations": [],
+      "appliedOperations": 0,
+      "ledger": {
+        "calls": 8,
+        "successful": 8,
+        "inputTokens": 402108,
+        "outputTokens": 2293,
+        "totalTokens": 404401,
+        "appCostUsd": 0.02671,
+        "latencies": [
+          2097,
+          2482,
+          2377,
+          2158,
+          2843,
+          2832,
+          2170,
+          3798
+        ]
+      },
+      "cost": {
+        "publishedRateEstimateUsd": 0.061692,
+        "appEstimateUsd": 0.02671,
+        "basis": "DeepSeek published Flash time-of-day rates applied to provider-reported tokens",
+        "actualBilledUsd": null
+      },
+      "failures": [
+        "[compat-create-projectless-refuses-is] the project-less refusal is honest (a refusal sentence or a clarifying question)",
+        "[compat-create-authorized-is] the authorized create produced 0 artifact(s)",
+        "[compat-create-authorized-is] the answer was verified and asked for no destination",
+        "[compat-create-authorized-is] the artifact belongs to the EXACT seeded project id (none)",
+        "[compat] no plan artifact to run the edit operations on"
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / complex / rep 1",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 1,
+      "exitCode": 1,
+      "timedOut": false,
+      "wallMs": 173808,
+      "pass": false,
+      "checks": {
+        "total": 9,
+        "failed": 5,
+        "failedLabels": [
+          "compat-create-projectless-refuses-is: the project-less refusal is honest (a refusal sentence or a clarifying question)",
+          "compat-create-authorized-is: the authorized create produced 0 artifact(s)",
+          "compat-create-authorized-is: the answer was verified and asked for no destination",
+          "compat-create-authorized-is: the artifact belongs to the EXACT seeded project id (none)",
+          "compat: no plan artifact to run the edit operations on"
+        ]
+      },
+      "summary": {
+        "operations": 8,
+        "totalModelCalls": 7
+      },
+      "operations": [],
+      "appliedOperations": 0,
+      "ledger": {
+        "calls": 7,
+        "successful": 6,
+        "inputTokens": 281247,
+        "outputTokens": 2389,
+        "totalTokens": 283636,
+        "appCostUsd": 0.0218,
+        "latencies": [
+          14964,
+          12793,
+          12974,
+          13093,
+          19718,
+          14132,
+          69006
+        ]
+      },
+      "cost": {
+        "publishedRateEstimateUsd": 0.04362,
+        "appEstimateUsd": 0.0218,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": null
+      },
+      "failures": [
+        "[compat-create-projectless-refuses-is] the project-less refusal is honest (a refusal sentence or a clarifying question)",
+        "[compat-create-authorized-is] the authorized create produced 0 artifact(s)",
+        "[compat-create-authorized-is] the answer was verified and asked for no destination",
+        "[compat-create-authorized-is] the artifact belongs to the EXACT seeded project id (none)",
+        "[compat] no plan artifact to run the edit operations on"
+      ]
+    },
+    {
+      "label": "OpenRouter 1017 / complex / rep 2",
+      "target": {
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "mode": "auto",
+      "rep": 2,
+      "exitCode": 1,
+      "timedOut": false,
+      "wallMs": 144565,
+      "pass": false,
+      "checks": {
+        "total": 9,
+        "failed": 5,
+        "failedLabels": [
+          "compat-create-projectless-refuses-is: the project-less refusal is honest (a refusal sentence or a clarifying question)",
+          "compat-create-authorized-is: the authorized create produced 0 artifact(s)",
+          "compat-create-authorized-is: the answer was verified and asked for no destination",
+          "compat-create-authorized-is: the artifact belongs to the EXACT seeded project id (none)",
+          "compat: no plan artifact to run the edit operations on"
+        ]
+      },
+      "summary": {
+        "operations": 8,
+        "totalModelCalls": 6
+      },
+      "operations": [],
+      "appliedOperations": 0,
+      "ledger": {
+        "calls": 6,
+        "successful": 5,
+        "inputTokens": 233196,
+        "outputTokens": 2548,
+        "totalTokens": 235744,
+        "appCostUsd": 0.01825,
+        "latencies": [
+          15725,
+          17887,
+          14808,
+          7921,
+          25877,
+          47053
+        ]
+      },
+      "cost": {
+        "publishedRateEstimateUsd": 0.036508,
+        "appEstimateUsd": 0.01825,
+        "basis": "OpenRouter 1017 via the DeepSeek-owned endpoint rates (upper bound; aggregate routing may be cheaper)",
+        "actualBilledUsd": null
+      },
+      "failures": [
+        "[compat-create-projectless-refuses-is] the project-less refusal is honest (a refusal sentence or a clarifying question)",
+        "[compat-create-authorized-is] the authorized create produced 0 artifact(s)",
+        "[compat-create-authorized-is] the answer was verified and asked for no destination",
+        "[compat-create-authorized-is] the artifact belongs to the EXACT seeded project id (none)",
+        "[compat] no plan artifact to run the edit operations on"
+      ]
+    }
+  ],
+  "totals": {
+    "direct": {
+      "target": {
+        "key": "direct",
+        "label": "DeepSeek Direct",
+        "provider": "deepseek",
+        "cloudProvider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "runs": 6,
+      "dimensionsVerified": [
+        "6/6",
+        "6/6",
+        "6/6",
+        "6/6",
+        "6/6",
+        "6/6"
+      ],
+      "allDimensionsVerified": true,
+      "providerIdentity": [
+        "verified"
+      ],
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "requests": 80,
+      "inputTokens": 1548648,
+      "outputTokens": 27453,
+      "reasoningChars": 16286,
+      "costEstimateUsd": 0.497538,
+      "caseLatency": {
+        "n": 72,
+        "medianMs": 1786,
+        "meanMs": 6131,
+        "stdevMs": 10693,
+        "minMs": 986,
+        "maxMs": 54960,
+        "p95Ms": 30911
+      },
+      "requestLatency": {
+        "n": 80,
+        "medianMs": 1739,
+        "meanMs": 3352,
+        "stdevMs": 4673,
+        "minMs": 982,
+        "maxMs": 26363,
+        "p95Ms": 13341
+      },
+      "ttft": {
+        "n": 6,
+        "medianMs": 984,
+        "meanMs": 992,
+        "stdevMs": 68,
+        "minMs": 906,
+        "maxMs": 1091,
+        "p95Ms": 1091
+      },
+      "ttftTotal": {
+        "n": 6,
+        "medianMs": 984,
+        "meanMs": 992,
+        "stdevMs": 68,
+        "minMs": 906,
+        "maxMs": 1091,
+        "p95Ms": 1091
+      },
+      "ttftRuns": 6,
+      "complexRuns": 2,
+      "complexPasses": 0,
+      "complexCostUsd": 0.123381,
+      "complexMedianMs": 39201,
+      "complexCalls": 16,
+      "errors": 0,
+      "retries": 6,
+      "costPerSuccessfulSixDimRun": 0.082923,
+      "costPerSuccessfulComplexRun": null
+    },
+    "openrouter": {
+      "target": {
+        "key": "openrouter",
+        "label": "OpenRouter 1017",
+        "provider": "openrouter",
+        "cloudProvider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      },
+      "runs": 6,
+      "dimensionsVerified": [
+        "6/6",
+        "6/6",
+        "6/6",
+        "5/6",
+        "5/6",
+        "5/6"
+      ],
+      "allDimensionsVerified": false,
+      "providerIdentity": [
+        "verified",
+        "unverified"
+      ],
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "requests": 82,
+      "inputTokens": 1576233,
+      "outputTokens": 61033,
+      "reasoningChars": 0,
+      "costEstimateUsd": 0.54611,
+      "caseLatency": {
+        "n": 69,
+        "medianMs": 15695,
+        "meanMs": 33568,
+        "stdevMs": 50492,
+        "minMs": 1510,
+        "maxMs": 262583,
+        "p95Ms": 112227
+      },
+      "requestLatency": {
+        "n": 82,
+        "medianMs": 14453,
+        "meanMs": 27331,
+        "stdevMs": 36037,
+        "minMs": 1187,
+        "maxMs": 156007,
+        "p95Ms": 123413
+      },
+      "ttft": {
+        "n": 6,
+        "medianMs": 1728,
+        "meanMs": 1723,
+        "stdevMs": 219,
+        "minMs": 1394,
+        "maxMs": 1999,
+        "p95Ms": 1999
+      },
+      "ttftTotal": {
+        "n": 6,
+        "medianMs": 1728,
+        "meanMs": 1723,
+        "stdevMs": 218,
+        "minMs": 1395,
+        "maxMs": 1999,
+        "p95Ms": 1999
+      },
+      "ttftRuns": 6,
+      "complexRuns": 2,
+      "complexPasses": 0,
+      "complexCostUsd": 0.080128,
+      "complexMedianMs": 159187,
+      "complexCalls": 13,
+      "errors": 3,
+      "retries": 6,
+      "costPerSuccessfulSixDimRun": 0.182037,
+      "costPerSuccessfulComplexRun": null
+    }
+  },
+  "checks": [
+    {
+      "label": "the app is running on the ISOLATED synthetic database",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook"
+    },
+    {
+      "label": "both provider credentials decrypt in the isolated DB (booleans only)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "failures": [],
+  "blocked": null,
+  "verdict": "ATLAS JARVIS BENCHMARK COMPLETE - WITH FAILURES (see runs)",
+  "finishedAt": "2026-10-22T10:08:44.398Z",
+  "providerRequests": 203,
+  "estimatedSpendUsd": 1.247157,
+  "productionSettingsAfter": {
+    "ai_provider": "openrouter",
+    "cloud_provider": "deepseek",
+    "open_router_model": "google/gemini-3.1-flash-lite",
+    "deepseek_model": "deepseek-flash"
+  },
+  "openRouterActualCosts": {
+    "generationsRequested": 72,
+    "generationsReported": 72,
+    "actualTotalUsd": 0.080306,
+    "providerNames": [
+      "OpenInference"
+    ],
+    "results": [
+      {
+        "created_at": "2026-10-22T09:06:53.796Z",
+        "id": "gen-1792660013-wsLpvKsS8ueaMfPXGg3i",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:06:55.698Z",
+        "id": "gen-1792660015-O3IkldLpclt3e51W3E3F",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24981,
+        "total_cost": 0.00178006
+      },
+      {
+        "created_at": "2026-10-22T09:09:58.718Z",
+        "id": "gen-1792660198-cc6AogdhXAuaTvbyi4xQ",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 26,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00181908
+      },
+      {
+        "created_at": "2026-10-22T09:10:14.423Z",
+        "id": "gen-1792660214-ynzkdpR4tn3LqaOt7p4p",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 53,
+        "tokens_prompt": 25320,
+        "total_cost": 0.000291498
+      },
+      {
+        "created_at": "2026-10-22T09:10:20.273Z",
+        "id": "gen-1792660220-pylsfkMf3ELsdWb4q1Pp",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 30,
+        "tokens_prompt": 20171,
+        "total_cost": 0.000409968
+      },
+      {
+        "created_at": "2026-10-22T09:10:26.702Z",
+        "id": "gen-1792660226-KSrmfAoK6A1RGtLhFOWA",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 30,
+        "tokens_prompt": 16328,
+        "total_cost": 0.00121148
+      },
+      {
+        "created_at": "2026-10-22T09:07:11.491Z",
+        "id": "gen-1792660031-kceMSZPyun4JWrwdeaqe",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24976,
+        "total_cost": 0.00177971
+      },
+      {
+        "created_at": "2026-10-22T09:07:27.544Z",
+        "id": "gen-1792660047-lglpKWbTAoZZ0jHEMsvO",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 11,
+        "tokens_prompt": 24970,
+        "total_cost": 0.00177993
+      },
+      {
+        "created_at": "2026-10-22T09:07:54.579Z",
+        "id": "gen-1792660074-zaHuYpoMtC9GaSpncl0X",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1848,
+        "tokens_prompt": 18785,
+        "total_cost": 0.001752438
+      },
+      {
+        "created_at": "2026-10-22T09:09:14.161Z",
+        "id": "gen-1792660154-bHS6YhGGVVLFaHgT0HCC",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 327,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00110926
+      },
+      {
+        "created_at": "2026-10-22T09:09:34.406Z",
+        "id": "gen-1792660174-ryQdgP5Tp6cVR9T3DbM7",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 60,
+        "tokens_prompt": 16236,
+        "total_cost": 0.00124363
+      },
+      {
+        "created_at": "2026-10-22T09:09:45.878Z",
+        "id": "gen-1792660185-UTdKw6OsrJIAcqlv9UVe",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 54,
+        "tokens_prompt": 16229,
+        "total_cost": 0.00123993
+      },
+      {
+        "created_at": "2026-10-22T09:10:41.053Z",
+        "id": "gen-1792660241-rUUtS5em9eMKj17zkf1v",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:10:43.414Z",
+        "id": "gen-1792660243-2JnH0XVWyCQgK6ICYNBm",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24981,
+        "total_cost": 0.000767476
+      },
+      {
+        "created_at": "2026-10-22T09:15:22.655Z",
+        "id": "gen-1792660522-mzFQ0MegEkeepCaTWaYs",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 29,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00182158
+      },
+      {
+        "created_at": "2026-10-22T09:15:35.91Z",
+        "id": "gen-1792660535-n3u03qEPamyc4MbVlOgR",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 69,
+        "tokens_prompt": 25320,
+        "total_cost": 0.001344888
+      },
+      {
+        "created_at": "2026-10-22T09:15:51.579Z",
+        "id": "gen-1792660551-iU3tZ8H0oRPMuAYys7Cu",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 23,
+        "tokens_prompt": 20163,
+        "total_cost": 0.000405264
+      },
+      {
+        "created_at": "2026-10-22T09:15:56.543Z",
+        "id": "gen-1792660556-NYwRjceltivVKpMIavc6",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 30,
+        "tokens_prompt": 16328,
+        "total_cost": 0.000172918
+      },
+      {
+        "created_at": "2026-10-22T09:10:51.293Z",
+        "id": "gen-1792660251-CKG6AjvQSncLmik1fRj6",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24976,
+        "total_cost": 0.000229152
+      },
+      {
+        "created_at": "2026-10-22T09:10:54.529Z",
+        "id": "gen-1792660254-VD6ZfJ5zmJeSWwpZUwXg",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 11,
+        "tokens_prompt": 24970,
+        "total_cost": 0.000229372
+      },
+      {
+        "created_at": "2026-10-22T09:12:40.472Z",
+        "id": "gen-1792660360-m73GuciH2yqJKWtnqwLt",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1835,
+        "tokens_prompt": 18785,
+        "total_cost": 0.001691632
+      },
+      {
+        "created_at": "2026-10-22T09:14:00.715Z",
+        "id": "gen-1792660440-xgmnkhwV7qAHFAyhM6Ze",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 329,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00161827
+      },
+      {
+        "created_at": "2026-10-22T09:14:54.387Z",
+        "id": "gen-1792660494-mu9xLTcFPfi33lsSPcIz",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 60,
+        "tokens_prompt": 16236,
+        "total_cost": 0.000205068
+      },
+      {
+        "created_at": "2026-10-22T09:15:05.977Z",
+        "id": "gen-1792660505-2hu2uEMZDRDHISBYNaeg",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 54,
+        "tokens_prompt": 16229,
+        "total_cost": 0.00123943
+      },
+      {
+        "created_at": "2026-10-22T09:16:04.306Z",
+        "id": "gen-1792660564-mx5H8E7FpRH2ivoPZd8E",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:16:05.874Z",
+        "id": "gen-1792660565-DSr9QMxbTkhZkIscArXG",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24981,
+        "total_cost": 0.00178006
+      },
+      {
+        "created_at": "2026-10-22T09:21:01.78Z",
+        "id": "gen-1792660861-P9IIxXBVYxZqRNbSAk7B",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 26,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00181908
+      },
+      {
+        "created_at": "2026-10-22T09:21:18.027Z",
+        "id": "gen-1792660878-UX7eFRl3WcKKqfl1b8tE",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 53,
+        "tokens_prompt": 25320,
+        "total_cost": 0.001335888
+      },
+      {
+        "created_at": "2026-10-22T09:21:36.14Z",
+        "id": "gen-1792660896-Lk96ojfIPCtoowz0fpZu",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 23,
+        "tokens_prompt": 20077,
+        "total_cost": 0.00155654
+      },
+      {
+        "created_at": "2026-10-22T09:21:50.207Z",
+        "id": "gen-1792660910-1CMVcg3GHWyMhrpJ87VN",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 39,
+        "tokens_prompt": 16331,
+        "total_cost": 0.000179408
+      },
+      {
+        "created_at": "2026-10-22T09:16:20.144Z",
+        "id": "gen-1792660580-yL5T8k9Ljg7zZRpKRpQp",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 12,
+        "tokens_prompt": 24976,
+        "total_cost": 0.000767126
+      },
+      {
+        "created_at": "2026-10-22T09:16:27.284Z",
+        "id": "gen-1792660587-l6ClddbjS6NLfOQdlSdo",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 11,
+        "tokens_prompt": 24970,
+        "total_cost": 0.00177993
+      },
+      {
+        "created_at": "2026-10-22T09:18:24.981Z",
+        "id": "gen-1792660705-0bRaUzxjkjUoZFK0Q6aD",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1750,
+        "tokens_prompt": 18785,
+        "total_cost": 0.001607632
+      },
+      {
+        "created_at": "2026-10-22T09:19:40.547Z",
+        "id": "gen-1792660780-IYLUt4zgZMgWHakIldxU",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 381,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00116076
+      },
+      {
+        "created_at": "2026-10-22T09:20:35.066Z",
+        "id": "gen-1792660835-LNhKmijG7uVtExuMH1iK",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 64,
+        "tokens_prompt": 16236,
+        "total_cost": 0.000208568
+      },
+      {
+        "created_at": "2026-10-22T09:20:48.642Z",
+        "id": "gen-1792660848-gl0pngonBzvVKxdmB1Py",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 54,
+        "tokens_prompt": 16229,
+        "total_cost": 0.00123993
+      },
+      {
+        "created_at": "2026-10-22T09:22:17.079Z",
+        "id": "gen-1792660937-MhkaY6oMu8FE4VGtk6mE",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:22:19.373Z",
+        "id": "gen-1792660939-ONhlSRJkO9QE8Dc9ZIbt",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 185,
+        "tokens_prompt": 24981,
+        "total_cost": 0.00189081
+      },
+      {
+        "created_at": "2026-10-22T09:27:47.014Z",
+        "id": "gen-1792661267-93GWqunlRakNUz66fGIa",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 29,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00182158
+      },
+      {
+        "created_at": "2026-10-22T09:28:03.587Z",
+        "id": "gen-1792661283-G5C6IY4xMkIGSOzf3xiS",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 53,
+        "tokens_prompt": 25320,
+        "total_cost": 0.00184218
+      },
+      {
+        "created_at": "2026-10-22T09:28:19.016Z",
+        "id": "gen-1792661299-Gfpw9xwkyMcwOu5nMDMu",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 17,
+        "tokens_prompt": 16336,
+        "total_cost": 0.00120182
+      },
+      {
+        "created_at": "2026-10-22T09:22:33.792Z",
+        "id": "gen-1792660953-DqXjF8v6ZjDmExaSaK7I",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 453,
+        "tokens_prompt": 24976,
+        "total_cost": 0.00217196
+      },
+      {
+        "created_at": "2026-10-22T09:22:48.537Z",
+        "id": "gen-1792660968-YCEHLIzUNPxqypnzCBRh",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 158,
+        "tokens_prompt": 24970,
+        "total_cost": 0.00187068
+      },
+      {
+        "created_at": "2026-10-22T09:26:17.019Z",
+        "id": "gen-1792661177-k2qLK5HADEKHQtK6OmD2",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 650,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00193502
+      },
+      {
+        "created_at": "2026-10-22T09:27:13.14Z",
+        "id": "gen-1792661233-aPP1CBg9PREGbeBHHBwk",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 257,
+        "tokens_prompt": 16236,
+        "total_cost": 0.000894878
+      },
+      {
+        "created_at": "2026-10-22T09:27:29.211Z",
+        "id": "gen-1792661249-GgfrWTG5bbogNaJEizWu",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 201,
+        "tokens_prompt": 16229,
+        "total_cost": 0.000847178
+      },
+      {
+        "created_at": "2026-10-22T09:28:31.65Z",
+        "id": "gen-1792661311-JyjYTI1gTzmoHEy7Za4N",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:28:33.532Z",
+        "id": "gen-1792661313-DuLgTtFOcg6kJLilZFxk",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 166,
+        "tokens_prompt": 24981,
+        "total_cost": 0.00188481
+      },
+      {
+        "created_at": "2026-10-22T09:33:33.723Z",
+        "id": "gen-1792661613-H2FWbZGUrn0GDKuh16ls",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 26,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00181908
+      },
+      {
+        "created_at": "2026-10-22T09:33:47.891Z",
+        "id": "gen-1792661627-XF4AhBnc8jrphWZYit92",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 69,
+        "tokens_prompt": 25320,
+        "total_cost": 0.00185118
+      },
+      {
+        "created_at": "2026-10-22T09:34:07.553Z",
+        "id": "gen-1792661647-7zsV6nfZs6Rmzlyeoxnn",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 17,
+        "tokens_prompt": 16337,
+        "total_cost": 0.00120196
+      },
+      {
+        "created_at": "2026-10-22T09:28:49.256Z",
+        "id": "gen-1792661329-1h7xPxXl6q9PIKgVFuJU",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 159,
+        "tokens_prompt": 24976,
+        "total_cost": 0.00187296
+      },
+      {
+        "created_at": "2026-10-22T09:29:04.977Z",
+        "id": "gen-1792661344-mo7wev6Nw3RKQtfHLtFw",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 278,
+        "tokens_prompt": 24970,
+        "total_cost": 0.000382122
+      },
+      {
+        "created_at": "2026-10-22T09:32:22.036Z",
+        "id": "gen-1792661542-r68xxkpStp8GASkjkXxr",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 692,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00186652
+      },
+      {
+        "created_at": "2026-10-22T09:32:57.821Z",
+        "id": "gen-1792661577-8SxgoQOP2dU5Uv9DumgF",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 276,
+        "tokens_prompt": 16236,
+        "total_cost": 0.00142438
+      },
+      {
+        "created_at": "2026-10-22T09:33:16.235Z",
+        "id": "gen-1792661596-vOSJN58AAKVibNzcEAGT",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 306,
+        "tokens_prompt": 16229,
+        "total_cost": 0.000918678
+      },
+      {
+        "created_at": "2026-10-22T09:34:20.436Z",
+        "id": "gen-1792661660-6N0JxSDNiDPljNllj502",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 29,
+        "total_cost": 0.00000401
+      },
+      {
+        "created_at": "2026-10-22T09:34:21.933Z",
+        "id": "gen-1792661661-LtYOaWuhVJCRBg4c4Iqb",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 130,
+        "tokens_prompt": 24981,
+        "total_cost": 0.00186281
+      },
+      {
+        "created_at": "2026-10-22T09:39:26.25Z",
+        "id": "gen-1792661966-52XwtTbSoPZj8SSwyfCH",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 29,
+        "tokens_prompt": 25261,
+        "total_cost": 0.00182158
+      },
+      {
+        "created_at": "2026-10-22T09:39:40.384Z",
+        "id": "gen-1792661980-fBeqtxzPGrR32Vu2W7G2",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 53,
+        "tokens_prompt": 25320,
+        "total_cost": 0.00184218
+      },
+      {
+        "created_at": "2026-10-22T09:39:58.558Z",
+        "id": "gen-1792661998-lE12DsIklfpWqBXlSecH",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 30,
+        "tokens_prompt": 16328,
+        "total_cost": 0.000707986
+      },
+      {
+        "created_at": "2026-10-22T09:34:34.852Z",
+        "id": "gen-1792661674-q9jva7aIFDow0RLzzIJf",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 287,
+        "tokens_prompt": 24976,
+        "total_cost": 0.00220696
+      },
+      {
+        "created_at": "2026-10-22T09:34:51.996Z",
+        "id": "gen-1792661691-y6u7GALVaAwNSYg5YH30",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 140,
+        "tokens_prompt": 24970,
+        "total_cost": 0.00186318
+      },
+      {
+        "created_at": "2026-10-22T09:38:24.895Z",
+        "id": "gen-1792661905-xQPjXLuJds3RUHqh7eod",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 647,
+        "tokens_prompt": 18352,
+        "total_cost": 0.00188002
+      },
+      {
+        "created_at": "2026-10-22T09:38:53.693Z",
+        "id": "gen-1792661933-aeUStfONX3AzSF5vF5Nq",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 290,
+        "tokens_prompt": 16236,
+        "total_cost": 0.00140938
+      },
+      {
+        "created_at": "2026-10-22T09:39:07.214Z",
+        "id": "gen-1792661947-poodaSNcvgtIdbSDKA5H",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 218,
+        "tokens_prompt": 16229,
+        "total_cost": 0.00137918
+      },
+      {
+        "created_at": "2026-10-22T09:41:34.241Z",
+        "id": "gen-1792662094-j24ZiAXp8QWOWUrHX9O8",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 18,
+        "total_cost": 0.00000176
+      },
+      {
+        "created_at": "2026-10-22T09:41:36.254Z",
+        "id": "gen-1792662096-f0TsVxgoWputfEZMVQaX",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 18,
+        "total_cost": 0.00000176
+      },
+      {
+        "created_at": "2026-10-22T09:41:38.083Z",
+        "id": "gen-1792662098-iYD0dBoIkM1AVWfIm2sR",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 18,
+        "total_cost": 0.00000176
+      },
+      {
+        "created_at": "2026-10-22T09:42:16.325Z",
+        "id": "gen-1792662136-JIKhq0gy5ze7W78AlJds",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 19,
+        "tokens_prompt": 18,
+        "total_cost": 0.00001365
+      },
+      {
+        "created_at": "2026-10-22T09:42:17.947Z",
+        "id": "gen-1792662137-zv5e0F7gNpptNlN2r5uC",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 19,
+        "tokens_prompt": 18,
+        "total_cost": 0.00001365
+      },
+      {
+        "created_at": "2026-10-22T09:42:19.594Z",
+        "id": "gen-1792662139-E2kRrT9cn3doCnlpspXs",
+        "model": "deepseek/deepseek-v4.1-flash-20261017",
+        "provider_name": "OpenInference",
+        "tokens_completion": 1,
+        "tokens_prompt": 18,
+        "total_cost": 0.00000176
+      }
+    ],
+    "note": "Completed generations only. A timed-out call without a generation id is excluded, so the figure is a floor, not a final invoice."
+  },
+  "actualOpenRouterBilledUsd": 0.080306,
+  "runFailures": [
+    "OpenRouter 1017 / auto / rep 1-3: create-plan timed_out at 90s (3 requests each), 5/6 dimensions.",
+    "DeepSeek Direct / complex / rep 1-2: 5/9 checks failed; authorized create produced 0 artifacts.",
+    "OpenRouter 1017 / complex / rep 1-2: 5/9 checks failed; authorized create produced 0 artifacts."
+  ],
+  "exploratoryNote": "An earlier Direct exploratory batch (same harness, before the final 3-rep set) produced 2/6 create-plan empty_response failures; the final 3-rep set was 6/6. Direct document-create reliability is therefore good but not perfect.",
+  "summary": {
+    "generatedAt": "2026-10-22T10:12:21.621Z",
+    "installedApp": {
+      "version": "3.79.31",
+      "sha256": "09164DE763686939D3A8D07867DC0DED97C779DBBEF1264EFF1875CAFCBF9973"
+    },
+    "arms": {
+      "deepseekDirect": {
+        "requests": 102,
+        "inputTokens": 2352835,
+        "outputTokens": 32041,
+        "sixDimRuns": 6,
+        "sixDimPasses": 6,
+        "complexRuns": 2,
+        "complexPasses": 0,
+        "ttftMedianMs": 984,
+        "caseMedianMs": 1786,
+        "requestMedianMs": 1739,
+        "estimatedCostUsd": 0.620919,
+        "actualBilledUsd": null,
+        "costPerSuccessfulSixDimRunUsd": 0.082923
+      },
+      "openRouter1017": {
+        "requests": 101,
+        "inputTokens": 2090676,
+        "outputTokens": 65970,
+        "sixDimRuns": 6,
+        "sixDimPasses": 3,
+        "complexRuns": 2,
+        "complexPasses": 0,
+        "ttftMedianMs": 1728,
+        "caseMedianMs": 15695,
+        "requestMedianMs": 14453,
+        "estimatedCostUsd": 0.626238,
+        "actualBilledFloorUsd": 0.080306,
+        "costPerSuccessfulSixDimRunUsd": 0.182037,
+        "upstreamProvider": "OpenInference",
+        "costPerSuccessfulSixDimRunActualUsdFloor": 0.0268
+      }
+    },
+    "scenarios": {
+      "none": {
+        "direct": {
+          "pass": "3/3",
+          "requests": 40,
+          "input": 774947,
+          "output": 12416,
+          "ttftMedianMs": 942,
+          "wallMedianMs": 42885,
+          "caseMedianMs": 1751,
+          "caseP95Ms": 30911,
+          "costEstimateUsd": 0.247383,
+          "costPerSuccessUsd": 0.082461
+        },
+        "openrouter": {
+          "pass": "3/3",
+          "requests": 42,
+          "input": 811018,
+          "output": 19046,
+          "ttftMedianMs": 1819,
+          "wallMedianMs": 322410,
+          "caseMedianMs": 15726,
+          "caseP95Ms": 253287,
+          "costEstimateUsd": 0.266161,
+          "actualBilledUsd": 0.037589,
+          "costPerSuccessActualUsd": 0.01253
+        }
+      },
+      "auto": {
+        "direct": {
+          "pass": "3/3",
+          "requests": 40,
+          "input": 773701,
+          "output": 15037,
+          "ttftMedianMs": 1043,
+          "wallMedianMs": 45872,
+          "caseMedianMs": 1774,
+          "caseP95Ms": 41134,
+          "costEstimateUsd": 0.250155,
+          "costPerSuccessUsd": 0.083385
+        },
+        "openrouter": {
+          "pass": "0/3",
+          "requests": 40,
+          "input": 765215,
+          "output": 41987,
+          "ttftMedianMs": 1636,
+          "wallMedianMs": 348871,
+          "caseMedianMs": 15729,
+          "caseP95Ms": 90012,
+          "costEstimateUsd": 0.279949,
+          "actualBilledUsd": 0.042683,
+          "costPerSuccessActualUsd": null,
+          "failures": "3x create-plan timed_out at 90s"
+        }
+      },
+      "complex": {
+        "direct": {
+          "pass": "0/2",
+          "requests": 16,
+          "input": 804187,
+          "output": 4588,
+          "wallMedianMs": 39201,
+          "costEstimateUsd": 0.123381,
+          "costPerSuccessUsd": null
+        },
+        "openrouter": {
+          "pass": "0/2",
+          "requests": 13,
+          "input": 514443,
+          "output": 4937,
+          "wallMedianMs": 159187,
+          "costEstimateUsd": 0.080128,
+          "costPerSuccessUsd": null
+        }
+      }
+    },
+    "caps": {
+      "maxRequests": 260,
+      "maxSpendUsd": 3,
+      "actualRequests": 203,
+      "estimatedUpperBoundUsd": 1.247157,
+      "actualOpenRouterBilledFloorUsd": 0.080306
+    }
+  },
+  "isolatedDbDeleted": true
+}

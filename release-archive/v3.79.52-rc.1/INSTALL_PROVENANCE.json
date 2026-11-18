@@ -1,0 +1,55 @@
+{
+  "version": "3.79.52-rc.1",
+  "installedAt": "2026-11-12",
+  "installMode": "currentUser (per-user, no elevation)",
+  "installerExitCode": 0,
+  "installer": {
+    "file": "Gunnars Notebook_3.79.52-rc.1_x64-setup.exe",
+    "bytes": 44460945,
+    "sha256": "C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499",
+    "signed": false
+  },
+  "installedExecutable": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+    "bytes": 29138799,
+    "sha256": "11935FAD0E5B9C3B63EF300F5502EF772F6682FAA42F4A5DA9AA406040B291AE",
+    "standaloneSha256": "0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B",
+    "nsisMarkerBytes": [20820485, 20820486, 20820487],
+    "fileVersion": "3.79.52-rc.1",
+    "productVersion": "3.79.52-rc.1"
+  },
+  "packagedWorker": {
+    "path": "resources/file-tools/file-tools.exe",
+    "bytes": 8686344,
+    "sha256": "3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE",
+    "filesInstalled": 941,
+    "selfTest": "ALL FILE WORKER SELF-TESTS PASSED"
+  },
+  "backup": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.52-rc.1-20261112-192517",
+    "verified": true,
+    "files": 3543,
+    "bytes": 2218204825,
+    "databaseSha256": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "vacuumDatabaseSha256": "C45C028ED101B82E9FD6889AF33F9718793F42451893021B3517A4012DADC1BA",
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+  },
+  "production": {
+    "databaseSha256Before": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "databaseSha256After": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "schemaVersion": 45,
+    "communications": 194,
+    "historicalCommunications20261111": 57,
+    "proposals": 17,
+    "testProposalsImported": 0
+  },
+  "acceptance": {
+    "launchSmoke": "8/8",
+    "selectiveReview": "42/42",
+    "liveEmailWorkflow": "34/34",
+    "report": "docs/acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md"
+  },
+  "ownerHandoff": "OPEN — the owner tests the live G9 workflow through the desktop shortcut; no production proposal was approved or applied.",
+  "pushed": false,
+  "committed": false
+}

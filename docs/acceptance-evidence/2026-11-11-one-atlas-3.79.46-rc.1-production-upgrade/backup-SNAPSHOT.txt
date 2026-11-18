@@ -1,0 +1,66 @@
+﻿ONE ATLAS - PRE-INSTALL SNAPSHOT (3.79.46-rc.1 owner UAT)
+============================================================
+Created (UTC): 2026-11-11T16:15Z
+Backup root: C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.46-rc.1-20261111-161442
+Private location. Contains user data, documents, photos, conversation history and
+provider credential ciphertext. Never upload, share or print credential values.
+
+TARGET RELEASE (verified, NOT yet executed)
+-----------------------------------------
+Installer: release-archive/v3.79.46-rc.1/Gunnars Notebook_3.79.46-rc.1_x64-setup.exe
+  bytes: 44,449,592
+  SHA-256: D0F1A9F72236BA83A0AE645F4BF105C8180F7B3E3B50309DD87F7488ECA5B278
+  FileVersion/ProductVersion: 3.79.46-rc.1
+  Signature: NotSigned
+  Source commit: a8c9a3457fd76e4382999ce959565b3b10ecb5e2 (tree 0fe9eae4)
+Standalone: gunnars-notebook-3.79.46-rc.1.exe 29,100,246 bytes
+  SHA-256: 5D52DC28EA3E50ECDB278CB38C0B5A69BA4E08BEDE335FD6AD415AC1EABC086C
+Packaged worker: resources/file-tools/file-tools.exe 8,686,344 bytes
+  SHA-256: 3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE
+
+CURRENT INSTALLED BASELINE (3.79.44-rc.1)
+-----------------------------------------
+C:\Users\goe\AppData\Local\Gunnars Notebook\gunnars-notebook.exe
+  FileVersion: 3.79.44-rc.1
+  bytes: 29,061,730
+  SHA-256: 5DE3750DDD6051C0DFCA73A7EF4BE71C05E73E499D55B1CFB26488BB9023597C
+  HKCU uninstall DisplayVersion: 3.79.44-rc.1
+  Rollback installer copied: installers/Gunnars Notebook_3.79.44-rc.1_x64-setup.exe
+
+COLD DATABASE SNAPSHOT (application closed; no gunnars-notebook process)
+---------------------------------------------------------------------
+cold-data/database/gunnars.db
+  bytes: 68132864
+  SHA-256: 31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69
+  PRAGMA user_version: 45
+  PRAGMA schema_version: 297
+  integrity_check: ok
+  foreign_key_check: 0 violations
+  tables: 82
+  WAL/SHM preserved beside it
+Consistent single-file copy: cold-data/database/gunnars-vacuum.db
+  SHA-256: 17B7B69CF1F329C1E5EEA73FC120DA27BFF88D4D2A3E480DC0FC4E5E1283DC3A; integrity ok; FK 0
+
+MANAGED DATA (hash-verified against the live root: 0 mismatches)
+-----------------------------------------------------------------
+cold-data/library (328 files), source_assets (45), photos (1),
+task_attachments (4), telegram_downloads (0), salt (1)
+Salt: .encryption_salt 32 bytes SHA-256 8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA
+
+EXTERNAL SOURCES
+----------------
+Referenced original paths: 151; existing/copied: 135; missing at backup time: 16
+Linked attached folder: Menningarhus i Skagafirdi (139 files) copied to external-folders/
+Missing paths are recorded in EXTERNAL-SOURCES-MANIFEST.json (known missing-file status).
+
+COUNTS
+------
+projects=2 tasks=100 notes=39 rfis=36
+change_orders=12 risks=15 meetings=8
+documents=159 assets=145 chunks=621
+conversations=15 communications=137 artifacts=0
+
+INTEGRITY EVIDENCE
+------------------
+VERIFICATION.json, PRE-EXPORT-STATE.json, EXTERNAL-SOURCES-MANIFEST.json,
+ATTACHED-FOLDERS-MANIFEST.json, per-tree SHA256SUMS-*.txt

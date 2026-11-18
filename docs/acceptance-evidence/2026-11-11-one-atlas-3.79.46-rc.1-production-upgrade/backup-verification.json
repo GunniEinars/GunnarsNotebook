@@ -1,0 +1,125 @@
+{
+    "generatedAt":  "2026-11-11T16:15:25.0692233Z",
+    "backupRoot":  "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.46-rc.1-20261111-161442",
+    "liveDb":  {
+                   "path":  "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+                   "bytes":  68132864,
+                   "sha256":  "31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69",
+                   "userVersion":  45,
+                   "schemaVersion":  297,
+                   "integrity":  "ok",
+                   "foreignKeyViolations":  0,
+                   "tables":  82,
+                   "counts":  {
+                                  "projects":  2,
+                                  "tasks":  100,
+                                  "notes":  39,
+                                  "rfis":  36,
+                                  "change_orders":  12,
+                                  "project_risks":  15,
+                                  "project_submittals":  0,
+                                  "transmittals":  4,
+                                  "coordination_milestones":  14,
+                                  "coordination_interfaces":  0,
+                                  "meeting_minutes":  8,
+                                  "meeting_intelligence":  1,
+                                  "project_contacts":  21,
+                                  "knowledge_bases":  6,
+                                  "knowledge_base_documents":  159,
+                                  "assets":  145,
+                                  "chunks":  621,
+                                  "chunk_embeddings":  621,
+                                  "chunk_questions":  3042,
+                                  "ingest_jobs":  145,
+                                  "events":  11,
+                                  "artifacts":  0,
+                                  "artifact_revisions":  0,
+                                  "artifact_publications":  0,
+                                  "ai_conversations":  15,
+                                  "communications":  137,
+                                  "entity_links":  5,
+                                  "atlas_action_proposals":  17,
+                                  "scheduled_intents":  0,
+                                  "email_intel":  19,
+                                  "app_state":  11,
+                                  "settings":  1,
+                                  "ai_operations_log":  0,
+                                  "cost_estimates":  0,
+                                  "site_photos":  0,
+                                  "project_memory_assertions":  0,
+                                  "assistant_open_loops":  7,
+                                  "assistant_alias":  0,
+                                  "agent_action_log":  578
+                              },
+                   "settings":  {
+                                    "ai_provider":  "openrouter",
+                                    "cloud_provider":  "deepseek",
+                                    "deepseek_model":  "deepseek-flash",
+                                    "gemini_model":  "gemini-3.1-flash-lite",
+                                    "open_router_model":  "google/gemini-3.1-flash-lite",
+                                    "foreground_model":  "qwen3.5:4b",
+                                    "language":  "auto",
+                                    "theme":  "dark"
+                                },
+                   "credentialPresence":  {
+                                              "deepseek_api_key":  true,
+                                              "gemini_api_key":  true,
+                                              "open_router_api_key":  true
+                                          }
+               },
+    "coldDb":  {
+                   "sha256":  "31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69",
+                   "bytes":  68132864,
+                   "integrity":  "ok",
+                   "foreignKeyViolations":  0,
+                   "userVersion":  45,
+                   "schemaVersion":  297
+               },
+    "vacuumDb":  {
+                     "sha256":  "17B7B69CF1F329C1E5EEA73FC120DA27BFF88D4D2A3E480DC0FC4E5E1283DC3A",
+                     "bytes":  67362816,
+                     "integrity":  "ok",
+                     "foreignKeyViolations":  0
+                 },
+    "salt":  {
+                 "liveSha256":  "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+                 "copySha256":  "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+                 "bytes":  32
+             },
+    "managedTreesMismatches":  [
+
+                               ],
+    "externalSources":  {
+                            "total":  151,
+                            "existing":  135,
+                            "missing":  16
+                        },
+    "attachedFolders":  [
+                            {
+                                "projectId":  "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+                                "projectName":  "Menningarhús í Skagafirði",
+                                "path":  "C:\\Users\\goe\\OneDrive - Verkis hf\\Documents\\M-Húsið",
+                                "copied":  true,
+                                "files":  139,
+                                "bytes":  193522525,
+                                "note":  null
+                            }
+                        ],
+    "installers":  [
+                       {
+                           "name":  "Gunnars Notebook_3.79.41-rc.1_x64-setup.exe",
+                           "bytes":  9960021,
+                           "sha256":  "6997817CEAB72057BAE494B4C450C324679F1F96E6A9DEC4072AD1BEEAFC39DA"
+                       },
+                       {
+                           "name":  "Gunnars Notebook_3.79.42-rc.1_x64-setup.exe",
+                           "bytes":  10005754,
+                           "sha256":  "D2A97D4F4002807A881ED13CB07F7B399385EFC255010747EEEFC16966937F5A"
+                       },
+                       {
+                           "name":  "Gunnars Notebook_3.79.44-rc.1_x64-setup.exe",
+                           "bytes":  44401883,
+                           "sha256":  "405EF7AE705DE35C1774F856B9F774BEF33F228038C2EE39933C4810385B631C"
+                       }
+                   ]
+}

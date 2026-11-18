@@ -1,0 +1,267 @@
+{
+  "startedAt": "2026-10-25T23:12:42.717Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_closeout_38156_1792969962717",
+  "projectName": "B2 Native Project",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\"}"
+    },
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "6113ad36-5d39-4d72-b413-95b07dee14e7"
+    },
+    {
+      "name": "decoy project created",
+      "ok": true,
+      "detail": "e67b794a-5645-41db-a0e1-f09f70af7ba1"
+    },
+    {
+      "name": "synthetic registers seeded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Stop settles the surface (bounded, no restart)",
+      "ok": true,
+      "detail": "27ms"
+    },
+    {
+      "name": "cancelled turn leaves no fabricated completion",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cancelled turn does not advance the bookmark",
+      "ok": true,
+      "detail": "{\"before\":null,\"after\":null}"
+    },
+    {
+      "name": "next local request dispatched after cancellation",
+      "ok": true,
+      "detail": "new llama tasks 0, 4, 8"
+    },
+    {
+      "name": "next local request produced a non-empty answer",
+      "ok": true,
+      "detail": "192933ms · 15 chars"
+    },
+    {
+      "name": "is-status: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1507ms · local=0 cloud=0"
+    },
+    {
+      "name": "en-status: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1480ms · local=0 cloud=0"
+    },
+    {
+      "name": "overdue: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1504ms · local=0 cloud=0"
+    },
+    {
+      "name": "blocking: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1473ms · local=0 cloud=0"
+    },
+    {
+      "name": "rfis: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1475ms · local=0 cloud=0"
+    },
+    {
+      "name": "changed: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1489ms · local=0 cloud=0"
+    },
+    {
+      "name": "priority: deterministic overview, tool executed, no model call",
+      "ok": true,
+      "detail": "1490ms · local=0 cloud=0"
+    },
+    {
+      "name": "answer names the project",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "answer does NOT name the decoy project",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "answer does NOT invent a completion percentage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "answer does NOT call the owned meeting action unassigned",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "overdue answer marks the task overdue and does not invert the duration",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no unsupported \"unassigned\" ownership claim",
+      "ok": true,
+      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is "
+    },
+    {
+      "name": "bookmark advanced for the delivered overview",
+      "ok": true,
+      "detail": "{\"at\":1792969969524,\"id\":\"70994aaa-e057-49ae-9dd9-729ead6cca0c\"}"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    },
+    {
+      "name": "no cloud provider was used",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "turns": [
+    {
+      "id": "is-status",
+      "text": "Hvað er staðan á verkefninu B2 Native?",
+      "elapsedMs": 1507,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "en-status",
+      "text": "What is the project status?",
+      "elapsedMs": 1480,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "overdue",
+      "text": "What is overdue?",
+      "elapsedMs": 1504,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "blocking",
+      "text": "What is blocking progress?",
+      "elapsedMs": 1473,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "rfis",
+      "text": "Which RFIs need attention?",
+      "elapsedMs": 1475,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "changed",
+      "text": "What changed since the previous review?",
+      "elapsedMs": 1489,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    },
+    {
+      "id": "priority",
+      "text": "What should I prioritize next?",
+      "elapsedMs": 1490,
+      "toolText": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: 6113ad36-5d39-4d72-b413-95b07dee14e7)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 3 tasks — 3 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 0 open, 0 delivered, 1 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [complete] — 1 deliverable (0 delivered, 1 approved, 0 open); no due date\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 22.10.2026 — OVERDUE (ID: 318db753-196f-48ca-995b-5a91e605f",
+      "calls": []
+    }
+  ],
+  "modelRequests": [],
+  "before": null,
+  "after": {
+    "projects": 2,
+    "tasks": 4,
+    "rfis": 1,
+    "deliverables": 1,
+    "meeting_minutes": 1,
+    "app_state": 4,
+    "ai_conversations": 1,
+    "ai_model_performance": 3
+  },
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [],
+  "stopControlTitle": "Stop generation",
+  "cancel": {
+    "taskIdsBefore": [],
+    "taskIdsAfter": [
+      0,
+      4,
+      8
+    ],
+    "settleMs": 27,
+    "cancelledAnswer": "",
+    "nextAnswer": "Sjórinn er blá.",
+    "nextElapsedMs": 192933
+  },
+  "bookmarkFinal": "{\"projects\":{\"6113ad36-5d39-4d72-b413-95b07dee14e7\":{\"at\":1792969969524,\"id\":\"70994aaa-e057-49ae-9dd9-729ead6cca0c\"}}}",
+  "llamaLogTail": "0.00.051.886 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)\r\n0.00.052.579 W srv  llama_server: -----------------\r\n0.00.052.582 W srv  llama_server: CORS is set to allow all origins ('*') and no API key is set\r\n0.00.052.584 W srv  llama_server: this can be a security risk (cross-origin attacks)\r\n0.00.052.585 W srv  llama_server: more info: https://github.com/ggml-org/llama.cpp/pull/25655\r\n0.00.052.585 W srv  llama_server: -----------------\r\n0.00.067.771 I srv    load_model: loading model 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf'\r\n0.03.701.855 I cmn          init: llama threadpool init, n_threads = 8\r\n0.04.873.450 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 16384, kv_unified = 'false'\r\n0.04.886.743 I srv  llama_server: model loaded\r\n0.04.886.754 I srv  llama_server: listening on http://127.0.0.1:8080\r\n0.04.886.756 W srv  llama_server: NOTICE: server default port will be changed to :9931 in a future release\r\n0.04.886.757 W srv  llama_server:         ref: https://github.com/ggml-org/llama.cpp/pull/26508\r\n0.06.076.185 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = -1\r\n0.06.076.321 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0\r\n0.06.720.635 I slot print_timing: id  0 | task 0 | prompt eval time =     644.25 ms /    14 tokens (   46.02 ms per token,    21.73 tokens per second)\r\n0.06.720.645 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)\r\n0.06.720.647 I slot print_timing: id  0 | task 0 |       total time =     644.25 ms /    15 tokens\r\n0.06.720.648 I slot print_timing: id  0 | task 0 |    graphs reused =          1\r\n0.06.720.693 I slot      release: id  0 | task 0 | stop processing: n_tokens = 14, truncated = 0\r\n0.09.367.281 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 6673283\r\n0.09.397.493 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0\r\n0.10.859.735 W srv          stop: cancel task, id_task = 4\r\n0.28.668.519 I slot      release: id  0 | task 4 | stop processing: n_tokens = 512, truncated = 0\r\n0.28.668.548 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 28620985\r\n0.28.695.094 I slot launch_slot_: id  0 | task 8 | processing task, is_child = 0\r\n0.44.307.029 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =    512, progress = 0.18, t =  15.61 s / 32.80 tokens per second\r\n0.59.863.800 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   1024, progress = 0.27, t =  31.17 s / 32.85 tokens per second\r\n1.15.597.595 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   1536, progress = 0.36, t =  46.90 s / 32.75 tokens per second\r\n1.31.852.354 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   2048, progress = 0.45, t =  63.16 s / 32.43 tokens per second\r\n1.49.775.772 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   2560, progress = 0.54, t =  81.08 s / 31.57 tokens per second\r\n2.07.895.515 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   3072, progress = 0.63, t =  99.20 s / 30.97 tokens per second\r\n2.24.865.519 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   3584, progress = 0.72, t = 116.17 s / 30.85 tokens per second\r\n2.41.552.295 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   4096, progress = 0.81, t = 132.86 s / 30.83 tokens per second\r\n2.59.263.737 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   4608, progress = 0.90, t = 150.57 s / 30.60 tokens per second\r\n3.09.691.104 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   4888, progress = 0.95, t = 160.99 s / 30.36 tokens per second\r\n3.18.638.840 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   5099, progress = 0.99, t = 169.94 s / 30.00 tokens per second\r\n3.20.231.691 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   5120, progress = 1.00, t = 171.54 s / 29.85 tokens per second\r\n3.22.041.207 I slot print_timing: id  0 | task 8 | prompt processing, n_tokens =   5144, progress = 1.00, t = 173.35 s / 29.67 tokens per second\r\n3.23.926.746 I slot print_timing: id  0 | task 8 | prompt eval time =  173776.93 ms /  5148 tokens (   33.76 ms per token,    29.62 tokens per second)\r\n3.23.926.752 I slot print_timing: id  0 | task 8 |        eval time =    1453.59 ms /     9 tokens (  181.70 ms per token,     5.50 tokens per second)\r\n3.23.926.754 I slot print_timing: id  0 | task 8 |       total time =  175230.53 ms /  5157 tokens\r\n3.23.926.755 I slot print_timing: id  0 | task 8 |    graphs reused =          8\r\n3.23.927.297 I slot      release: id  0 | task 8 | stop processing: n_tokens = 5668, truncated = 0\r\n",
+  "appLogTail": "[2026-10-25 23:12:47] === Gunnars Notebook Starting ===\n[2026-10-25 23:12:47] Version: 3.79.37\n[2026-10-25 23:12:47] App identifier: com.gunnar.notebook\n[2026-10-25 23:12:47] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\"\n[2026-10-25 23:12:47] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\"\n[2026-10-25 23:12:48] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\"\n[2026-10-25 23:12:48] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\\\\database\\\\gunnars.db\"\n[2026-10-25 23:12:48] [Tauri] Checking Ollama status...\n[2026-10-25 23:12:48] [Tauri] Ollama is running and ready\n[2026-10-25 23:12:48] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-25 23:12:48] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-25 23:12:48] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-25 23:12:48] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_closeout_38156_1792969962717\"\n[2026-10-25 23:12:48] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-25 23:12:48] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-25 23:12:48] [Tauri] Ingest worker started for background processing\n[2026-10-25 23:12:48] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-25 23:12:48] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-25T23:16:29.794Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS",
+  "binary": {
+    "path": "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe",
+    "bytes": 27659787,
+    "sha256": "1D0F9AA3D068F8D58B9A3C999397F5B08916531F0AD912A35EE55049357554A9"
+  }
+}

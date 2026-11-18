@@ -1,0 +1,33 @@
+{
+  "purpose": "Explain the only database differences caused by the authorized in-app backup export.",
+  "preExportDatabase": {
+    "file": "cold-data/database/gunnars-pre-export.db",
+    "sha256": "BC9911EA0B9C332D327DB3B046F7E4BC080E98796497A6A1DD4C17356EB93F9B",
+    "rowsByTable": "captured before the installed 3.79.42 app was launched for the export"
+  },
+  "postExportDatabase": {
+    "file": "cold-data/database/gunnars.db",
+    "sha256": "99154D319F6918CCE5B159737762079EEFF5C0CDB90A3CA7EB8E49568E38E77A",
+    "rowsByTable": "captured after the app was closed cleanly"
+  },
+  "changedTables": [
+    {
+      "table": "ai_model_performance",
+      "preRows": 4414,
+      "postRows": 4416,
+      "classification": "runtime AI telemetry (startup provider health probe and backup action); not project/register/document data"
+    },
+    {
+      "table": "app_state",
+      "preRows": 11,
+      "postRows": 11,
+      "classification": "the app's own record of the authorized backup (backup.lastRunAt / backup.lastPath); same row count, changed values"
+    }
+  ],
+  "projectRecordTablesChanged": 0,
+  "businessTablesChanged": 0,
+  "settingsChanged": false,
+  "credentialPresenceChanged": false,
+  "schemaChanged": false,
+  "note": "A per-table logical row-content comparison of all 81 tables found only these two tables changed. No project, task, note, RFI, change order, risk, meeting, document, asset, chunk, conversation, Work Product or register row changed."
+}

@@ -1,0 +1,811 @@
+{
+  "user_version": 42,
+  "integrity": "ok",
+  "table_count": 82,
+  "tables": [
+    "agent_action_log",
+    "agent_approvals",
+    "agent_feedback",
+    "agent_questions",
+    "ai_contexts",
+    "ai_conversations",
+    "ai_insights",
+    "ai_model_performance",
+    "ai_operations_log",
+    "ai_telemetry",
+    "app_state",
+    "artifact_publications",
+    "artifact_revisions",
+    "artifacts",
+    "asset_text",
+    "asset_vision",
+    "asset_vision_revisions",
+    "assets",
+    "assistant_alias",
+    "assistant_open_loops",
+    "atlas_action_proposals",
+    "atlas_activity",
+    "atlas_memory",
+    "available_models",
+    "change_orders",
+    "chunk_embeddings",
+    "chunk_questions",
+    "chunks",
+    "communications",
+    "coordination_interfaces",
+    "coordination_milestones",
+    "coordination_readiness",
+    "cost_analytics",
+    "cost_estimates",
+    "deliverable_documents",
+    "deliverable_notes",
+    "deliverable_tasks",
+    "discipline_monthly_actuals",
+    "discipline_monthly_plan",
+    "doc_notes",
+    "document_embeddings",
+    "email_intel",
+    "entity_links",
+    "estimate_templates",
+    "events",
+    "finance_row_notes",
+    "ingest_jobs",
+    "jobs",
+    "knowledge_base_documents",
+    "knowledge_bases",
+    "meeting_intelligence",
+    "meeting_minutes",
+    "model_health_cache",
+    "notes",
+    "performance_metrics",
+    "procurement_bidders",
+    "procurement_packages",
+    "project_briefs",
+    "project_contacts",
+    "project_deliverables",
+    "project_disciplines",
+    "project_finance_rows",
+    "project_health_history",
+    "project_knowledge_bases",
+    "project_memory_assertions",
+    "project_risks",
+    "project_submittals",
+    "project_templates",
+    "projects",
+    "question_embeddings",
+    "ref_trees",
+    "rfis",
+    "scaffold_sessions",
+    "scheduled_intents",
+    "settings",
+    "site_photos",
+    "sqlite_sequence",
+    "tasks",
+    "time_entries",
+    "transmittals",
+    "user_preferences",
+    "workflow_rules"
+  ],
+  "counts": {
+    "agent_action_log": 578,
+    "agent_approvals": 0,
+    "agent_feedback": 2,
+    "agent_questions": 32,
+    "ai_contexts": 0,
+    "ai_conversations": 13,
+    "ai_insights": 0,
+    "ai_model_performance": 4329,
+    "ai_operations_log": 0,
+    "ai_telemetry": 216,
+    "app_state": 9,
+    "artifact_publications": 0,
+    "artifact_revisions": 0,
+    "artifacts": 0,
+    "asset_text": 96,
+    "asset_vision": 47,
+    "asset_vision_revisions": 47,
+    "assets": 110,
+    "assistant_alias": 0,
+    "assistant_open_loops": 7,
+    "atlas_action_proposals": 17,
+    "atlas_activity": 71,
+    "atlas_memory": 3,
+    "available_models": 0,
+    "change_orders": 12,
+    "chunk_embeddings": 371,
+    "chunk_questions": 1839,
+    "chunks": 371,
+    "communications": 137,
+    "coordination_interfaces": 0,
+    "coordination_milestones": 14,
+    "coordination_readiness": 0,
+    "cost_analytics": 0,
+    "cost_estimates": 0,
+    "deliverable_documents": 0,
+    "deliverable_notes": 0,
+    "deliverable_tasks": 0,
+    "discipline_monthly_actuals": 0,
+    "discipline_monthly_plan": 0,
+    "doc_notes": 0,
+    "document_embeddings": 3383,
+    "email_intel": 19,
+    "entity_links": 5,
+    "estimate_templates": 0,
+    "events": 11,
+    "finance_row_notes": 0,
+    "ingest_jobs": 110,
+    "jobs": 0,
+    "knowledge_base_documents": 124,
+    "knowledge_bases": 6,
+    "meeting_intelligence": 1,
+    "meeting_minutes": 8,
+    "model_health_cache": 0,
+    "notes": 39,
+    "performance_metrics": 0,
+    "procurement_bidders": 0,
+    "procurement_packages": 0,
+    "project_briefs": 2,
+    "project_contacts": 21,
+    "project_deliverables": 0,
+    "project_disciplines": 0,
+    "project_finance_rows": 0,
+    "project_health_history": 0,
+    "project_knowledge_bases": 7,
+    "project_memory_assertions": 0,
+    "project_risks": 15,
+    "project_submittals": 0,
+    "project_templates": 0,
+    "projects": 2,
+    "question_embeddings": 1839,
+    "ref_trees": 0,
+    "rfis": 36,
+    "scaffold_sessions": 2,
+    "scheduled_intents": 0,
+    "settings": 1,
+    "site_photos": 0,
+    "sqlite_sequence": 2,
+    "tasks": 100,
+    "time_entries": 0,
+    "transmittals": 4,
+    "user_preferences": 1,
+    "workflow_rules": 0
+  },
+  "hashes": {
+    "projects": "22635eed03ff550f3f368d95d7c3f0196a519fa10f97b96a32ad88fc3c51dc3e",
+    "tasks": "2489070afdd5357050329f5c608bb6a36924e38414b9ae7af2d46602c9c998a6",
+    "meeting_minutes": "de372fe21dafe327f4ab4d18e58874054f74f161e611ec9a88327dbf95787879",
+    "scheduled_intents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "ai_conversations": "8bcd6c2f166bb7eb79fe448215e6577ceeee68bf1c4d3a6f1cfdf70a5589c490",
+    "atlas_action_proposals": "5e2bb437feaca3f67eaec2d540d869bd010ddc7513cb659ae683dbd926f9072b",
+    "events": "d2ecfebd1f2dfadc3a6b428d9939cf9e03f9ffd823fe8ce0adf1659b8f02c39f",
+    "entity_links": "11cca9f25ba4d0c20e977b2b9acf2e0250e55ebb6ce5ecff9ac3176e3a59bb9f",
+    "rfis": {
+      "error": "missing columns",
+      "missing": [
+        "rfi_no",
+        "response_due"
+      ]
+    },
+    "project_risks": "7bbb7bf4d66396c2cb11ab1b747b65d76c09d991392ce33668e5778a1a0a4ef4",
+    "change_orders": {
+      "error": "missing columns",
+      "missing": [
+        "subject"
+      ]
+    },
+    "communications": {
+      "error": "missing columns",
+      "missing": [
+        "body",
+        "analysis_status"
+      ]
+    },
+    "project_contacts": "0bf8ac5f12c55c556fe988b64489e7a36525b3dcae65a12688fe128d6f01b282",
+    "deliverables": "MISSING",
+    "notes": "ede0d04958f2ab350d41270ba3386887fc291c715a80a40849a9bae19d50269a"
+  },
+  "columns": {
+    "atlas_action_proposals": [
+      "id",
+      "project_id",
+      "commitment_id",
+      "mission_kind",
+      "source_activity_id",
+      "action_type",
+      "tool_name",
+      "tool_args",
+      "reason",
+      "target_type",
+      "target_id",
+      "status",
+      "dedupe_key",
+      "created_at",
+      "approved_at",
+      "applied_at",
+      "failed_at",
+      "failure_reason",
+      "source_kind",
+      "source_communication_id",
+      "evidence_text"
+    ],
+    "tasks": [
+      "id",
+      "project_id",
+      "title",
+      "description",
+      "status",
+      "priority",
+      "assignee",
+      "estimated_hours",
+      "actual_hours",
+      "dependencies",
+      "tags",
+      "due_date",
+      "start_date",
+      "kanban_column",
+      "sort_order",
+      "completed_at",
+      "created_at",
+      "updated_at",
+      "metadata"
+    ],
+    "events": [
+      "id",
+      "project_id",
+      "task_id",
+      "title",
+      "description",
+      "type",
+      "start_date",
+      "end_date",
+      "start_time",
+      "end_time",
+      "all_day",
+      "recurrence",
+      "attendees",
+      "location",
+      "color",
+      "created_at",
+      "updated_at",
+      "outlook_entry_id"
+    ]
+  },
+  "indexes": {
+    "idx_aal_project": {
+      "table": "agent_action_log",
+      "sql": "CREATE INDEX idx_aal_project ON agent_action_log(project_id)"
+    },
+    "idx_aal_timestamp": {
+      "table": "agent_action_log",
+      "sql": "CREATE INDEX idx_aal_timestamp ON agent_action_log(timestamp)"
+    },
+    "idx_activity_attention": {
+      "table": "atlas_activity",
+      "sql": "CREATE INDEX idx_activity_attention ON atlas_activity(requires_attention, resolved_at)"
+    },
+    "idx_activity_created": {
+      "table": "atlas_activity",
+      "sql": "CREATE INDEX idx_activity_created ON atlas_activity(created_at)"
+    },
+    "idx_activity_dedupe": {
+      "table": "atlas_activity",
+      "sql": "CREATE UNIQUE INDEX idx_activity_dedupe ON atlas_activity(dedupe_key)"
+    },
+    "idx_activity_project": {
+      "table": "atlas_activity",
+      "sql": "CREATE INDEX idx_activity_project ON atlas_activity(project_id, created_at)"
+    },
+    "idx_activity_source": {
+      "table": "atlas_activity",
+      "sql": "CREATE INDEX idx_activity_source ON atlas_activity(source_id)"
+    },
+    "idx_agent_approvals_project": {
+      "table": "agent_approvals",
+      "sql": "CREATE INDEX idx_agent_approvals_project ON agent_approvals(project_id)"
+    },
+    "idx_agent_approvals_ts": {
+      "table": "agent_approvals",
+      "sql": "CREATE INDEX idx_agent_approvals_ts ON agent_approvals(requested_at)"
+    },
+    "idx_ai_contexts_project": {
+      "table": "ai_contexts",
+      "sql": "CREATE INDEX idx_ai_contexts_project ON ai_contexts(project_id)"
+    },
+    "idx_ai_conv_project": {
+      "table": "ai_conversations",
+      "sql": "CREATE INDEX idx_ai_conv_project ON ai_conversations(project_id)"
+    },
+    "idx_ai_insights_created": {
+      "table": "ai_insights",
+      "sql": "CREATE INDEX idx_ai_insights_created ON ai_insights(created_at DESC)"
+    },
+    "idx_ai_insights_estimate": {
+      "table": "ai_insights",
+      "sql": "CREATE INDEX idx_ai_insights_estimate ON ai_insights(estimate_id)"
+    },
+    "idx_ai_insights_type": {
+      "table": "ai_insights",
+      "sql": "CREATE INDEX idx_ai_insights_type ON ai_insights(insight_type)"
+    },
+    "idx_ai_performance_cost": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_cost ON ai_model_performance(cost_cents)"
+    },
+    "idx_ai_performance_model_provider": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_model_provider ON ai_model_performance(model_name, provider)"
+    },
+    "idx_ai_performance_model_timestamp": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_model_timestamp ON ai_model_performance(model_name, timestamp)"
+    },
+    "idx_ai_performance_provider_timestamp": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_provider_timestamp ON ai_model_performance(provider, timestamp)"
+    },
+    "idx_ai_performance_response_time": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_response_time ON ai_model_performance(response_time_ms)"
+    },
+    "idx_ai_performance_success": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_success ON ai_model_performance(success)"
+    },
+    "idx_ai_performance_timestamp": {
+      "table": "ai_model_performance",
+      "sql": "CREATE INDEX idx_ai_performance_timestamp ON ai_model_performance(timestamp)"
+    },
+    "idx_ai_telemetry_ts": {
+      "table": "ai_telemetry",
+      "sql": "CREATE INDEX idx_ai_telemetry_ts ON ai_telemetry(ts)"
+    },
+    "idx_aliases_key": {
+      "table": "assistant_alias",
+      "sql": "CREATE INDEX idx_aliases_key ON assistant_alias(alias_key)"
+    },
+    "idx_aliases_project": {
+      "table": "assistant_alias",
+      "sql": "CREATE INDEX idx_aliases_project ON assistant_alias(project_id)"
+    },
+    "idx_artifact_publications_artifact": {
+      "table": "artifact_publications",
+      "sql": "CREATE INDEX idx_artifact_publications_artifact\n            ON artifact_publications(artifact_id, created_at DESC)"
+    },
+    "idx_artifact_revisions_artifact": {
+      "table": "artifact_revisions",
+      "sql": "CREATE INDEX idx_artifact_revisions_artifact\n            ON artifact_revisions(artifact_id, revision_number DESC)"
+    },
+    "idx_artifacts_project": {
+      "table": "artifacts",
+      "sql": "CREATE INDEX idx_artifacts_project ON artifacts(project_id, updated_at DESC)"
+    },
+    "idx_assertions_project": {
+      "table": "project_memory_assertions",
+      "sql": "CREATE INDEX idx_assertions_project ON project_memory_assertions(project_id)"
+    },
+    "idx_assertions_replaces": {
+      "table": "project_memory_assertions",
+      "sql": "CREATE INDEX idx_assertions_replaces ON project_memory_assertions(replaces_id)"
+    },
+    "idx_assertions_scope": {
+      "table": "project_memory_assertions",
+      "sql": "CREATE INDEX idx_assertions_scope ON project_memory_assertions(scope)"
+    },
+    "idx_asset_vision_revisions_asset": {
+      "table": "asset_vision_revisions",
+      "sql": "CREATE INDEX idx_asset_vision_revisions_asset\n                ON asset_vision_revisions(asset_id, revision_seq DESC)"
+    },
+    "idx_assets_project": {
+      "table": "assets",
+      "sql": "CREATE INDEX idx_assets_project ON assets(project_id)"
+    },
+    "idx_assets_status": {
+      "table": "assets",
+      "sql": "CREATE INDEX idx_assets_status ON assets(status)"
+    },
+    "idx_assets_type": {
+      "table": "assets",
+      "sql": "CREATE INDEX idx_assets_type ON assets(type)"
+    },
+    "idx_atlas_memory_category": {
+      "table": "atlas_memory",
+      "sql": "CREATE INDEX idx_atlas_memory_category ON atlas_memory(category)"
+    },
+    "idx_atlas_memory_project": {
+      "table": "atlas_memory",
+      "sql": "CREATE INDEX idx_atlas_memory_project ON atlas_memory(project_id)"
+    },
+    "idx_available_models_provider": {
+      "table": "available_models",
+      "sql": "CREATE INDEX idx_available_models_provider ON available_models(provider)"
+    },
+    "idx_chunk_questions_chunk": {
+      "table": "chunk_questions",
+      "sql": "CREATE INDEX idx_chunk_questions_chunk ON chunk_questions(chunk_id)"
+    },
+    "idx_chunks_asset": {
+      "table": "chunks",
+      "sql": "CREATE INDEX idx_chunks_asset ON chunks(asset_id)"
+    },
+    "idx_co_project": {
+      "table": "change_orders",
+      "sql": "CREATE INDEX idx_co_project ON change_orders(project_id)"
+    },
+    "idx_co_status": {
+      "table": "change_orders",
+      "sql": "CREATE INDEX idx_co_status ON change_orders(status)"
+    },
+    "idx_communications_analysis": {
+      "table": "communications",
+      "sql": "CREATE INDEX idx_communications_analysis ON communications(analysis_state, timestamp)"
+    },
+    "idx_communications_association": {
+      "table": "communications",
+      "sql": "CREATE INDEX idx_communications_association ON communications(association_state)"
+    },
+    "idx_communications_identity": {
+      "table": "communications",
+      "sql": "CREATE UNIQUE INDEX idx_communications_identity ON communications(provider, external_id)"
+    },
+    "idx_communications_project": {
+      "table": "communications",
+      "sql": "CREATE INDEX idx_communications_project ON communications(project_id, timestamp)"
+    },
+    "idx_communications_thread": {
+      "table": "communications",
+      "sql": "CREATE INDEX idx_communications_thread ON communications(provider, thread_id)"
+    },
+    "idx_contacts_company": {
+      "table": "project_contacts",
+      "sql": "CREATE INDEX idx_contacts_company ON project_contacts(company)"
+    },
+    "idx_contacts_name": {
+      "table": "project_contacts",
+      "sql": "CREATE INDEX idx_contacts_name ON project_contacts(name)"
+    },
+    "idx_coord_if_milestone": {
+      "table": "coordination_interfaces",
+      "sql": "CREATE INDEX idx_coord_if_milestone ON coordination_interfaces(milestone_id)"
+    },
+    "idx_coord_if_project": {
+      "table": "coordination_interfaces",
+      "sql": "CREATE INDEX idx_coord_if_project ON coordination_interfaces(project_id)"
+    },
+    "idx_coord_ms_project": {
+      "table": "coordination_milestones",
+      "sql": "CREATE INDEX idx_coord_ms_project ON coordination_milestones(project_id)"
+    },
+    "idx_coord_ready_milestone": {
+      "table": "coordination_readiness",
+      "sql": "CREATE INDEX idx_coord_ready_milestone ON coordination_readiness(milestone_id)"
+    },
+    "idx_coord_ready_project": {
+      "table": "coordination_readiness",
+      "sql": "CREATE INDEX idx_coord_ready_project ON coordination_readiness(project_id)"
+    },
+    "idx_cost_analytics_estimate": {
+      "table": "cost_analytics",
+      "sql": "CREATE INDEX idx_cost_analytics_estimate ON cost_analytics(estimate_id)"
+    },
+    "idx_cost_analytics_period": {
+      "table": "cost_analytics",
+      "sql": "CREATE INDEX idx_cost_analytics_period ON cost_analytics(period_start, period_end)"
+    },
+    "idx_cost_analytics_project": {
+      "table": "cost_analytics",
+      "sql": "CREATE INDEX idx_cost_analytics_project ON cost_analytics(project_id)"
+    },
+    "idx_cost_analytics_updated": {
+      "table": "cost_analytics",
+      "sql": "CREATE INDEX idx_cost_analytics_updated ON cost_analytics(updated_at DESC)"
+    },
+    "idx_cost_estimates_project": {
+      "table": "cost_estimates",
+      "sql": "CREATE INDEX idx_cost_estimates_project ON cost_estimates(project_id)"
+    },
+    "idx_cost_estimates_updated": {
+      "table": "cost_estimates",
+      "sql": "CREATE INDEX idx_cost_estimates_updated ON cost_estimates(updated_at DESC)"
+    },
+    "idx_deliverable_docs_deliverable": {
+      "table": "deliverable_documents",
+      "sql": "CREATE INDEX idx_deliverable_docs_deliverable ON deliverable_documents(deliverable_id)"
+    },
+    "idx_deliverable_docs_document": {
+      "table": "deliverable_documents",
+      "sql": "CREATE INDEX idx_deliverable_docs_document ON deliverable_documents(document_id)"
+    },
+    "idx_deliverable_notes_deliverable": {
+      "table": "deliverable_notes",
+      "sql": "CREATE INDEX idx_deliverable_notes_deliverable ON deliverable_notes(deliverable_id)"
+    },
+    "idx_deliverable_notes_note": {
+      "table": "deliverable_notes",
+      "sql": "CREATE INDEX idx_deliverable_notes_note ON deliverable_notes(note_id)"
+    },
+    "idx_deliverable_tasks_deliverable": {
+      "table": "deliverable_tasks",
+      "sql": "CREATE INDEX idx_deliverable_tasks_deliverable ON deliverable_tasks(deliverable_id)"
+    },
+    "idx_deliverable_tasks_task": {
+      "table": "deliverable_tasks",
+      "sql": "CREATE INDEX idx_deliverable_tasks_task ON deliverable_tasks(task_id)"
+    },
+    "idx_deliverables_finance": {
+      "table": "project_deliverables",
+      "sql": "CREATE INDEX idx_deliverables_finance ON project_deliverables(finance_row_id)"
+    },
+    "idx_deliverables_project": {
+      "table": "project_deliverables",
+      "sql": "CREATE INDEX idx_deliverables_project ON project_deliverables(project_id)"
+    },
+    "idx_deliverables_status": {
+      "table": "project_deliverables",
+      "sql": "CREATE INDEX idx_deliverables_status ON project_deliverables(status)"
+    },
+    "idx_deliverables_type": {
+      "table": "project_deliverables",
+      "sql": "CREATE INDEX idx_deliverables_type ON project_deliverables(type)"
+    },
+    "idx_disc_monthly_act_disc": {
+      "table": "discipline_monthly_actuals",
+      "sql": "CREATE INDEX idx_disc_monthly_act_disc ON discipline_monthly_actuals(discipline_id)"
+    },
+    "idx_disc_monthly_act_proj": {
+      "table": "discipline_monthly_actuals",
+      "sql": "CREATE INDEX idx_disc_monthly_act_proj ON discipline_monthly_actuals(project_id)"
+    },
+    "idx_disc_monthly_plan_disc": {
+      "table": "discipline_monthly_plan",
+      "sql": "CREATE INDEX idx_disc_monthly_plan_disc ON discipline_monthly_plan(discipline_id)"
+    },
+    "idx_disc_monthly_plan_proj": {
+      "table": "discipline_monthly_plan",
+      "sql": "CREATE INDEX idx_disc_monthly_plan_proj ON discipline_monthly_plan(project_id)"
+    },
+    "idx_disciplines_project": {
+      "table": "project_disciplines",
+      "sql": "CREATE INDEX idx_disciplines_project ON project_disciplines(project_id)"
+    },
+    "idx_doc_notes_asset": {
+      "table": "doc_notes",
+      "sql": "CREATE INDEX idx_doc_notes_asset ON doc_notes(asset_id)"
+    },
+    "idx_doc_notes_conv": {
+      "table": "doc_notes",
+      "sql": "CREATE INDEX idx_doc_notes_conv ON doc_notes(conversation_id)"
+    },
+    "idx_doc_notes_global": {
+      "table": "doc_notes",
+      "sql": "CREATE UNIQUE INDEX idx_doc_notes_global ON doc_notes(asset_id) WHERE conversation_id IS NULL"
+    },
+    "idx_email_intel_project": {
+      "table": "email_intel",
+      "sql": "CREATE INDEX idx_email_intel_project ON email_intel(project_id)"
+    },
+    "idx_email_intel_status": {
+      "table": "email_intel",
+      "sql": "CREATE INDEX idx_email_intel_status ON email_intel(status)"
+    },
+    "idx_embeddings_source": {
+      "table": "document_embeddings",
+      "sql": "CREATE INDEX idx_embeddings_source ON document_embeddings(source)"
+    },
+    "idx_estimate_templates_category": {
+      "table": "estimate_templates",
+      "sql": "CREATE INDEX idx_estimate_templates_category ON estimate_templates(category)"
+    },
+    "idx_estimate_templates_public": {
+      "table": "estimate_templates",
+      "sql": "CREATE INDEX idx_estimate_templates_public ON estimate_templates(is_public)"
+    },
+    "idx_estimate_templates_updated": {
+      "table": "estimate_templates",
+      "sql": "CREATE INDEX idx_estimate_templates_updated ON estimate_templates(updated_at DESC)"
+    },
+    "idx_events_dates": {
+      "table": "events",
+      "sql": "CREATE INDEX idx_events_dates ON events(start_date, end_date)"
+    },
+    "idx_events_outlook_entry": {
+      "table": "events",
+      "sql": "CREATE INDEX idx_events_outlook_entry ON events(outlook_entry_id) WHERE outlook_entry_id IS NOT NULL"
+    },
+    "idx_events_project": {
+      "table": "events",
+      "sql": "CREATE INDEX idx_events_project ON events(project_id)"
+    },
+    "idx_finance_row_notes_note": {
+      "table": "finance_row_notes",
+      "sql": "CREATE INDEX idx_finance_row_notes_note ON finance_row_notes(note_id)"
+    },
+    "idx_finance_row_notes_row": {
+      "table": "finance_row_notes",
+      "sql": "CREATE INDEX idx_finance_row_notes_row ON finance_row_notes(finance_row_id)"
+    },
+    "idx_finance_rows_division": {
+      "table": "project_finance_rows",
+      "sql": "CREATE INDEX idx_finance_rows_division ON project_finance_rows(division)"
+    },
+    "idx_finance_rows_project": {
+      "table": "project_finance_rows",
+      "sql": "CREATE INDEX idx_finance_rows_project ON project_finance_rows(project_id)"
+    },
+    "idx_ingest_jobs_asset": {
+      "table": "ingest_jobs",
+      "sql": "CREATE INDEX idx_ingest_jobs_asset ON ingest_jobs(asset_id)"
+    },
+    "idx_ingest_jobs_status": {
+      "table": "ingest_jobs",
+      "sql": "CREATE INDEX idx_ingest_jobs_status ON ingest_jobs(status)"
+    },
+    "idx_intents_due": {
+      "table": "scheduled_intents",
+      "sql": "CREATE INDEX idx_intents_due ON scheduled_intents(status, fire_at)"
+    },
+    "idx_intents_project": {
+      "table": "scheduled_intents",
+      "sql": "CREATE INDEX idx_intents_project ON scheduled_intents(project_id)"
+    },
+    "idx_links_from": {
+      "table": "entity_links",
+      "sql": "CREATE INDEX idx_links_from ON entity_links(from_type, from_id)"
+    },
+    "idx_links_project": {
+      "table": "entity_links",
+      "sql": "CREATE INDEX idx_links_project ON entity_links(project_id)"
+    },
+    "idx_links_to": {
+      "table": "entity_links",
+      "sql": "CREATE INDEX idx_links_to ON entity_links(to_type, to_id)"
+    },
+    "idx_meeting_intel_project": {
+      "table": "meeting_intelligence",
+      "sql": "CREATE INDEX idx_meeting_intel_project ON meeting_intelligence(project_id)"
+    },
+    "idx_meeting_minutes_date": {
+      "table": "meeting_minutes",
+      "sql": "CREATE INDEX idx_meeting_minutes_date ON meeting_minutes(meeting_date)"
+    },
+    "idx_meeting_minutes_project": {
+      "table": "meeting_minutes",
+      "sql": "CREATE INDEX idx_meeting_minutes_project ON meeting_minutes(project_id)"
+    },
+    "idx_notes_project_id": {
+      "table": "notes",
+      "sql": "CREATE INDEX idx_notes_project_id ON notes(project_id)"
+    },
+    "idx_open_loops_entity": {
+      "table": "assistant_open_loops",
+      "sql": "CREATE INDEX idx_open_loops_entity ON assistant_open_loops(canonical_entity_type, canonical_entity_id)"
+    },
+    "idx_open_loops_owner": {
+      "table": "assistant_open_loops",
+      "sql": "CREATE INDEX idx_open_loops_owner ON assistant_open_loops(owner_contact_id)"
+    },
+    "idx_open_loops_project": {
+      "table": "assistant_open_loops",
+      "sql": "CREATE INDEX idx_open_loops_project ON assistant_open_loops(project_id, state)"
+    },
+    "idx_open_loops_state_due": {
+      "table": "assistant_open_loops",
+      "sql": "CREATE INDEX idx_open_loops_state_due ON assistant_open_loops(state, due_at)"
+    },
+    "idx_performance_metrics_timestamp": {
+      "table": "performance_metrics",
+      "sql": "CREATE INDEX idx_performance_metrics_timestamp ON performance_metrics(timestamp DESC)"
+    },
+    "idx_performance_metrics_type": {
+      "table": "performance_metrics",
+      "sql": "CREATE INDEX idx_performance_metrics_type ON performance_metrics(metric_type)"
+    },
+    "idx_phh_project_date": {
+      "table": "project_health_history",
+      "sql": "CREATE UNIQUE INDEX idx_phh_project_date\n                ON project_health_history(project_id, recorded_date)"
+    },
+    "idx_proc_bidder_package": {
+      "table": "procurement_bidders",
+      "sql": "CREATE INDEX idx_proc_bidder_package ON procurement_bidders(package_id)"
+    },
+    "idx_proc_bidder_project": {
+      "table": "procurement_bidders",
+      "sql": "CREATE INDEX idx_proc_bidder_project ON procurement_bidders(project_id)"
+    },
+    "idx_proc_pkg_project": {
+      "table": "procurement_packages",
+      "sql": "CREATE INDEX idx_proc_pkg_project ON procurement_packages(project_id)"
+    },
+    "idx_project_briefs_project": {
+      "table": "project_briefs",
+      "sql": "CREATE INDEX idx_project_briefs_project ON project_briefs(project_id)"
+    },
+    "idx_project_kb_kb": {
+      "table": "project_knowledge_bases",
+      "sql": "CREATE INDEX idx_project_kb_kb ON project_knowledge_bases(knowledge_base_id)"
+    },
+    "idx_project_kb_project": {
+      "table": "project_knowledge_bases",
+      "sql": "CREATE INDEX idx_project_kb_project ON project_knowledge_bases(project_id)"
+    },
+    "idx_project_templates_type": {
+      "table": "project_templates",
+      "sql": "CREATE INDEX idx_project_templates_type ON project_templates(project_type)"
+    },
+    "idx_projects_lifecycle": {
+      "table": "projects",
+      "sql": "CREATE INDEX idx_projects_lifecycle ON projects(lifecycle)"
+    },
+    "idx_proposal_commitment": {
+      "table": "atlas_action_proposals",
+      "sql": "CREATE INDEX idx_proposal_commitment ON atlas_action_proposals(commitment_id)"
+    },
+    "idx_proposal_dedupe": {
+      "table": "atlas_action_proposals",
+      "sql": "CREATE UNIQUE INDEX idx_proposal_dedupe ON atlas_action_proposals(dedupe_key)"
+    },
+    "idx_proposal_project": {
+      "table": "atlas_action_proposals",
+      "sql": "CREATE INDEX idx_proposal_project ON atlas_action_proposals(project_id, created_at)"
+    },
+    "idx_proposal_status": {
+      "table": "atlas_action_proposals",
+      "sql": "CREATE INDEX idx_proposal_status ON atlas_action_proposals(status)"
+    },
+    "idx_question_embeddings_question": {
+      "table": "question_embeddings",
+      "sql": "CREATE INDEX idx_question_embeddings_question ON question_embeddings(question_id)"
+    },
+    "idx_rfis_project": {
+      "table": "rfis",
+      "sql": "CREATE INDEX idx_rfis_project ON rfis(project_id)"
+    },
+    "idx_rfis_status": {
+      "table": "rfis",
+      "sql": "CREATE INDEX idx_rfis_status ON rfis(status)"
+    },
+    "idx_scaffold_sessions_project": {
+      "table": "scaffold_sessions",
+      "sql": "CREATE INDEX idx_scaffold_sessions_project ON scaffold_sessions(project_id)"
+    },
+    "idx_scaffold_sessions_status": {
+      "table": "scaffold_sessions",
+      "sql": "CREATE INDEX idx_scaffold_sessions_status ON scaffold_sessions(status)"
+    },
+    "idx_site_photos_project": {
+      "table": "site_photos",
+      "sql": "CREATE INDEX idx_site_photos_project ON site_photos(project_id)"
+    },
+    "idx_site_photos_status": {
+      "table": "site_photos",
+      "sql": "CREATE INDEX idx_site_photos_status ON site_photos(status)"
+    },
+    "idx_tasks_project_id": {
+      "table": "tasks",
+      "sql": "CREATE INDEX idx_tasks_project_id ON tasks(project_id)"
+    },
+    "idx_tasks_status": {
+      "table": "tasks",
+      "sql": "CREATE INDEX idx_tasks_status ON tasks(status)"
+    },
+    "idx_time_entries_project": {
+      "table": "time_entries",
+      "sql": "CREATE INDEX idx_time_entries_project ON time_entries(project_id)"
+    },
+    "idx_time_entries_task": {
+      "table": "time_entries",
+      "sql": "CREATE INDEX idx_time_entries_task ON time_entries(task_id)"
+    },
+    "idx_time_entries_user": {
+      "table": "time_entries",
+      "sql": "CREATE INDEX idx_time_entries_user ON time_entries(user_name)"
+    },
+    "idx_transmittals_project": {
+      "table": "transmittals",
+      "sql": "CREATE INDEX idx_transmittals_project ON transmittals(project_id)"
+    },
+    "idx_transmittals_status": {
+      "table": "transmittals",
+      "sql": "CREATE INDEX idx_transmittals_status ON transmittals(status)"
+    }
+  }
+}

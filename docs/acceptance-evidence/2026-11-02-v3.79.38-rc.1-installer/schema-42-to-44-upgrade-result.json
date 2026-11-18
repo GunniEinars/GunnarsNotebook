@@ -1,0 +1,316 @@
+{
+  "label": "v3.79.38-rc.1 schema-42 upgrade",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_v42_36828_1793593775842",
+  "db": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_v42_36828_1793593775842\\database\\gunnars.db",
+  "app": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "checks": [
+    {
+      "name": "first launch: UI mounted with rendered text",
+      "ok": true,
+      "detail": "\"ISOLATED INSTANCE — TEST DATA\\nISOLATED — GUNNARS_DATA_DIR\\nAt desk\\nActions\\nAtlas\\nGUNNAR\\nUpcoming deadlines\\nGood morning\\n02.11.2026\\n\\nSINCE YESTERDAY\\n\\nNothing new \""
+    },
+    {
+      "name": "first launch: boot gate cleared and Dashboard shell reached",
+      "ok": true,
+      "detail": "route=#/ body=\"ISOLATED INSTANCE — TEST DATA\\nISOLATED — GUNNARS_DATA_DIR\\nAt desk\\nActions\\nAtlas\\nGUNNAR\\nUpcoming deadlines\\nGood morning\\n02.11.2026\\n\\nSINCE YESTERDAY\\n\\nNothing new \""
+    },
+    {
+      "name": "first launch: isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_v42_36828_1793593775842\"}"
+    },
+    {
+      "name": "schema reaches 44",
+      "ok": true,
+      "detail": "user_version=44"
+    },
+    {
+      "name": "v43 columns added (all 23)",
+      "ok": true,
+      "detail": "count=23"
+    },
+    {
+      "name": "v43 proposal->task link column added",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "v44 occurrence column added",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "all six v43 indexes present",
+      "ok": true,
+      "detail": "[\"idx_proposal_meeting\",\"idx_proposal_supersede\",\"idx_proposal_content\",\"idx_proposal_meeting_actionable\",\"idx_proposal_occurrence\",\"idx_task_proposal_link\"]"
+    },
+    {
+      "name": "v44 partial unique occurrence index present",
+      "ok": true,
+      "detail": "{\"seq\":0,\"name\":\"idx_events_project_occurrence\",\"unique\":1,\"origin\":\"c\",\"partial\":1}"
+    },
+    {
+      "name": "v43 actionable/occurrence/task-link indexes are UNIQUE and partial",
+      "ok": true,
+      "detail": "{\"actionable\":{\"seq\":1,\"name\":\"idx_proposal_meeting_actionable\",\"unique\":1,\"origin\":\"c\",\"partial\":1},\"occurrence\":{\"seq\":0,\"name\":\"idx_proposal_occurrence\",\"unique\":1,\"origin\":\"c\",\"partial\":1},\"taskLink\":{\"seq\":0,\"name\":\"idx_task_proposal_link\",\"unique\":1,\"origin\":\"c\",\"partial\":1}}"
+    },
+    {
+      "name": "row counts unchanged (no duplicates created)",
+      "ok": true,
+      "detail": "{\"before\":{\"projects\":1,\"tasks\":2,\"meetings\":1,\"conversations\":1,\"events\":4,\"intents\":1,\"proposals\":1},\"after\":{\"projects\":1,\"tasks\":2,\"meetings\":1,\"conversations\":1,\"events\":4,\"intents\":1,\"proposals\":1}}"
+    },
+    {
+      "name": "projects survive with ids and identity",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "tasks survive with ids, project links and dependencies",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "meeting records survive byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "conversation records survive byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "commitments survive with status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "proposals survive with identity/status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "all four legacy events survive (none merged/deleted)",
+      "ok": true,
+      "detail": "[{\"id\":\"mig-event-1\",\"project_id\":\"mig-proj-1\",\"title\":\"Recurring occurrence one\",\"outlook_entry_id\":\"occ:v1:MIG:1\",\"outlook_occurrence_key\":null},{\"id\":\"mig-event-2\",\"project_id\":\"mig-proj-1\",\"title\":\"Recurring occurrence two\",\"outlook_entry_id\":\"occ:v1:MIG:1\",\"outlook_occurrence_key\":null},{\"id\":\"mig-event-3\",\"project_id\":\"mig-proj-1\",\"title\":\"Raw series link\",\"outlook_entry_id\":\"RAW-SERIES-1\",\"outlook_occurrence_key\":null},{\"id\":\"mig-event-4\",\"project_id\":null,\"title\":\"Orphan occurrence\",\"outlook_entry_id\":\"occ:v1:MIG:9\",\"outlook_occurrence_key\":null}]"
+    },
+    {
+      "name": "ambiguous legacy occurrence keys stay NULL",
+      "ok": true,
+      "detail": "{\"mig-event-1\":null,\"mig-event-2\":null,\"mig-event-3\":null,\"mig-event-4\":null}"
+    },
+    {
+      "name": "legacy outlook_entry_id values preserved byte-for-byte",
+      "ok": true,
+      "detail": "{\"mig-event-1\":\"occ:v1:MIG:1\",\"mig-event-2\":\"occ:v1:MIG:1\",\"mig-event-3\":\"RAW-SERIES-1\",\"mig-event-4\":\"occ:v1:MIG:9\"}"
+    },
+    {
+      "name": "restart: UI mounted with rendered text",
+      "ok": true,
+      "detail": "\"ISOLATED INSTANCE — TEST DATA\\nISOLATED — GUNNARS_DATA_DIR\\nAt desk\\nActions\\nAtlas\\nGUNNAR\\nUpcoming deadlines\\nGood morning\\n02.11.2026\\n\\nSINCE YESTERDAY\\n\\nNothing new \""
+    },
+    {
+      "name": "restart: boot gate cleared and Dashboard shell reached",
+      "ok": true,
+      "detail": "route=#/ body=\"ISOLATED INSTANCE — TEST DATA\\nISOLATED — GUNNARS_DATA_DIR\\nAt desk\\nActions\\nAtlas\\nGUNNAR\\nUpcoming deadlines\\nGood morning\\n02.11.2026\\n\\nSINCE YESTERDAY\\n\\nNothing new \""
+    },
+    {
+      "name": "restart: isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_v42_36828_1793593775842\"}"
+    },
+    {
+      "name": "restart keeps schema at 44",
+      "ok": true,
+      "detail": "user_version=44"
+    },
+    {
+      "name": "restart creates no duplicate rows",
+      "ok": true,
+      "detail": "{\"before\":{\"projects\":1,\"tasks\":2,\"meeting_minutes\":1,\"ai_conversations\":1,\"events\":4,\"scheduled_intents\":1,\"atlas_action_proposals\":1},\"after\":{\"projects\":1,\"tasks\":2,\"meeting_minutes\":1,\"ai_conversations\":1,\"events\":4,\"scheduled_intents\":1,\"atlas_action_proposals\":1}}"
+    },
+    {
+      "name": "production data root and WebView2 profile untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false}"
+    }
+  ],
+  "logs": [],
+  "firstLaunch": {
+    "body": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nAtlas\nGUNNAR\nUpcoming deadlines\nGood morning\n02.11.2026\n\nSINCE YESTERDAY\n\nNothing new came in since yesterday.\n\nATLAS RESPONSIBILITIES\n\n0 need attention\n0 monitoring normally\n\nTODAY\n\nNo meetings today\n\nDashboard\n\nWelcome to Gunnars Notebook\n\nQuick Event\nHand-Over\nNew Project\nPortfolio Health\n— Atlas will compute scores on next cycle\n\nPROJECTS\n\n1\n\nACTIVE TASKS\n\n2\n\nCOMPLETED\n\n0\n\nOPEN RFIS\n\n0\nAutonomous Agent\nStopped\n\nDisabled — enable to activate autonomous project management\n\nNew project information\n\nWhat Atlas found in your inbox and calendar\n\nNothing new needs your attention.\n\nAll Projects\nThis month\nAll\nAI Strategic Analysis\nClick refresh to generate a strategic analysis — root causes, deadline pressure, document signals, and named next actions.\n\nPROJECT\n\nNeeds Attention\nView all →\n\nSynthetic Migration Alpha\n\nAct",
+    "route": "#/",
+    "dataRoot": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_v42_36828_1793593775842"
+    }
+  },
+  "restart": {
+    "body": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nAtlas\nGUNNAR\nUpcoming deadlines\nGood morning\n02.11.2026\n\nSINCE YESTERDAY\n\nNothing new came in since yesterday.\n\nATLAS RESPONSIBILITIES\n\n0 need attention\n0 monitoring normally\n\nTODAY\n\nNo meetings today\n\nDashboard\n\nWelcome to Gunnars Notebook\n\nQuick Event\nHand-Over\nNew Project\nPortfolio Health\n— Atlas will compute scores on next cycle\n\nPROJECTS\n\n1\n\nACTIVE TASKS\n\n2\n\nCOMPLETED\n\n0\n\nOPEN RFIS\n\n0\nAutonomous Agent\nStopped\n\nDisabled — enable to activate autonomous project management\n\nNew project information\n\nWhat Atlas found in your inbox and calendar\n\nNothing new needs your attention.\n\nAll Projects\nThis month\nAll\nAI Strategic Analysis\nClick refresh to generate a strategic analysis — root causes, deadline pressure, document signals, and named next actions.\n\nPROJECT\n\nNeeds Attention\nView all →\n\nSynthetic Migration Alpha\n\nAct",
+    "route": "#/",
+    "dataRoot": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_v42_36828_1793593775842"
+    }
+  },
+  "after": {
+    "version": 44,
+    "counts": {
+      "projects": 1,
+      "tasks": 2,
+      "meetings": 1,
+      "conversations": 1,
+      "events": 4,
+      "intents": 1,
+      "proposals": 1
+    },
+    "v43Columns": [
+      "certainty",
+      "claim_lease_until",
+      "claim_owner",
+      "claim_token",
+      "dispatch_started_at",
+      "field_evidence",
+      "occurrence_id",
+      "result_id",
+      "result_summary",
+      "result_type",
+      "source_extraction_engine",
+      "source_extraction_version",
+      "source_item_key",
+      "source_item_ref",
+      "source_item_text_hash",
+      "source_item_token",
+      "source_meeting_date",
+      "source_meeting_id",
+      "source_meeting_updated_at",
+      "source_quote",
+      "source_quote_offset",
+      "supersede_key",
+      "value_key"
+    ],
+    "taskLink": [
+      {
+        "name": "created_by_proposal_id"
+      }
+    ],
+    "v44Column": [
+      {
+        "name": "outlook_occurrence_key"
+      }
+    ],
+    "v43Indexes": [
+      "idx_proposal_meeting",
+      "idx_proposal_supersede",
+      "idx_proposal_content",
+      "idx_proposal_meeting_actionable",
+      "idx_proposal_occurrence",
+      "idx_task_proposal_link"
+    ],
+    "v44Index": true,
+    "indexShapes": {
+      "actionable": {
+        "seq": 1,
+        "name": "idx_proposal_meeting_actionable",
+        "unique": 1,
+        "origin": "c",
+        "partial": 1
+      },
+      "occurrence": {
+        "seq": 0,
+        "name": "idx_proposal_occurrence",
+        "unique": 1,
+        "origin": "c",
+        "partial": 1
+      },
+      "taskLink": {
+        "seq": 0,
+        "name": "idx_task_proposal_link",
+        "unique": 1,
+        "origin": "c",
+        "partial": 1
+      },
+      "eventOccurrence": {
+        "seq": 0,
+        "name": "idx_events_project_occurrence",
+        "unique": 1,
+        "origin": "c",
+        "partial": 1
+      }
+    },
+    "events": [
+      {
+        "id": "mig-event-1",
+        "project_id": "mig-proj-1",
+        "title": "Recurring occurrence one",
+        "outlook_entry_id": "occ:v1:MIG:1",
+        "outlook_occurrence_key": null
+      },
+      {
+        "id": "mig-event-2",
+        "project_id": "mig-proj-1",
+        "title": "Recurring occurrence two",
+        "outlook_entry_id": "occ:v1:MIG:1",
+        "outlook_occurrence_key": null
+      },
+      {
+        "id": "mig-event-3",
+        "project_id": "mig-proj-1",
+        "title": "Raw series link",
+        "outlook_entry_id": "RAW-SERIES-1",
+        "outlook_occurrence_key": null
+      },
+      {
+        "id": "mig-event-4",
+        "project_id": null,
+        "title": "Orphan occurrence",
+        "outlook_entry_id": "occ:v1:MIG:9",
+        "outlook_occurrence_key": null
+      }
+    ]
+  },
+  "production": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "dataChanged": false,
+    "localChanged": false
+  },
+  "passed": 26,
+  "failed": 0,
+  "verdict": "PASS"
+}

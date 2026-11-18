@@ -1,0 +1,51 @@
+{
+  "provider": "openrouter",
+  "candidateRequested": null,
+  "candidateResolved": "qwen/qwen3.5-flash-02-23",
+  "exactCatalogueId": "qwen/qwen3.5-flash-02-23",
+  "canonicalSlug": "qwen/qwen3.5-flash-20260224",
+  "authCode": "OK",
+  "authStatus": 200,
+  "modelExists": true,
+  "qwen3_5FlashIdsInCatalogue": [
+    "qwen/qwen3.5-flash-02-23"
+  ],
+  "supportedParameters": [
+    "frequency_penalty",
+    "include_reasoning",
+    "max_tokens",
+    "presence_penalty",
+    "reasoning",
+    "response_format",
+    "seed",
+    "stop",
+    "structured_outputs",
+    "temperature",
+    "tool_choice",
+    "tools",
+    "top_k",
+    "top_p"
+  ],
+  "contextLength": 1000000,
+  "maxCompletionTokens": 65536,
+  "toolCalling": true,
+  "toolChoiceSupported": true,
+  "routeCapability": "supported",
+  "liveReasoningProfileRaw": {
+    "mandatory": false
+  },
+  "parsedReasoning": {
+    "mandatory": false,
+    "defaultEnabled": false,
+    "supportedEfforts": [],
+    "defaultEffort": null
+  },
+  "capabilityKind": "unknown",
+  "supportedEfforts": [],
+  "requestedEffort": "medium",
+  "effectiveEffort": null,
+  "resolutionSource": "none",
+  "resolutionFloored": false,
+  "mediumTruthfullyRepresentable": false,
+  "at": "2026-10-07T21:14:50.008Z"
+}

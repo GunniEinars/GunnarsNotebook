@@ -1,0 +1,15 @@
+{
+  "a": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.46-rc.1-20261111-161442\\cold-data\\database\\gunnars.db",
+    "tableCount": 82,
+    "schemaHash": "4ca6a4f5dcfe9f44bc6aabdfe3956cf91d54a4beb7420fb200a722a88d24b511"
+  },
+  "b": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "tableCount": 82,
+    "schemaHash": "4ca6a4f5dcfe9f44bc6aabdfe3956cf91d54a4beb7420fb200a722a88d24b511"
+  },
+  "schemaSame": true,
+  "changedTables": [],
+  "changedCount": 0
+}

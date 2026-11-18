@@ -1,0 +1,103 @@
+{
+  "userVersion": 42,
+  "tableCount": 82,
+  "projects": [
+    {
+      "id": "mig-proj-1",
+      "name": "Synthetic Migration Alpha",
+      "status": "active",
+      "lifecycle": "active"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "mig-task-1",
+      "project_id": "mig-proj-1",
+      "title": "Migrate foundation",
+      "status": "todo",
+      "dependencies": "[]"
+    },
+    {
+      "id": "mig-task-2",
+      "project_id": "mig-proj-1",
+      "title": "Migrate superstructure",
+      "status": "in_progress",
+      "dependencies": "[\"mig-task-1\"]"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "mig-meeting-1",
+      "project_id": "mig-proj-1",
+      "title": "Synthetic migration meeting",
+      "meeting_date": "2026-10-30",
+      "data": "{\"actionItems\":[{\"id\":\"item-1\",\"itemNo\":1,\"text\":\"Tryggja brunahólfun í kjallara\",\"owner\":\"Jón Synthetic\",\"status\":\"open\"}],\"decisions\":[\"synthetic decision\"]}"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "mig-conv-1",
+      "project_id": "mig-proj-1",
+      "title": "Synthetic migration conversation",
+      "messages": "[{\"id\":\"msg-1\",\"role\":\"user\",\"content\":\"Synthetic question\",\"timestamp\":1793600000000},{\"id\":\"msg-2\",\"role\":\"assistant\",\"content\":\"Synthetic answer that must survive the migration unchanged.\",\"timestamp\":1793600001000}]"
+    }
+  ],
+  "events": [
+    {
+      "id": "mig-event-1",
+      "project_id": "mig-proj-1",
+      "title": "Recurring occurrence one",
+      "outlook_entry_id": "occ:v1:MIG:1"
+    },
+    {
+      "id": "mig-event-2",
+      "project_id": "mig-proj-1",
+      "title": "Recurring occurrence two",
+      "outlook_entry_id": "occ:v1:MIG:1"
+    },
+    {
+      "id": "mig-event-3",
+      "project_id": "mig-proj-1",
+      "title": "Raw series link",
+      "outlook_entry_id": "RAW-SERIES-1"
+    },
+    {
+      "id": "mig-event-4",
+      "project_id": null,
+      "title": "Orphan occurrence",
+      "outlook_entry_id": "occ:v1:MIG:9"
+    }
+  ],
+  "intents": [
+    {
+      "id": "mig-intent-1",
+      "project_id": "mig-proj-1",
+      "title": "Synthetic commitment",
+      "status": "pending"
+    }
+  ],
+  "proposals": [
+    {
+      "id": "mig-prop-1",
+      "project_id": "mig-proj-1",
+      "tool_name": "create_task",
+      "status": "pending",
+      "dedupe_key": "mig-dedupe-1",
+      "source_kind": "mission"
+    }
+  ],
+  "counts": {
+    "projects": 1,
+    "tasks": 2,
+    "meetings": 1,
+    "conversations": 1,
+    "events": 4,
+    "intents": 1,
+    "proposals": 1
+  },
+  "v43ColumnsPresent": 0,
+  "taskLinkColumnPresent": 0,
+  "v44ColumnPresent": 0,
+  "v43Indexes": [],
+  "v44Index": []
+}

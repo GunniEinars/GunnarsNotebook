@@ -1,0 +1,63 @@
+﻿{
+    "recordedAt":  "2026-11-11T16:29:30.1584311Z",
+    "installer":  {
+                      "path":  "C:\\Users\\goe\\Build\\GunnarsNotebook\\release-archive\\v3.79.46-rc.1\\Gunnars Notebook_3.79.46-rc.1_x64-setup.exe",
+                      "bytes":  44449592,
+                      "sha256":  "D0F1A9F72236BA83A0AE645F4BF105C8180F7B3E3B50309DD87F7488ECA5B278",
+                      "fileVersion":  "3.79.46-rc.1",
+                      "productVersion":  "3.79.46-rc.1",
+                      "signature":  "NotSigned"
+                  },
+    "install":  {
+                    "startUtc":  "2026-11-11T16:16:02Z",
+                    "endUtc":  "2026-11-11T16:16:23Z",
+                    "durationSeconds":  21.6,
+                    "exitCode":  0,
+                    "elevation":  "none (currentUser NSIS)",
+                    "autoLaunch":  false
+                },
+    "installedExe":  {
+                         "path":  "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+                         "bytes":  29100246,
+                         "sha256":  "1105970FF9A7B0913772EFE048F2C952655738BF9D9A9F7E848DFB370014DB1C",
+                         "fileVersion":  "3.79.46-rc.1",
+                         "productVersion":  "3.79.46-rc.1"
+                     },
+    "standaloneExe":  {
+                          "path":  "C:\\Users\\goe\\Build\\GunnarsNotebook\\release-archive\\v3.79.46-rc.1\\gunnars-notebook-3.79.46-rc.1.exe",
+                          "bytes":  29100246,
+                          "sha256":  "5D52DC28EA3E50ECDB278CB38C0B5A69BA4E08BEDE335FD6AD415AC1EABC086C"
+                      },
+    "binaryDifference":  {
+                             "sameLength":  true,
+                             "differingBytes":  3,
+                             "offsets":  [
+                                             20790149,
+                                             20790150,
+                                             20790151
+                                         ],
+                             "standalone":  "UNK",
+                             "installed":  "NSS",
+                             "note":  "documented NSIS installed-bundle marker"
+                         },
+    "worker":  {
+                   "path":  "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\resources\\file-tools\\file-tools.exe",
+                   "bytes":  8686344,
+                   "sha256":  "3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE",
+                   "matchesRelease":  true,
+                   "payloadFiles":  941,
+                   "payloadBytes":  97864697,
+                   "environmentReported":  "packaged=true code=ready office.word=true office.excel=true office.powerpoint=true"
+               },
+    "registry":  {
+                     "displayName":  "Gunnars Notebook",
+                     "displayVersion":  "3.79.46-rc.1",
+                     "installLocation":  "\"C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\"",
+                     "uninstallString":  "\"C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\uninstall.exe\""
+                 },
+    "shortcuts":  {
+                      "startMenu":  "7D34F68AFA68E7C4DCAB9DC889F728FF9C19903AAF6D39B8126D24848965DBA5",
+                      "desktop":  "3F2C0ABCBFBEA150BBB4458EFC65991E35EAF2C3ED0E10518AFD693E534E5404"
+                  },
+    "startup":  "PASS: native WebDriver sessions mounted the UI in 4 installed-app harnesses"
+}

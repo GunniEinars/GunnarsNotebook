@@ -1,0 +1,49 @@
+{
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\GunnarsNotebook-3.79.38-rc.1\\gunnars-notebook.exe",
+  "installedVersion": "3.79.38-rc.1",
+  "date": "2026-11-02",
+  "runtime": {
+    "backend": "llamacpp",
+    "serverExe": "C:\\Users\\goe\\llama.cpp\\llama-server.exe",
+    "serverBuild": "b10453-3cb7ffb1a",
+    "modelPath": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "health": "ok",
+    "managedByApp": true
+  },
+  "requests": [
+    {
+      "label": "installed app, app-managed server startup",
+      "ipc": "ai_text_chat_blocking",
+      "model": "qwen3.5:4b",
+      "prompt": "Svaraðu í einni setningu á íslensku: hvað er upplýsingabeiðni (RFI) í byggingarverkefni?",
+      "latencyMs": 36040,
+      "contentChars": 248,
+      "answer": "Upplýsingabeiðni (RFI) er í byggingarverkefni formlegt beðið um að fólkið, sem er í vinnunum, sendi inn upplýsingar um ástand, áhættu eða ályktanir á ákveðnu tímapunkti til að tryggja að verkefnið fari fram á öryggisvörðum og án óþekktra vandamala.",
+      "result": "PASS"
+    },
+    {
+      "label": "installed app, pre-existing production-args server",
+      "ipc": "ai_text_chat_blocking",
+      "model": "qwen3.5:4b",
+      "latencyMs": 43879,
+      "contentChars": 247,
+      "result": "PASS"
+    },
+    {
+      "label": "direct production-runtime request",
+      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "latencyMs": 38156,
+      "promptTokens": 50,
+      "completionTokens": 111,
+      "predictedPerSecond": 3.2711,
+      "finishReason": "stop",
+      "result": "PASS"
+    }
+  ],
+  "observations": [
+    "The installed app discovered the configured local runtime, started its own llama-server, loaded the pinned Qwen3.5-4B Q4_K_M model and answered a real synthetic request in 36.0 s.",
+    "A legacy Gate B deadline prompt was answered deterministically in 1 s and therefore did not exercise the model; it is not counted as a model result.",
+    "One earlier probe failed with a 120 s-per-attempt transport timeout while a previous probe's managed server was still shutting down. A clean app-managed startup answered normally, so this is recorded as a probe/server race, not a reproduced product failure.",
+    "No paid cloud provider was called."
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "kind": "one-atlas-3.79.41-rc.1-production-upgrade",
+  "startedAt": "2026-11-08T07:44:08Z",
+  "finishedAt": "2026-11-08T08:06:00Z",
+  "ownerAuthorization": "explicitly granted",
+  "verdict": "ONE ATLAS 3.79.41-rc.1 INSTALLED — ACCEPTED",
+  "baseline": {
+    "version": "3.79.40-rc.1",
+    "exePath": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+    "exeBytes": 28693836,
+    "exeSha256": "333A7B2C1092434BB47A555A586B703C0784E032D6D8D708562A8FE9F752E8AE",
+    "schema": 45,
+    "schemaVersion": 297,
+    "integrity": "ok",
+    "foreignKeyViolations": 0,
+    "tables": 81,
+    "liveDatabaseBytes": 57794560,
+    "liveDatabaseSha256": "47AE683C9F7891928C5C75B6B7065E8FF01866D2BDB3A17791CECE3778A859AD",
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+  },
+  "backup": {
+    "root": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.41-rc.1-20261108-032259",
+    "snapshotBytes": 57344000,
+    "snapshotSha256": "19AFA43E8C8B0B7427218E5848BEEEFC9A14C4D6DC21A967664DEB48C01E0F3A",
+    "snapshotSchema": 45,
+    "snapshotIntegrity": "ok",
+    "snapshotFkViolations": 0,
+    "snapshotTables": 81,
+    "backedUpExeSha256": "333A7B2C1092434BB47A555A586B703C0784E032D6D8D708562A8FE9F752E8AE",
+    "productionChangedSinceSnapshot": false,
+    "verified": true
+  },
+  "installer": {
+    "path": "release-archive\\v3.79.41-rc.1\\Gunnars Notebook_3.79.41-rc.1_x64-setup.exe",
+    "bytes": 9960021,
+    "sha256": "6997817CEAB72057BAE494B4C450C324679F1F96E6A9DEC4072AD1BEEAFC39DA",
+    "authenticode": "NotSigned",
+    "mode": "NSIS currentUser / asInvoker / no elevation / downloadBootstrapper",
+    "invocation": "Start-Process -FilePath <installer> -ArgumentList \"/S\" -Wait -PassThru",
+    "startedAt": "2026-11-08T07:45:20.611Z",
+    "endedAt": "2026-11-08T07:45:43.812Z",
+    "durationSeconds": 23.2,
+    "exitCode": 0,
+    "elevationRequested": false
+  },
+  "installed": {
+    "version": "3.79.41-rc.1",
+    "fileVersion": "3.79.41-rc.1",
+    "productVersion": "3.79.41-rc.1",
+    "bytes": 28719063,
+    "sha256": "92F144EC30E748FAACCBCCC14A38C152FB722B5A88A00168AC7EB91B8547B186",
+    "derivedPayloadSha256": "92F144EC30E748FAACCBCCC14A38C152FB722B5A88A00168AC7EB91B8547B186",
+    "payloadIdentity": "PACKAGED PAYLOAD IDENTITY — ACTUALLY VERIFIED",
+    "uninstallExe": true,
+    "webView2LoaderDll": true,
+    "startMenuShortcut": true,
+    "desktopShortcut": true,
+    "uninstallRegistryVersion": "3.79.41-rc.1"
+  },
+  "databaseAfter": {
+    "schema": 45,
+    "schemaVersion": 297,
+    "integrity": "ok",
+    "foreignKeyViolations": 0,
+    "tables": 81,
+    "businessCountDifferences": {},
+    "allTableCountDifferences": {
+      "ai_model_performance": [4339, 4348],
+      "ai_telemetry": [219, 220]
+    },
+    "logicalContentDifferences": {
+      "ai_conversations": {
+        "row": "default-main-chat",
+        "note": "authorized synthetic read-only PONG turn plus app provider health probes; same row count (14)"
+      }
+    },
+    "idsPreserved": {
+      "projects": true,
+      "tasks": true,
+      "knowledgeBaseDocuments": true,
+      "projectKnowledgeBaseLinks": true
+    },
+    "settings": {
+      "ai_provider": "openrouter",
+      "cloud_provider": "deepseek",
+      "deepseek_model": "deepseek-flash",
+      "gemini_model": "gemini-3.1-flash-lite",
+      "open_router_model": "google/gemini-3.1-flash-lite",
+      "foreground_model": "qwen3.5:4b",
+      "language": "auto",
+      "theme": "dark"
+    },
+    "credentialsPresent": {
+      "open_router_api_key": true,
+      "gemini_api_key": true,
+      "deepseek_api_key": true,
+      "anthropic_api_key": false,
+      "openai_api_key": false
+    },
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+  },
+  "uiAcceptance": {
+    "launches": 3,
+    "dashboard": "rendered",
+    "projects": "rendered (2: 1 active, 1 frozen)",
+    "projectDetailTabs": 19,
+    "tasks": "rendered (34)",
+    "projectKnowledge": "rendered (5 linked Notebooks: 7/37/5/26/12 documents)",
+    "notebook": "rendered (sources)",
+    "risks": "rendered (critical score 25)",
+    "meetings": "rendered (7 fundargerðir)",
+    "costEstimate": "rendered (empty production state)",
+    "workProducts": "rendered empty state (0 production artifacts, correct)",
+    "settings": "DeepSeek Direct / deepseek-flash / 1,048,576 ctx; encrypted key present",
+    "ipc": "project_list returned the same two project IDs"
+  },
+  "syntheticAcceptance": {
+    "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+    "dataRoot": "disposable per harness; production untouched",
+    "provider": "deterministic fixture (except owner-provenance live case)",
+    "harnesses": [
+      {
+        "name": "one-atlas-batch-task-planning.mjs",
+        "result": "93/93",
+        "failures": 0,
+        "covers": [
+          "zero writes before approval",
+          "one approval applies the reviewed 8 tasks exactly once",
+          "owners/dates/priorities exact",
+          "dependency visible and persisted",
+          "idempotent replay before and after restart",
+          "ambiguous owner blocked",
+          "impossible date refused",
+          "Frozen project refused",
+          "cross-project isolation",
+          "native concurrent exactly-once",
+          "explicit named batch",
+          "injected instruction refused whole",
+          "fresh-conversation source grounding",
+          "restart persistence"
+        ]
+      },
+      {
+        "name": "cost-estimate-notebook.mjs",
+        "result": "33/33",
+        "failures": 0,
+        "covers": ["cost estimate to project Notebook", "project knowledge counts", "cross-project isolation", "restart", "delete drops count"]
+      },
+      {
+        "name": "one-atlas-new-project-workflow.mjs",
+        "result": "61/62",
+        "failures": 1,
+        "failure": "document-review-answer-has-both-tender-dates (known pre-existing fixture/model-output limitation; retrieval returned both dates)",
+        "covers": [
+          "project creation through Atlas",
+          "five-format document ingestion and retrieval",
+          "tasks with explicit owners and dates",
+          "risk, decision note, project profile, report file",
+          "refused write not claimed as done",
+          "cross-project isolation",
+          "Watch/Mission saved truthfully with monitoring OFF",
+          "restart recovery",
+          "local route isolated (2 local requests, 0 cloud dispatch)"
+        ]
+      },
+      {
+        "name": "one-atlas-owner-provenance-live.mjs",
+        "result": "36/36",
+        "failures": 0,
+        "route": "openrouter / deepseek / deepseek-flash / https://api.deepseek.com",
+        "liveRequests": 10,
+        "tokens": {"input": 144105, "output": 6288, "total": 150393},
+        "estimatedCostUsd": 0.01476,
+        "covers": ["explicit owners", "suggested owners", "unassigned owners", "ambiguous owner blocked", "duplicate contact not false ambiguity", "one approval", "idempotent replay", "production untouched"]
+      }
+    ]
+  },
+  "routing": {
+    "configured": "openrouter / deepseek / deepseek-flash",
+    "reportedInApp": "DEEPSEEK DIRECT",
+    "realTurn": {
+      "prompt": "synthetic read-only PONG request",
+      "consent": "one-request grant naming DeepSeek / deepseek-flash",
+      "reply": "PONG",
+      "latencySeconds": 11,
+      "attributionSurvivedRestart": true
+    },
+    "testModel": "✓ connection OK — tool calling verified",
+    "localConfiguredModel": "qwen3.5:4b (llama.cpp)",
+    "localRuntime": "llama-server not running; live local turn not performed",
+    "localRoutingContract": "proven in isolated harness (2 local requests, 0 cloud dispatch)"
+  },
+  "restart": {
+    "cleanClose": true,
+    "relaunchVersion": "3.79.41-rc.1",
+    "relaunchSha256": "92F144EC30E748FAACCBCCC14A38C152FB722B5A88A00168AC7EB91B8547B186",
+    "databaseStateAfterRestart": "PASS",
+    "conversationAndAttributionPersisted": true,
+    "projectsAndNotebookLinksPersisted": true
+  },
+  "git": {
+    "branch": "feat/atlas-b2-project-intelligence",
+    "head": "5ccec667af24d24d2a13bc7e62ba154d926c0606",
+    "tree": "84250c10f319e5fe782361e825ba65dd907a7783",
+    "stashes": ["gn3796-prior-session-diagnostics", "Teleport auto-stash"],
+    "commits": 0,
+    "push": false,
+    "tag": false,
+    "sourceChanges": 0
+  },
+  "rollback": {
+    "performed": false,
+    "reason": "no critical failure"
+  }
+}

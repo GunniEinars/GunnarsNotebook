@@ -1,0 +1,460 @@
+{
+  "kind": "one-atlas-cloud-fixture-acceptance",
+  "startedAt": "2026-11-06T22:01:18.414Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\7z-verify\\payload\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_fixture_30948_1794002478414",
+  "provider": {
+    "selection": "custom OpenAI-compatible endpoint → local fixture",
+    "model": "fixture-cloud-model",
+    "endpoint": "http://127.0.0.1:18093/v1",
+    "externalRequests": 0,
+    "note": "Deterministic local fixture only. No real provider was contacted."
+  },
+  "turns": [
+    {
+      "id": "cloud-tool-chain",
+      "text": "Búðu til verkþátt sem heitir FIXTURE-CLOUD-TASK og skoðaðu verkefnin fyrst.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-dwx5iq",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18093/v1",
+          "fallbacks": "",
+          "project": "6378c375-ba3f-487c-8b15-42951cff9816",
+          "scope": "project",
+          "project-name": "Fixture Alpha",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18093/v1 · Project: Fixture Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-06T22:01:32.268Z"
+        },
+        {
+          "id": "cloud-consent-3-0pwp0e",
+          "trigger": "follow_up",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18093/v1",
+          "fallbacks": "",
+          "project": "6378c375-ba3f-487c-8b15-42951cff9816",
+          "scope": "project",
+          "project-name": "Fixture Alpha",
+          "scope-hint": "true",
+          "text": "Send the tool results to the cloud model?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18093/v1 · Project: Fixture Alpha · 1 tool result(s) added\nAllow this request only, or allow cloud requests in this conversation for 30 minutes to avoid repeated prompts. The 30-minute grant is limited to this provider, model, endpoint and project.\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "request",
+          "preApprovalDispatchCount": 1,
+          "answeredAt": "2026-11-06T22:01:33.396Z"
+        }
+      ],
+      "dispatchDelta": 2,
+      "modelPerRequest": [
+        "fixture-cloud-model",
+        "fixture-cloud-model"
+      ]
+    },
+    {
+      "id": "denial",
+      "text": "Lokaðu RFI-777 — FIXTURE-DENIAL",
+      "consents": [
+        {
+          "id": "cloud-consent-5-x3p2jg",
+          "trigger": "cloud_route",
+          "provider": "openai-compatible",
+          "model": "fixture-cloud-model",
+          "endpoint": "http://127.0.0.1:18093/v1",
+          "fallbacks": "",
+          "project": "6378c375-ba3f-487c-8b15-42951cff9816",
+          "scope": "project",
+          "project-name": "Fixture Alpha",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18093/v1 · Project: Fixture Alpha\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "deny",
+          "preApprovalDispatchCount": 0,
+          "answeredAt": "2026-11-06T22:01:35.817Z"
+        }
+      ],
+      "dispatchDelta": 0
+    }
+  ],
+  "checks": [
+    {
+      "name": "seed",
+      "ok": true,
+      "detail": "alpha=6378c375-ba3f-487c-8b15-42951cff9816 bravo=96bb0281-5a17-406e-b82c-6a80a71a233f"
+    },
+    {
+      "name": "provider-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"url\":\"http://127.0.0.1:18093/v1\"}"
+    },
+    {
+      "name": "consent-raised",
+      "ok": true,
+      "detail": "the turn raised 2 consent prompt(s)"
+    },
+    {
+      "name": "consent-primary",
+      "ok": true,
+      "detail": "{\"id\":\"cloud-consent-1-dwx5iq\",\"trigger\":\"cloud_route\",\"provider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"endpoint\":\"http://127.0.0.1:18093/v1\",\"fallbacks\":\"\",\"project\":\"6378c375-ba3f-487c-8b15-42951cff9816\",\"scope\":\"project\",\"project-name\":\"Fixture Alpha\",\"scope-hint\":null,\"text\":\"Use the cloud model for this request?\\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\\nCloud provider: Custom endpoint · Model: fixture-cloud-model · Endpoint: http://127.0.0.1:18093/v1 · Project: Fixture Alpha\\nKeep local\\nAllow for this conversation (30 min)\\nUse cloud for this request\",\"buttonIds\":[\"cloud-consent-keep-local\",\"cloud-consent-allow-conversation\",\"cloud-consent-allow-request\"],\"decision\":\"request\",\"preApprovalDispatchCount\":0,\"answeredAt\":\"2026-11-06T22:01:32.268Z\"}"
+    },
+    {
+      "name": "consent-project-scope",
+      "ok": true,
+      "detail": "scope=project project=6378c375-ba3f-487c-8b15-42951cff9816"
+    },
+    {
+      "name": "consent-before-dispatch",
+      "ok": true,
+      "detail": "preApprovalDispatchCount=0"
+    },
+    {
+      "name": "approved-dispatch",
+      "ok": true,
+      "detail": "2 cloud request(s) after approval"
+    },
+    {
+      "name": "tool-result-continuation",
+      "ok": true,
+      "detail": "2 cloud request(s): the list result continued to a second call"
+    },
+    {
+      "name": "tool-result-in-context",
+      "ok": true,
+      "detail": "the second model request carried the real list_tasks result"
+    },
+    {
+      "name": "no-decoy-in-request",
+      "ok": true,
+      "detail": "no Bravo record appeared in any provider request"
+    },
+    {
+      "name": "tool-executed-once",
+      "ok": true,
+      "detail": "1 matching Alpha row(s)"
+    },
+    {
+      "name": "tool-project-scoped",
+      "ok": true,
+      "detail": "projectId=6378c375-ba3f-487c-8b15-42951cff9816"
+    },
+    {
+      "name": "no-cross-project-write",
+      "ok": true,
+      "detail": "Bravo was untouched"
+    },
+    {
+      "name": "durable-operation",
+      "ok": true,
+      "detail": "operation log tool=create_task"
+    },
+    {
+      "name": "durable-reply",
+      "ok": true,
+      "detail": "\"Project: Fixture Alpha (id: 6378c375-ba3f-487c-8b15-42951cff9816).\nTask counts — Total 1, \""
+    },
+    {
+      "name": "durable-attribution",
+      "ok": true,
+      "detail": "{\"appliedWrites\":[{\"at\":1794002492311,\"outcome\":{\"code\":\"NO_WRITE_REQUEST\",\"operation\":\"list_tasks\",\"recovery\":{\"safeNextActions\":[\"report_success\"]},\"status\":\"success\",\"target\":{\"kind\":\"task\"}},\"refs\":[\"TOTAL-001\",\"OPEN-001\",\"TODO-001\",\"DONE-000\",\"IS-2026\",\"FOUND-001\"],\"source\":\"turn\",\"tool\":\"list_tasks\"},{\"at\":1794002493434,\"effects\":{},\"outcome\":{\"code\":\"OK\",\"operation\":\"create_task\",\"recovery\":{\"safeNextActions\":[\"report_success\"]},\"status\":\"success\",\"target\":{\"kind\":\"task\"},\"verification\":{\"attempted\":true,\"persisted\":true}},\"refs\":[\"FIXTURE-CLOUD-TASK\"],\"source\":\"turn\",\"tool\":\"create_task\"}],\"cloudConsent\":{\"cloudProvider\":\"openai-compatible\",\"contentId\":\"405b6180ab3d\",\"grantScope\":\"request\",\"outcome\":\"granted-request\",\"projectId\":\"6378c375-ba3f-487c-8b15-42951cff9816\",\"provider\":\"openrouter\",\"trigger\":\"follow_up\"},\"model\":\"fixture-cloud-model\",\"modelIdentityVerified\":true,\"provider\":\"openai-compatible\",\"reportedModel\":\"fake-deterministic-model\",\"route\":\"cloud\",\"tier\":\"foreground\",\"verifiedConfirmations\":[{\"at\":1794002493434,\"text\":\"✓ Task created — FIXTURE-CLOUD-TASK\",\"tool\":\"create_task\"}]}"
+    },
+    {
+      "name": "final-reply-rendered",
+      "ok": true,
+      "detail": "\"Task \"FIXTURE-CLOUD-TASK\" created. Task \"FIXTURE-CLOUD-TASK\" created.\""
+    },
+    {
+      "name": "denial-prompt",
+      "ok": true,
+      "detail": "the denial turn raised its prompt"
+    },
+    {
+      "name": "denial-no-dispatch",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "denial-says-so",
+      "ok": true,
+      "detail": "\"You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.\n\n⚠️ **Athugið:** Þú b\""
+    },
+    {
+      "name": "denial-no-write",
+      "ok": true,
+      "detail": "2 row(s) after denial"
+    },
+    {
+      "name": "conversation-grant",
+      "ok": true,
+      "detail": "consents=1 dispatch=1"
+    },
+    {
+      "name": "conversation-grant-covers-next-turn",
+      "ok": true,
+      "detail": "consents=0 dispatch=1"
+    },
+    {
+      "name": "restart-conversation-rendered",
+      "ok": true,
+      "detail": "\"A second answer under the conversation grant.\""
+    },
+    {
+      "name": "restart-durable-unchanged",
+      "ok": true,
+      "detail": "messages=9 model=fixture-cloud-model"
+    },
+    {
+      "name": "restart-provider-preserved",
+      "ok": true,
+      "detail": "aiProvider=openrouter cloudProvider=openai-compatible hasKey=true"
+    },
+    {
+      "name": "provider-selection",
+      "ok": true,
+      "detail": "{\"aiProvider\":\"openrouter\",\"cloudProvider\":\"openai-compatible\",\"model\":\"fixture-cloud-model\",\"url\":\"http://127.0.0.1:18093/v1\"}"
+    },
+    {
+      "name": "restart-no-inherited-consent",
+      "ok": true,
+      "detail": "consents=1 after restart"
+    },
+    {
+      "name": "clear-requires-fresh-consent",
+      "ok": true,
+      "detail": "consents=1 after clear-chat"
+    },
+    {
+      "name": "revoked-no-dispatch",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    },
+    {
+      "name": "local-mode-selection",
+      "ok": true,
+      "detail": "aiProvider=\"ollama\""
+    },
+    {
+      "name": "local-no-consent",
+      "ok": true,
+      "detail": "consents=0"
+    },
+    {
+      "name": "local-request-reached-local-seam",
+      "ok": true,
+      "detail": "1 local model request(s)"
+    },
+    {
+      "name": "local-no-cloud-request",
+      "ok": true,
+      "detail": "0 cloud request(s)"
+    }
+  ],
+  "durable": {
+    "content": "Project: Fixture Alpha (id: 6378c375-ba3f-487c-8b15-42951cff9816).\nTask counts — Total 1, OPEN 1 (todo 1, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-06)\nFound 1 tasks:\n- [todo] FIXTURE-ALPHA-READY (no due date, priority medium) (ID: 5aa6e567-9b69-48a0-95f6-fda1387d3b15)\nTask \"FIXTURE-CLOUD-TASK\" created. Task \"FIXTURE-CLOUD-TASK\" created.",
+    "toolCalls": [
+      {
+        "name": "list_tasks",
+        "args": {
+          "projectId": "6378c375-ba3f-487c-8b15-42951cff9816"
+        }
+      }
+    ],
+    "metadata": {
+      "appliedWrites": [
+        {
+          "at": 1794002492311,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_tasks",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            }
+          },
+          "refs": [
+            "TOTAL-001",
+            "OPEN-001",
+            "TODO-001",
+            "DONE-000",
+            "IS-2026",
+            "FOUND-001"
+          ],
+          "source": "turn",
+          "tool": "list_tasks"
+        },
+        {
+          "at": 1794002493434,
+          "effects": {},
+          "outcome": {
+            "code": "OK",
+            "operation": "create_task",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            },
+            "verification": {
+              "attempted": true,
+              "persisted": true
+            }
+          },
+          "refs": [
+            "FIXTURE-CLOUD-TASK"
+          ],
+          "source": "turn",
+          "tool": "create_task"
+        }
+      ],
+      "cloudConsent": {
+        "cloudProvider": "openai-compatible",
+        "contentId": "405b6180ab3d",
+        "grantScope": "request",
+        "outcome": "granted-request",
+        "projectId": "6378c375-ba3f-487c-8b15-42951cff9816",
+        "provider": "openrouter",
+        "trigger": "follow_up"
+      },
+      "model": "fixture-cloud-model",
+      "modelIdentityVerified": true,
+      "provider": "openai-compatible",
+      "reportedModel": "fake-deterministic-model",
+      "route": "cloud",
+      "tier": "foreground",
+      "verifiedConfirmations": [
+        {
+          "at": 1794002493434,
+          "text": "✓ Task created — FIXTURE-CLOUD-TASK",
+          "tool": "create_task"
+        }
+      ]
+    }
+  },
+  "providerMatrix": [
+    {
+      "route": "Custom OpenAI-compatible endpoint",
+      "selection": "NATIVE VERIFIED",
+      "consentUi": "NATIVE VERIFIED",
+      "dispatch": "NATIVE FIXTURE VERIFIED (this harness)",
+      "toolPath": "NATIVE FIXTURE VERIFIED (textual action block)",
+      "realModel": "NOT VERIFIED (fixture only)"
+    },
+    {
+      "route": "Explicit Local (qwen3.5:4b)",
+      "selection": "NATIVE VERIFIED",
+      "consentUi": "N/A — no cloud prompt (correct)",
+      "dispatch": "NATIVE FIXTURE VERIFIED (local seam)",
+      "toolPath": "LOCAL path unchanged",
+      "realModel": "NOT VERIFIED (fixture only)"
+    },
+    {
+      "route": "Pinned DeepSeek OpenRouter (deepseek/deepseek-v4.1-flash-1017)",
+      "selection": "CONTRACT VERIFIED (defaultCloudRoute/modelPicker tests)",
+      "consentUi": "CONTRACT VERIFIED (CloudConsentBar component test)",
+      "dispatch": "NOT EXERCISED — fixed host cannot be redirected to a fixture without changing production transport",
+      "toolPath": "CONTRACT VERIFIED (native-tool capability + adapter tests)",
+      "realModel": "NOT VERIFIED"
+    },
+    {
+      "route": "DeepSeek Direct (deepseek-flash)",
+      "selection": "CONTRACT VERIFIED",
+      "consentUi": "CONTRACT VERIFIED (CloudConsentBar component test)",
+      "dispatch": "NOT EXERCISED — fixed host",
+      "toolPath": "CONTRACT VERIFIED (openAiStyleCore + native tools)",
+      "realModel": "NOT VERIFIED live in this pass"
+    },
+    {
+      "route": "Gemini Direct",
+      "selection": "CONTRACT VERIFIED",
+      "consentUi": "CONTRACT VERIFIED (CloudConsentBar component test)",
+      "dispatch": "NOT EXERCISED — fixed host; live Gemini authorization not available",
+      "toolPath": "TEXTUAL policy in production; native adapter capability proven deterministically (geminiTransportChannelComparison)",
+      "realModel": "NOT VERIFIED — LIVE GEMINI AUTHORIZATION REQUIRED"
+    },
+    {
+      "route": "Alternative OpenRouter model (e.g. z-ai/glm-5.3-flash)",
+      "selection": "CONTRACT VERIFIED (explicit model preserved)",
+      "consentUi": "CONTRACT VERIFIED (CloudConsentBar component test)",
+      "dispatch": "NOT EXERCISED — fixed host",
+      "toolPath": "CONTRACT VERIFIED where the model metadata supports tools",
+      "realModel": "NOT VERIFIED"
+    }
+  ],
+  "limitations": [
+    "Fake model only: this proves the application contract, never model quality.",
+    "Fixed-host routes (OpenRouter, DeepSeek Direct, Gemini Direct) cannot be redirected to a local fixture without changing production transport; their selection/adapter contracts are verified by unit/component tests and are listed as such.",
+    "No production credential, project, register or conversation is read."
+  ],
+  "verdict": "FIXTURE NATIVE ACCEPTANCE PASSED",
+  "seeded": {
+    "alphaId": "6378c375-ba3f-487c-8b15-42951cff9816",
+    "bravoId": "96bb0281-5a17-406e-b82c-6a80a71a233f"
+  },
+  "durableBeforeRestart": {
+    "content": "A second answer under the conversation grant.",
+    "toolCalls": [],
+    "metadata": {
+      "cloudConsent": {
+        "cloudProvider": "openai-compatible",
+        "contentId": "a2c572ffbbe7",
+        "grantScope": "conversation",
+        "outcome": "granted-conversation",
+        "projectId": "6378c375-ba3f-487c-8b15-42951cff9816",
+        "provider": "openrouter",
+        "trigger": "cloud_route"
+      },
+      "model": "fixture-cloud-model",
+      "modelIdentityVerified": false,
+      "provider": "openai-compatible",
+      "route": "cloud",
+      "tier": "foreground"
+    }
+  },
+  "durableAfterRestart": {
+    "content": "A second answer under the conversation grant.",
+    "toolCalls": [],
+    "metadata": {
+      "cloudConsent": {
+        "cloudProvider": "openai-compatible",
+        "contentId": "a2c572ffbbe7",
+        "grantScope": "conversation",
+        "outcome": "granted-conversation",
+        "projectId": "6378c375-ba3f-487c-8b15-42951cff9816",
+        "provider": "openrouter",
+        "trigger": "cloud_route"
+      },
+      "model": "fixture-cloud-model",
+      "modelIdentityVerified": false,
+      "provider": "openai-compatible",
+      "route": "cloud",
+      "tier": "foreground"
+    }
+  },
+  "finishedAt": "2026-11-06T22:01:56.839Z",
+  "assertions": 34,
+  "failures": []
+}

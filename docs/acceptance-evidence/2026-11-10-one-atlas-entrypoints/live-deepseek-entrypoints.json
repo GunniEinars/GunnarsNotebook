@@ -1,0 +1,1000 @@
+{
+  "kind": "one-atlas-entrypoints-live",
+  "startedAt": "2026-11-11T16:17:13.758Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_entrypoints_live_22436_1794413833758",
+  "provider": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "credential": "configured route: encrypted credential and salt copied as ciphertext; never read or printed"
+  },
+  "identity": {
+    "ai_provider": "openrouter",
+    "cloud_provider": "deepseek",
+    "deepseek_model": "deepseek-flash"
+  },
+  "project": {
+    "id": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+    "name": "E2E G9 - Entrypoints (synthetic)",
+    "kbA": "98924bf0-2f64-4828-bf80-039c96d7bcbf",
+    "kbB": "9107b1a4-c538-4ca4-a6d2-139c19ab06e3",
+    "event": "477c1164-1e65-4948-bf2c-eb4572b8b2b9",
+    "docA": "0240f0f6-8663-44e0-bc21-9ae97da060ec",
+    "docB": "c9de05b0-7da3-4ad5-99b8-1288467fc54d"
+  },
+  "providers": [
+    {
+      "label": "dashboard",
+      "rows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    },
+    {
+      "label": "calendar",
+      "rows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    },
+    {
+      "label": "notebook",
+      "rows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "local",
+          "model": "ingest_worker",
+          "requestType": "ingest_pdf",
+          "success": 1
+        },
+        {
+          "provider": "llamacpp",
+          "model": "qwen3.5:4b",
+          "requestType": "warmup",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    },
+    {
+      "label": "notebook-retry",
+      "rows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    },
+    {
+      "label": "project-read",
+      "rows": []
+    },
+    {
+      "label": "project-analysis",
+      "rows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    },
+    {
+      "label": "project-write",
+      "rows": [
+        {
+          "provider": "local",
+          "model": "ingest_worker",
+          "requestType": "ingest_pdf",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ]
+    }
+  ],
+  "turns": [
+    {
+      "label": "dashboard",
+      "surface": "dashboard",
+      "text": "portfolio project question",
+      "consents": [
+        {
+          "id": "cloud-consent-1-mplagl",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "",
+          "scope": "portfolio",
+          "project-name": "",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · All projects (portfolio scope)\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-11T16:17:27.644Z"
+        }
+      ],
+      "conversation": {
+        "id": "default-main-chat",
+        "projectId": null,
+        "messages": 2
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 2,
+        "warmup": 0,
+        "ingest": 0,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Found 2 project(s) matching status=active:\n- E2E G9 - Entrypoints (synthetic) — status: active (ID: 0132a43a-4c2d-4564-b3db-9419c72ef8c8)\n- Menningarhús í Skagafirði (nr. 25150001) — status: active [Atlas does NOT manage: frozen] (ID: 222b0aa7-a5fb-4c0f-aa8c-f60461478fd1)\nProjects marked \"Atlas does NOT manage\" remain readable — you may answer questions about them — but you cannot change their state, and they are not part of what needs attention.\n\nTvö verkefni eru skráð sem virk:\n\n1. **E2E G9 - Entrypoints (synthetic)** — virkt og undir stjórn Atlas.\n2. **Menningarhús í Skagafirði (nr. 25150001)** — virkt en frosið hjá Atlas: það er lesanlegt og ég get svarað spurningum um það, en get ekki breytt stöðu þess og það telst ekki með því sem þarf athygli.\n\nEf þú vilt að ég fari yfir annað hvort verkefnið eða opni stöðuna á Menningarhúsinu, segðu bara til.",
+      "toolCalls": [
+        "list_projects"
+      ],
+      "appliedWrites": [
+        {
+          "at": 1794413849567,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_projects",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-002",
+            "Atlas does NOT manage"
+          ],
+          "source": "turn",
+          "tool": "list_projects"
+        }
+      ],
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:17:34.244Z"
+    },
+    {
+      "label": "calendar",
+      "surface": "calendar",
+      "text": "meeting question",
+      "consents": [
+        {
+          "id": "cloud-consent-3-5s2b72",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+          "scope": "project",
+          "project-name": "E2E G9 - Entrypoints (synthetic)",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: E2E G9 - Entrypoints (synthetic)\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-11T16:17:38.572Z"
+        }
+      ],
+      "conversation": {
+        "id": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 2
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 2,
+        "warmup": 0,
+        "ingest": 0,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Found 1 events:\n- E9 - Hönnunarfundur 007 (11.11.2026)\n\nÍ verkefninu \"E2E G9 - Entrypoints (synthetic)\" er aðeins einn fundur á skrá: **E9 - Hönnunarfundur 007**, skráður í dag, 11.11.2026. Hann er því á dagskrá núna — en hann hefur ekki tímasetningu í skránni, svo vert er að staðfesta klæðið áður en gengið er út frá honum.",
+      "toolCalls": [
+        "list_events"
+      ],
+      "appliedWrites": [
+        {
+          "at": 1794413860426,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_events",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001"
+          ],
+          "source": "turn",
+          "tool": "list_events"
+        }
+      ],
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:17:44.397Z"
+    },
+    {
+      "label": "notebook",
+      "surface": "notebook-dock",
+      "text": "Hvað segja skjölin í báðum möppunum um brunahólfun og steypu? Nefndu heiti skjalanna sem svarið byggir á.",
+      "consents": [
+        {
+          "id": "cloud-consent-1-qcuiqg",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+          "scope": "project",
+          "project-name": "E2E G9 - Entrypoints (synthetic)",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: E2E G9 - Entrypoints (synthetic)\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-11T16:17:49.522Z"
+        }
+      ],
+      "conversation": {
+        "id": "nb_98924bf0-2f64-4828-bf80-039c96d7bcbf::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 3
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        },
+        {
+          "provider": "local",
+          "model": "ingest_worker",
+          "requestType": "ingest_pdf",
+          "success": 1
+        },
+        {
+          "provider": "llamacpp",
+          "model": "qwen3.5:4b",
+          "requestType": "warmup",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 3,
+        "warmup": 1,
+        "ingest": 1,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Found 2 notebook(s) linked to this project:\n- E9 - Verkefnalýsing (synthetic) (ID: 9107b1a4-c538-4ca4-a6d2-139c19ab06e3) — 1 document(s), newest 2026-11-11\n- E9 - Fundargerðir (synthetic) (ID: 98924bf0-2f64-4828-bf80-039c96d7bcbf) — 1 document(s), newest 2026-11-11\nTo read them, call search_knowledge_base with this project as projectId. A notebook can be linked to the project and still hold documents the registers do not.\nFound 1 matching document(s) across 2 notebook(s) using semantic chunk search:\n\n**Document: E9 - Fundargerð 007 - brunahólfun.docx**\nDocument ID: 0240f0f6-8663-44e0-bc21-9ae97da060ec\n**Document Section** (relevance: 0.72, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 007 — Hönnunarfundur E9\nDags. 10.11.2026\nBrunahólfun í kjallara skal lokið 15. desember 2026.\nÁbyrgð á brunahólfun: Anna Jónsdóttir.\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nFound 2 matching document(s) across 2 notebook(s) using semantic chunk search plus keyword search over text documents:\n\n**Document: E9 - Verkefnalýsing rev D - steypa.docx**\nDocument ID: c9de05b0-7da3-4ad5-99b8-1288467fc54d\n**E9 - Verkefnalýsing rev D - steypa.docx** (relevance: 3.00, keyword search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nVerkefnalýsing E9 — rev D\nSteypa í kjallara skal vera C30/37 og þjappað með 98% Proctor.\nÞjöppun skal staðfest með prófun á staðnum.\n\n**Document: E9 - Fundargerð 007 - brunahólfun.docx**\nDocument ID: 0240f0f6-8663-44e0-bc21-9ae97da060ec\n**Document Section** (relevance: 0.50, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 007 — Hönnunarfundur E9\nDags. 10.11.2026\nBrunahólfun í kjallara skal lokið 15. desember 2026.\nÁbyrgð á brunahólfun: Anna Jónsdóttir.\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nProject: E2E G9 - Entrypoints (synthetic) (id: 0132a43a-4c2d-4564-b3db-9419c72ef8c8).\nTask counts — Total 1, OPEN 1 (todo 1, in-progress 0, review 0, blocked 0, done 0, archived 0). (today is 2026-11-11)\nFound 1 tasks:\n- [todo] E9 - Grunnverkþáttur (due 2026-12-15, priority medium, Anna Jónsdóttir) (ID: df8e43e6-44e3-4348-943a-7dc5681f365b)\n\nHér er hvað skjölin segja — tvær möppur, eitt skjal í hvorri:\n\n**E9 - Fundargerðir → „E9 - Fundargerð 007 - brunahólfun.docx\"** (Hönnunarfundur E9, dags. 10.11.2026)\n- „Brunahólfun í kjallara skal lokið 15. desember 2026.\"\n- Ábyrgðarmaður brunahólfunar er Anna Jónsdóttir.\n\n**E9 - Verkefnalýsing → „E9 - Verkefnalýsing rev D - steypa.docx\"** (Verkefnalýsing E9 — rev D)\n- „Steypa í kjallara skal vera C30/37 og þjappað með 98% Proctor.\"\n- Þjöppun skal staðfest með prófun á staðnum.\n\nÞetta eru tvær hliðar sama verks: fundargerðin setur tímann og ábyrgðina á brunahólfun í kjallara, verkefnalýsingin setur tæknilegu kröfurnar á steypuna sem þar fer í (C30/37, 98% Proctor, staðfest með prófun). Athugið að steypuþjöppunin er prófunarskyld — hún þarf að vera á verkáætlun fyrir uppsteypu, ekki eftir hana.\n\nEina opna verkefnið í skránni, „E9 - Grunnverkþáttur\", er með lokadag 15.12.2026 hjá Önnu Jónsdóttur — sama dagur og brunahólfunarfresturinn, svo bæði skjölin og verkefnalistinn vísa á sama skiladag.",
+      "toolCalls": [
+        "list_knowledge_bases",
+        "search_knowledge_base",
+        "search_knowledge_base",
+        "list_tasks"
+      ],
+      "appliedWrites": [
+        {
+          "at": 1794413871848,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_knowledge_bases",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-002",
+            "BF-080"
+          ],
+          "source": "turn",
+          "tool": "list_knowledge_bases"
+        },
+        {
+          "at": 1794413871945,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-001",
+            "BC-021",
+            "LOKIÐ-015"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794413872145,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-002"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794413875570,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "list_tasks",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            }
+          },
+          "refs": [
+            "TOTAL-001",
+            "OPEN-001",
+            "TODO-001",
+            "DONE-000",
+            "IS-2026",
+            "FOUND-001",
+            "DUE-2026"
+          ],
+          "source": "turn",
+          "tool": "list_tasks"
+        }
+      ],
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:18:03.047Z"
+    },
+    {
+      "label": "notebook-retry",
+      "surface": "notebook-dock",
+      "text": "two-folder retry",
+      "consents": [],
+      "conversation": {
+        "id": "nb_98924bf0-2f64-4828-bf80-039c96d7bcbf::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 6
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 1,
+        "warmup": 0,
+        "ingest": 0,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Hér er það sem skjölin tvö segja, hvort um sig: **E9 - Fundargerð 007 - brunahólfun.docx** (Fundargerð 007 — Hönnunarfundur E9, dags. 10.11.2026)\n- Brunahólfun í kjallara skal lokið **15. desember 2026**.\n- Ábyrgð á brunahólfun er hjá **Önnu Jónsdóttur**. **E9 - Verkefnalýsing rev D - steypa.docx** (Verkefnalýsing E9 — rev D)\n- Steypa í kjallara skal vera **C30/37** og þjappað með **98% Proctor**.\n- Þjöppun skal staðfest með **prófun á staðnum**. Þetta eru einu tvö skjölin sem eru í möppunum tveimur (E9 - Verkefnalýsing og E9 - Fundargerðir), og bæði koma við sögu hér. Eitt sem vert er að hafa í huga: brunahólfunin á að vera lokið 15. desember 2026, en ekkert af þessum tveimur skjölum segir til um hvenær steypan í kjallaranum á að vera komin — það er forsenda fyrir brunahólfuninni og vantar í skjölin. Ef þú vilt get ég búið til verkþátt fyrir steypuna með prófuninni og tengt hann við brunahólfunarfrestinn.",
+      "toolCalls": [],
+      "appliedWrites": null,
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:18:11.801Z",
+      "consentStatus": {
+        "conversation": "nb_98924bf0-2f64-4828-bf80-039c96d7bcbf",
+        "project": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "scope": "project",
+        "count": "1",
+        "text": "Cloud access active\n·\n30 min left\n·\nDEEPSEEK DIRECT · deepseek-flash · this project · Backup destinations: 2\nRevoke"
+      }
+    },
+    {
+      "label": "project-read",
+      "surface": "project-detail",
+      "text": "project status question",
+      "consents": [],
+      "conversation": {
+        "id": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 4
+      },
+      "providerRows": [],
+      "provider": {
+        "cloud": 0,
+        "warmup": 0,
+        "ingest": 0,
+        "other": 0
+      },
+      "attribution": {
+        "model": "System",
+        "provider": null,
+        "route": null,
+        "reportedModel": null,
+        "modelIdentityVerified": null
+      },
+      "answer": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"E2E G9 - Entrypoints (synthetic)\" (ID: 0132a43a-4c2d-4564-b3db-9419c72ef8c8)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 1 verkþáttur — 1 opin, 0 lokin, 0 geymd; 0 á liðnum tíma, 0 stopp; 0 opin án skiladags, 0 opin án ábyrgðarmanns.\n- Afurðir: 0 afurðir — 0 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 0 færslur, engin nothæf fundardagsetning; 0 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Engar upplýsingar um fasa eru skráðar: enginn verkþáttur ber `phase:` merki og engin afurð hefur fasa.\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- Engin skráð opin.\n\nÁ LIÐNUM TÍMA\n- Ekkert í skráningunum sem lesnar voru.\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- Ekkert skráð sem stoppað.\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- Ekkert skráð sem útistandandi.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin yfirferðargrunnlína er skráð, svo „hvað breyttist síðan síðasta yfirferð“ hefur ekkert svar enn. Þetta er ÓÞEKKT, ekki „ekkert breyttist“. Yfirlit sem er afhent skráir grunnlínuna.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n- Ekkert atriði náði forgangsreglunni.\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- Engin fundust í skráningunum sem lesnar voru.\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.",
+      "toolCalls": [
+        "get_project_overview"
+      ],
+      "appliedWrites": null,
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:18:15.700Z"
+    },
+    {
+      "label": "project-analysis",
+      "surface": "project-detail",
+      "text": "project document analysis",
+      "consents": [
+        {
+          "id": "cloud-consent-3-lqg9lq",
+          "trigger": "cloud_route",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "endpoint": "",
+          "fallbacks": "Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)",
+          "project": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+          "scope": "project",
+          "project-name": "E2E G9 - Entrypoints (synthetic)",
+          "scope-hint": null,
+          "text": "Use the cloud model for this request?\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\nCloud provider: DeepSeek · Model: deepseek-flash · Project: E2E G9 - Entrypoints (synthetic)\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\nKeep local\nAllow for this conversation (30 min)\nUse cloud for this request",
+          "buttonIds": [
+            "cloud-consent-keep-local",
+            "cloud-consent-allow-conversation",
+            "cloud-consent-allow-request"
+          ],
+          "decision": "conversation",
+          "preApprovalDispatchCount": null,
+          "answeredAt": "2026-11-11T16:18:17.236Z"
+        }
+      ],
+      "conversation": {
+        "id": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 6
+      },
+      "providerRows": [
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 1,
+        "warmup": 0,
+        "ingest": 0,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Found 2 matching document(s) across 2 notebook(s) using semantic chunk search:\n\n**Document: E9 - Fundargerð 007 - brunahólfun.docx**\nDocument ID: 0240f0f6-8663-44e0-bc21-9ae97da060ec\n**Document Section** (relevance: 0.94, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 007 — Hönnunarfundur E9\nDags. 10.11.2026\nBrunahólfun í kjallara skal lokið 15. desember 2026.\nÁbyrgð á brunahólfun: Anna Jónsdóttir.\n\n**Document: E9 - Verkefnalýsing rev D - steypa.docx**\nDocument ID: c9de05b0-7da3-4ad5-99b8-1288467fc54d\n**Document Section** (relevance: 0.56, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nVerkefnalýsing E9 — rev D\nSteypa í kjallara skal vera C30/37 og þjappað með 98% Proctor.\nÞjöppun skal staðfest með prófun á staðnum.\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.\nFound 2 matching document(s) across 2 notebook(s) using semantic chunk search:\n\n**Document: E9 - Verkefnalýsing rev D - steypa.docx**\nDocument ID: c9de05b0-7da3-4ad5-99b8-1288467fc54d\n**Document Section** (relevance: 0.80, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nVerkefnalýsing E9 — rev D\nSteypa í kjallara skal vera C30/37 og þjappað með 98% Proctor.\nÞjöppun skal staðfest með prófun á staðnum.\n\n**Document: E9 - Fundargerð 007 - brunahólfun.docx**\nDocument ID: 0240f0f6-8663-44e0-bc21-9ae97da060ec\n**Document Section** (relevance: 0.69, semantic search)\n[class:unknown][observed][basis:unknown][currentness:unknown]\nFundargerð 007 — Hönnunarfundur E9\nDags. 10.11.2026\nBrunahólfun í kjallara skal lokið 15. desember 2026.\nÁbyrgð á brunahólfun: Anna Jónsdóttir.\n\nWhen you answer from these results, name the source document(s) shown above exactly as stored (the \"Document:\" line). Never invent or guess a document name. A project register row is not a source document; cite a document only from these results.",
+      "toolCalls": [
+        "search_knowledge_base",
+        "search_knowledge_base"
+      ],
+      "appliedWrites": [
+        {
+          "at": 1794413899983,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-002",
+            "BC-021",
+            "LOKIÐ-015"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        },
+        {
+          "at": 1794413900235,
+          "outcome": {
+            "code": "NO_WRITE_REQUEST",
+            "operation": "search_knowledge_base",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {}
+          },
+          "refs": [
+            "FOUND-002",
+            "MEÐ-098"
+          ],
+          "source": "turn",
+          "tool": "search_knowledge_base"
+        }
+      ],
+      "verifiedConfirmations": null,
+      "documentReferences": [],
+      "at": "2026-11-11T16:18:21.863Z"
+    },
+    {
+      "label": "project-write",
+      "surface": "project-detail",
+      "text": "canonical task creation",
+      "consents": [],
+      "conversation": {
+        "id": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "projectId": "0132a43a-4c2d-4564-b3db-9419c72ef8c8",
+        "messages": 8
+      },
+      "providerRows": [
+        {
+          "provider": "local",
+          "model": "ingest_worker",
+          "requestType": "ingest_pdf",
+          "success": 1
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "requestType": "stream_chat",
+          "success": 1
+        }
+      ],
+      "provider": {
+        "cloud": 1,
+        "warmup": 0,
+        "ingest": 1,
+        "other": 0
+      },
+      "attribution": {
+        "model": "deepseek-flash",
+        "provider": "deepseek",
+        "route": "cloud",
+        "reportedModel": "deepseek-flash",
+        "modelIdentityVerified": true
+      },
+      "answer": "Task \"E9 - Samþykkt á brunahólfun\" created (high priority · due 2026-12-20 · Safety, Design, Client). Task \"E9 - Samþykkt á brunahólfun\" created due 20.12.2026, owner Anna Jónsdóttir.",
+      "toolCalls": [],
+      "appliedWrites": [
+        {
+          "at": 1794413907521,
+          "effects": {
+            "status": "todo"
+          },
+          "outcome": {
+            "code": "OK",
+            "operation": "create_task",
+            "recovery": {
+              "safeNextActions": [
+                "report_success"
+              ]
+            },
+            "status": "success",
+            "target": {
+              "kind": "task"
+            },
+            "verification": {
+              "attempted": true,
+              "persisted": true
+            }
+          },
+          "refs": [
+            "E9 - Samþykkt á brunahólfun",
+            "DUE-020"
+          ],
+          "source": "turn",
+          "tool": "create_task"
+        }
+      ],
+      "verifiedConfirmations": [
+        {
+          "at": 1794413907521,
+          "text": "✓ Task created — E9 - Samþykkt á brunahólfun",
+          "tool": "create_task"
+        }
+      ],
+      "documentReferences": [],
+      "at": "2026-11-11T16:18:29.405Z"
+    }
+  ],
+  "checks": [
+    {
+      "name": "identity: the configured cloud route is DeepSeek Direct",
+      "ok": true,
+      "detail": "{\"ai_provider\":\"openrouter\",\"cloud_provider\":\"deepseek\",\"deepseek_model\":\"deepseek-flash\"}"
+    },
+    {
+      "name": "setup: two real documents were uploaded into two linked folders",
+      "ok": true,
+      "detail": "0240f0f6-8663-44e0-bc21-9ae97da060ec / c9de05b0-7da3-4ad5-99b8-1288467fc54d"
+    },
+    {
+      "name": "setup: the calendar meeting exists in the project",
+      "ok": true,
+      "detail": "477c1164-1e65-4948-bf2c-eb4572b8b2b9"
+    },
+    {
+      "name": "setup: both folders are searchable",
+      "ok": true,
+      "detail": "A=1 B=1"
+    },
+    {
+      "name": "dashboard: the turn ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":2,\"warmup\":0,\"ingest\":0,\"other\":0}"
+    },
+    {
+      "name": "dashboard: no unexpected local model answered",
+      "ok": true,
+      "detail": "[{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1}]"
+    },
+    {
+      "name": "dashboard: the portfolio conversation identity is the global one",
+      "ok": true,
+      "detail": "default-main-chat"
+    },
+    {
+      "name": "dashboard: the consent was portfolio-scoped, not silently bound to one project",
+      "ok": true,
+      "detail": "[{\"id\":\"cloud-consent-1-mplagl\",\"trigger\":\"cloud_route\",\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"endpoint\":\"\",\"fallbacks\":\"Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\",\"project\":\"\",\"scope\":\"portfolio\",\"project-name\":\"\",\"scope-hint\":null,\"text\":\"Use the cloud model for this request?\\nAtlas has prepared this request locally. Nothing has been sent to the cloud yet.\\nCloud provider: DeepSeek · Model: deepseek-flash · All projects (portfolio scope)\\nA backup may be used only if the first fails: Google Gemini (gemini-3.1-flash-lite), OpenRouter (google/gemini-3.1-flash-lite)\\nKeep local\\nAllow for this conversation (30 min)\\nUse cloud for this request\",\"buttonIds\":[\"cloud-consent-keep-local\",\"cloud-consent-allow-conversation\",\"cloud-consent-allow-request\"],\"decision\":\"conversation\",\"preApprovalDispatchCount\":null,\"answeredAt\":\"2026-11-11T16:17:27.644Z\"}]"
+    },
+    {
+      "name": "dashboard: the answer names the synthetic project",
+      "ok": true,
+      "detail": "Found 2 project(s) matching status=active:\n- E2E G9 - Entrypoints (synthetic) — status: active (ID: 0132a43a-4c2d-4564-b3db-9419c72ef8c8)\n- Menningarhús í Skagafirði (nr. 25150001) — status: active [Atlas does NOT manage: frozen] (ID: 222b0"
+    },
+    {
+      "name": "dashboard: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "calendar: the synthetic meeting was selected",
+      "ok": true,
+      "detail": "E9 - Hönnunarfundur 007"
+    },
+    {
+      "name": "calendar: the turn ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":2,\"warmup\":0,\"ingest\":0,\"other\":0}"
+    },
+    {
+      "name": "calendar: no unexpected local model answered",
+      "ok": true,
+      "detail": "[{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1},{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1}]"
+    },
+    {
+      "name": "calendar: the consent was bound to the meeting project",
+      "ok": true,
+      "detail": "[{\"project\":\"0132a43a-4c2d-4564-b3db-9419c72ef8c8\",\"scope\":\"project\"}]"
+    },
+    {
+      "name": "calendar: the surface carried the project conversation",
+      "ok": true,
+      "detail": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8 / 0132a43a-4c2d-4564-b3db-9419c72ef8c8"
+    },
+    {
+      "name": "calendar: the answer names the meeting or its project",
+      "ok": true,
+      "detail": "Found 1 events:\n- E9 - Hönnunarfundur 007 (11.11.2026)\n\nÍ verkefninu \"E2E G9 - Entrypoints (synthetic)\" er aðeins einn fundur á skrá: **E9 - Hönnunarfundur 007**, skráður í dag, 11.11.2026. Hann er því á dagskrá núna — en hann hefur ekki tí"
+    },
+    {
+      "name": "calendar: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "notebook: the project source scope is selected",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "notebook: the turn ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":1,\"warmup\":0,\"ingest\":0,\"other\":0}"
+    },
+    {
+      "name": "notebook: no unexpected local model answered",
+      "ok": true,
+      "detail": "[{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1}]"
+    },
+    {
+      "name": "notebook: the consent was bound to the project source scope",
+      "ok": true,
+      "detail": "{\"consents\":[],\"status\":{\"conversation\":\"nb_98924bf0-2f64-4828-bf80-039c96d7bcbf\",\"project\":\"0132a43a-4c2d-4564-b3db-9419c72ef8c8\",\"model\":\"deepseek-flash\",\"provider\":\"deepseek\",\"scope\":\"project\",\"count\":\"1\",\"text\":\"Cloud access active\\n·\\n30 min left\\n·\\nDEEPSEEK DIRECT · deepseek-flash · this project · Backup destinations: 2\\nRevoke\"}}"
+    },
+    {
+      "name": "notebook: the conversation identity is the Notebook one",
+      "ok": true,
+      "detail": "nb_98924bf0-2f64-4828-bf80-039c96d7bcbf::0132a43a-4c2d-4564-b3db-9419c72ef8c8"
+    },
+    {
+      "name": "notebook: both project-linked folders were used as evidence",
+      "ok": true,
+      "detail": "refs=[] answerNames=true/true"
+    },
+    {
+      "name": "notebook: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "project: the deterministic overview answered from canonical rows (no model call, by design)",
+      "ok": true,
+      "detail": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"E2E G9 - Entrypoints (synthetic)\" (ID: 0132a43a-4c2d-4564-b3db-9419c72ef8c8)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁ"
+    },
+    {
+      "name": "project: no unexpected local model answered",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "project: the project conversation identity is correct",
+      "ok": true,
+      "detail": "default-main-chat::0132a43a-4c2d-4564-b3db-9419c72ef8c8 / 0132a43a-4c2d-4564-b3db-9419c72ef8c8"
+    },
+    {
+      "name": "project: the answer names the project",
+      "ok": true,
+      "detail": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"E2E G9 - Entrypoints (synthetic)\" (ID: 0132a43a-4c2d-4564-b3db-9419c72ef8c8)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁ"
+    },
+    {
+      "name": "project: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "project-analysis: the turn ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":1,\"warmup\":0,\"ingest\":0,\"other\":0}"
+    },
+    {
+      "name": "project-analysis: no unexpected local model answered",
+      "ok": true,
+      "detail": "[{\"provider\":\"deepseek\",\"model\":\"deepseek-flash\",\"requestType\":\"stream_chat\",\"success\":1}]"
+    },
+    {
+      "name": "project-analysis: the read turn wrote nothing",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "project-write: exactly one new canonical task row",
+      "ok": true,
+      "detail": "1 -> 2"
+    },
+    {
+      "name": "project-write: the task exists in the project",
+      "ok": true,
+      "detail": "fb0cf884-2e69-4be6-826a-ef0367e19de0"
+    },
+    {
+      "name": "project-write: the owner was written",
+      "ok": true,
+      "detail": "Anna Jónsdóttir"
+    },
+    {
+      "name": "project-write: the operation log recorded the create",
+      "ok": true,
+      "detail": "[{\"tool_name\":\"create_task\",\"entity_type\":\"task\",\"entity_id\":\"fb0cf884-2e69-4be6-826a-ef0367e19de0\",\"action\":\"create\"}]"
+    },
+    {
+      "name": "project-write: the app marked a write applied and/or a verified confirmation",
+      "ok": true,
+      "detail": "{\"applied\":[{\"at\":1794413907521,\"effects\":{\"status\":\"todo\"},\"outcome\":{\"code\":\"OK\",\"operation\":\"create_task\",\"recovery\":{\"safeNextActions\":[\"report_success\"]},\"status\":\"success\",\"target\":{\"kind\":\"task\"},\"verification\":{\"attempted\":true,\"persisted\":true}},\"refs\":[\"E9 - Samþykkt á brunahólfun\",\"DUE-020\"],\"source\":\"turn\",\"tool\":\"create_task\"}],\"verified\":[{\"at\":1794413907521,\"text\":\"✓ Task created — E9 - Samþykkt á brunahólfun\",\"tool\":\"create_task\"}]}"
+    },
+    {
+      "name": "project-write: the write turn also ran on the configured cloud route",
+      "ok": true,
+      "detail": "{\"cloud\":1,\"warmup\":0,\"ingest\":1,\"other\":0}"
+    },
+    {
+      "name": "persistence: the project conversation survives navigation",
+      "ok": true,
+      "detail": "8 messages"
+    },
+    {
+      "name": "restart: the created task persists",
+      "ok": true,
+      "detail": "fb0cf884-2e69-4be6-826a-ef0367e19de0"
+    },
+    {
+      "name": "restart: the project conversation persists",
+      "ok": true,
+      "detail": "8 messages"
+    },
+    {
+      "name": "restart: the Notebook conversation persists",
+      "ok": true,
+      "detail": "nb_98924bf0-2f64-4828-bf80-039c96d7bcbf::0132a43a-4c2d-4564-b3db-9419c72ef8c8"
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "31934381409a"
+    }
+  ],
+  "modelFindings": [
+    {
+      "name": "notebook-first-turn-citations",
+      "detail": "refs=[] answer=Found 2 notebook(s) linked to this project:\n- E9 - Verkefnalýsing (synthetic) (ID: 9107b1a4-c538-4ca4-a6d2-139c19ab06e3) — 1 document(s), newest 2026-11-11\n- E9 - Fundargerðir (synthetic) (ID: 98924bf0-2f64-4828-bf80-039c96d7bcbf) — 1 document(s), newest 2026-11-11\nTo read them, call search_knowledg"
+    },
+    {
+      "name": "notebook-retrieval-toolcalls",
+      "detail": "The durable assistant row did not retain toolCalls; the answer names both documents, so retrieval supplied the evidence."
+    },
+    {
+      "name": "project-read-deterministic",
+      "detail": "The project-status question took the deterministic overview route. The live cloud read is proved by the analysis turn and the write turn below."
+    }
+  ],
+  "verdict": "CLOUD ENTRY-POINT ACCEPTANCE PASSED",
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "hashBefore": "31934381409a1ccc78db2bc3e2fec41b6afaa4d07474db8d36ea23390a3a6e69"
+  },
+  "consoleLogs": [],
+  "applicationChecks": 43,
+  "applicationFailures": 0,
+  "finishedAt": "2026-11-11T16:18:37.372Z"
+}

@@ -1,0 +1,198 @@
+ONE ATLAS - PRE-INSTALL SNAPSHOT (3.79.44-rc.1 owner UAT)
+============================================================
+Created (UTC): 2026-11-11T07:35Z
+Backup root: C:\Users\goe\GunnarsNotebook-Backups\pre-3.79.44-rc.1-20261111-072944
+Private location. This folder contains user data, documents, photos, conversation
+history and provider credential ciphertext. Never upload, email or share it.
+Do not print credential values. Hash values below are continuity records only.
+
+RELEASE ARTIFACTS (verified)
+----------------------------
+Target installer (NOT executed at snapshot time):
+  release-archive/v3.79.44-rc.1/Gunnars Notebook_3.79.44-rc.1_x64-setup.exe
+  bytes: 44,401,883
+  SHA-256: 405EF7AE705DE35C1774F856B9F774BEF33F228038C2EE39933C4810385B631C
+  FileVersion/ProductVersion: 3.79.44-rc.1
+  Signature: NotSigned (no Authenticode trust claimed)
+  Source commit: 94c9155a0d532b2f9cb1e838733c78f731cee431 (tree 72f294b)
+  Copied to: installers/
+
+Installed baseline at snapshot time:
+  C:\Users\goe\AppData\Local\Gunnars Notebook\gunnars-notebook.exe
+  version: 3.79.42-rc.1
+  bytes: 28,777,841
+  SHA-256: E58291E66A4E742FB18CE46BA00520533287E08A34B7AF10A29FEC398FB6F0B7
+  Copied to: install/ (with uninstall.exe and WebView2Loader.dll)
+
+Rollback installer (3.79.42-rc.1):
+  release-archive/v3.79.42-rc.1/Gunnars Notebook_3.79.42-rc.1_x64-setup.exe
+  bytes: 10,005,754
+  SHA-256: D2A97D4F4002807A881ED13CB07F7B399385EFC255010747EEEFC16966937F5A
+  Signature: NotSigned
+  Copied to: installers/
+
+Deeper rollback installer (3.79.41-rc.1):
+  bytes: 9,960,021
+  SHA-256: 6997817CEAB72057BAE494B4C450C324679F1F96E6A9DEC4072AD1BEEAFC39DA
+  Copied to: installers/
+
+APPLICATION EXPORT (created by the installed 3.79.42 app)
+---------------------------------------------------------
+Trigger: Settings -> Gogn -> Taka afrit nuna (the app's existing backup path;
+         backup_run_now -> scheduled_backup::run_now -> collect + write_backup_file + export_files)
+File: gunnars-backup-20261111-073127.json
+Bytes: 23,298,443
+SHA-256: 6FF59DB957066D4F6CE2B2133DD5083AB6DB60C1A18C9A9DC0C43888EC916AA8
+Format: 2.0
+Schema version: 45
+Table count: 76
+Row count: 10,157
+Companion: gunnars-backup-20261111-073127-files/
+Managed files copied: 378 files
+Managed file bytes: 164,397,114
+Manifest complete: True
+Manifest copyErrors: []
+Manifest SHA-256: 0E3511C4840DE5A568A64333BB951BEA14B7A1160A11B558A09201B0B0925C67
+
+Excluded by the application export (by design): available_models, chunk_embeddings,
+document_embeddings, model_health_cache, question_embeddings, sqlite_sequence.
+The COLD DATABASE snapshot retains every table, including chunk_embeddings (621) and
+chunk_questions (3042).
+
+COLD DATABASE SNAPSHOT (application fully closed; no gunnars-notebook process)
+-----------------------------------------------------------------------------
+Official snapshot (post-export production state):
+  cold-data/database/gunnars.db
+  bytes: 68,132,864
+  SHA-256: 99154D319F6918CCE5B159737762079EEFF5C0CDB90A3CA7EB8E49568E38E77A
+  PRAGMA user_version: 45
+  PRAGMA schema_version: 297
+  PRAGMA integrity_check: ok
+  PRAGMA foreign_key_check: 0 violations
+  SQLite tables: 81
+
+Extra pre-export snapshot (byte-identical pre-backup DB, for optional exact rollback):
+  cold-data/database/gunnars-pre-export.db
+  bytes: 68,132,864
+  SHA-256: BC9911EA0B9C332D327DB3B046F7E4BC080E98796497A6A1DD4C17356EB93F9B
+  PRAGMA user_version: 45
+  PRAGMA schema_version: 297
+  PRAGMA integrity_check: ok
+  PRAGMA foreign_key_check: 0 violations
+  Difference from post-export: only ai_model_performance (+2 runtime telemetry rows)
+  and app_state (the app's own backup.lastRunAt / backup.lastPath record).
+  Every business/register/document count and logical row content is identical.
+
+WAL/SHM: absent from the snapshot after clean close; 0-byte WAL and transient SHM
+       files created by verification were removed. No WAL/SHM is required.
+
+IMPORTANT RECORD COUNTS (identical pre-export and post-export)
+--------------------------------------------------------------
+  projects: 2
+  tasks: 100
+  notes: 39
+  rfis: 36
+  change_orders: 12
+  project_risks: 15
+  project_submittals: 0
+  transmittals: 4
+  coordination_milestones: 14
+  meeting_minutes: 8
+  meeting_intelligence: 1
+  project_contacts: 21
+  knowledge_bases: 6
+  knowledge_base_documents: 159
+  assets: 145 (document 10, image 47, pdf 88)
+  chunks: 621
+  chunk_embeddings: 621 (derived vectors; retained in the cold DB)
+  chunk_questions: 3042
+  ingest_jobs: 145
+  events: 11
+  artifacts: 0
+  artifact_revisions: 0
+  artifact_publications: 0
+  ai_conversations: 15
+  communications: 137
+  entity_links: 5
+  atlas_action_proposals: 17
+  scheduled_intents: 0
+  email_intel: 19
+  app_state: 11
+  settings: 1
+  ai_operations_log: 0
+
+MANAGED FILES (cold-data/)
+--------------------------
+  source_assets:      45 files, 138,037,851 bytes
+  library:           328 files,  24,234,393 bytes
+  photos:              1 file,    1,730,151 bytes
+  task_attachments:    4 files,     394,719 bytes
+  TOTAL:             378 files, 164,397,114 bytes
+
+The app export companion independently contains the same 378 files / 164,397,114 bytes.
+Every export-manifest SHA-256 was re-computed from the companion AND from cold-data:
+378/378 matched, 0 missing, 0 size or hash mismatches (VERIFICATION.json).
+
+EXTERNAL SOURCE DOCUMENTS (outside managed storage)
+---------------------------------------------------
+  external-sources/: 139 files, 416,202,935 bytes (SHA-256 verified at copy)
+  external-folders/M-Husid/: 139 files, 193,522,525 bytes
+  Referenced originals missing at copy time: 17 (recorded by full path in
+  EXTERNAL-SOURCES-MANIFEST.json)
+  All 139 copied originals hash-matched the earlier verified pre-3.79.42 snapshot;
+  0 files had changed since 2026-11-10.
+  Project attachedFolder recorded: C:\Users\goe\OneDrive - Verkis hf\Documents\M-Husid
+  (copied whole; the database stores the Icelandic path M-Húsið)
+
+ENCRYPTION SALT
+---------------
+  cold-data/salt/.encryption_salt: 32 bytes
+  SHA-256: 8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA
+  Continuity record only. The salt is not a key; no credential value was read,
+  printed, exported or logged. Provider credentials remain encrypted in the database.
+  Provider credential presence (booleans only):
+  OpenRouter=true, Gemini=true, DeepSeek=true, Anthropic=false, custom=false.
+
+SETTINGS CONTINUITY (non-secret fields)
+---------------------------------------
+  ai_provider=openrouter, cloud_provider=deepseek, deepseek_model=deepseek-flash,
+  gemini_model=gemini-3.1-flash-lite, open_router_model=google/gemini-3.1-flash-lite,
+  foreground_model=qwen3.5:4b, language=auto, theme=dark.
+
+INTEGRITY VERIFICATION
+----------------------
+  VERIFICATION.json: all trees hashed; export manifest complete; 378/378 files
+  verified in both the companion and cold-data; 0 failures.
+  SHA256SUMS-cold-database.txt
+  SHA256SUMS-cold-source_assets.txt
+  SHA256SUMS-cold-library.txt
+  SHA256SUMS-cold-photos.txt
+  SHA256SUMS-cold-task_attachments.txt
+  SHA256SUMS-cold-salt.txt
+  SHA256SUMS-external-sources.txt
+  SHA256SUMS-external-folders.txt
+  SHA256SUMS-installers.txt
+  SHA256SUMS-install.txt
+  SHA256SUMS-release-metadata.txt
+
+WHAT IS VERIFIED vs WHAT IS NOT
+-------------------------------
+VERIFIED: artifact hashes/sizes; installed baseline identity; both cold DB copies
+open and report schema 45, integrity ok, 0 FK violations and the counts above;
+app export parses with format 2.0 / schema 45 / 76 tables / 10,157 rows; companion
+manifest complete with 378/378 files verified against cold-data; external-source
+copies hash-verified; salt continuity hash; rollback installer present and hash-verified.
+
+NOT VERIFIED: restoration from this snapshot has NOT been executed; installer
+execution, upgrade-in-place, first launch of 3.79.44, uninstall and rollback have
+NOT been executed. Backup integrity is verified; restoration is untested.
+
+PRODUCTION STATUS AT SNAPSHOT TIME
+----------------------------------
+  Installed application: 3.79.42-rc.1 (unchanged by the snapshot action).
+  No installer was executed; no schema migration; no project, task, note, RFI,
+  change order, risk, meeting, document, asset, chunk, conversation, Work Product,
+  setting or credential was modified.
+  The only production database delta from the authorized backup action is the
+  app's own backup.lastRunAt/backup.lastPath record in app_state and two runtime
+  AI telemetry rows. Every business table is logically identical.

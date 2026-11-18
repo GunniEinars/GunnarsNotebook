@@ -1,0 +1,33 @@
+# Build metadata - 3.79.52-rc.1
+
+- Version: 3.79.52-rc.1
+- Generated: 2026-11-12
+- Branch: `feat/atlas-b2-project-intelligence`
+- Build source commit: `4882b49a78dbb27f86e1e330fe0b303bccebaf61` (tree
+  `dc6f6ee8d6206969ea099adf342b86e952f10a25`)
+- Documentation HEAD at archive time: `a863c750451a7f4b57c12cbebe986a54b0e77f8b`
+  (tree `aeaa9ae88bcc799613e2fe49556b84b739e5ebe2`; docs/evidence only after the build)
+- Build inputs: clean. Unrelated untracked evidence and harness scripts from earlier
+  sessions remained in the worktree and are not build inputs.
+- Build command: `powershell -ExecutionPolicy Bypass -File ./build.ps1`
+- Toolchain: MSYS2 MingW64, Rust `x86_64-pc-windows-gnu`, Node + Vite, Tauri v2
+- Application schema: 45 (no migration in this candidate)
+- Installer: `Gunnars Notebook_3.79.52-rc.1_x64-setup.exe`
+  - bytes: 44,460,945
+  - SHA-256: `C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499`
+  - signature: unsigned
+  - install mode: currentUser (per-user, no elevation)
+- Standalone executable: `gunnars-notebook.exe`
+  - bytes: 29,138,799
+  - SHA-256: `0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B`
+  - FileVersion/ProductVersion: 3.79.52-rc.1
+- Packaged file worker: `resources/file-tools/file-tools.exe`
+  - bytes: 8,686,344
+  - SHA-256: `3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE`
+- Acceptance: selective approval native 42/42; live DeepSeek Direct workflow 34/34
+  (144/144 analysed, 46 proposals, isolated copy); full renderer 9,859 passed /
+  25 skipped / 0 failed; tsc 0; ESLint 0 errors; Rust proposal suite 10/10.
+- Installer execution: INSTALLED 2026-11-12 for real owner UAT (per-user, no elevation,
+  exit code 0). Installed executable SHA-256 `11935FAD…B291AE` (standalone
+  `0F944BFF…C2439B` plus the documented 3-byte NSIS marker). See
+  `docs/acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/REPORT.md`.

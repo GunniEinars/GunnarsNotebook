@@ -1,0 +1,221 @@
+{
+  "startedAt": "2026-11-06T22:07:07.082Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Temp\\kilo\\7z-verify\\payload\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_17312_1794002827082",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_weekly_17312_1794002827082\\database\\gunnars.db",
+  "localFakeBase": "http://127.0.0.1:19812",
+  "cloudFakeBase": "http://127.0.0.1:20112",
+  "checks": [
+    {
+      "step": "three synthetic projects seeded; two have no notebook",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the dialog renders the app-owned Recorded Decisions section",
+      "ok": true,
+      "message": "Weekly Status Report\n\nSynthetic Durable Weekly · Client-facing summary of the last 7 days\n\nEnglish\nReport period: 30 October 2026 – 06 November 2026\nSummary\n\nA synthetic durable weekly report.\n\nProgress This Week\n·\nFoundation completed.\nIn "
+    },
+    {
+      "step": "ordinary and proposal notes are not rendered as decisions",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the dialog reports the saved revision",
+      "ok": true,
+      "message": "Saved in Work Products (revision 1). This is a saved report, not a published document."
+    },
+    {
+      "step": "exactly one weekly_report artifact exists",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the artifact is a DRAFT, not a publication",
+      "ok": true,
+      "message": "draft"
+    },
+    {
+      "step": "the artifact is linked to this project and the period template",
+      "ok": true,
+      "message": "{\"projectId\":\"8e44c739-9436-442a-97c9-47b4bd494229\",\"templateKey\":\"weekly_status_v1:8e44c739-9436-442a-97c9-47b4bd494229:2026-10-30:2026-11-06\"}"
+    },
+    {
+      "step": "the stored body carries the reviewed summary and the recorded decision",
+      "ok": true,
+      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 22:07\",\"type\":\"paragraph\"},{\"id\":\"wr_003_h\",\"level\":2,\"text\":\"Summ"
+    },
+    {
+      "step": "the source manifest cites the decision note, task, risk and RFI",
+      "ok": true,
+      "message": "[\"project:8e44c739-9436-442a-97c9-47b4bd494229\",\"task:64546d53-d6be-4e06-96c4-62e96f842a9b\",\"task:590c95a7-c0db-48f6-99d4-b67b3a59cc5e\",\"rfi:1f6a98e4-7628-4547-b342-ac1f3c50e106\",\"risk:a22b962a-042a-4b42-bb0f-0fc72266e509\",\"note:3564e2f4-b707-4a52-94ad-f772b3a6b37d\"]"
+    },
+    {
+      "step": "the manifest does not cite the decoy project or the notebook document",
+      "ok": true,
+      "message": "[{\"at\":1794002835487,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly\",\"sourceClass\":\"application_state\",\"sourceId\":\"8e44c739-9436-442a-97c9-47b4bd494229\",\"sourceType\":\"project\"},{\"at\":1794002835487,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — completed foundation\",\"sourceClass\":\"application_state\",\"sourceId\":\"64546d53-d6be-4e06-96c4-62e96f842a9b\",\"sourceType\":\"task\"},{\"at\":1794002835487,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — open structural design\",\"sourceClass\":\"application_state\",\"sourceId\":\"590c95a7-c0db-48f6-99d4-b67b3a59cc5e\",\"sourceType\":\"task\"},{\"at\":1794002835487,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — staðfesting burðarvirkis\",\"sourceClass\":\"application_state\",\"sourceId\":\"1f6a98e4-7628-4547-b342-ac1f3c50e106\",\"sourceType\":\"rfi\"},{\"at\":1794002835487,\"evidenceBasis\":\"canonical_application_state\",\"label\":\"Synthetic Durable Weekly — burðarvirki áhætta\",\"sourceClass\":\"application_state\",\"sourceId\":\"a22b962a-042a-4b42-bb0f-0fc72266e509\",\"sourceType\":\"risk\"},{\"at\":1794002835487,\"evidenceBasis\":\"reported_information\",\"label\":\"Ákvörðun: BREEAM Excellent — Synthetic Durable Weekly\",\"sourceClass\":\"project_evidence\",\"sourceId\":\"3564e2f4-b707-4a52-94ad-f772b3a6b37d\",\"sourceType\":\"note\"}]"
+    },
+    {
+      "step": "the saved report is listed and opens from the owning PROJECT Work Products tab",
+      "ok": true,
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 22:07\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
+    },
+    {
+      "step": "the saved report is listed and opens in Work Products",
+      "ok": true,
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable Weekly — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 22:07\",\"editor\":\"Vikuskýrsla\\nDraft\\nRevision 1\\nSources\\nRevision history\\nSave revision\\nPublish\\nOUTLINE\\nWeekly Status Report\\nSummary\\nProgress This Week\\nIn Progress\\nDecisions Needed\"}"
+    },
+    {
+      "step": "after restart: the same content and provenance persist",
+      "ok": true,
+      "message": "[{\"id\":\"wr_001_h\",\"level\":1,\"text\":\"Weekly Status Report\",\"type\":\"heading\"},{\"id\":\"wr_002_p\",\"text\":\"Report period: 30 October 2026 – 06 November 2026\\nGenerated: 06.11.2026 22:07\",\"type\":\"paragraph\"}"
+    },
+    {
+      "step": "after restart: the report is still found from the owning PROJECT Work Products tab",
+      "ok": true,
+      "message": "Vikuskýrsla\nDraft\nRevision 1\nSources\nRevision history\nSave revision\nPublish\nOUTLINE\nWeekly Status Report\nSummary\nProgress This Week\nIn Progress\nDecisions Needed\nComing Next\nRecorde"
+    },
+    {
+      "step": "after restart: the report is still found in the Work Products workspace",
+      "ok": true,
+      "message": "Vikuskýrsla\nDraft\nRevision 1\nSources\nRevision history\nSave revision\nPublish\nOUTLINE\nWeekly Status Report\nSummary\nProgress This Week\nIn Progress\nDecisions Needed\nComing Next\nRecorde"
+    },
+    {
+      "step": "a changed project does NOT silently change the saved snapshot",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the revised report creates revision 2",
+      "ok": true,
+      "message": "Saved in Work Products (revision 2). This is a saved report, not a published document."
+    },
+    {
+      "step": "revision history has exactly two revisions",
+      "ok": true,
+      "message": "[2,1]"
+    },
+    {
+      "step": "revision 1 is unchanged after the new revision",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "revision 2 carries the updated project evidence and still cites the note",
+      "ok": true,
+      "message": "{\"blocks\":\"[{\\\"id\\\":\\\"wr_001_h\\\",\\\"level\\\":1,\\\"text\\\":\\\"Weekly Status Report\\\",\\\"type\\\":\\\"heading\\\"},{\\\"id\\\":\\\"wr_002_p\\\",\\\"text\\\":\\\"Report period: 30 October 2026 – 06 November 2026\\\\nGenerated: 06.11.2026 22:07\\\",\\\"type\\\":\\\"paragraph\\\"}\",\"manifest\":\"[{\\\"at\\\":1794002851941,\\\"evidenceBasis\\\":\\\"canonical_application_state\\\",\\\"label\\\":\\\"Synthetic Durable Weekly\\\",\\\"sourceClass\\\":\\\"application_state\\\",\\\"sourceId\\\":\\\"8e44c739-9436-442a-97c9-47b4bd494229\\\",\\\"sourceType\\\":\\\"\"}"
+    },
+    {
+      "step": "the revised report is still a DRAFT and has no formal publication",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "saving the same snapshot again is idempotent (2 revisions, 1 artifact)",
+      "ok": true,
+      "message": "[2,1] Saved in Work Products (revision 2). This is a saved report, not a published document."
+    },
+    {
+      "step": "a status write cannot fabricate a publication",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the decoy project has its own empty artifact library",
+      "ok": true,
+      "message": ""
+    },
+    {
+      "step": "the no-notebook project genuinely has no linked notebook",
+      "ok": true,
+      "message": "[]"
+    },
+    {
+      "step": "a project with no notebook can save the reviewed report as a draft",
+      "ok": true,
+      "message": "Saved in Work Products (revision 1). This is a saved report, not a published document. {\"id\":\"art_99da0f75-08d6-4f11-a8b9-6ebef6ba1d6b\",\"projectId\":\"b930832d-8481-44b9-9c8b-9cfaa7765ad4\"}"
+    },
+    {
+      "step": "the no-notebook project finds and opens its report from its OWN Work Products tab",
+      "ok": true,
+      "message": "{\"listed\":\"Weekly status report — Synthetic Durable No Notebook — 2026-11-06\\nVikuskýrsla\\nDraft\\nRevision 1 · 06.11.2026 22:07\"}"
+    },
+    {
+      "step": "no unintended register/note write",
+      "ok": true,
+      "message": "{\"before\":{\"projects\":3,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":0},\"after\":{\"projects\":3,\"tasks\":2,\"risks\":1,\"rfis\":1,\"notes\":3,\"artifacts\":1}}"
+    },
+    {
+      "step": "a denied consent sends no cloud request",
+      "ok": true,
+      "message": "bar=true before=1 after=1"
+    },
+    {
+      "step": "production data root and profile untouched",
+      "ok": true,
+      "message": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1815,\"bytes\":966283307,\"digest\":\"5f78aa80819f3ce44432d979a5e004c8f1b1c81c5922ebed55cbb445c4de8f10\"},\"local\":{\"exists\":true,\"files\":5634,\"bytes\":277825722,\"digest\":\"c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1815,\"bytes\":966283307,\"digest\":\"5f78aa80819f3ce44432d979a5e004c8f1b1c81c5922ebed55cbb445c4de8f10\"},\"local\":{\"exists\":true,\"files\":5634,\"bytes\":277825722,\"digest\":\"c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929\"}}}"
+    }
+  ],
+  "requests": [],
+  "seeded": {
+    "project": "8e44c739-9436-442a-97c9-47b4bd494229",
+    "decoy": "125e35ea-fd55-4b40-89da-c14f383f2455",
+    "solo": "b930832d-8481-44b9-9c8b-9cfaa7765ad4",
+    "decisionNoteId": "3564e2f4-b707-4a52-94ad-f772b3a6b37d",
+    "ordinaryNoteId": "7a0714e9-3f98-4d3f-8a1f-5e1e1134f665",
+    "proposalNoteId": "59a22f6c-2fcc-42fa-b7a7-56973f7acf73",
+    "knowledgeBaseId": "f126ab2a-9dfd-4422-bd06-4459dac9cb7e"
+  },
+  "productionBefore": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966283307,
+      "digest": "5f78aa80819f3ce44432d979a5e004c8f1b1c81c5922ebed55cbb445c4de8f10"
+    },
+    "local": {
+      "exists": true,
+      "files": 5634,
+      "bytes": 277825722,
+      "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+    }
+  },
+  "productionAfter": {
+    "roots": {
+      "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+      "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+    },
+    "data": {
+      "exists": true,
+      "files": 1815,
+      "bytes": 966283307,
+      "digest": "5f78aa80819f3ce44432d979a5e004c8f1b1c81c5922ebed55cbb445c4de8f10"
+    },
+    "local": {
+      "exists": true,
+      "files": 5634,
+      "bytes": 277825722,
+      "digest": "c52b1d6230b7faedb84a3cefc724f23a78a93342bbb10a7fd064336df7316929"
+    }
+  },
+  "db": {
+    "projects": 3,
+    "tasks": 6,
+    "risks": 3,
+    "rfis": 3,
+    "notes": 9,
+    "artifacts": 2,
+    "revisions": 3,
+    "publications": 0,
+    "documents": 1
+  },
+  "finishedAt": "2026-11-06T22:07:49.859Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

@@ -1,0 +1,387 @@
+﻿{
+    "recordedAt":  "2026-11-11T16:29:42.5984462Z",
+    "note":  "The UAT run used a VACUUM copy of production with volatile tables intentionally cleared by the configured-cloud-root helper. Production project business rows are compared by content hash.",
+    "productionProjects":  [
+                               {
+                                   "id":  "64517cf7-c161-4300-b131-af1733ba92c4",
+                                   "name":  "G9 - Ölgerðin"
+                               },
+                               {
+                                   "id":  "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+                                   "name":  "Menningarhús í Skagafirði"
+                               }
+                           ],
+    "comparedTables":  [
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1,
+                           1
+                       ],
+    "differingTables":  [
+                            "meeting_intelligence",
+                            "communications",
+                            "atlas_action_proposals"
+                        ],
+    "expectedClearedTables":  [
+                                  "ai_conversations",
+                                  "ai_model_performance",
+                                  "ai_operations_log",
+                                  "agent_action_log",
+                                  "agent_approvals",
+                                  "scheduled_intents",
+                                  "atlas_action_proposals",
+                                  "communications",
+                                  "meeting_intelligence"
+                              ],
+    "unexpectedDifferences":  [
+
+                              ],
+    "uatProjectCount":  3,
+    "sourceProjectCount":  2,
+    "tables":  {
+                   "projects":  {
+                                    "source":  {
+                                                   "count":  2,
+                                                   "hash":  "68790a2e9a5ea5445d83190efff68dd236aa4bebeccdb23ea6ba366d742f2983"
+                                               },
+                                    "uat":  {
+                                                "count":  2,
+                                                "hash":  "68790a2e9a5ea5445d83190efff68dd236aa4bebeccdb23ea6ba366d742f2983"
+                                            },
+                                    "same":  true
+                                },
+                   "tasks":  {
+                                 "source":  {
+                                                "count":  100,
+                                                "hash":  "c85cf6aeb697c21ba9a74cce674470d0d9eed920a12e0c8b8eaacb710ad8c0dc"
+                                            },
+                                 "uat":  {
+                                             "count":  100,
+                                             "hash":  "c85cf6aeb697c21ba9a74cce674470d0d9eed920a12e0c8b8eaacb710ad8c0dc"
+                                         },
+                                 "same":  true
+                             },
+                   "notes":  {
+                                 "source":  {
+                                                "count":  36,
+                                                "hash":  "19b4714d02d937fcb59d1742bf5cfdb7b2b66f1411f8052fa16056b21b397530"
+                                            },
+                                 "uat":  {
+                                             "count":  36,
+                                             "hash":  "19b4714d02d937fcb59d1742bf5cfdb7b2b66f1411f8052fa16056b21b397530"
+                                         },
+                                 "same":  true
+                             },
+                   "rfis":  {
+                                "source":  {
+                                               "count":  36,
+                                               "hash":  "1a710641dfdcddf1d4cd0713fbe8ded7b359be2c04b5cac9192aaa8b54583090"
+                                           },
+                                "uat":  {
+                                            "count":  36,
+                                            "hash":  "1a710641dfdcddf1d4cd0713fbe8ded7b359be2c04b5cac9192aaa8b54583090"
+                                        },
+                                "same":  true
+                            },
+                   "change_orders":  {
+                                         "source":  {
+                                                        "count":  12,
+                                                        "hash":  "18bf578071a4333195750558e46bedab9ad7b741eaac47b18c7333ac56263c2b"
+                                                    },
+                                         "uat":  {
+                                                     "count":  12,
+                                                     "hash":  "18bf578071a4333195750558e46bedab9ad7b741eaac47b18c7333ac56263c2b"
+                                                 },
+                                         "same":  true
+                                     },
+                   "project_risks":  {
+                                         "source":  {
+                                                        "count":  15,
+                                                        "hash":  "d5d3b8b988050b99a872684327f869e5b48b2c7c7fb01ceef8027cf165eea591"
+                                                    },
+                                         "uat":  {
+                                                     "count":  15,
+                                                     "hash":  "d5d3b8b988050b99a872684327f869e5b48b2c7c7fb01ceef8027cf165eea591"
+                                                 },
+                                         "same":  true
+                                     },
+                   "project_submittals":  {
+                                              "source":  {
+                                                             "count":  0,
+                                                             "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                         },
+                                              "uat":  {
+                                                          "count":  0,
+                                                          "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                      },
+                                              "same":  true
+                                          },
+                   "transmittals":  {
+                                        "source":  {
+                                                       "count":  4,
+                                                       "hash":  "d80c739037324e132cf429dcdbf767ecae3b88dfdcc5c8920196a11e937d722c"
+                                                   },
+                                        "uat":  {
+                                                    "count":  4,
+                                                    "hash":  "d80c739037324e132cf429dcdbf767ecae3b88dfdcc5c8920196a11e937d722c"
+                                                },
+                                        "same":  true
+                                    },
+                   "coordination_milestones":  {
+                                                   "source":  {
+                                                                  "count":  14,
+                                                                  "hash":  "cc6af85749575a4fd732e46e7ec7d8e44bba0db607dbfbe3f2041e745e235864"
+                                                              },
+                                                   "uat":  {
+                                                               "count":  14,
+                                                               "hash":  "cc6af85749575a4fd732e46e7ec7d8e44bba0db607dbfbe3f2041e745e235864"
+                                                           },
+                                                   "same":  true
+                                               },
+                   "coordination_interfaces":  {
+                                                   "source":  {
+                                                                  "count":  0,
+                                                                  "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                              },
+                                                   "uat":  {
+                                                               "count":  0,
+                                                               "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                           },
+                                                   "same":  true
+                                               },
+                   "coordination_readiness":  {
+                                                  "source":  {
+                                                                 "count":  0,
+                                                                 "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                             },
+                                                  "uat":  {
+                                                              "count":  0,
+                                                              "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                          },
+                                                  "same":  true
+                                              },
+                   "meeting_minutes":  {
+                                           "source":  {
+                                                          "count":  4,
+                                                          "hash":  "275d8d5058cbd66dce7582ac684f2e205cca0a2f1f905bd99de8a34708a0f3a7"
+                                                      },
+                                           "uat":  {
+                                                       "count":  4,
+                                                       "hash":  "275d8d5058cbd66dce7582ac684f2e205cca0a2f1f905bd99de8a34708a0f3a7"
+                                                   },
+                                           "same":  true
+                                       },
+                   "meeting_intelligence":  {
+                                                "source":  {
+                                                               "count":  1,
+                                                               "hash":  "5e1deb99773375db406506921a583d618a08bd9e64c98baade6a823c35c07150"
+                                                           },
+                                                "uat":  {
+                                                            "count":  0,
+                                                            "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                        },
+                                                "same":  false
+                                            },
+                   "events":  {
+                                  "source":  {
+                                                 "count":  11,
+                                                 "hash":  "8e4a6b946b40a7c70e5ee4517d993625ddfbfc5805b0be3191884a0d4c2369d6"
+                                             },
+                                  "uat":  {
+                                              "count":  11,
+                                              "hash":  "8e4a6b946b40a7c70e5ee4517d993625ddfbfc5805b0be3191884a0d4c2369d6"
+                                          },
+                                  "same":  true
+                              },
+                   "communications":  {
+                                          "source":  {
+                                                         "count":  38,
+                                                         "hash":  "60c5e2e744f468b2c552f63636238642d116b1cd7ae485ffd8bf5e8ca275a7a4"
+                                                     },
+                                          "uat":  {
+                                                      "count":  0,
+                                                      "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                  },
+                                          "same":  false
+                                      },
+                   "entity_links":  {
+                                        "source":  {
+                                                       "count":  5,
+                                                       "hash":  "d64dcaa4443b51d024b152f92cfff2f9d680c53a29d16d99f898b032f09bf1dd"
+                                                   },
+                                        "uat":  {
+                                                    "count":  5,
+                                                    "hash":  "d64dcaa4443b51d024b152f92cfff2f9d680c53a29d16d99f898b032f09bf1dd"
+                                                },
+                                        "same":  true
+                                    },
+                   "atlas_action_proposals":  {
+                                                  "source":  {
+                                                                 "count":  17,
+                                                                 "hash":  "0275cafd3e7005c2670a8015ba5e6f7b140494122d8bb6eb618920c8369b4a8a"
+                                                             },
+                                                  "uat":  {
+                                                              "count":  0,
+                                                              "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                          },
+                                                  "same":  false
+                                              },
+                   "scheduled_intents":  {
+                                             "source":  {
+                                                            "count":  0,
+                                                            "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                        },
+                                             "uat":  {
+                                                         "count":  0,
+                                                         "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                     },
+                                             "same":  true
+                                         },
+                   "email_intel":  {
+                                       "source":  {
+                                                      "count":  19,
+                                                      "hash":  "34959b233e02fa5f3e264298a5d46e5200230fa6c67c90bf54cd238f0b72d434"
+                                                  },
+                                       "uat":  {
+                                                   "count":  19,
+                                                   "hash":  "34959b233e02fa5f3e264298a5d46e5200230fa6c67c90bf54cd238f0b72d434"
+                                               },
+                                       "same":  true
+                                   },
+                   "project_memory_assertions":  {
+                                                     "source":  {
+                                                                    "count":  0,
+                                                                    "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                                },
+                                                     "uat":  {
+                                                                 "count":  0,
+                                                                 "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                             },
+                                                     "same":  true
+                                                 },
+                   "assistant_open_loops":  {
+                                                "source":  {
+                                                               "count":  7,
+                                                               "hash":  "9d9485bb5d4a0b29514389e2bf69d4aa082a9fc6cd58c156c274412978b0fd63"
+                                                           },
+                                                "uat":  {
+                                                            "count":  7,
+                                                            "hash":  "9d9485bb5d4a0b29514389e2bf69d4aa082a9fc6cd58c156c274412978b0fd63"
+                                                        },
+                                                "same":  true
+                                            },
+                   "cost_estimates":  {
+                                          "source":  {
+                                                         "count":  0,
+                                                         "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                     },
+                                          "uat":  {
+                                                      "count":  0,
+                                                      "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                  },
+                                          "same":  true
+                                      },
+                   "site_photos":  {
+                                       "source":  {
+                                                      "count":  0,
+                                                      "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                  },
+                                       "uat":  {
+                                                   "count":  0,
+                                                   "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                               },
+                                       "same":  true
+                                   },
+                   "project_deliverables":  {
+                                                "source":  {
+                                                               "count":  0,
+                                                               "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                           },
+                                                "uat":  {
+                                                            "count":  0,
+                                                            "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                        },
+                                                "same":  true
+                                            },
+                   "project_finance_rows":  {
+                                                "source":  {
+                                                               "count":  0,
+                                                               "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                           },
+                                                "uat":  {
+                                                            "count":  0,
+                                                            "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                        },
+                                                "same":  true
+                                            },
+                   "project_disciplines":  {
+                                               "source":  {
+                                                              "count":  0,
+                                                              "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                          },
+                                               "uat":  {
+                                                           "count":  0,
+                                                           "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                       },
+                                               "same":  true
+                                           },
+                   "project_knowledge_bases":  {
+                                                   "source":  {
+                                                                  "count":  7,
+                                                                  "hash":  "7c86ad5908be612a32e32dab0382aaa577deef2bc403ae2faaa36f70ba0f8f02"
+                                                              },
+                                                   "uat":  {
+                                                               "count":  7,
+                                                               "hash":  "7c86ad5908be612a32e32dab0382aaa577deef2bc403ae2faaa36f70ba0f8f02"
+                                                           },
+                                                   "same":  true
+                                               },
+                   "artifacts":  {
+                                     "source":  {
+                                                    "count":  0,
+                                                    "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                },
+                                     "uat":  {
+                                                 "count":  0,
+                                                 "hash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                             },
+                                     "same":  true
+                                 },
+                   "knowledge_base_documents":  {
+                                                    "source":  {
+                                                                   "count":  159,
+                                                                   "hash":  "9191d58173ef33956103e85a36769008be45577dd324f0eca53696b31b3cf895"
+                                                               },
+                                                    "uat":  {
+                                                                "count":  159,
+                                                                "hash":  "9191d58173ef33956103e85a36769008be45577dd324f0eca53696b31b3cf895"
+                                                            },
+                                                    "same":  true
+                                                }
+               }
+}

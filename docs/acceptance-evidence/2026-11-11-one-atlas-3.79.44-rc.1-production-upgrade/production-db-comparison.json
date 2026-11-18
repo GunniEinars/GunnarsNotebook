@@ -1,0 +1,30 @@
+﻿{
+  "pre": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.44-rc.1-20261111-072944\\cold-data\\database\\gunnars.db",
+    "bytes": 0,
+    "userVersion": 45,
+    "schemaVersion": 297,
+    "integrity": "ok",
+    "fk": 0,
+    "tables": 81
+  },
+  "post": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "userVersion": 45,
+    "schemaVersion": 297,
+    "integrity": "ok",
+    "fk": 0,
+    "tables": 81
+  },
+  "changed": [
+    {
+      "table": "ai_model_performance",
+      "preRows": 4416,
+      "postRows": 4418,
+      "preHash": "29F4F19B51AC60B7F11EAD8288D489A606AA738357B484D2BE99E364AC4C04A9",
+      "postHash": "11BD4A66D58A5803FB134FC56EC59E2FB1181345F1CA6C27BB0FAFCF19E0D40F"
+    }
+  ],
+  "changedCount": 1,
+  "businessTablesChanged": []
+}

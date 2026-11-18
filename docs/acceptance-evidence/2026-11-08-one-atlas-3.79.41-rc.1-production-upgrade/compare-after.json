@@ -1,0 +1,76 @@
+﻿{
+  "verdict": "PASS",
+  "failures": [],
+  "critical": {
+    "schema": {
+      "before": 45,
+      "after": 45
+    },
+    "integrity": {
+      "before": "ok",
+      "after": "ok"
+    },
+    "foreignKeyViolations": {
+      "before": 0,
+      "after": 0
+    },
+    "assetsAdmitsDocument": {
+      "before": true,
+      "after": true
+    },
+    "assetIndexes": {
+      "before": 3,
+      "after": 3
+    },
+    "settings": {
+      "before": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "deepseek_model": "deepseek-flash",
+        "gemini_model": "gemini-3.1-flash-lite",
+        "open_router_model": "google/gemini-3.1-flash-lite",
+        "foreground_model": "qwen3.5:4b",
+        "language": "auto",
+        "theme": "dark"
+      },
+      "after": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "deepseek_model": "deepseek-flash",
+        "gemini_model": "gemini-3.1-flash-lite",
+        "open_router_model": "google/gemini-3.1-flash-lite",
+        "foreground_model": "qwen3.5:4b",
+        "language": "auto",
+        "theme": "dark"
+      }
+    },
+    "credentialsPresent": {
+      "before": {
+        "open_router_api_key": true,
+        "gemini_api_key": true,
+        "deepseek_api_key": true,
+        "anthropic_api_key": false,
+        "openai_api_key": false
+      },
+      "after": {
+        "open_router_api_key": true,
+        "gemini_api_key": true,
+        "deepseek_api_key": true,
+        "anthropic_api_key": false,
+        "openai_api_key": false
+      }
+    }
+  },
+  "businessCountDifferences": {},
+  "allTableCountDifferences": {
+    "ai_model_performance": [
+      4339,
+      4343
+    ],
+    "ai_telemetry": [
+      219,
+      220
+    ]
+  },
+  "note": "Non-business table changes (for example ai_model_performance health probes) are reported but do not fail this check. Any business register change is a failure."
+}

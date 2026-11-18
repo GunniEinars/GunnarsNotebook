@@ -1,0 +1,128 @@
+﻿{
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742",
+  "files": {
+    "pdf_annotation": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\annotated.pdf",
+      "exists": true,
+      "bytes": 1739
+    },
+    "word_create": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\St��usk�rsla n�vember.docx",
+      "exists": true,
+      "bytes": 40525
+    },
+    "word_edit": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\St��usk�rsla n�vember - me� n�stu skrefum.docx",
+      "exists": true,
+      "bytes": 40642
+    },
+    "excel": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Kostna�ar��tlun - steypa og j�rn.xlsx",
+      "exists": true,
+      "bytes": 9001
+    },
+    "pptx": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\St��ufundur.pptx",
+      "exists": true,
+      "bytes": 30962
+    },
+    "image": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Lj�smynd - merkt.png",
+      "exists": true,
+      "bytes": 4149
+    },
+    "cross_pdf": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\St��usk�rsla n�vember - me� n�stu skrefum.pdf",
+      "exists": true,
+      "bytes": 261432
+    }
+  },
+  "office": {
+    "word_create": {
+      "paragraphs": 17,
+      "tables": 1,
+      "inline_shapes": 1,
+      "pages": 1,
+      "words": 25,
+      "contains_next_steps": false
+    },
+    "word_edit": {
+      "paragraphs": 20,
+      "tables": 1,
+      "inline_shapes": 1,
+      "pages": 1,
+      "words": 48,
+      "contains_next_steps": true
+    },
+    "excel": {
+      "sheets": 1,
+      "sheet_name": "Kostna�ar��tlun",
+      "used_range": "$A$1:$D$4",
+      "recalculated_values": [
+        12.0,
+        25000.0,
+        300000.0,
+        40.0,
+        3500.0,
+        140000.0,
+        440000.0
+      ],
+      "total_440000_present": true,
+      "formula_D2": "=B2*C2",
+      "formula_D3": "=B3*C3",
+      "formula_D4": "=SUM(D2:D3)",
+      "value_D4": 440000.0
+    },
+    "pptx": {
+      "slides": 3,
+      "slide_details": [
+        {
+          "index": 1,
+          "shapes": 3,
+          "texts": [
+            "St��ufundur",
+            "Sta�a verkefnis"
+          ]
+        },
+        {
+          "index": 2,
+          "shapes": 3,
+          "texts": [
+            "Sta�a",
+            "� Steypa � vinnslu\r� J�rn eftir"
+          ]
+        },
+        {
+          "index": 3,
+          "shapes": 3,
+          "texts": [
+            "N�stu skref",
+            "� Kl�ra j�rn fyrir 20. n�vember"
+          ]
+        }
+      ]
+    }
+  },
+  "pdf": {
+    "source_pages": 2,
+    "output_pages": 2,
+    "source_size": [
+      1190.0,
+      842.0
+    ],
+    "output_size": [
+      1190.0,
+      842.0
+    ],
+    "annotations_page1": [],
+    "source_text_len": 60,
+    "output_text_len": 86
+  },
+  "image": {
+    "size": [
+      800,
+      600
+    ],
+    "strong_red_pixels_top_bottom_bands": 0
+  }
+}

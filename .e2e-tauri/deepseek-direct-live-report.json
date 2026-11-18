@@ -1,0 +1,1095 @@
+{
+  "kind": "deepseek-configured-live",
+  "startedAt": "2026-10-22T03:13:10.300Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook",
+  "installedApp": null,
+  "original": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "deepseek",
+    "credentialConfigured": false,
+    "deepseekCredentialConfigured": true,
+    "deepseekModel": "deepseek-flash",
+    "openRouterModel": null
+  },
+  "runs": [
+    {
+      "label": "deepseek-direct-auto-six-dimensions",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "narrow": false,
+      "startedAt": 1792638799937,
+      "verifiedAt": 1792638861498,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": null,
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "reasoningTokens": 0,
+      "reasoningChars": 9408,
+      "caseIdentities": {
+        "conversation": [
+          {
+            "caseId": "conversation-basic",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "23811a3b-0682-4148-9247-184d63ae6e1a",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 1,
+            "diagnostic": null
+          }
+        ],
+        "tool_use": [
+          {
+            "caseId": "tool-use-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "76526e63-c175-4a87-8d77-dfecfe33e0d4",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "low",
+            "reasoningTokens": null,
+            "reasoningChars": 106,
+            "completionTokens": 77,
+            "diagnostic": null
+          }
+        ],
+        "tool_result_followup": [
+          {
+            "caseId": "followup-tool-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "0ff34edd-01b1-4539-8b78-abdac7ae92b7",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-read-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "82f539cb-2c09-4c77-8ad7-4c689a12654d",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-create-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "5d3d6eda-ce5c-4923-a0d0-c3e0b398cdf9",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-edit-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "f093e6f2-d32c-4ba0-969a-4436f155f6ff",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          }
+        ],
+        "canonical_read": [
+          {
+            "caseId": "read-tasks",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "500f3552-be77-4d5a-8d8f-d2fa12c3e42b",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "low",
+            "reasoningTokens": null,
+            "reasoningChars": 222,
+            "completionTokens": 112,
+            "diagnostic": null
+          },
+          {
+            "caseId": "read-rfis",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "60175363-aeea-4556-b065-68b3ec0f95bb",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "low",
+            "reasoningTokens": null,
+            "reasoningChars": 86,
+            "completionTokens": 67,
+            "diagnostic": null
+          }
+        ],
+        "artifact_create": [
+          {
+            "caseId": "create-plan",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "0c5565fa-05ff-4a91-94f9-42e05b03b4d5",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 8132,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "create-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "5bfde100-086d-4e49-a397-80b7d60e7b59",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 293,
+            "completionTokens": 786,
+            "diagnostic": null
+          }
+        ],
+        "artifact_edit": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "d39fe3e8-1c75-45fa-b858-d9da71c49665",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 504,
+            "completionTokens": 282,
+            "diagnostic": null
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "351b4382-caa8-4afb-9e3c-3fc3c8a86d17",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 65,
+            "completionTokens": 152,
+            "diagnostic": null
+          }
+        ]
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_xjzb4ekSnZSOIEGof3iS7808",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 282,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "d39fe3e8-1c75-45fa-b858-d9da71c49665",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_UvuBt1kxBuaCFsWWhDXs6380",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 152,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "351b4382-caa8-4afb-9e3c-3fc3c8a86d17",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": null,
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "inputTokens": 259080,
+        "outputTokens": 7972,
+        "reportedCostUsd": 0.05595,
+        "estimatedCostUsd": 0.05595
+      }
+    },
+    {
+      "label": "deepseek-direct-manual-none-six-dimensions",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "narrow": false,
+      "startedAt": 1792638863933,
+      "verifiedAt": 1792638900426,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "none",
+        "effective": "none"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "reasoningTokens": 0,
+      "reasoningChars": 0,
+      "caseIdentities": {
+        "conversation": [
+          {
+            "caseId": "conversation-basic",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "f7e2b636-a000-409a-8e30-ccbc8ed80218",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 1,
+            "diagnostic": null
+          }
+        ],
+        "tool_use": [
+          {
+            "caseId": "tool-use-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "9d82d9ed-6abc-4730-ac23-e8b0cdc65710",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 44,
+            "diagnostic": null
+          }
+        ],
+        "tool_result_followup": [
+          {
+            "caseId": "followup-tool-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "c3e52574-374b-415b-afb0-c2ac887428fd",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-read-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "d9c7bb82-be07-41bc-bc72-a12a6b05cd0b",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-create-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "d4fcabf2-59d1-491d-86ed-f6c0bf36cfc5",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-edit-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "153cbb2c-7cbe-4b24-a489-c46ee2f5f973",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          }
+        ],
+        "canonical_read": [
+          {
+            "caseId": "read-tasks",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "355b6458-5dff-4206-8fa5-ea84883db542",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 44,
+            "diagnostic": null
+          },
+          {
+            "caseId": "read-rfis",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "d01bf953-3435-47c7-95f9-8561ede7d3f8",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 45,
+            "diagnostic": null
+          }
+        ],
+        "artifact_create": [
+          {
+            "caseId": "create-plan",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "1f5b7afe-2dfa-43c7-abc9-c835b5dee4f6",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "create-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "43f08bb8-5a14-4d4f-97d5-2ed89b965731",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 620,
+            "diagnostic": null
+          }
+        ],
+        "artifact_edit": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "38c2762a-ffed-4dd4-8339-21bb77d413ee",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 142,
+            "diagnostic": null
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "64a527dc-5b42-455a-8ee2-8e17ef5c19a8",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "none",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": 134,
+            "diagnostic": null
+          }
+        ]
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_uJn1DJW4O5ie21NEyFnA3105",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 142,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "38c2762a-ffed-4dd4-8339-21bb77d413ee",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_WIhUwHr5UxUhBSnXBTcJ6131",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 134,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "64a527dc-5b42-455a-8ee2-8e17ef5c19a8",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": null,
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "inputTokens": 258477,
+        "outputTokens": 4098,
+        "reportedCostUsd": 0.05101,
+        "estimatedCostUsd": 0.05101
+      }
+    },
+    {
+      "label": "deepseek-direct-thinking-high-six-dimensions",
+      "target": {
+        "provider": "deepseek",
+        "model": "deepseek-flash"
+      },
+      "narrow": false,
+      "startedAt": 1792638902565,
+      "verifiedAt": 1792638963145,
+      "stale": false,
+      "providerIdentity": "verified",
+      "providerModels": [
+        "deepseek-flash"
+      ],
+      "routeCapability": "supported",
+      "nativeSchemasSent": 81,
+      "reasoning": {
+        "requested": "high",
+        "effective": "high"
+      },
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "reasoningTokens": 0,
+      "reasoningChars": 9367,
+      "caseIdentities": {
+        "conversation": [
+          {
+            "caseId": "conversation-basic",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "1d9a7983-9f51-4fea-bb50-56fe60ab3de7",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 129,
+            "completionTokens": 51,
+            "diagnostic": null
+          }
+        ],
+        "tool_use": [
+          {
+            "caseId": "tool-use-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "6b706de7-3676-42c6-8046-7741b7620c61",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 149,
+            "completionTokens": 90,
+            "diagnostic": null
+          }
+        ],
+        "tool_result_followup": [
+          {
+            "caseId": "followup-tool-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "6215df97-5083-4560-99cd-967e66749c19",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 150,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-read-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "03d2c887-2f89-498a-b639-92e7cdfb58e7",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 151,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-create-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "51f7238f-f6e3-4772-b2cf-9de70e089c8c",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": null,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "followup-edit-1",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "85c9c908-f226-462f-9173-41baf42fc837",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 112,
+            "completionTokens": null,
+            "diagnostic": null
+          }
+        ],
+        "canonical_read": [
+          {
+            "caseId": "read-tasks",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "618b4b7d-42f6-468e-9c67-47a1c38d39bf",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 610,
+            "completionTokens": 290,
+            "diagnostic": null
+          },
+          {
+            "caseId": "read-rfis",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "4353a69f-1e2e-40fb-870e-fd2e482f4816",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 116,
+            "completionTokens": 76,
+            "diagnostic": null
+          }
+        ],
+        "artifact_create": [
+          {
+            "caseId": "create-plan",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "50b98151-b427-4c2e-8899-72e9176de214",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 6867,
+            "completionTokens": null,
+            "diagnostic": null
+          },
+          {
+            "caseId": "create-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "52e07012-1210-46f2-9169-0da238744590",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 297,
+            "completionTokens": 547,
+            "diagnostic": null
+          }
+        ],
+        "artifact_edit": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "23bbbfad-48fe-414a-8dcd-d051a120798a",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 716,
+            "completionTokens": 319,
+            "diagnostic": null
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "e19051e1-4415-430c-a6cd-582ec5dd8166",
+            "providerIdentity": "verified",
+            "effectiveReasoning": "high",
+            "reasoningTokens": null,
+            "reasoningChars": 70,
+            "completionTokens": 184,
+            "diagnostic": null
+          }
+        ]
+      },
+      "edit": {
+        "state": "verified",
+        "code": null,
+        "stage": null,
+        "cases": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_C2uLbkDCZZIDmoosbk2w2983",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 319,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "23bbbfad-48fe-414a-8dcd-d051a120798a",
+            "providerIdentity": "verified"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "toolChannel": "native",
+            "artifactChannel": "native",
+            "routeCapability": "supported",
+            "nativeSchemasSent": 11,
+            "nativeToolCallsSeen": 1,
+            "toolCallId": "call_00_gLGBGWGvC3eSPDwUOV5r2782",
+            "executionReached": true,
+            "readbackReached": true,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "responseChars": 0,
+            "completionTokens": 184,
+            "requests": 1,
+            "providerModel": "deepseek-flash",
+            "providerGenerationId": "e19051e1-4415-430c-a6cd-582ec5dd8166",
+            "providerIdentity": "verified"
+          }
+        ]
+      },
+      "rows": [
+        {
+          "code": "",
+          "dimension": "conversation",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_use",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "tool_result_followup",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "canonical_read",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_create",
+          "stage": "",
+          "state": "verified"
+        },
+        {
+          "code": "",
+          "dimension": "artifact_edit",
+          "stage": "",
+          "state": "verified"
+        }
+      ],
+      "audit": null,
+      "ledger": {
+        "calls": 13,
+        "successful": 13,
+        "inputTokens": 262341,
+        "outputTokens": 8102,
+        "reportedCostUsd": 0.05718999999999999,
+        "estimatedCostUsd": 0.05718999999999999
+      }
+    }
+  ],
+  "records": null,
+  "restored": "not needed — isolated synthetic database; production untouched",
+  "checks": [
+    {
+      "label": "the app is running on an ISOLATED synthetic database",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook"
+    },
+    {
+      "label": "the configured DeepSeek credential decrypted in the isolated DB (boolean only; value never read)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "configuration applied: DeepSeek Direct (deepseek-flash)",
+      "ok": true,
+      "detail": "openrouter / deepseek / google/gemini-3.1-flash-lite"
+    },
+    {
+      "label": "model picker recognises the configured DeepSeek model in the LIVE catalogue",
+      "ok": true,
+      "detail": "count=n/a"
+    },
+    {
+      "label": "model picker shows the provider identity, context and tool capability",
+      "ok": true,
+      "detail": "Model DeepSeek-V4.1-Flash deepseek-flash DeepSeek-V4.1-Flash tools supported MODEL ID deepseek-flash PRICE Documented provider rates are shown below. Input $0.15/M off-peak · $0.30/M peak — output $0.60/M off-peak · $1.20/M peak — cache h"
+    },
+    {
+      "label": "model picker shows the documented Flash time-of-day price note",
+      "ok": true,
+      "detail": "Model DeepSeek-V4.1-Flash deepseek-flash DeepSeek-V4.1-Flash tools supported MODEL ID deepseek-flash PRICE Documented provider rates are shown below. Input $0.15/M off-peak · $0.30/M peak — output $0.60/M off-peak · $1.20/M peak — cache hit $0.003/M off-peak · $0.006/M peak (UTC; peak Mon–Fri 01:00–04:00 and 06:00–10:00). DETAILS Context 1.048.576 tokens Refresh list 2 available Enter a model i"
+    },
+    {
+      "label": "deepseek-direct-auto-six-dimensions: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-auto-six-dimensions: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-auto-six-dimensions: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "auto: all six dimensions verified",
+      "ok": true,
+      "detail": "conversation=verified tool_use=verified tool_result_followup=verified canonical_read=verified artifact_create=verified artifact_edit=verified"
+    },
+    {
+      "label": "auto: provider identity is provider-REPORTED (never the requested id substituted)",
+      "ok": true,
+      "detail": "verified / deepseek-flash"
+    },
+    {
+      "label": "auto: the route advertises provider-native tools",
+      "ok": true,
+      "detail": "route=supported schemas=81"
+    },
+    {
+      "label": "auto: a plain conversation stays non-thinking",
+      "ok": true,
+      "detail": "conversation reasoningChars=0"
+    },
+    {
+      "label": "auto: structured tool/document work receives the lowest thinking level",
+      "ok": true,
+      "detail": "tool_use=106 canonical_read=308 artifact_create=8425 artifact_edit=569"
+    },
+    {
+      "label": "auto: both document-edit cases passed with native edit_artifact",
+      "ok": true,
+      "detail": "edit-paragraph:true,edit-checklist:true"
+    },
+    {
+      "label": "deepseek-direct-manual-none-six-dimensions: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-manual-none-six-dimensions: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-manual-none-six-dimensions: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "manual none: NO reasoning content was streamed on any leg",
+      "ok": true,
+      "detail": "reasoningChars=0"
+    },
+    {
+      "label": "deepseek-direct-thinking-high-six-dimensions: run started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-thinking-high-six-dimensions: run reached a terminal state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "deepseek-direct-thinking-high-six-dimensions: a fresh capability record was persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "thinking: all six dimensions verified with effort pinned to high",
+      "ok": true,
+      "detail": "conversation=verified tool_use=verified tool_result_followup=verified canonical_read=verified artifact_create=verified artifact_edit=verified"
+    },
+    {
+      "label": "thinking: the provider actually streamed reasoning content",
+      "ok": true,
+      "detail": "reasoningChars=9367 reasoningTokens=0 ledger=13 calls"
+    },
+    {
+      "label": "thinking: native tool-result follow-up survived with reasoning_content carried",
+      "ok": true,
+      "detail": "verified"
+    }
+  ],
+  "failures": [],
+  "blocked": null,
+  "verdict": "DEEPSEEK COMPATIBILITY PASS - RELEASE CANDIDATE VERIFIED",
+  "finishedAt": "2026-10-22T03:16:05.626Z"
+}

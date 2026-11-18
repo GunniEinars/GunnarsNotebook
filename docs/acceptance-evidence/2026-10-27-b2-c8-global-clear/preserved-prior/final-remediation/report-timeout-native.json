@@ -1,0 +1,162 @@
+{
+  "startedAt": "2026-10-26T22:08:21.047Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_timeout_30328_1793052501047",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\"}"
+    },
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "6e809ff5-21c5-4482-847c-a6f4a8ca388b"
+    },
+    {
+      "name": "long local turn was accepted",
+      "ok": true,
+      "detail": "42745 chars"
+    },
+    {
+      "name": "the timeout turn settled with a visible answer",
+      "ok": true,
+      "detail": "343477ms · 1556 chars"
+    },
+    {
+      "name": "the long turn COMPLETED without a false timeout notice",
+      "ok": true,
+      "detail": "343477ms · 1556 chars"
+    },
+    {
+      "name": "the completed long turn is substantive, not an empty bubble",
+      "ok": true,
+      "detail": "1556 chars"
+    },
+    {
+      "name": "the completed turn was not cancelled",
+      "ok": true,
+      "detail": "no cancel line for a completed turn"
+    },
+    {
+      "name": "the long completion ran past the old 300 s transport ceiling without a transport error",
+      "ok": true,
+      "detail": "343477ms (old Rust cap: 300000ms; new cap: 600000ms)"
+    },
+    {
+      "name": "the completed long turn is recorded as a success",
+      "ok": true,
+      "detail": "[{\"provider\":\"llamacpp\",\"model\":\"qwen3.5:4b\",\"type\":\"chat\",\"success\":true,\"error\":\"\",\"at\":1793052857002}]"
+    },
+    {
+      "name": "no cloud provider was used",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "the follow-up LARGE local request completed in the same process",
+      "ok": true,
+      "detail": "111130ms"
+    },
+    {
+      "name": "the follow-up local request produced a non-empty answer",
+      "ok": true,
+      "detail": "Steypa og járnbenting vinna saman sem tvær hlutar í einum:\n\n**Steypan** er „skegg\" byggingarinnar. Hann er mjúk og dregur úr þungdargildi byggingarinnar, sem gerir henni hægt"
+    },
+    {
+      "name": "the follow-up request used a NEW llama task",
+      "ok": true,
+      "detail": "timeout task 5"
+    },
+    {
+      "name": "the completed answer is persisted in conversation history",
+      "ok": true,
+      "detail": "Eg veit ekki hvernig ég get skrifað langa greiningu á þessu verkefni. **What I see:**\n- **Project:** \"B2 Timeout Reliability\" (id: 6e809ff5-21c5-4482-847c-a6f4a8ca3…)\n- **Current State:** Active (conf"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"25e91fa54ce0713b67ae90c20171ea41d8f12ef65c7c8bbcf70bc40bd6ff16ab\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"25e91fa54ce0713b67ae90c20171ea41d8f12ef65c7c8bbcf70bc40bd6ff16ab\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "timeoutTurn": {
+    "outcome": "completed",
+    "elapsedMs": 343477,
+    "taskId": 5,
+    "taskTargetReason": "first-new-task",
+    "answer": "Eg veit ekki hvernig ég get skrifað langa greiningu á þessu verkefni. **What I see:**\n- **Project:** \"B2 Timeout Reliability\" (id: 6e809ff5-21c5-4482-847c-a6f4a8ca3…)\n- **Current State:** Active (confirmed).\n- **Request:** A long analysis of the construction process (concrete, reinforcement, structural work, site safety).\n- **Problem:** The input text contains a massive block of repeated phrases (\"Steypa, járnbentingu, burðarvirki og öryggi á byggingarstað...\") which suggests a copy-paste error or a glitch in the data feed. There is no actual project data, schedule, risk register, or site report for \"B2 Timeout Reliability\" in the live context that I can access to perform a *real* analysis.\n- **Action Plan:** 1. I cannot fabricate project data. 2. I need to verify if there is any existing documentation or notes for this specific project before I can write a meaningful analysis. 3. If no data exists, I will create a *template* note for the user to fill in, rather than guessing the details of \"B2 Timeout Reliability\". **Next Step:**\nI will check the project notes and any existing deliverables for \"B2 Timeout Reliability\" to see if there is any source material. If none exists, I will propose creating a structured note template for the construction analysis. **Assumption:** I assume \"B2 Timeout Reliability\" is the current active project where you want to log a construction phase analysis, but the specific details (dates, specific issues, site conditions) are not currently in the system. Let me check what exists for this project first.",
+    "observedLoading": true,
+    "cancelStop": null,
+    "release": null,
+    "releaseDelayMs": null,
+    "stopAfterSettleMs": null,
+    "releaseAfterSettleMs": null,
+    "settledAtEpoch": 1793052857108,
+    "releaseSeenAtEpoch": null,
+    "performance": [
+      {
+        "provider": "llamacpp",
+        "model": "qwen3.5:4b",
+        "type": "chat",
+        "success": true,
+        "error": "",
+        "at": 1793052857002
+      }
+    ]
+  },
+  "directRequest": {
+    "elapsedMs": 111130,
+    "done": true,
+    "error": null,
+    "content": "Steypa og járnbenting vinna saman sem tvær hlutar í einum:\n\n**Steypan** er „skegg\" byggingarinnar. Hann er mjúk og dregur úr þungdargildi byggingarinnar, sem gerir henni hægt",
+    "cancelled": null,
+    "promptChars": 7766
+  },
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "25e91fa54ce0713b67ae90c20171ea41d8f12ef65c7c8bbcf70bc40bd6ff16ab"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "25e91fa54ce0713b67ae90c20171ea41d8f12ef65c7c8bbcf70bc40bd6ff16ab"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [
+    "Real-Qwen characterization: the huge prompt COMPLETED in 343477 ms instead of timing out; the deterministic controlled-backend harness is the timeout gate."
+  ],
+  "llamaLogTail": "0.00.058.822 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)\r\n0.00.059.391 W srv  llama_server: -----------------\r\n0.00.059.396 W srv  llama_server: CORS is set to allow all origins ('*') and no API key is set\r\n0.00.059.398 W srv  llama_server: this can be a security risk (cross-origin attacks)\r\n0.00.059.398 W srv  llama_server: more info: https://github.com/ggml-org/llama.cpp/pull/25655\r\n0.00.059.399 W srv  llama_server: -----------------\r\n0.00.073.034 I srv    load_model: loading model 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf'\r\n0.03.760.730 I cmn          init: llama threadpool init, n_threads = 8\r\n0.04.646.214 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 16384, kv_unified = 'false'\r\n0.04.678.335 I srv  llama_server: model loaded\r\n0.04.678.362 I srv  llama_server: listening on http://127.0.0.1:8080\r\n0.04.678.364 W srv  llama_server: NOTICE: server default port will be changed to :9931 in a future release\r\n0.04.678.366 W srv  llama_server:         ref: https://github.com/ggml-org/llama.cpp/pull/26508\r\n0.06.257.938 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = -1\r\n0.06.258.048 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0\r\n0.07.040.605 I slot print_timing: id  0 | task 0 | prompt eval time =     782.50 ms /    14 tokens (   55.89 ms per token,    17.89 tokens per second)\r\n0.07.040.619 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)\r\n0.07.040.621 I slot print_timing: id  0 | task 0 |       total time =     782.50 ms /    15 tokens\r\n0.07.040.623 I slot print_timing: id  0 | task 0 |    graphs reused =          1\r\n0.07.040.670 I slot      release: id  0 | task 0 | stop processing: n_tokens = 14, truncated = 0\r\n0.10.531.686 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 6990768\r\n0.10.578.473 I slot launch_slot_: id  0 | task 5 | processing task, is_child = 0\r\n0.31.828.436 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =    512, progress = 0.07, t =  21.25 s / 24.09 tokens per second\r\n0.48.323.818 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   1024, progress = 0.13, t =  37.75 s / 27.13 tokens per second\r\n1.04.565.200 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   1536, progress = 0.20, t =  53.99 s / 28.45 tokens per second\r\n1.20.594.651 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   2048, progress = 0.26, t =  70.02 s / 29.25 tokens per second\r\n1.36.932.955 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   2560, progress = 0.33, t =  86.35 s / 29.65 tokens per second\r\n1.53.072.407 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   3072, progress = 0.40, t = 102.49 s / 29.97 tokens per second\r\n2.09.656.384 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   3584, progress = 0.46, t = 119.08 s / 30.10 tokens per second\r\n2.26.166.041 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   4096, progress = 0.53, t = 135.59 s / 30.21 tokens per second\r\n2.28.000.375 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   4130, progress = 0.53, t = 137.42 s / 30.05 tokens per second\r\n2.46.156.871 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   4642, progress = 0.60, t = 155.58 s / 29.84 tokens per second\r\n3.03.943.876 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   5154, progress = 0.66, t = 173.36 s / 29.73 tokens per second\r\n3.21.564.325 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   5666, progress = 0.73, t = 190.98 s / 29.67 tokens per second\r\n3.38.997.675 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   6178, progress = 0.80, t = 208.42 s / 29.64 tokens per second\r\n3.56.716.179 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   6690, progress = 0.86, t = 226.14 s / 29.58 tokens per second\r\n4.14.377.903 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   7202, progress = 0.93, t = 243.80 s / 29.54 tokens per second\r\n4.26.833.876 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   7499, progress = 0.97, t = 256.25 s / 29.26 tokens per second\r\n4.35.870.467 I slot print_timing: id  0 | task 5 | prompt processing, n_tokens =   7755, progress = 1.00, t = 265.29 s / 29.23 tokens per second\r\n4.54.777.381 I slot print_timing: id  0 | task 5 | n_gen =    100, tg =   5.35 t/s, tg_3s =   5.41 t/s\r\n4.57.834.072 I slot print_timing: id  0 | task 5 | n_gen =    117, tg =   5.38 t/s, tg_3s =   5.56 t/s\r\n5.00.862.471 I slot print_timing: id  0 | task 5 | n_gen =    134, tg =   5.41 t/s, tg_3s =   5.61 t/s\r\n5.03.998.408 I slot print_timing: id  0 | task 5 | n_gen =    150, tg =   5.38 t/s, tg_3s =   5.10 t/s\r\n5.07.069.095 I slot print_timing: id  0 | task 5 | n_gen =    167, tg =   5.39 t/s, tg_3s =   5.54 t/s\r\n5.10.096.624 I slot print_timing: id  0 | task 5 | n_gen =    184, tg =   5.41 t/s, tg_3s =   5.62 t/s\r\n5.13.124.074 I slot print_timing: id  0 | task 5 | n_gen =    197, tg =   5.32 t/s, tg_3s =   4.29 t/s\r\n5.16.269.798 I slot print_timing: id  0 | task 5 | n_gen =    213, tg =   5.30 t/s, tg_3s =   5.09 t/s\r\n5.19.435.227 I slot print_timing: id  0 | task 5 | n_gen =    231, tg =   5.33 t/s, tg_3s =   5.69 t/s\r\n5.22.474.551 I slot print_timing: id  0 | task 5 | n_gen =    247, tg =   5.33 t/s, tg_3s =   5.26 t/s\r\n5.25.585.411 I slot print_timing: id  0 | task 5 | n_gen =    263, tg =   5.31 t/s, tg_3s =   5.14 t/s\r\n5.28.603.859 I slot print_timing: id  0 | task 5 | n_gen =    280, tg =   5.33 t/s, tg_3s =   5.63 t/s\r\n5.31.747.219 I slot print_timing: id  0 | task 5 | n_gen =    296, tg =   5.32 t/s, tg_3s =   5.09 t/s\r\n5.34.752.738 I slot print_timing: id  0 | task 5 | n_gen =    312, tg =   5.32 t/s, tg_3s =   5.32 t/s\r\n5.37.878.699 I slot print_timing: id  0 | task 5 | n_gen =    329, tg =   5.32 t/s, tg_3s =   5.44 t/s\r\n5.41.001.157 I slot print_timing: id  0 | task 5 | n_gen =    346, tg =   5.33 t/s, tg_3s =   5.44 t/s\r\n5.44.161.823 I slot print_timing: id  0 | task 5 | n_gen =    361, tg =   5.30 t/s, tg_3s =   4.75 t/s\r\n5.47.287.970 I slot print_timing: id  0 | task 5 | n_gen =    378, tg =   5.31 t/s, tg_3s =   5.44 t/s\r\n5.50.345.759 I slot print_timing: id  0 | task 5 | n_gen =    394, tg =   5.31 t/s, tg_3s =   5.23 t/s\r\n5.53.357.255 I slot print_timing: id  0 | task 5 | n_gen =    408, tg =   5.28 t/s, tg_3s =   4.65 t/s\r\n5.53.554.037 I slot print_timing: id  0 | task 5 | prompt eval time =  265701.93 ms /  7759 tokens (   34.24 ms per token,    29.20 tokens per second)\r\n5.53.554.046 I slot print_timing: id  0 | task 5 |        eval time =   77271.97 ms /   409 tokens (  189.39 ms per token,     5.28 tokens per second)\r\n5.53.554.048 I slot print_timing: id  0 | task 5 |       total time =  342973.90 ms /  8168 tokens\r\n5.53.554.052 I slot print_timing: id  0 | task 5 |    graphs reused =        407\r\n5.53.554.569 I slot      release: id  0 | task 5 | stop processing: n_tokens = 8167, truncated = 0\r\n6.55.080.368 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 353503043\r\n6.55.246.434 I slot launch_slot_: id  0 | task 478 | processing task, is_child = 0\r\n7.10.960.257 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =    512, progress = 0.16, t =  15.71 s / 32.58 tokens per second\r\n7.26.705.058 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   1024, progress = 0.33, t =  31.46 s / 32.55 tokens per second\r\n7.43.862.202 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   1536, progress = 0.49, t =  48.62 s / 31.59 tokens per second\r\n8.00.662.386 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   2048, progress = 0.66, t =  65.42 s / 31.31 tokens per second\r\n8.17.619.894 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   2560, progress = 0.82, t =  82.37 s / 31.08 tokens per second\r\n8.29.121.330 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   2857, progress = 0.92, t =  93.87 s / 30.43 tokens per second\r\n8.37.274.575 I slot print_timing: id  0 | task 478 | prompt processing, n_tokens =   3113, progress = 1.00, t = 102.03 s / 30.51 tokens per second\r\n8.46.064.414 I slot print_timing: id  0 | task 478 | prompt eval time =  102279.04 ms /  3117 tokens (   32.81 ms per token,    30.48 tokens per second)\r\n8.46.064.423 I slot print_timing: id  0 | task 478 |        eval time =    8538.37 ms /    64 tokens (  135.53 ms per token,     7.38 tokens per second)\r\n8.46.064.425 I slot print_timing: id  0 | task 478 |       total time =  110817.40 ms /  3181 tokens\r\n8.46.064.426 I slot print_timing: id  0 | task 478 |    graphs reused =        469\r\n8.46.064.539 I slot      release: id  0 | task 478 | stop processing: n_tokens = 3180, truncated = 0\r\n",
+  "appLogTail": "[2026-10-26 22:08:22] === Gunnars Notebook Starting ===\n[2026-10-26 22:08:22] Version: 3.79.37\n[2026-10-26 22:08:22] App identifier: com.gunnar.notebook\n[2026-10-26 22:08:22] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\"\n[2026-10-26 22:08:22] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\"\n[2026-10-26 22:08:22] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\"\n[2026-10-26 22:08:22] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\\\\database\\\\gunnars.db\"\n[2026-10-26 22:08:22] [Tauri] Checking Ollama status...\n[2026-10-26 22:08:23] [Tauri] Ollama is running and ready\n[2026-10-26 22:08:23] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-26 22:08:23] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-26 22:08:23] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-26 22:08:23] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_30328_1793052501047\"\n[2026-10-26 22:08:23] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-26 22:08:23] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-26 22:08:23] [Tauri] Ingest worker started for background processing\n[2026-10-26 22:08:23] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-26 22:08:23] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-26T22:17:12.280Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

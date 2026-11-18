@@ -1,0 +1,85 @@
+{
+  "kind": "deepseek-narrow-live",
+  "startedAt": "2026-10-21T17:29:47.379Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "provider": "openrouter",
+  "cases": [
+    "edit-paragraph",
+    "edit-checklist"
+  ],
+  "maxProviderCalls": 16,
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_deepseek_narrow_37928_acceptance",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "appVersion": null,
+  "credentialMechanism": "isolated Settings draft field (operator-entered; never read, saved or logged by the harness)",
+  "credentialEntered": false,
+  "preRunCalls": null,
+  "effectiveRunnerCap": null,
+  "settings": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "openRouterModel": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "audit": null,
+  "record": null,
+  "ledger": {
+    "calls": 0,
+    "successful": 0,
+    "requestTypes": [],
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "totalTokens": 0,
+    "reportedCostUsd": 0,
+    "estimatedCostUsd": 0
+  },
+  "installedAppProtection": null,
+  "recordProtection": {
+    "rows": 0
+  },
+  "checks": [
+    {
+      "label": "the application created a FRESH database in the isolated root",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_deepseek_narrow_37928_acceptance\\database\\gunnars.db"
+    },
+    {
+      "label": "no production database was copied into the isolated root",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "the fresh database is configured for the exact target model",
+      "ok": true,
+      "detail": "openrouter / deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "the dry-run instance is configured for the exact target model",
+      "ok": true,
+      "detail": "openrouter / deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "the isolated Settings page presents the operator key field",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "no credential is present before the operator enters one",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "the dry run sent NO provider request",
+      "ok": true,
+      "detail": "0 request(s) for openrouter/deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "label": "the fresh database contains no project/register rows",
+      "ok": true,
+      "detail": "0 row(s)"
+    }
+  ],
+  "failures": [],
+  "blocked": null,
+  "verdict": "DRY RUN READY - NO PROVIDER REQUEST SENT",
+  "finishedAt": "2026-10-21T17:29:57.338Z"
+}

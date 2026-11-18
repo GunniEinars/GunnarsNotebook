@@ -1,0 +1,19 @@
+﻿{
+    "recordedAt":  "2026-11-11T16:29:38.0691031Z",
+    "probe":  {
+                  "application":  "WINWORD.EXE",
+                  "document":  "C:\\Users\\goe\\AppData\\Local\\Temp\\gn-office-probe.docx",
+                  "pid":  2648,
+                  "started":  "2026-11-11T16:27Z",
+                  "aliveAfterWorkerSelfTest":  true,
+                  "mainWindowTitleAfter":  "gn-office-probe.docx  -  Compatibility Mode - Word",
+                  "respondingAfter":  true,
+                  "closedGracefully":  true
+              },
+    "officeProcessesBefore":  "none (WINWORD/EXCEL/POWERPNT)",
+    "officeProcessesAfter":  "none after probe closed; no file-tools child left",
+    "workerTimeoutDesign":  "render and recalculation run in an isolated child launched with DispatchEx; only that child process is killed by PID; Office is never enumerated or terminated",
+    "hungWord":  "DOCX survived 37,428 bytes; verificationLevel=structurally_verified; rendering.state=render_timeout at 1,031 ms; no visual claim",
+    "hungExcel":  "XLSX survived 5,019 bytes; recalculated=false; verificationLevel=structurally_verified; recalculation.state=render_timeout at 1,030 ms",
+    "unrelatedSessionResult":  "the running Word probe (PID 2648) was still alive, responding, and titled with its own document after both hung-render cases"
+}

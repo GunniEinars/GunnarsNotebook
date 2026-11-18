@@ -1,0 +1,234 @@
+{
+  "installedVersion": "3.79.52-rc.1",
+  "installer": {
+    "path": "release-archive/v3.79.52-rc.1/Gunnars Notebook_3.79.52-rc.1_x64-setup.exe",
+    "bytes": 44460945,
+    "sha256": "C8E6708B1BE9EA2F05A5B14F4B10C78CA1C29CBB16CC21DD60C2BD574360B499",
+    "signed": false,
+    "exitCode": 0,
+    "mode": "per-user (currentUser), silent"
+  },
+  "installedExecutable": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+    "bytes": 29138799,
+    "sha256": "11935FAD0E5B9C3B63EF300F5502EF772F6682FAA42F4A5DA9AA406040B291AE",
+    "normalisedSha256": "0F944BFF24F70762638C45D1B915E568E990C37409753EBE3B40A4C40CA2439B",
+    "nsisMarkerBytes": [
+      20820485,
+      20820486,
+      20820487
+    ],
+    "fileVersion": "3.79.52-rc.1",
+    "productVersion": "3.79.52-rc.1"
+  },
+  "installedWorker": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\resources\\file-tools\\file-tools.exe",
+    "bytes": 8686344,
+    "sha256": "3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE",
+    "files": 941,
+    "selfTest": "ALL FILE WORKER SELF-TESTS PASSED (installed worker; synthetic PDF/DOCX/XLSX/PPTX/image; Office render and recalculation)"
+  },
+  "registry": {
+    "DisplayName": "Gunnars Notebook",
+    "DisplayVersion": "3.79.52-rc.1",
+    "InstallLocation": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook",
+    "Publisher": "gunnar"
+  },
+  "rollback": {
+    "installer": "release-archive/v3.79.49-rc.1/Gunnars Notebook_3.79.49-rc.1_x64-setup.exe",
+    "bytes": 44457756,
+    "sha256": "A5359E029C3D7922874F125CADA2096F0288BED3A86432B3606FA0C32E3004E9",
+    "available": true
+  },
+  "production": {
+    "databasePath": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "databaseBytes": 68214784,
+    "databaseSha256": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "schemaVersion": 45,
+    "integrity": "ok",
+    "foreignKeyViolations": 0,
+    "tables": 81,
+    "counts": {
+      "projects": 2,
+      "tasks": 100,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 15,
+      "meeting_minutes": 8,
+      "knowledge_base_documents": 159,
+      "assets": 145,
+      "chunks": 621,
+      "ai_conversations": 15,
+      "communications": 194,
+      "atlas_action_proposals": 17,
+      "project_contacts": 21,
+      "artifacts": 0,
+      "artifact_revisions": 0,
+      "artifact_publications": 0
+    },
+    "communicationsLedger": {
+      "allRows": 194,
+      "allRowsDigest": "52047587F7A9235D2E1A27B0D6F80AE3A22E2AEBCC6CE74A1838FFE269DA915C",
+      "historicalRows20261111": 57,
+      "historicalDigest": "B8926EC163818336B388D900D91EEA1BE4DF8E68E87402B834AAD77AF4273CD3"
+    },
+    "saltPath": "C:\\Users\\goe\\AppData\\Roaming\\gunnars-notebook\\.encryption_salt",
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+    "credentialsPresent": {
+      "open_router_api_key": true,
+      "anthropic_api_key": false,
+      "gemini_api_key": true,
+      "openai_api_key": false,
+      "deepseek_api_key": true
+    },
+    "credentialCiphertextDigest": "90E7F33BAA5947C3B343C9D979A20D330ADE2CB3060440CA5818F6D362060E27",
+    "settingsRouting": {
+      "ai_provider": "openrouter",
+      "cloud_provider": "deepseek",
+      "deepseek_model": "deepseek-flash",
+      "gemini_model": "gemini-3.1-flash-lite",
+      "open_router_model": "google/gemini-3.1-flash-lite",
+      "foreground_model": "qwen3.5:4b"
+    },
+    "unchangedFromBackup": true
+  },
+  "backup": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.52-rc.1-20261112-192517",
+    "verified": true,
+    "checks": {
+      "noCopyMismatches": true,
+      "noCopyErrors": true,
+      "liveDbEqualsCold": true,
+      "coldIntegrityOk": true,
+      "vacuumIntegrityOk": true,
+      "foreignKeyViolationsZero": true,
+      "ledgerEqual": true,
+      "historical57Present": true,
+      "credentialsEqual": true,
+      "saltEqual": true,
+      "managedAllMatch": true
+    },
+    "coldDatabaseSha256": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "vacuumDatabaseSha256": "C45C028ED101B82E9FD6889AF33F9718793F42451893021B3517A4012DADC1BA",
+    "snapshot": "SNAPSHOT.txt",
+    "verification": "VERIFICATION.json",
+    "rootFilesInSums": 3525
+  },
+  "selectiveReview": {
+    "report": "docs\\acceptance-evidence\\2026-11-12-one-atlas-3.79.52-rc.1-install\\installed-selective-review-3.79.52.json",
+    "verdict": "PASS",
+    "checksPassed": 42,
+    "checksTotal": 42,
+    "applied": null,
+    "denied": null,
+    "deferred": null,
+    "productionBefore": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e",
+    "productionAfter": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e"
+  },
+  "liveEmailWorkflow": {
+    "report": "docs\\acceptance-evidence\\2026-11-12-one-atlas-3.79.52-rc.1-install\\installed-live-email-workflow-3.79.52.json",
+    "verdict": "PASS",
+    "checksPassed": 34,
+    "checksTotal": 34,
+    "coverage": {
+      "reviewedTotal": 144,
+      "remainingTotal": 0,
+      "passFailures": 0,
+      "relevantPending": 46,
+      "rearmedTruncation": 0,
+      "coverageLines": [
+        {
+          "analyzed": 143,
+          "remaining": 0,
+          "failed": 0,
+          "notAuthorized": 0,
+          "deferred": 0,
+          "lifecycleDeferred": 0,
+          "queueBefore": 46,
+          "rearmedTruncation": 0
+        },
+        {
+          "analyzed": 1,
+          "remaining": 0,
+          "failed": 0,
+          "notAuthorized": 0,
+          "deferred": 0,
+          "lifecycleDeferred": 0,
+          "queueBefore": 1,
+          "rearmedTruncation": 0
+        }
+      ],
+      "projectAnalysisStates": {
+        "analyzed": 144
+      },
+      "reviewMetas": []
+    },
+    "proposals": {
+      "total": 47,
+      "pending": 47,
+      "pendingByStatus": {
+        "pending": 47
+      }
+    },
+    "approval": {
+      "pendingBefore": 47,
+      "pendingAfter": 0,
+      "applied": 47,
+      "expired": 0,
+      "failed": 0
+    },
+    "answerAuthorship": {
+      "first": "model",
+      "retry": "model",
+      "firstModelChars": 6567,
+      "firstAppChars": 0
+    },
+    "productionBefore": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e",
+    "productionAfter": "4fc0638f7843aeda0875fd88f4f98f39dc71ab10ed1e6c5897fc58de3c8c2e8e",
+    "historicalBefore": 57,
+    "historicalAfter": 57,
+    "communicationDeltas": {
+      "created": 44,
+      "g9": 11,
+      "unassociated": 33,
+      "otherProject": 0
+    }
+  },
+  "noLiveChanges": {
+    "productionHashBeforeInstall": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "productionHashAfterInstallAndHarnesses": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "productionProposals": 17,
+    "productionCommunications": 194,
+    "productionTasks": 100
+  },
+  "limitations": [
+    "The installer is unsigned and was executed silently on the authorised machine; no disposable Windows environment was available for installer-isolation testing.",
+    "DeepSeek Direct does not self-report a model id, so modelIdentityVerified is false even though the requested and reported model are deepseek-flash.",
+    "Live model output varies: this installed run produced 47 proposals from 144 analysed G9 messages; the 3.79.52 pre-install run produced 46. Neither set was applied to production.",
+    "The live harness performs its own bulk approval inside its disposable copy to prove the apply and read-back contract; the selective per-row contract is proven separately by the 42/42 review harness.",
+    "The 3.79.52 proposal audit covers the audited 55-proposal set, not the 47 proposals generated by this installed run. The owner reviews the live set in Project Intelligence.",
+    "No production application launch and no live Outlook ingestion occurred during this handoff; the owner performs the live UAT through the desktop shortcut."
+  ],
+  "verdicts": {
+    "installation": "INSTALLATION PASSED",
+    "production": "PRODUCTION PRESERVED",
+    "ownerUat": "READY FOR OWNER EMAIL-TO-PROJECT UAT"
+  },
+  "launchSmoke": {
+    "report": "docs/acceptance-evidence/2026-11-12-one-atlas-3.79.52-rc.1-install/installed-launch-smoke.json",
+    "verdict": "PASS",
+    "checksPassed": 8,
+    "checksTotal": 8,
+    "projects": [
+      "G9 - Ölgerðin",
+      "Menningarhús í Skagafirði"
+    ],
+    "productionBefore": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E",
+    "productionAfter": "4FC0638F7843AEDA0875FD88F4F98F39DC71AB10ED1E6C5897FC58DE3C8C2E8E"
+  },
+  "fileWorkerSelfTest": {
+    "command": "python scripts/files/_selftest.py with GNN_WORKER_EXE=installed file-tools.exe",
+    "result": "ALL FILE WORKER SELF-TESTS PASSED"
+  }
+}

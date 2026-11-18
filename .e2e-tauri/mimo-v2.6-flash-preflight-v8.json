@@ -1,0 +1,59 @@
+{
+  "provider": "openrouter",
+  "candidateRequested": "xiaomi/mimo-v2.6-flash",
+  "exactCatalogueId": "xiaomi/mimo-v2.6-flash",
+  "canonicalSlug": "xiaomi/mimo-v2.6-flash-20260921",
+  "authCode": "OK",
+  "authStatus": 200,
+  "modelExists": true,
+  "mimoIdsInCatalogue": [
+    "xiaomi/mimo-v2.6-pro-ultraspeed",
+    "xiaomi/mimo-v2.6-flash",
+    "xiaomi/mimo-v2.6-pro",
+    "xiaomi/mimo-v2.5-pro",
+    "xiaomi/mimo-v2.5"
+  ],
+  "supportedParameters": [
+    "frequency_penalty",
+    "include_reasoning",
+    "logit_bias",
+    "logprobs",
+    "max_tokens",
+    "min_p",
+    "presence_penalty",
+    "reasoning",
+    "repetition_penalty",
+    "response_format",
+    "seed",
+    "stop",
+    "structured_outputs",
+    "temperature",
+    "tool_choice",
+    "tools",
+    "top_k",
+    "top_logprobs",
+    "top_p"
+  ],
+  "contextLength": 1050000,
+  "maxCompletionTokens": 131072,
+  "toolCalling": true,
+  "toolChoiceSupported": true,
+  "routeCapability": "supported",
+  "liveReasoningProfileRaw": {
+    "mandatory": false
+  },
+  "parsedReasoning": {
+    "mandatory": false,
+    "defaultEnabled": false,
+    "supportedEfforts": [],
+    "defaultEffort": null
+  },
+  "capabilityKind": "unknown",
+  "supportedEfforts": [],
+  "requestedEffort": "medium",
+  "effectiveEffort": null,
+  "resolutionSource": "none",
+  "resolutionFloored": false,
+  "mediumTruthfullyRepresentable": false,
+  "at": "2026-10-07T21:07:23.352Z"
+}

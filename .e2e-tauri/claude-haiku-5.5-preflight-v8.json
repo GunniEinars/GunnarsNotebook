@@ -1,0 +1,72 @@
+{
+  "provider": "openrouter",
+  "candidateRequested": "anthropic/claude-haiku-5.5",
+  "exactCatalogueId": "anthropic/claude-haiku-5.5",
+  "canonicalSlug": "anthropic/claude-haiku-5.5-20261007",
+  "authCode": "OK",
+  "authStatus": 200,
+  "modelExists": true,
+  "haikuIdsInCatalogue": [
+    "anthropic/claude-haiku-5.5",
+    "anthropic/claude-haiku-5.5:batch",
+    "~anthropic/claude-haiku-latest",
+    "anthropic/claude-haiku-4.5",
+    "anthropic/claude-haiku-4.5:batch"
+  ],
+  "supportedParameters": [
+    "include_reasoning",
+    "max_completion_tokens",
+    "max_tokens",
+    "reasoning",
+    "reasoning_effort",
+    "response_format",
+    "stop",
+    "structured_outputs",
+    "temperature",
+    "tool_choice",
+    "tools",
+    "verbosity"
+  ],
+  "contextLength": 1000000,
+  "maxCompletionTokens": 128000,
+  "toolCalling": true,
+  "toolChoiceSupported": true,
+  "routeCapability": "supported",
+  "liveReasoningProfileRaw": {
+    "mandatory": false,
+    "supported_efforts": [
+      "max",
+      "xhigh",
+      "high",
+      "medium",
+      "low"
+    ],
+    "default_effort": "medium"
+  },
+  "parsedReasoning": {
+    "mandatory": false,
+    "defaultEnabled": false,
+    "supportedEfforts": [
+      "max",
+      "xhigh",
+      "high",
+      "medium",
+      "low"
+    ],
+    "defaultEffort": "medium"
+  },
+  "capabilityKind": "configurable",
+  "supportedEfforts": [
+    "max",
+    "xhigh",
+    "high",
+    "medium",
+    "low"
+  ],
+  "requestedEffort": "medium",
+  "effectiveEffort": "medium",
+  "resolutionSource": "override",
+  "resolutionFloored": false,
+  "mediumTruthfullyRepresentable": true,
+  "at": "2026-10-07T20:39:10.527Z"
+}

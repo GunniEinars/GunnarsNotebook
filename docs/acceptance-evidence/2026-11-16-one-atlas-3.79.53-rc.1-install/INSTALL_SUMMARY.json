@@ -1,0 +1,119 @@
+{
+  "kind": "one-atlas-installed-verification",
+  "date": "2026-11-16",
+  "release": "3.79.53-rc.1",
+  "previousInstalled": "3.79.52-rc.1",
+  "installation": {
+    "method": "per-user NSIS currentUser, silent, no elevation",
+    "exitCode": 0,
+    "installer": {
+      "path": "release-archive/v3.79.53-rc.1/Gunnars Notebook_3.79.53-rc.1_x64-setup.exe",
+      "bytes": 44464486,
+      "sha256": "3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF",
+      "signed": false
+    },
+    "installedExecutable": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+      "bytes": 29112812,
+      "sha256": "7664B96A3807250B2040F545366193B83C9759B1117214ECCE428B8BFC8289D0",
+      "fileVersion": "3.79.53-rc.1",
+      "productVersion": "3.79.53-rc.1",
+      "normalizedSha256": "3175EF64C5C14C466E72A8CADBD2A1A9C39B6F84577BF46C2C24A8D03C9A680B",
+      "nsisMarkerDiffBytes": 3,
+      "nsisMarkerOffsets": [20802565, 20802566, 20802567]
+    },
+    "packagedWorker": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\resources\\file-tools\\file-tools.exe",
+      "bytes": 8686344,
+      "sha256": "3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE",
+      "filesInstalled": 941
+    },
+    "uninstallEntry": {
+      "displayName": "Gunnars Notebook",
+      "displayVersion": "3.79.53-rc.1",
+      "installMode": "currentUser"
+    }
+  },
+  "backup": {
+    "path": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.53-rc.1-20261116-015814",
+    "files": 3532,
+    "bytesApprox": 2030000000,
+    "allChecksTrue": true,
+    "database": {
+      "bytes": 68898816,
+      "sha256": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD",
+      "vacuumSha256": "479B8BA6766B91E97E58D8031CF2442A07CCD805F993F76D9F584EECEA1F71F8",
+      "schema": 45,
+      "integrity": "ok",
+      "foreignKeyViolations": 0,
+      "tables": 82
+    },
+    "counts": {
+      "projects": 2,
+      "tasks": 135,
+      "notes": 39,
+      "rfis": 36,
+      "change_orders": 12,
+      "project_risks": 30,
+      "meeting_minutes": 8,
+      "knowledge_base_documents": 159,
+      "assets": 145,
+      "chunks": 621,
+      "ai_conversations": 15,
+      "communications": 238,
+      "atlas_action_proposals": 65,
+      "project_contacts": 21,
+      "artifacts": 0
+    },
+    "communicationsDigest": "5D7B3B76450C662D0D9A703C7573A8D451CCBADD66CCD8D4B91B389E11B952E7",
+    "saltSha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA",
+    "externalSources": { "referenced": 151, "existing": 135, "missing": 16 },
+    "attachedFolder": { "files": 139, "bytes": 193522525, "mismatches": 0 },
+    "installersPreserved": [
+      "Gunnars Notebook_3.79.52-rc.1_x64-setup.exe",
+      "Gunnars Notebook_3.79.53-rc.1_x64-setup.exe"
+    ]
+  },
+  "verification": {
+    "installedWorkerSelfTests": { "result": "ALL FILE WORKER SELF-TESTS PASSED", "families": ["pdf", "docx", "xlsx", "pptx", "image"] },
+    "installedLaunchSmoke": { "result": "PASS", "checks": 8 },
+    "installedOutlookGate": { "result": "PASS", "checks": 13 },
+    "installedSelectiveReview": { "result": "PASS", "checks": 42 },
+    "installedEmailProjectWorkflow": { "result": "PASS", "checks": 34 },
+    "installedNotebookAndRoute": { "result": "PASS", "checks": 6 }
+  },
+  "productionAfter": {
+    "databaseSha256": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD",
+    "databaseIdenticalToBackup": true,
+    "saltIdenticalToBackup": true,
+    "managedTreesMismatches": 0,
+    "schema": 45,
+    "integrity": "ok",
+    "foreignKeyViolations": 0
+  },
+  "outlook": {
+    "instanceCountAfter": 1,
+    "pid": 32424,
+    "processStarted": "2026-11-16T00:01:50",
+    "responding": true,
+    "newInstanceLaunchedByTests": false,
+    "stagedHelpersAfterTests": 0,
+    "scheduledTask": "Atlas Meeting Reminders",
+    "scheduledTaskState": "Ready"
+  },
+  "autonomy": {
+    "autonomousAgentEnabled": false,
+    "inboxWatchEnabled": true,
+    "calendarWatchEnabled": true,
+    "note": "owner-configured values unchanged; no watcher runs while proactive monitoring is off"
+  },
+  "limitations": [
+    "Installer is unsigned (expected for this project) and was executed per-user on the owner's machine; no disposable Windows environment was available.",
+    "The owner has not yet launched the installed application; automated verification is complete but live owner UAT is pending.",
+    "Outlook's first full synchronization was still in progress and Contacts remained 0; this is not proof of an empty account.",
+    "A forced helper timeout was not induced natively because it would require wedging Outlook; the kill-on-timeout path was verified by build tests and no orphan helper appeared in real/concurrent reads.",
+    "Live model quality varies between runs; proposal count and wording are not deterministic.",
+    "Selective approval was exercised on the audited 3.79.51 proposal set with the installed binary, not on a newly generated live proposal set.",
+    "Watcher flags remain owner-configured (inbox/calendar true, autonomous agent false). Settings were not changed."
+  ]
+}

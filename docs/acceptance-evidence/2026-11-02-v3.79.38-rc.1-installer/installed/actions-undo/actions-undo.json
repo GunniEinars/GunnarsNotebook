@@ -1,0 +1,20 @@
+{
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\GunnarsNotebook-3.79.38-rc.1\\gunnars-notebook.exe",
+  "date": "2026-11-02",
+  "harness": ".e2e-tauri/_installed-ai-op-log-acceptance.mjs",
+  "assertions": 30,
+  "failed": 0,
+  "result": "PASS",
+  "verified": [
+    "ai_op_log_append / list / undo accept the camelCase contract and reject the old snake_case payload.",
+    "A task update is recorded with the task id and a sufficient before-state.",
+    "Undo restores the previous title and status and persists the undone marker.",
+    "A repeated Undo is refused truthfully.",
+    "A refused task update fails at the IPC boundary and creates no operation row.",
+    "A chat-driven create through ONE ATLAS is recorded once, with the created task id.",
+    "The Actions panel displays the operation and offers Undo only for the supported row.",
+    "Undo from the Actions panel reverses the real row and the success message reaches the user.",
+    "Unsupported RFI and delete rows remain listed with no Undo control and are never marked undone.",
+    "Production data roots were untouched."
+  ]
+}

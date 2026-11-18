@@ -1,0 +1,16 @@
+﻿{
+    "recordedAt":  "2026-11-11T16:29:38.1215192Z",
+    "source":  "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_7600_1794413958593\\synthetic-docs\\Ljósmynd.png",
+    "output":  "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_7600_1794413958593\\library\\feaa2f4f-11ab-483e-b533-3142c9919280\\Ljósmynd - merkt.png",
+    "sourceSize":  "800x600",
+    "outputSize":  "800x600",
+    "frameRequest":  "red frame 40 px inset, text ATH top-left",
+    "redPixelsTop":  "720/720",
+    "redPixelsBottom":  "720/720",
+    "redPixelsLeft":  "520/520",
+    "redPixelsRight":  "520/520",
+    "sourceRedSample":  0,
+    "outputRedSample":  257,
+    "darkTextPixelsTopLeft":  171,
+    "result":  "PASS: the requested red frame is present on all four sides and the text is rendered; the source has no red pixels"
+}

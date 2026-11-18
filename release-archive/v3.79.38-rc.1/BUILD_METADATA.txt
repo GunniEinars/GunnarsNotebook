@@ -1,0 +1,29 @@
+Version: 3.79.38-rc.1
+Source HEAD: 98c9958f4aa3a10ded3128bf8e7e97d1ed97f6a2
+Source tree: ba155c665adaae7b1f71653f9bd100583de0cd89
+Build command: powershell -ExecutionPolicy Bypass -File ./build.ps1
+Build target: x86_64-pc-windows-gnu
+Bundler: Tauri v2 / NSIS
+Build result: success
+
+Executable path: src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe
+Executable bytes: 28316060
+Executable SHA-256: D51B1B2566F4E8630AF6F1D09BCF35F65853E12990BB00ECD8720EF628D963A0
+Executable FileVersion: 3.79.38-rc.1
+Executable ProductVersion: 3.79.38-rc.1
+
+Installer path: src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.38-rc.1_x64-setup.exe
+Installer bytes: 9732693
+Installer SHA-256: 32D076A9BAE18A407BA6AD61159275D3B5634B43082AC012CB095DD537CC7CE7
+Installer FileVersion: 3.79.38-rc.1
+Installer ProductVersion: 3.79.38-rc.1
+Authenticode: NotSigned
+NSIS install mode: currentUser
+WebView2 mode: downloadBootstrapper
+Packaged payload: gunnars-notebook.exe + WebView2Loader.dll
+
+Build warnings (pre-existing, no failures):
+- Vite: dynamic-import/static-import chunk notices and >500 kB chunk-size warnings.
+- Vite CSS minifier: two unknown CSS property warnings for `task` (existing stylesheet).
+- Rust: 7 pre-existing warnings (unused assignment in backup.rs, dormant renderer_bridge
+  chat symbols, two non-snake-case test names).

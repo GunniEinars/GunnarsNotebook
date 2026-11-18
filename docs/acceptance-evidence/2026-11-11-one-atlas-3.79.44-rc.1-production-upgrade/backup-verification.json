@@ -1,0 +1,257 @@
+{
+  "generatedAt": "2026-11-11T07:33:05.463Z",
+  "backupRoot": "C:\\Users\\goe\\GunnarsNotebook-Backups\\pre-3.79.44-rc.1-20261111-072944",
+  "portableExport": {
+    "file": "gunnars-backup-20261111-073127.json",
+    "bytes": 23298443,
+    "sha256": "6FF59DB957066D4F6CE2B2133DD5083AB6DB60C1A18C9A9DC0C43888EC916AA8",
+    "format": "2.0",
+    "schemaVersion": 45,
+    "tableCount": 76,
+    "rowCount": 10157,
+    "excluded": {
+      "available_models": "transient provider catalogue, refetched on next launch",
+      "chunk_embeddings": "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
+      "document_embeddings": "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
+      "model_health_cache": "transient probe results, refreshed on next launch",
+      "question_embeddings": "derived vectors — NOT rebuilt automatically; re-process or re-upload the document to recreate them",
+      "sqlite_sequence": "SQLite internal AUTOINCREMENT bookkeeping, managed by the engine"
+    }
+  },
+  "exportManifest": {
+    "ok": true,
+    "complete": true,
+    "copyErrors": [],
+    "entries": 378,
+    "checked": 378,
+    "companionMissing": [],
+    "companionMismatch": [],
+    "coldMissing": [],
+    "coldMismatch": [],
+    "badSize": [],
+    "badHash": []
+  },
+  "trees": {
+    "database": {
+      "exists": true,
+      "files": 6,
+      "bytes": 136331264
+    },
+    "source_assets": {
+      "exists": true,
+      "files": 45,
+      "bytes": 138037851
+    },
+    "library": {
+      "exists": true,
+      "files": 328,
+      "bytes": 24234393
+    },
+    "photos": {
+      "exists": true,
+      "files": 1,
+      "bytes": 1730151
+    },
+    "task_attachments": {
+      "exists": true,
+      "files": 4,
+      "bytes": 394719
+    },
+    "salt": {
+      "exists": true,
+      "files": 1,
+      "bytes": 32
+    },
+    "external-sources": {
+      "exists": true,
+      "files": 139,
+      "bytes": 416202935
+    },
+    "external-folders": {
+      "exists": true,
+      "files": 139,
+      "bytes": 193522525
+    },
+    "installers": {
+      "exists": true,
+      "files": 3,
+      "bytes": 64367658
+    },
+    "install": {
+      "exists": true,
+      "files": 3,
+      "bytes": 29127354
+    },
+    "release-metadata": {
+      "exists": true,
+      "files": 7,
+      "bytes": 31066
+    }
+  },
+  "databases": {
+    "preExport": {
+      "file": "cold-data/database/gunnars-pre-export.db",
+      "bytes": 68132864,
+      "sha256": "BC9911EA0B9C332D327DB3B046F7E4BC080E98796497A6A1DD4C17356EB93F9B",
+      "userVersion": 45,
+      "schemaVersion": 297,
+      "integrity": "ok",
+      "foreignKeyViolations": 0,
+      "tables": 81,
+      "counts": {
+        "projects": 2,
+        "tasks": 100,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 15,
+        "project_submittals": 0,
+        "transmittals": 4,
+        "coordination_milestones": 14,
+        "meeting_minutes": 8,
+        "meeting_intelligence": 1,
+        "project_contacts": 21,
+        "knowledge_bases": 6,
+        "knowledge_base_documents": 159,
+        "assets": 145,
+        "chunks": 621,
+        "chunk_embeddings": 621,
+        "chunk_questions": 3042,
+        "ingest_jobs": 145,
+        "events": 11,
+        "artifacts": 0,
+        "artifact_revisions": 0,
+        "artifact_publications": 0,
+        "ai_conversations": 15,
+        "communications": 137,
+        "entity_links": 5,
+        "atlas_action_proposals": 17,
+        "scheduled_intents": 0,
+        "email_intel": 19,
+        "app_state": 11,
+        "settings": 1,
+        "ai_operations_log": 0
+      },
+      "settings": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "deepseek_model": "deepseek-flash",
+        "gemini_model": "gemini-3.1-flash-lite",
+        "open_router_model": "google/gemini-3.1-flash-lite",
+        "foreground_model": "qwen3.5:4b",
+        "language": "auto",
+        "theme": "dark"
+      },
+      "credentialPresence": {
+        "open_router_api_key": true,
+        "anthropic_api_key": false,
+        "gemini_api_key": true,
+        "openai_api_key": false,
+        "deepseek_api_key": true
+      }
+    },
+    "postExport": {
+      "file": "cold-data/database/gunnars.db",
+      "bytes": 68132864,
+      "sha256": "99154D319F6918CCE5B159737762079EEFF5C0CDB90A3CA7EB8E49568E38E77A",
+      "userVersion": 45,
+      "schemaVersion": 297,
+      "integrity": "ok",
+      "foreignKeyViolations": 0,
+      "tables": 81,
+      "counts": {
+        "projects": 2,
+        "tasks": 100,
+        "notes": 39,
+        "rfis": 36,
+        "change_orders": 12,
+        "project_risks": 15,
+        "project_submittals": 0,
+        "transmittals": 4,
+        "coordination_milestones": 14,
+        "meeting_minutes": 8,
+        "meeting_intelligence": 1,
+        "project_contacts": 21,
+        "knowledge_bases": 6,
+        "knowledge_base_documents": 159,
+        "assets": 145,
+        "chunks": 621,
+        "chunk_embeddings": 621,
+        "chunk_questions": 3042,
+        "ingest_jobs": 145,
+        "events": 11,
+        "artifacts": 0,
+        "artifact_revisions": 0,
+        "artifact_publications": 0,
+        "ai_conversations": 15,
+        "communications": 137,
+        "entity_links": 5,
+        "atlas_action_proposals": 17,
+        "scheduled_intents": 0,
+        "email_intel": 19,
+        "app_state": 11,
+        "settings": 1,
+        "ai_operations_log": 0
+      },
+      "settings": {
+        "ai_provider": "openrouter",
+        "cloud_provider": "deepseek",
+        "deepseek_model": "deepseek-flash",
+        "gemini_model": "gemini-3.1-flash-lite",
+        "open_router_model": "google/gemini-3.1-flash-lite",
+        "foreground_model": "qwen3.5:4b",
+        "language": "auto",
+        "theme": "dark"
+      },
+      "credentialPresence": {
+        "open_router_api_key": true,
+        "anthropic_api_key": false,
+        "gemini_api_key": true,
+        "openai_api_key": false,
+        "deepseek_api_key": true
+      }
+    }
+  },
+  "artifacts": {
+    "install/gunnars-notebook.exe": {
+      "bytes": 28777841,
+      "sha256": "E58291E66A4E742FB18CE46BA00520533287E08A34B7AF10A29FEC398FB6F0B7"
+    },
+    "install/uninstall.exe": {
+      "bytes": 189193,
+      "sha256": "2E9EA9C218F91F47B8D2F9E170A276DAFC9A1BC8C75360C63DAD202016A4BB5B"
+    },
+    "install/WebView2Loader.dll": {
+      "bytes": 160320,
+      "sha256": "8427B1FC58EC707813E5C0A51EB5D69397BB333250A7B891BE4D3B123F1E0F1C"
+    },
+    "installers/Gunnars Notebook_3.79.42-rc.1_x64-setup.exe": {
+      "bytes": 10005754,
+      "sha256": "D2A97D4F4002807A881ED13CB07F7B399385EFC255010747EEEFC16966937F5A"
+    },
+    "installers/Gunnars Notebook_3.79.41-rc.1_x64-setup.exe": {
+      "bytes": 9960021,
+      "sha256": "6997817CEAB72057BAE494B4C450C324679F1F96E6A9DEC4072AD1BEEAFC39DA"
+    },
+    "installers/Gunnars Notebook_3.79.44-rc.1_x64-setup.exe": {
+      "bytes": 44401883,
+      "sha256": "405EF7AE705DE35C1774F856B9F774BEF33F228038C2EE39933C4810385B631C"
+    },
+    "cold-data/salt/.encryption_salt": {
+      "bytes": 32,
+      "sha256": "8374AD5E4CEE5ED9F92D510F2696E06E904688B56789F0C03CE283395C786DBA"
+    },
+    "gunnars-backup-20261111-073127.json": {
+      "bytes": 23298443,
+      "sha256": "6FF59DB957066D4F6CE2B2133DD5083AB6DB60C1A18C9A9DC0C43888EC916AA8"
+    },
+    "gunnars-backup-20261111-073127-files/files-manifest.json": {
+      "bytes": 85842,
+      "sha256": "0E3511C4840DE5A568A64333BB951BEA14B7A1160A11B558A09201B0B0925C67"
+    },
+    "EXTERNAL-SOURCES-MANIFEST.json": {
+      "bytes": 96693,
+      "sha256": "35F2D66BC5356016F3991ACAD0E4C07ACE57FF0D7EAACCE7FEA433253F3CE77E"
+    }
+  }
+}

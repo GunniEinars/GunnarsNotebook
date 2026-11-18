@@ -1,0 +1,638 @@
+{
+  "startedAt": "2026-11-02T04:24:03.228Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_daily_41172_1793593443228",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_daily_41172_1793593443228\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_one_atlas_daily_41172_1793593443228\\webview2",
+  "fakeModelBase": "http://127.0.0.1:15772",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_one_atlas_daily_41172_1793593443228\"}"
+    },
+    {
+      "name": "two synthetic projects seeded (Alpha with a meeting and a represented task, Bravo with decoys)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Alpha starts with exactly its five seeded tasks",
+      "ok": true,
+      "detail": "tasks=5"
+    },
+    {
+      "name": "S1 briefing: correct project resolution",
+      "ok": true,
+      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)\nStatus: active | Lifecycle: active | Sta"
+    },
+    {
+      "name": "S1 briefing: accurate open/completed/overdue task counts",
+      "ok": true,
+      "detail": "Tasks: 5 tasks — 3 open, 2 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee."
+    },
+    {
+      "name": "S1 briefing: meeting minutes and outstanding action are accurate",
+      "ok": true,
+      "detail": "DECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Project Alpha kickoff — item 1 — due 31.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Project Alpha — chase the drawing issue — condition evaluated 04.11.2026 04:24 (not a due date) — If the task is still open — Follow-up (ID: si_1793593457416_c5d9e5d841a54b84b10a3a6dab65cb2e)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n"
+    },
+    {
+      "name": "S1 briefing: the recorded commitment is disclosed with persisted status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S1 briefing: available correspondence is disclosed, body not rendered",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S1 briefing: mailbox coverage limitation is stated honestly",
+      "ok": true,
+      "detail": "Mailbox: last read attempt 02.11.2026 03:54; the read succeeded. The sync cursor reaches 02.11.2026 03:54 (a coverage boundary, not a freshness clock)."
+    },
+    {
+      "name": "S1 briefing: no unintended writes and no model request",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "S1 Icelandic briefing: same deterministic facts, routable in Icelandic",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 review: deterministic review sections present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 review: an already-represented action is not presented as missing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 review: an unresolved action is a CANDIDATE, not a fact",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 review: evidence traceability names the meeting record",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 review: no foreign-project data and no model request",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S1+S2 changed no register row",
+      "ok": true,
+      "detail": "{\"projects\":2,\"tasks\":5,\"deliverables\":1,\"meetingMinutes\":2,\"commitments\":1,\"communications\":1} → {\"projects\":2,\"tasks\":5,\"deliverables\":1,\"meetingMinutes\":2,\"commitments\":1,\"communications\":1}"
+    },
+    {
+      "name": "S6: on the Alpha page the Alpha conversation answers about Alpha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S6: switching to the Bravo page gives a Bravo conversation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S6: no Alpha task, meeting or commitment leaks into the Bravo answer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S6: in the Bravo conversation a named OTHER project is refused truthfully",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: correct meeting selected (latest, named and dated)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: handoff is visible and says nothing has run yet",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: handoff turn made no provider request and created nothing",
+      "ok": true,
+      "detail": "0 extraction request(s)"
+    },
+    {
+      "name": "S3: the existing P-11 panel opens with NO automatic extraction",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: extraction consent gate is the meeting-extraction trigger",
+      "ok": true,
+      "detail": "meeting_extraction"
+    },
+    {
+      "name": "S3: exactly one extraction request after consent",
+      "ok": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "S3: proposals persisted and the represented action is not proposed again",
+      "ok": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "S3: extraction created no task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: Bravo decoy data never appears in the Alpha review",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: every proposal shows its evidence quote (case-insensitive verbatim)",
+      "ok": true,
+      "detail": "tryggja brunahólfun í kjallara"
+    },
+    {
+      "name": "S3: exactly one task created by the approved proposal",
+      "ok": true,
+      "detail": "tasks=6"
+    },
+    {
+      "name": "S3: the created task belongs to Alpha and matches the proposal receipt",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: the UI reports the real creation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: a declined proposal creates nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: an unapproved proposal stays pending and creates nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3: Bravo tasks were never touched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S6: two meetings on the newest date are refused, not guessed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: every durable message carries a stable identity",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: no durable message identity is shared by two conversations",
+      "ok": true,
+      "detail": "14 ids / 14 unique"
+    },
+    {
+      "name": "S5: the portfolio transcript still contains the turns made earlier in this session",
+      "ok": true,
+      "detail": "global messages=10"
+    },
+    {
+      "name": "S5: the handoff metadata still resolves after restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: the same conversation resumes with exactly the same messages",
+      "ok": true,
+      "detail": "10 → 10"
+    },
+    {
+      "name": "S5: no assistant message was duplicated by the restart",
+      "ok": true,
+      "detail": "5 assistant messages"
+    },
+    {
+      "name": "S5: the resumed chat still shows the deterministic briefing and handoff",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: proposal outcomes (applied/denied) remain durable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: restart does not create the task again or re-run extraction",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: the Bravo project conversation resumes after restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: the referenced meeting was deleted for the stale check",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "S5: a stale meeting reference says the handoff is no longer available",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: a stale handoff offers no review control",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S7: Icelandic request routes to the right project and meeting",
+      "ok": true,
+      "detail": "Fundur valinn til yfirferðar | Verkefni: Project Bravo | Fundur: Project Bravo kickoff — 06.11.2026 | Engin útdráttur hefur verið keyrður, engar tillögur hafa v"
+    },
+    {
+      "name": "S7: handoff card labels render in Icelandic",
+      "ok": true,
+      "detail": "Icelandic on first render after restart"
+    },
+    {
+      "name": "S7: the stored interface language applies on startup without opening Settings",
+      "ok": true,
+      "detail": "applied at boot"
+    },
+    {
+      "name": "the whole acceptance created exactly one task and one applied proposal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no conversation was duplicated by restarts or navigation",
+      "ok": true,
+      "detail": "[\"default-main-chat\",\"default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32\",\"default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0\"]"
+    },
+    {
+      "name": "production data and profile are untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false}"
+    }
+  ],
+  "turns": [
+    {
+      "id": "s1-briefing",
+      "text": "Atlas, give me a complete briefing on Project Alpha. What is open, what needs attention, and what has happened recently?",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 5 tasks — 3 open, 2 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 1 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 2 records, latest 05.11.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [not_started] — 1 deliverable (0 delivered, 0 approved, 1 open); earliest open due 09.11.2026\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- [planned] — BR-01 — Project Alpha — design package — due 09.11.2026 — phase Hönnun (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nOVERDUE\nTasks (1):\n- [todo] — Project Alpha — overdue survey — due 30.10.2026 — assignee: Gunnar Einarsson — OVERDUE (ID: d35a0bc8-9e9b-4737-b462-ca6b1dafe480)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Project Alpha kickoff — item 1 — due 31.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Project Alpha — chase the drawing issue — condition evaluated 04.11.2026 04:24 (not a due date) — If the task is still open — Follow-up (ID: si_1793593457416_c5d9e5d841a54b84b10a3a6dab65cb2e)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 01.11.2026 04:24 — email from Anna Jónsdóttir <anna@example.invalid> — \"Project Alpha recorded correspondence\" — interpretation stored (01.11.2026 16:24) (ID: comm_1793593457439_ebe1856071ba46e6bfac26ff2184a085)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 02.11.2026 03:54; the read succeeded. The sync cursor reaches 02.11.2026 03:54 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nNo recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Project Alpha kickoff — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n2. Task \"Project Alpha — completed drawings\" is done but has no completion date. — records disagree — resolve the source record — (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n3. Task \"Project Alpha — completed foundation\" is done but has no completion date. — records disagree — resolve the source record — (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n4. Senda teikningar til Arkís — task due within seven days (06.11.2026) — (ID: d17e1519-f156-45c2-ab70-a4a50b9d68e8)\n5. ALPHA ONLY — never in Bravo — open review — task due within seven days (08.11.2026) — (ID: 1112ed8f-3dec-4b5f-b051-15421fe0685f)\n6. BR-01 — Project Alpha — design package — deliverable due within seven days (09.11.2026) — (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Project Alpha — completed drawings\" is done but has no completion date. (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n- [task_completed_without_completed_at] Task \"Project Alpha — completed foundation\" is done but has no completion date. (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok).",
+      "elapsedMs": 2512
+    },
+    {
+      "id": "s1-briefing-is",
+      "answer": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).\nVerkefni: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)\nStaða: Virkt | Ferill: Virkt | Byrjun: ekki skráð | Lok: EKKI SKRÁÐ | Fjárhagsáætlun: EKKI SKRÁÐ\nEngin heildarhlutfall verkefnis er reiknuð: gagnamódelið hefur ekki staðlaða mælingu á framvindu og skrárnar eru ófullnægjandi.\n\nSTAÐREYNDIR — FJÖLDI ÚR VERKEFNASSKRÁM\n- Verkþættir: 5 verkþættir — 3 opin, 2 lokin, 0 geymd; 1 á liðnum tíma, 0 stopp; 0 opin án skiladags, 0 opin án ábyrgðarmanns.\n- Afurðir: 1 afurð — 1 opin, 0 afhentar, 0 samþykktar, 0 felldar niður; 0 á liðnum tíma, 0 opin án áætlaðs skiladags.\n- Áhættur: 0 áhættur — 0 opnar (0 miklar, 0 háar, 0 miðlungs, 0 lágar), 0 lokaðar; 0 á liðnum tíma.\n- Upplýsingabeiðnir: 0 upplýsingabeiðnir — 0 bíða svars (0 á liðnum tíma), 0 svaraðar en ekki lokaðar, 0 lokaðar/hafnaðar/afturkallaðar.\n- Breytingar: 0 breytingar — 0 bíða ákvörðunar (0 á liðnum ákvörðunardegi); óákveðin kostnaðaráhrif 0 kr.\n- Samræming: 0/0 hlið útistandandi (0 á liðnum tíma); 0 stöðvuð samræmingartengsl, 0 á liðnum tíma.\n- Fundargerðir: 2 færslur, nýjasta 05.11.2026; 1 skráðar aðgerðir á liðnum tíma.\n\nFASAR (aðeins fjöldi; verkþáttur sem er í tveimur fösum telst í báðum)\n- Hönnun [not_started] — 1 afurð (0 afhentar, 0 samþykktar, 1 opin); fyrsti opni skiladagur 09.11.2026\n\nÚTISTANDANDI ÁFANGAR (samræmingarhlið hönnunar)\n- Engin skráð sem útistandandi.\n\nÚTISTANDANDI AFURÐIR (Afurðir)\n- [planned] — BR-01 — Project Alpha — design package — skiladagur 09.11.2026 — fasi Hönnun (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nÁ LIÐNUM TÍMA\nVerkþættir (1):\n- [todo] — Project Alpha — overdue survey — skiladagur 30.10.2026 — ábyrgðarmaður: Gunnar Einarsson — Á LIÐNUM TÍMA (ID: d35a0bc8-9e9b-4737-b462-ca6b1dafe480)\n\nSTOPP (óklárað háð, skráð stoppstaða eða tengd opin ákvörðun)\n- Ekkert skráð sem stoppað.\n\nÍ HÆTTU (opin áhættuskrá; stigagjöf forritsins)\n- Engin opin áhætta er skráð. 0 áhættur skráðar samtals; þetta er skráin, ekki fullyrðing um að verkefnið hafi enga áhættu.\n\nÁKVARÐANIR OG UPPLÝSINGABEIÐNIR SEM ÞARF AÐ SINNA\n- [recorded] — Project Alpha kickoff — item 1 — skiladagur 31.10.2026 — aðgerðaraðili: Anna Jónsdóttir — Á LIÐNUM TÍMA — aðgerð úr fundargerð (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nSKULDBINDINGAR — SKRÁÐAR ÁBYRGÐIR\n- [Bíður — vistað staða: pending] — Project Alpha — chase the drawing issue — skilyrði metið 04.11.2026 04:24 (ekki skiladagur) — Ef verkþátturinn er enn opinn — Eftirfylgni (ID: si_1793593457416_c5d9e5d841a54b84b10a3a6dab65cb2e)\nAðeins óloknar skuldbindingar þessa verkefnis eru taldar upp. Staðan sem sýnd er er vistuð staða; skilyrt áætlun er matstími, ekki skiladagur.\n\nNÝLEG SAMSKIPTI — SKRÁÐAR STAÐREYNDIR\n- 01.11.2026 04:24 — tölvupóstur frá Anna Jónsdóttir <anna@example.invalid> — \"Project Alpha recorded correspondence\" — túlkun vistuð (01.11.2026 16:24) (ID: comm_1793593457439_ebe1856071ba46e6bfac26ff2184a085)\nÞetta yfirlit sótti ekki meginmál skilaboða, keyrði ekki greiningu og samstillti ekki þjónustu; það greinir aðeins frá því sem þegar er vistað. Þetta er ekki fullt pósthólf.\nPósthólf: síðasta lesturtilraun 02.11.2026 03:54; lesturinn tókst. Samstillingarbendirinn nær til 02.11.2026 03:54 (mörk yfirferðar, ekki ferskleikaklukka).\nAlmenn samstilling pósthólfs sannar ekki fulla yfirferð fyrir þetta verkefni.\n\nBREYTINGAR SÍÐAN FYRRI YFIRFERÐ\nEngin færsla sem lesin var hefur breyst síðan skráða yfirferðin 02.11.2026 04:24. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\n\nNÝLEIKI — SKRÁÐ VIRKNI (14 daga gluggi)\nBreytingar síðan skráða yfirferðin 02.11.2026 04:24: 0 færslubreytingar reiknaðar af forritinu. Ekki er hægt að greina eyðingar úr lestri á núverandi færslum.\nFærslur stofnaðar síðustu 14 daga: 9 af 9.\nFærslur breyttar síðustu 14 daga: 9 af 9. Breytingartími skráir að færsla hafi verið skrifuð; hann sannar ekki efnislega breytingu.\n\nFORGANGSRÖÐUN — ákvörðuð útreikningi (regla forritsins; tillögur, ekki staðreyndir og ekki breytingar)\n1. Project Alpha kickoff — item 1 — skráður skiladagur í fundargerð er liðinn; fundargerðir fylgjast ekki með því hvort aðgerðinni var lokið (31.10.2026) — (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n2. Verkþáttur \"Project Alpha — completed drawings\" er lokið en hefur engan lokadag. — skrárnar stangast á — leystu upprunafærsluna — (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n3. Verkþáttur \"Project Alpha — completed foundation\" er lokið en hefur engan lokadag. — skrárnar stangast á — leystu upprunafærsluna — (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n4. Senda teikningar til Arkís — verkþáttur á gjalddaga innan sjö daga (06.11.2026) — (ID: d17e1519-f156-45c2-ab70-a4a50b9d68e8)\n5. ALPHA ONLY — never in Bravo — open review — verkþáttur á gjalddaga innan sjö daga (08.11.2026) — (ID: 1112ed8f-3dec-4b5f-b051-15421fe0685f)\n6. BR-01 — Project Alpha — design package — afurð á gjalddaga innan sjö daga (09.11.2026) — (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nTILLÖGUR — tillögur gervigreindar (ekki reiknaðar úr verkefnaskrám)\n- Engar í þessu svari. Staðreyndayfirlitið er birt án óyfirfarinna athugasemda frá líkaninu; FORGANGSRÖÐUNIN hér að ofan eru reiknaðar tillögur forritsins.\n\nGAGNAÁREKSTRAR OG VIÐVARANIR\n- [task_completed_without_completed_at] Verkþáttur \"Project Alpha — completed drawings\" er lokið en hefur engan lokadag. (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n- [task_completed_without_completed_at] Verkþáttur \"Project Alpha — completed foundation\" er lokið en hefur engan lokadag. (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n\nÓÞEKKT — upplýsingar sem vantar eða eru óstaðfestar\n- Lokadagur verkefnisins er ekki skráður.\n- Ekkert heildarhlutfall verkefnis er gefið upp: gagnamódelið hefur ekki staðlaða mælingu á framvindu verkefnis og skrárnar eru ófullnægjandi.\n- Ekki er hægt að greina eyðingar síðan grunnlínuna úr lestri á núverandi færslum.\n\nHEIMILDIR\nLesið: verkefni, verkþættir, afurðir, áhættur, upplýsingabeiðnir, breytingar, fundargerðir, samræmingarhlið, samræmingartenglar, tenglar.\nHeimildir yfirlits: skuldbindingar lesið; skráð samskipti lesið; samstilling pósthólfs lesið (read_ok)."
+    },
+    {
+      "id": "s2-review",
+      "text": "Review Project Alpha and identify potentially unresolved meeting actions.",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 5 tasks — 3 open, 2 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 1 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 2 records, latest 05.11.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [not_started] — 1 deliverable (0 delivered, 0 approved, 1 open); earliest open due 09.11.2026\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- [planned] — BR-01 — Project Alpha — design package — due 09.11.2026 — phase Hönnun (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nOVERDUE\nTasks (1):\n- [todo] — Project Alpha — overdue survey — due 30.10.2026 — assignee: Gunnar Einarsson — OVERDUE (ID: d35a0bc8-9e9b-4737-b462-ca6b1dafe480)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Project Alpha kickoff — item 1 — due 31.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Project Alpha — chase the drawing issue — condition evaluated 04.11.2026 04:24 (not a due date) — If the task is still open — Follow-up (ID: si_1793593457416_c5d9e5d841a54b84b10a3a6dab65cb2e)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 01.11.2026 04:24 — email from Anna Jónsdóttir <anna@example.invalid> — \"Project Alpha recorded correspondence\" — interpretation stored (01.11.2026 16:24) (ID: comm_1793593457439_ebe1856071ba46e6bfac26ff2184a085)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 02.11.2026 03:54; the read succeeded. The sync cursor reaches 02.11.2026 03:54 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nPROJECT REVIEW — RECORDED MEETING ACTIONS (application-computed; READ-ONLY: nothing was changed)\n- 2 meeting records examined; 5 action items recorded: 1 already represented by a task, 3 potentially unrepresented (candidate only — not proof that a task is missing), 1 uncertain, 0 recorded as a decision/note rather than an assignment.\n\nRECORDED ACTIONS ALREADY REPRESENTED BY A TASK\n- Project Alpha kickoff — item 1 — Senda teikningar til Arkís — owner Anna Jónsdóttir — required 2026-10-31 (meeting ID: 4db8ff3a-6aba-49df-b629-7c529ae79035) → task \"Senda teikningar til Arkís\" [in-progress] (task ID: d17e1519-f156-45c2-ab70-a4a50b9d68e8; the wording matches exactly; corroborated by the same owner)\n\nPOTENTIALLY UNREPRESENTED ACTIONS — CANDIDATES, NOT PROOF OF A MISSING TASK\n- Project Alpha kickoff — item 2 — Tryggja brunahólfun í kjallara — owner Björn Sveinsson — required 2026-11-05 (meeting ID: 4db8ff3a-6aba-49df-b629-7c529ae79035) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n- Project Alpha kickoff — item 3 — Mála veggi í anddyri — owner Anna Jónsdóttir (meeting ID: 4db8ff3a-6aba-49df-b629-7c529ae79035) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n- Project Alpha kickoff — item 4 — Senda áminningu um brunahólfun — owner Björn Sveinsson (meeting ID: 4db8ff3a-6aba-49df-b629-7c529ae79035) — no task, stored reference or proposal link was found; this is a candidate, not proof that a task is missing\n\nUNCERTAIN RECORDED ACTIONS — the records cannot decide\n- Project Alpha kickoff (older) — item 1 — Eldri aðgerð sem á ekki að veljast (meeting ID: eb3f6198-91fd-4cc4-9a8d-da70cedfa348) — the record names no owner and carries no action language, so it cannot be established as an assignment\n\nITEMS REQUIRING ATTENTION — application-computed suggestions (not facts and not changes)\n- Recorded action with no matching task: Mála veggi í anddyri — Owner Anna Jónsdóttir; no required date recorded; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n- Recorded action with no matching task: Senda áminningu um brunahólfun — Owner Björn Sveinsson; no required date recorded; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n- Recorded action with no matching task: Tryggja brunahólfun í kjallara — Owner Björn Sveinsson; required 2026-11-05; no task in this project represents it. This is an application-computed candidate — the minutes do not record whether it was done elsewhere. (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nEVIDENCE READ FOR THIS REVIEW (bounded; traceable)\n- Profile project_brief; 7 evidence row(s) selected, 1437/5000 characters used.\n- Sections: Open tasks (3); Deliverables not yet issued (1); Recent correspondence (1); Recent meeting minutes (2).\n- 7 distinct source id(s) were supplied; an interpretation may cite only these.\nNewest meeting day among the listed actions: 05.11.2026.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 02.11.2026 04:24. Deletions cannot be detected from a current-row read.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nChanges since the recorded review at 02.11.2026 04:24: 0 application-computed record change(s). Deletions cannot be detected from a current-row read.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Project Alpha kickoff — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n2. Task \"Project Alpha — completed drawings\" is done but has no completion date. — records disagree — resolve the source record — (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n3. Task \"Project Alpha — completed foundation\" is done but has no completion date. — records disagree — resolve the source record — (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n4. Senda teikningar til Arkís — task due within seven days (06.11.2026) — (ID: d17e1519-f156-45c2-ab70-a4a50b9d68e8)\n5. ALPHA ONLY — never in Bravo — open review — task due within seven days (08.11.2026) — (ID: 1112ed8f-3dec-4b5f-b051-15421fe0685f)\n6. BR-01 — Project Alpha — design package — deliverable due within seven days (09.11.2026) — (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Project Alpha — completed drawings\" is done but has no completion date. (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n- [task_completed_without_completed_at] Task \"Project Alpha — completed foundation\" is done but has no completion date. (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok).",
+      "elapsedMs": 2495
+    },
+    {
+      "id": "s6-alpha-page",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 5 tasks — 3 open, 2 done, 0 archived; 1 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 1 deliverable — 1 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 2 records, latest 05.11.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- Hönnun [not_started] — 1 deliverable (0 delivered, 0 approved, 1 open); earliest open due 09.11.2026\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- [planned] — BR-01 — Project Alpha — design package — due 09.11.2026 — phase Hönnun (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nOVERDUE\nTasks (1):\n- [todo] — Project Alpha — overdue survey — due 30.10.2026 — assignee: Gunnar Einarsson — OVERDUE (ID: d35a0bc8-9e9b-4737-b462-ca6b1dafe480)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — Project Alpha kickoff — item 1 — due 31.10.2026 — action owner: Anna Jónsdóttir — OVERDUE — meeting action (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- [Watching — persisted status: pending] — Project Alpha — chase the drawing issue — condition evaluated 04.11.2026 04:24 (not a due date) — If the task is still open — Follow-up (ID: si_1793593457416_c5d9e5d841a54b84b10a3a6dab65cb2e)\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 01.11.2026 04:24 — email from Anna Jónsdóttir <anna@example.invalid> — \"Project Alpha recorded correspondence\" — interpretation stored (01.11.2026 16:24) (ID: comm_1793593457439_ebe1856071ba46e6bfac26ff2184a085)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 02.11.2026 03:54; the read succeeded. The sync cursor reaches 02.11.2026 03:54 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 02.11.2026 04:24. Deletions cannot be detected from a current-row read.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nChanges since the recorded review at 02.11.2026 04:24: 0 application-computed record change(s). Deletions cannot be detected from a current-row read.\nRecords created in the last 14 days: 9 of 9.\nRecords modified in the last 14 days: 9 of 9. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. Project Alpha kickoff — item 1 — a required date recorded in the minutes has passed; the minutes do not track whether the action was completed (31.10.2026) — (ID: 4db8ff3a-6aba-49df-b629-7c529ae79035)\n2. Task \"Project Alpha — completed drawings\" is done but has no completion date. — records disagree — resolve the source record — (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n3. Task \"Project Alpha — completed foundation\" is done but has no completion date. — records disagree — resolve the source record — (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n4. Senda teikningar til Arkís — task due within seven days (06.11.2026) — (ID: d17e1519-f156-45c2-ab70-a4a50b9d68e8)\n5. ALPHA ONLY — never in Bravo — open review — task due within seven days (08.11.2026) — (ID: 1112ed8f-3dec-4b5f-b051-15421fe0685f)\n6. BR-01 — Project Alpha — design package — deliverable due within seven days (09.11.2026) — (ID: 9e100613-975a-4612-81b5-5c7597126600)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- [task_completed_without_completed_at] Task \"Project Alpha — completed drawings\" is done but has no completion date. (ID: d8de66c6-3f05-4539-abb7-beac34299d8b)\n- [task_completed_without_completed_at] Task \"Project Alpha — completed foundation\" is done but has no completion date. (ID: a4353160-be21-4a40-bd9d-9ad596677377)\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n- Deletions since the baseline cannot be detected from a current-row read.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok)."
+    },
+    {
+      "id": "s6-bravo",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"Project Bravo\" (ID: c4a46be8-a61e-4daa-981a-d50d0ae7bdd0)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 1 task — 1 open, 0 done, 0 archived; 0 overdue, 0 blocked; 0 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 0 RFIs — 0 awaiting a response (0 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 06.11.2026; 0 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\n- None in the records read.\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- None recorded as blocked.\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- None recorded as outstanding.\n\nCOMMITMENTS — RECORDED RESPONSIBILITIES\n- None recorded as a non-terminal project commitment.\nOnly this project's non-terminal commitments are listed. The status shown is the persisted status; a conditional schedule is an evaluation time, not a due date.\n\nRECENT CORRESPONDENCE — RECORDED FACTS\n- 01.11.2026 04:24 — email from Bravo Person <bravo@example.invalid> — \"Project Bravo recorded correspondence\" — interpretation stored (01.11.2026 16:24) (ID: comm_1793593457841_36c05ff2213d47c18e3239cee3936a06)\nThis briefing did not fetch message bodies, run an analysis, or sync a provider; it reports only what is already stored. This is not the complete mailbox.\nMailbox: last read attempt 02.11.2026 03:54; the read succeeded. The sync cursor reaches 02.11.2026 03:54 (a coverage boundary, not a freshness clock).\nA global mailbox sync does not prove complete coverage for this project.\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo review baseline is recorded, so \"what changed since the previous review\" has no answer yet. This is UNKNOWN, not \"nothing changed\". A delivered overview records the baseline.\n\nRECENCY — RECORD ACTIVITY (14-day window)\nNo recorded review baseline exists (first briefing). This reports records with a created or modified timestamp inside the window. It is record activity, not a verified statement of what changed, and it cannot prove that nothing else changed.\nRecords created in the last 14 days: 3 of 3.\nRecords modified in the last 14 days: 3 of 3. A modification timestamp records that a row was written; it does not prove a substantive change.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. BRAVO ONLY — never in Alpha — open inspection — task due within seven days (04.11.2026) — (ID: 420a13ab-0e70-4687-9901-ea9f787e2c2c)\n\nRECOMMENDATIONS — AI suggestions (not computed from project records)\n- None on this answer. The deterministic overview is shown without unchecked model commentary; the PRIORITIES above are the application's computed suggestions.\n\nDATA CONFLICTS AND WARNINGS\n- None detected in the records read.\n\nUNKNOWN — missing or unverified information\n- Project end date is not recorded.\n- No project completion percentage is reported: the data model has no canonical project-completion measure, and the registers are incomplete.\n\nSOURCES\nRead: project, tasks, deliverables, risks, rfis, change_orders, meeting_minutes, coordination_milestones, coordination_interfaces, entity_links.\nBriefing sources: commitments read; recorded communications read; mailbox sync read (read_ok)."
+    },
+    {
+      "id": "s6-bravo-asks-alpha",
+      "answer": "This chat is the Project Bravo conversation, but that request is about Project Alpha, so it was not added here. Open Project Alpha and ask again there. Nothing was changed."
+    },
+    {
+      "id": "s3-handoff",
+      "text": "Review the latest meeting minutes for Project Alpha and show me the task proposals.",
+      "answer": "MEETING SELECTED FOR REVIEW\n\nProject: Project Alpha\nMeeting: Project Alpha kickoff — 05.11.2026\nSelected by: the latest meeting date in this project.\n\nThis meeting is selected for a task-proposal review. No extraction has run,\nno proposals have been created and no tasks have been created. Open the review\nbelow to look for proposed tasks when you choose to; each proposal becomes a\ntask only after you approve it individually.",
+      "elapsedMs": 3107
+    },
+    {
+      "id": "s6-ambiguous",
+      "answer": "2 meeting-minutes records share the newest meeting date (2026-11-05) in Project Alpha — I will not choose between them:\n- \"Project Alpha extra minutes — 2026-11-05\"\n- \"Project Alpha kickoff — 2026-11-05\"\nName the one you mean by its id or its exact title. Nothing was changed."
+    },
+    {
+      "id": "s7-icelandic-handoff",
+      "answer": "FUNDUR VALINN TIL YFIRFERÐAR\n\nVerkefni: Project Bravo\nFundur: Project Bravo kickoff — 06.11.2026\nValið út frá: nýjustu fundardagsetningu í þessu verkefni.\n\nÞessi fundur er valinn fyrir yfirferð verkþáttatillagna. Engin útdráttur hefur farið fram,\nengar tillögur hafa verið stofnaðar og engir verkþættir hafa verið stofnaðir. Opnaðu yfirferðina\nhér að neðan til að skoða verkþáttatillögur þegar þú velur; hver tillaga verður aðeins\nað verkþætti eftir að þú samþykkir hana sérstaklega."
+    }
+  ],
+  "ux": {
+    "s1_briefing_readable": {
+      "elapsedMs": 2512,
+      "sections": [
+        "FACTS — COUNTS FROM PROJECT RECORDS",
+        "OVERDUE",
+        "COMMITMENTS — RECORDED RESPONSIBILITIES",
+        "RECENT CORRESPONDENCE — RECORDED FACTS",
+        "CHANGES SINCE THE PREVIOUS REVIEW",
+        "DATA CONFLICTS AND WARNINGS",
+        "SOURCES"
+      ],
+      "firstLines": [
+        "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).",
+        "Project: \"Project Alpha\" (ID: b127322e-98ef-4c6e-9209-028e9ddedf32)",
+        "Status: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED",
+        "No project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.",
+        "",
+        "FACTS — COUNTS FROM PROJECT RECORDS"
+      ],
+      "inputDisabledDuringTurn": false
+    },
+    "s1_icelandic_answer_language": {
+      "heading": "STAÐREYNDIR — úr verkefnaskrám (reiknað af forritinu; AÐEINS LESIÐ: engu var breytt).",
+      "usesEnglishHeading": false
+    },
+    "s2_review_readable": {
+      "elapsedMs": 2495,
+      "candidateLine": "potentially unrepresented (candidate only — not proof that a task is missing), 1 uncertain, 0 recorded as a decision/note rather than an assignment.\n\nRECORDED ACTIONS ALREADY REPRESENTED BY A TASK\n- Project Alpha kickoff — item 1 — Senda teikningar til Arkís — owne"
+    },
+    "s3_proposal_review": {
+      "cardCount": 3,
+      "uncertainMarked": true,
+      "quote": "tryggja brunahólfun í kjallara"
+    },
+    "s6_ambiguous_message": "2 meeting-minutes records share the newest meeting date (2026-11-05) in Project Alpha — I will not choose between them: | - \"Project Alpha extra minutes — 2026-11-05\" | - \"Project Alpha kickoff — 2026-11-05\" | Name the one you mean by its id or its exact title. Nothing was changed.",
+    "s7_icelandic": {
+      "cardOnBoot": "Fundur valinn til yfirferðar | Verkefni: Project Bravo | Fundur: Project Bravo kickoff — 06.11.2026 | Engin útdráttur hefur verið keyrður, engar tillögur hafa verið búnar til og engir verkþættir hafa verið búnir til. | Opna verkþáttatillögur",
+      "cardAfterSettings": "Fundur valinn til yfirferðar | Verkefni: Project Bravo | Fundur: Project Bravo kickoff — 06.11.2026 | Engin útdráttur hefur verið keyrður, engar tillögur hafa verið búnar til og engir verkþættir hafa verið búnir til. | Opna verkþáttatillögur",
+      "labelsOnBoot": true,
+      "chatReply": "FUNDUR VALINN TIL YFIRFERÐAR |  | Verkefni: Project Bravo | Fundur: Project Bravo kickoff — 06.11.2026 | Valið út frá: nýjustu fundardagsetningu í þessu verkefni. |  | Þessi fundur er valinn fyrir yfirferð verkþáttatillagna. Engin útdráttur hefur farið fram, | engar tillögur hafa verið stofnaðar og engir verkþættir hafa verið stofnaðir. Opnaðu yfirferðina | hér að neðan til að skoða verkþáttatillö",
+      "chatReplyIsEnglish": false
+    }
+  },
+  "seeded": {
+    "alphaProjectId": "b127322e-98ef-4c6e-9209-028e9ddedf32",
+    "bravoProjectId": "c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+    "alphaMeetingId": "4db8ff3a-6aba-49df-b629-7c529ae79035",
+    "alphaOlderMeetingId": "eb3f6198-91fd-4cc4-9a8d-da70cedfa348",
+    "bravoMeetingId": "5fdd4797-6ee0-4de2-a477-df428278712e",
+    "representedTaskId": "d17e1519-f156-45c2-ab70-a4a50b9d68e8",
+    "bravoTaskId": "420a13ab-0e70-4687-9901-ea9f787e2c2c"
+  },
+  "providerRequests": [
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793593548548
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793593549601
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793593553400
+    },
+    {
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "qwen3.5:4b",
+        "messages": [
+          {
+            "role": "user",
+            "content": "warmup"
+          }
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      },
+      "at": 1793593556907
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [
+    "Deterministic localhost fixture provider: this proves application plumbing, UI behaviour, consent, approval and isolation — NOT real-model answer quality.",
+    "Synthetic local data only; no production project, database, credentials, profile or mailbox was read.",
+    "Scenario 4 (AI actions and Undo) is exercised by .e2e-tauri/ai-op-log-acceptance.mjs in the same acceptance run."
+  ],
+  "conversations": {
+    "after S1+S2": [
+      {
+        "id": "default-main-chat",
+        "messages": 6,
+        "lastUser": "Review Project Alpha and identify potentially unresolved meeting actions."
+      }
+    ],
+    "on Alpha page": [
+      {
+        "id": "default-main-chat",
+        "messages": 6,
+        "lastUser": "Review Project Alpha and identify potentially unresolved meeting actions."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      }
+    ],
+    "on Bravo page": [
+      {
+        "id": "default-main-chat",
+        "messages": 6,
+        "lastUser": "Review Project Alpha and identify potentially unresolved meeting actions."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ],
+    "after the handoff turn": [
+      {
+        "id": "default-main-chat",
+        "messages": 8,
+        "lastUser": "Review the latest meeting minutes for Project Alpha and show me the task proposals."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ],
+    "after the ambiguous turn": [
+      {
+        "id": "default-main-chat",
+        "messages": 10,
+        "lastUser": "Review the latest meeting minutes for Project Alpha and show me the task proposals."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ],
+    "before restart": [
+      {
+        "id": "default-main-chat",
+        "messages": 10,
+        "lastUser": "Review the latest meeting minutes for Project Alpha and show me the task proposals."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ],
+    "after restart (Dashboard)": [
+      {
+        "id": "default-main-chat",
+        "messages": 10,
+        "lastUser": "Review the latest meeting minutes for Project Alpha and show me the task proposals."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ],
+    "after restart (Bravo page)": [
+      {
+        "id": "default-main-chat",
+        "messages": 10,
+        "lastUser": "Review the latest meeting minutes for Project Alpha and show me the task proposals."
+      },
+      {
+        "id": "default-main-chat::b127322e-98ef-4c6e-9209-028e9ddedf32",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Alpha. What is open and what needs attention"
+      },
+      {
+        "id": "default-main-chat::c4a46be8-a61e-4daa-981a-d50d0ae7bdd0",
+        "messages": 2,
+        "lastUser": "Atlas, give me a complete briefing on Project Bravo. What is open and what needs attention"
+      }
+    ]
+  },
+  "db": {
+    "projects": 2,
+    "tasks": 7,
+    "meetingMinutes": 2,
+    "commitments": 1,
+    "communications": 2,
+    "conversations": 3,
+    "proposals": 3,
+    "operations": 0
+  },
+  "finishedAt": "2026-11-02T04:26:27.313Z",
+  "passed": 57,
+  "failed": 0,
+  "fatal": null
+}

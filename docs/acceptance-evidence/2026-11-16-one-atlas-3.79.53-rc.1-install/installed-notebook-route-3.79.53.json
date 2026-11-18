@@ -1,0 +1,79 @@
+{
+  "kind": "installed-notebook-and-route-3.79.53",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "appExeSha256": "7664B96A3807250B2040F545366193B83C9759B1117214ECCE428B8BFC8289D0",
+  "project": null,
+  "checks": [
+    {
+      "name": "notebook: knowledge bases are readable through the installed app",
+      "ok": true,
+      "detail": "count=6"
+    },
+    {
+      "name": "notebook: a real document query returns results through the installed app",
+      "ok": true,
+      "detail": "kb=e86a404e results=22"
+    },
+    {
+      "name": "route: ai_provider is the configured cloud provider",
+      "ok": true,
+      "detail": "openrouter"
+    },
+    {
+      "name": "route: cloud_provider is DeepSeek Direct",
+      "ok": true,
+      "detail": "deepseek"
+    },
+    {
+      "name": "route: the configured model is deepseek-flash",
+      "ok": true,
+      "detail": "deepseek-flash"
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD -> 5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+    }
+  ],
+  "knowledgeBases": [
+    {
+      "id": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+      "docs": 13
+    },
+    {
+      "id": "138abf93-e17b-4b70-b093-538453c191df",
+      "docs": 37
+    },
+    {
+      "id": "323ebd18-1a29-4249-9c47-6163b6463dcc",
+      "docs": 12
+    },
+    {
+      "id": "38e64738-9558-454e-9dc5-2be2fc475ab7",
+      "docs": 7
+    },
+    {
+      "id": "172b477c-f1e7-4262-bd6b-99d8c3a5057b",
+      "docs": 37
+    },
+    {
+      "id": "540b26ab-c950-46fb-a697-dec61b73b04f",
+      "docs": 53
+    }
+  ],
+  "production": {
+    "before": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD",
+    "after": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+  },
+  "notebookQuery": {
+    "knowledgeBaseId": "e86a404e-bda3-4700-b3e1-9d06aea4e432",
+    "results": 22,
+    "info": "Matches found using semantic chunk search plus keyword search over text documents (these sources have no semantic index)."
+  },
+  "route": {
+    "cloudConfigured": true,
+    "providerMatches": true
+  },
+  "finishedAt": "2026-11-16T02:07:12.545Z",
+  "verdict": "PASS"
+}

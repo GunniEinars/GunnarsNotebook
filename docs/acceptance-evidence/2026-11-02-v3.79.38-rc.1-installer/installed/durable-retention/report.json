@@ -1,0 +1,98 @@
+{
+  "startedAt": "2026-11-02T08:30:12.883Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\GunnarsNotebook-3.79.38-rc.1\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_retention_40884_1793608212883",
+  "isolatedDb": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_retention_40884_1793608212883\\database\\gunnars.db",
+  "isolatedWebviewProfile": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_durable_retention_40884_1793608212883\\webview2",
+  "fakeModelBase": "http://127.0.0.1:16384",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the conversation is seeded over BOTH old limits (201 messages, >200,000 chars)",
+      "ok": true,
+      "detail": "201 messages, 218198 chars"
+    },
+    {
+      "name": "the deterministic status turn made no provider request",
+      "ok": true,
+      "detail": "0 request(s)"
+    },
+    {
+      "name": "the turn appended to the transcript instead of replacing it",
+      "ok": true,
+      "detail": "201 → 203"
+    },
+    {
+      "name": "the oldest completed answer is still first, full and id-stable",
+      "ok": true,
+      "detail": "6306 chars"
+    },
+    {
+      "name": "the transcript still exceeds 200,000 characters after the turn",
+      "ok": true,
+      "detail": "221364 chars"
+    },
+    {
+      "name": "every seeded message id is still present exactly once",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the foreign project conversation is untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "after a process restart the transcript keeps every message",
+      "ok": true,
+      "detail": "203 vs 203"
+    },
+    {
+      "name": "after a process restart ids and the oldest answer are byte-identical",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Clear Chat removes the transcript durably",
+      "ok": true,
+      "detail": "0 message(s) remain"
+    },
+    {
+      "name": "Clear Chat leaves the foreign project conversation intact",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production data and profile are untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "numbers": {
+    "seededMessages": 201,
+    "seededChars": 218198,
+    "afterTurnMessages": 203,
+    "afterTurnChars": 221364,
+    "restartMessages": 203
+  },
+  "hashes": {
+    "early": "f90321f6523af2a1f5702eef626c0224107b67120dc869add48bd764e64f07ba",
+    "afterTurnEarly": "f90321f6523af2a1f5702eef626c0224107b67120dc869add48bd764e64f07ba",
+    "restartEarly": "f90321f6523af2a1f5702eef626c0224107b67120dc869add48bd764e64f07ba"
+  },
+  "limitations": [
+    "Deterministic localhost fixture provider: this proves application plumbing, not real-model answer quality.",
+    "Synthetic local data only; no production project, database, credentials, profile or mailbox was read.",
+    "Prompt-context boundedness is structurally enforced at the prompt boundary and proven by the unit suite; this harness asserts the durable row, which is the P3 change."
+  ],
+  "appBytes": 28316060,
+  "appBuiltAt": "2026-11-02T03:20:44.000Z",
+  "appSha256": "0aad47137e8e3f36d28d200b92d7560edb00e4da8db5615c05a399a4125d12d7",
+  "finishedAt": "2026-11-02T08:30:53.890Z",
+  "failures": 0,
+  "result": "PASS"
+}

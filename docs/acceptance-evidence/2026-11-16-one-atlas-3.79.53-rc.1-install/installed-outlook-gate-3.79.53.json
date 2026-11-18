@@ -1,0 +1,106 @@
+{
+  "kind": "outlook-gate-acceptance",
+  "startedAt": "2026-11-16T02:02:56.847Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "appExeSha256": "7664B96A3807250B2040F545366193B83C9759B1117214ECCE428B8BFC8289D0",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_outlook_gate_15140_1794794576846",
+  "checks": [
+    {
+      "name": "inbox: the app command returned ok",
+      "ok": true,
+      "detail": "count=25"
+    },
+    {
+      "name": "inbox: real messages were read",
+      "ok": true,
+      "detail": "count=25"
+    },
+    {
+      "name": "calendar: the app command returned ok",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "calendar: a real forward window was read",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "gate: concurrent inbox read succeeded",
+      "ok": true,
+      "detail": "count=5"
+    },
+    {
+      "name": "gate: concurrent calendar read succeeded",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "gate: no staged Outlook helper survived concurrent reads",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "attachment: a readable recent attachment was available",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "attachment: a synthetic project was created",
+      "ok": true,
+      "detail": "2f4ecb47-44c5-4ea0-8ba3-f98eb2fe9fce"
+    },
+    {
+      "name": "attachment: the app read real attachment bytes",
+      "ok": true,
+      "detail": "status=complete sha=d7ded91e6f4a"
+    },
+    {
+      "name": "attachment: the result was complete or partial",
+      "ok": true,
+      "detail": "status=complete"
+    },
+    {
+      "name": "gate: no staged Outlook helper survived the whole run",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD -> 5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+    }
+  ],
+  "facts": {
+    "inbox": {
+      "count": 25,
+      "complete": false,
+      "truncated": true,
+      "scanned": 27
+    },
+    "calendar": {
+      "count": 1,
+      "complete": true,
+      "truncated": false,
+      "scanned": 1
+    },
+    "attachment": {
+      "selected": true,
+      "declaredExtension": "docx",
+      "index": 0,
+      "result": {
+        "status": "complete",
+        "format": "docx",
+        "sizeBytes": 700310,
+        "contentSha256Prefix": "d7ded91e6f4a",
+        "chunks": 28
+      }
+    },
+    "production": {
+      "before": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD",
+      "after": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+    }
+  },
+  "finishedAt": "2026-11-16T02:03:10.625Z",
+  "verdict": "PASS"
+}

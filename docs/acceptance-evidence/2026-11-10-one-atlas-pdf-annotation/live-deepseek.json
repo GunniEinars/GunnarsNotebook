@@ -1,0 +1,198 @@
+{
+  "kind": "one-atlas-pdf-annotation-live",
+  "startedAt": "2026-11-10T15:00:38.825Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_pdf_live_39432_1794322838825",
+  "provider": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "credential": "configured route: encrypted credential and salt copied as ciphertext; never read or printed"
+  },
+  "project": {
+    "id": "3bc813c6-1190-4d16-a5cc-c78429e43154",
+    "name": "E2E G9 - PDF annotation (synthetic)",
+    "knowledgeBaseId": "e0963c11-f52a-487c-8fa6-8839509af731"
+  },
+  "source": {
+    "documentId": "dc0d7686-aec2-4443-ad1e-06d8f5e89ba0",
+    "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_pdf_live_39432_1794322838825\\synthetic-docs\\G9 - Burðarveggur - teikning 001.pdf",
+    "sha256": "130c9e56e010631e580d72722ef8dc4d43470e8918bd70c2b5d600a2919ab844"
+  },
+  "turns": [
+    {
+      "text": "Atlas, merktu PDF-teikninguna \"G9 - Burðarveggur - teikning 001.pdf\" (skjal dc0d7686-aec2-4443-ad1e-06d8f5e89ba0) á blaðsíðu 1. Settu textann \"ATH: Staðfesting á burðarveggi\" við x=72 og y=200 punkta frá efra vinstra horni. Ekki breyta upprunalega skjalinu.",
+      "consents": 0,
+      "answer": "Created \"Annotated - G9 - Burðarveggur - teikning 001.pdf\" (PDF, 2 KB) from \"G9 - Burðarveggur - teikning 001.pdf\" - page 1 annotated, original unchanged. Filed in the project notebook (Document ID: 1b111c33-2bdd-402e-860b-027a974f7713). Verified: page 1190 x 842 pt, original text preserved, annotation inside the page, rendered change detected."
+    }
+  ],
+  "checks": [
+    {
+      "name": "setup: project, linked notebook and uploaded PDF",
+      "ok": true,
+      "detail": "dc0d7686-aec2-4443-ad1e-06d8f5e89ba0"
+    },
+    {
+      "name": "setup: the PDF has an app-resolved source",
+      "ok": true,
+      "detail": "original"
+    },
+    {
+      "name": "output: exactly one annotated document was filed",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "output: the result cites the EXISTING source document",
+      "ok": true,
+      "detail": "dc0d7686-aec2-4443-ad1e-06d8f5e89ba0"
+    },
+    {
+      "name": "output: the result carries the verification checks",
+      "ok": true,
+      "detail": "{\"annotationInsidePage\":true,\"annotationTextPresent\":true,\"originalTextPreserved\":true,\"pageCountPreserved\":true,\"pageSizePreserved\":true,\"renderChanged\":true,\"renderChangedRatio\":0.000687,\"renderNonBlank\":true,\"renderProduced\":true}"
+    },
+    {
+      "name": "output: the result carries the page geometry",
+      "ok": true,
+      "detail": "{\"height\":842,\"width\":1190}"
+    },
+    {
+      "name": "output: no source byte copy is stored",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "output: the file exists in the project library",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_pdf_live_39432_1794322838825\\library\\e0963c11-f52a-487c-8fa6-8839509af731\\Annotated - G9 - Burðarveggur - teikning 001.pdf"
+    },
+    {
+      "name": "output: the file is a real PDF",
+      "ok": true,
+      "detail": "1967 bytes"
+    },
+    {
+      "name": "output: page count is preserved",
+      "ok": true,
+      "detail": "2"
+    },
+    {
+      "name": "output: page size is preserved",
+      "ok": true,
+      "detail": "1190x842"
+    },
+    {
+      "name": "output: the annotation text is on page 1",
+      "ok": true,
+      "detail": "G9 - Burðarveggur - teikning 001\nVerkís hf. - gerviteikning fyrir samþykkt\nBurðarveggur í kjallara - málikvarði 250 mm\nATH: Staðfesting á burðarveggi\n"
+    },
+    {
+      "name": "output: the original page-1 text is preserved",
+      "ok": true,
+      "detail": "G9 - Burðarveggur - teikning 001\nVerkís hf. - gerviteikning fyrir samþykkt\nBurðarveggur í kjallara - málikvarði 250 mm\nATH: Staðfesting á burðarveggi\n"
+    },
+    {
+      "name": "output: page 2 is unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source: the original file is still resolvable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "source: the original file is byte-identical",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_pdf_live_39432_1794322838825\\synthetic-docs\\G9 - Burðarveggur - teikning 001.pdf"
+    },
+    {
+      "name": "output: the file is listed by the Notebook library (the Sources surface)",
+      "ok": true,
+      "detail": "1 file(s)"
+    },
+    {
+      "name": "restart: the annotated document row persists",
+      "ok": true,
+      "detail": "1b111c33-2bdd-402e-860b-027a974f7713"
+    },
+    {
+      "name": "restart: the annotated file persists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restart: the source is still untouched",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "e45bd10758fb"
+    }
+  ],
+  "modelFindings": [],
+  "verdict": "PDF ANNOTATION ACCEPTED (live DeepSeek Direct)",
+  "production": {
+    "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+    "hashBefore": "e45bd10758fb35bbb4ffde48874bda2a8a7f5eca841c7c7fd4a504cb224c3d71"
+  },
+  "sourceFile": {
+    "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_pdf_live_39432_1794322838825\\synthetic-docs\\G9 - Burðarveggur - teikning 001.pdf",
+    "sha256": "130c9e56e010631e580d72722ef8dc4d43470e8918bd70c2b5d600a2919ab844",
+    "bytes": 1666
+  },
+  "request": "Atlas, merktu PDF-teikninguna \"G9 - Burðarveggur - teikning 001.pdf\" (skjal dc0d7686-aec2-4443-ad1e-06d8f5e89ba0) á blaðsíðu 1. Settu textann \"ATH: Staðfesting á burðarveggi\" við x=72 og y=200 punkta frá efra vinstra horni. Ekki breyta upprunalega skjalinu.",
+  "conversation": {
+    "id": "default-main-chat::3bc813c6-1190-4d16-a5cc-c78429e43154",
+    "projectId": "3bc813c6-1190-4d16-a5cc-c78429e43154",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Atlas, merktu PDF-teikninguna \"G9 - Burðarveggur - teikning 001.pdf\" (skjal dc0d7686-aec2-4443-ad1e-06d8f5e89ba0) á blaðsíðu 1. Settu textann \"ATH: Staðfesting á burðarveggi\" við x=72 og y=200 punkta frá efra vinstra horni. Ekki breyta upprunalega skjalinu.",
+        "metadata": null
+      },
+      {
+        "role": "assistant",
+        "content": "Created \"Annotated - G9 - Burðarveggur - teikning 001.pdf\" (PDF, 2 KB) from \"G9 - Burðarveggur - teikning 001.pdf\" - page 1 annotated, original unchanged. Filed in the project notebook (Document ID: 1b111c33-2bdd-402e-860b-027a974f7713). Verified: page 1190 x 842 pt, original text preserved, annotation inside the page, rendered change detected.",
+        "metadata": {
+          "toolCalls": null,
+          "appliedWrites": [
+            {
+              "at": 1794322874883,
+              "effects": {},
+              "outcome": {
+                "code": "OK",
+                "operation": "annotate_pdf",
+                "recovery": {
+                  "safeNextActions": [
+                    "report_success"
+                  ]
+                },
+                "status": "success",
+                "target": {},
+                "verification": {
+                  "attempted": true,
+                  "persisted": true
+                }
+              },
+              "refs": [
+                "PAGE-001",
+                "PAGE-1190"
+              ],
+              "source": "turn",
+              "tool": "annotate_pdf"
+            }
+          ],
+          "toolExecuted": true,
+          "deterministic": true,
+          "verifiedConfirmations": null
+        }
+      }
+    ]
+  },
+  "applicationChecks": 21,
+  "applicationFailures": 0,
+  "finishedAt": "2026-11-10T15:01:31.879Z"
+}

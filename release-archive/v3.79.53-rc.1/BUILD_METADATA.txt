@@ -1,0 +1,36 @@
+# Build metadata - 3.79.53-rc.1
+
+- Version: 3.79.53-rc.1
+- Generated: 2026-11-16
+- Branch: `feat/atlas-b2-project-intelligence`
+- Build source commit: `6fa8aec475a491bc314feccdc920273b1868f15f`
+  (tree `46de24d956dbaedab050fae9451c310850ed0c63`)
+- Documentation/evidence HEAD at archive time: `e1b20008048314f5874274d341e99982a19d859b`
+  (tree `3a5d7eb4bf53b2759dee44177d48b0817294d444`). The delta from the build source is
+  docs/evidence only; `git diff --name-only 6fa8aec..HEAD -- src src-tauri package.json
+  package-lock.json scripts build.ps1 vite.config.ts vite.config.js index.html public
+  tsconfig.json tsconfig.node.json` is empty. The provenance verifier therefore reports
+  source drift for the DOCS commits, not for a build input.
+- Build inputs: clean (tracked source, package files, scripts and Tauri config
+  match the committed tree; unrelated untracked evidence and harness files are
+  not build inputs).
+- Build command: `powershell -ExecutionPolicy Bypass -File ./build.ps1`
+- Toolchain: MSYS2 MingW64, Rust `x86_64-pc-windows-gnu`, Node + Vite, Tauri v2
+- Application schema: 45 (no migration in this candidate)
+- Installer: `Gunnars Notebook_3.79.53-rc.1_x64-setup.exe`
+  - bytes: 44,464,486
+  - SHA-256: `3A4A1CDD99CA3570CA8BC346E45DA8CB62E6B8C8DE367BFD68C41009C063F6BF`
+  - signature: unsigned
+  - install mode: currentUser (per-user, no elevation)
+- Standalone executable: `gunnars-notebook.exe`
+  - bytes: 29,112,812
+  - SHA-256: `3175EF64C5C14C466E72A8CADBD2A1A9C39B6F84577BF46C2C24A8D03C9A680B`
+  - FileVersion/ProductVersion: 3.79.53-rc.1
+- Packaged file worker: `resources/file-tools/file-tools.exe`
+  - bytes: 8,686,344
+  - SHA-256: `3210401222D59FB108324BC3DD885428C6D3BF53A59A60B96E92120F58A037AE`
+  - `file-tools.exe` archived beside the installer for independent verification.
+- Outlook session gate: included (commit `80f446d`, `commands/outlook_session.rs`).
+- Installer execution: NOT RUN. No installation or upgrade was performed.
+- Installed production remains 3.79.52-rc.1 (schema 45) and does NOT contain
+  the Outlook session gate.

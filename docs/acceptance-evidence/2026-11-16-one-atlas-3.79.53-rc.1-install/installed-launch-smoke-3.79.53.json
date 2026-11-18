@@ -1,0 +1,64 @@
+{
+  "kind": "installed-launch-smoke",
+  "startedAt": "2026-11-16T02:02:37.083Z",
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_launch_smoke_18328_1794794556652",
+  "projects": [
+    {
+      "id": "64517cf7-c161-4300-b131-af1733ba92c4",
+      "name": "G9 - Ölgerðin"
+    },
+    {
+      "id": "222b0aa7-a5fb-4c0f-aa8c-f60461478fd1",
+      "name": "Menningarhús í Skagafirði"
+    }
+  ],
+  "checks": [
+    {
+      "name": "dashboard: the morning briefing renders",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dashboard: no load-error state is shown",
+      "ok": true,
+      "detail": "ISOLATED INSTANCE — TEST DATA\nISOLATED — GUNNARS_DATA_DIR\nAt desk\nActions\nAtlas\nGood evening\n\n16.11.2026\n\nProactive monitoring is off\n1 active project\n·\n56 open tasks\n·\n8 in progress\n·\n16 open risks a"
+    },
+    {
+      "name": "dashboard: real work is present",
+      "ok": true,
+      "detail": "13728 chars"
+    },
+    {
+      "name": "project opens: G9 - Ölgerðin",
+      "ok": true,
+      "detail": "3794 chars"
+    },
+    {
+      "name": "project has no load-error state: G9 - Ölgerðin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "project opens: Menningarhús í Skagafirði",
+      "ok": true,
+      "detail": "3036 chars"
+    },
+    {
+      "name": "project has no load-error state: Menningarhús í Skagafirði",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "production: the live database is byte-identical",
+      "ok": true,
+      "detail": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD -> 5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+    }
+  ],
+  "production": {
+    "before": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD",
+    "after": "5412523FA861FF8277402FA34B0A35B32030E3F38CA8A1D1118AC38C15FE5BDD"
+  },
+  "finishedAt": "2026-11-16T02:02:49.870Z",
+  "verdict": "PASS"
+}

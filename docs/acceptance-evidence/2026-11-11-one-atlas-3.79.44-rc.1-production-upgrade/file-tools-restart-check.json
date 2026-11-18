@@ -1,0 +1,112 @@
+{
+  "appExe": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+  "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742",
+  "checks": [
+    {
+      "name": "worker ready after restart",
+      "ok": true,
+      "detail": "{\"code\":\"ready\",\"office\":{\"excel\":true,\"powerpoint\":true,\"word\":true},\"ok\":true,\"packaged\":true,\"python\":null,\"reason\":\"\"}"
+    },
+    {
+      "name": "real file operation works after restart",
+      "ok": true,
+      "detail": "{\"checks\":{\"opened\":true,\"pageCount\":2},\"elapsedMs\":143,\"facts\":{\"author\":null,\"creator\":null,\"pageCount\":2,\"pages\":[{\"height\":842,\"page\":1,\"rotation\":0,\"textChars\":60,\"textSample\":\"G9 - Burðarveggur - teikning 001\\nVerkís hf. - gerviteikning\\n\",\"width\":1190},{\"height\":842,\"page\":2,\"rotation\":0,\"textChars\":30,\"textSample\":\"Blaðsíða 2 - upprunalegt efni\\n\",\"width\":1190}],\"producer\":null,\"subject\":n"
+    },
+    {
+      "name": "generated UAT files still exist on disk",
+      "ok": true,
+      "detail": "10/15"
+    },
+    {
+      "name": "Work Products persist after restart",
+      "ok": true,
+      "detail": "9"
+    },
+    {
+      "name": "artifact revisions persist",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "name": "Atlas conversations persist",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "cloud model selection persists",
+      "ok": true,
+      "detail": "{\"ai_provider\":\"openrouter\",\"cloud_provider\":\"deepseek\",\"deepseek_model\":\"deepseek-flash\"}"
+    },
+    {
+      "name": "synthetic UAT project persists",
+      "ok": true,
+      "detail": "{\"id\":\"ca000d1c-ef24-4a73-a7f2-62e052e24e48\",\"name\":\"E2E G10 - Professional files (synthetic)\"}"
+    },
+    {
+      "name": "production database unchanged",
+      "ok": true,
+      "detail": "31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69 -> 31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69"
+    }
+  ],
+  "docs": [
+    {
+      "id": "b50687c0-3c90-432f-aaec-3adb8df49404",
+      "name": "annotated.pdf",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\annotated.pdf"
+    },
+    {
+      "id": "f9b68c3e-a9c1-48fd-ad98-617599f6655c",
+      "name": "Stöðuskýrsla nóvember.docx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Stöðuskýrsla nóvember.docx"
+    },
+    {
+      "id": "4675c485-c64b-4ff3-a98c-ffe1f51e6051",
+      "name": "Stöðuskýrsla nóvember - með næstu skrefum.docx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Stöðuskýrsla nóvember - með næstu skrefum.docx"
+    },
+    {
+      "id": "49a31646-253c-4892-bbbe-5c5606d3d7fb",
+      "name": "Kostnaðaráætlun - steypa og járn.xlsx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Kostnaðaráætlun - steypa og járn.xlsx"
+    },
+    {
+      "id": "dfdd1209-6ce5-4495-86a9-fafc78946afa",
+      "name": "Stöðufundur.pptx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Stöðufundur.pptx"
+    },
+    {
+      "id": "6c5c47f8-c6a1-4779-9f30-1c934eb65d2d",
+      "name": "Ljósmynd - merkt.png",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Ljósmynd - merkt.png"
+    },
+    {
+      "id": "e0efc06b-11f6-4c6a-a3b0-40f14bada92c",
+      "name": "Stöðuskýrsla nóvember - með næstu skrefum.pdf",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Stöðuskýrsla nóvember - með næstu skrefum.pdf"
+    },
+    {
+      "id": "3acca666-a7a1-4619-82a4-f203f6c196be",
+      "name": "Kostnaður – samantekt.xlsx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Kostnaður – samantekt.xlsx"
+    },
+    {
+      "id": "b87cccb7-3540-4215-a6fe-f2dcf26a56c2",
+      "name": "Stöðuskýrsla – samantekt.docx",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Stöðuskýrsla – samantekt.docx"
+    },
+    {
+      "id": "e6e051a6-4a6f-48d9-96a3-d2abc45403dc",
+      "name": "Ljósmynd - merkt.png",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_file_live_14828_1794382908742\\library\\033c4f36-d045-4194-9732-df9a3bf5d62b\\Ljósmynd - merkt.png"
+    }
+  ],
+  "settings": {
+    "ai_provider": "openrouter",
+    "cloud_provider": "deepseek",
+    "deepseek_model": "deepseek-flash"
+  },
+  "production": {
+    "before": "31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69",
+    "after": "31934381409A1CCC78DB2BC3E2FEC41B6AFAA4D07474DB8D36EA23390A3A6E69"
+  }
+}
